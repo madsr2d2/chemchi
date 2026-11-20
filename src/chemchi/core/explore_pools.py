@@ -51,7 +51,7 @@ def conf_pool(directory: Path) -> list:
     """The members a rigid molecule's `conf/` folder holds: one `Pose` per
     `<N>/` whose GFN2 optimisation finished and kept the member's bond graph,
     numbered from 1 as first read. A changed bond graph is not a member."""
-    from ..build import screen as chemistry
+    from ..build import species as chemistry
 
     directory = Path(directory)
     found = []

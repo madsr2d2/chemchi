@@ -16,9 +16,9 @@ the measured set. For one molecule every surviving combination is its own
 Candidate, so a Search region names exactly what is scanned.
 
 The product molecules come from the assignment: each fragment's canonical
-SMILES, its formal charge and its unpaired electrons, which the product screen
-needs. The partners' total charge is the sum their SMILES state, since a set
-file holds no charge.
+SMILES, its formal charge and its unpaired electrons, which the enumeration's
+no-change rule compares. The partners' total charge is the sum their SMILES
+state, since a set file holds no charge.
 
 RDKit is imported at module level: only `chemchi propose --enumerate` imports
 this module, which keeps RDKit out of the CLI's startup.
@@ -205,7 +205,7 @@ def makes_the_product(labels, after, product) -> bool:
 
 def _change_signature(candidate: dict) -> tuple:
     """The kinds and symmetry classes of a Candidate's changes: two symmetry
-    images share it, and so can two different reactions, so it only screens
+    images share it, and so can two different reactions, so it only groups
     the Candidates a canonical key must decide."""
     return tuple(sorted(
         (change.get("kind"),
@@ -218,8 +218,7 @@ def symmetry_images(document: Candidates | dict) -> dict:
     symmetry image of. Only a one-molecule document keeps its images; the
     two-partner path already collapsed them, so it has none.
 
-    The changes' `classes` screen the Candidates into groups that share their
-    orbits, since images always do, and the set's canonical key decides inside
+    The changes' `classes` group the Candidates by the orbits they share, since images always do, and the set's canonical key decides inside
     a group: the same key is the same Candidate up to the partner's symmetry.
     The key is `_symmetry_key`, computed once per Candidate in a group that
     could hold an image, never while the enumeration runs."""
@@ -307,7 +306,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
 
     Each Candidate is `{rank, changes, products}`: the set's changes in the
     set file's form, the change the writer puts first at the front, and the
-    product molecules the product screen optimises. `region` is a sequence of
+    product molecules the Candidate's set produces. `region` is a sequence of
     `(label, index)` Search-region atoms; `product` is a `(labels, bonds)`
     product graph the candidates are restricted to. `progress`, when
     given, is told each stage as it starts -- one line per count of formed
@@ -383,7 +382,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
                            for position in range(n)):
                         continue
                     # No bare hydrogen: a hydrogen the set leaves with no bond
-                    # is a free atom, which the product screen cannot hold.
+                    # is a free atom, not a reaction's product.
                     if any(counts[position] == 0 and labels[position] == "H"
                            for position in range(n)):
                         continue
@@ -486,5 +485,5 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
     candidates = []
     for rank, candidate in enumerate(ranked, 1):
         candidates.append({"rank": rank, "changes": candidate["changes"],
-                           "products": candidate["products"], "screen": None})
+                           "products": candidate["products"]})
     return candidates

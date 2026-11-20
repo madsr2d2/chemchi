@@ -1,16 +1,15 @@
-"""The product screen's chemistry: a product molecule's geometry and bonds,
-ready for the GFN2 optimisation `chemchi explore --screen` runs.
+"""A species' chemistry: a molecule's geometry and bonds, ready for a GFN2
+optimisation.
 
-Each distinct product is embedded with ETKDG, the best of a few conformers by
-MMFF (UFF when MMFF has no parameters), and its bonds are the molecule's own
+Each species is embedded with ETKDG, the best of a few conformers by MMFF
+(UFF when MMFF has no parameters), and its bonds are the molecule's own
 connectivity. A SMILES that leaves a stereocentre open is embedded as each
-stereoisomer, so the screen can keep the lowest form that holds instead of
+stereoisomer, so a reader can keep the lowest form that holds instead of
 RDKit's arbitrary pick. The optimised geometry xtb writes is read back
 with the one bond rule the package uses (`core.geometry.bonds`), so "the bond
 graph changed" means the same thing here as in every other command.
 
-RDKit is imported at module level: only `chemchi explore --screen` imports
-this module, which keeps RDKit out of the CLI's startup.
+RDKit is imported at module level, which keeps it out of the CLI's startup.
 """
 from __future__ import annotations
 
@@ -30,20 +29,20 @@ from ..core.geometry import bonds
 # unbuildable, and are not the command's output.
 RDLogger.DisableLog("rdApp.*")
 
-# The measured screen's settings: three conformers, a fixed seed, MMFF for
+# The measured embedding's settings: three conformers, a fixed seed, MMFF for
 # 2000 steps (UFF when MMFF has no parameters), the lowest energy kept.
 SEED = 7
 CONFORMERS = 3
 RELAX_ITERS = 2000
 
-# How many unassigned stereoisomers one species is expanded into. The screen
+# How many unassigned stereoisomers one species is expanded into. The reader
 # optimises each at GFN2 and keeps the lowest, so this is a cost bound as well
 # as a chemistry one; the measured case had four.
 MAX_STEREO = 8
 
 # The wall-clock seconds one species' RDKit work may take, across all its
 # forms. A species that will not embed would otherwise hold the
-# screen: the measured cost was 9-11 s a product and one product went past
+# reference: the measured cost was 9-11 s a product and one product went past
 # 240 s, so this is about ten times the typical one.
 EMBED_BUDGET_S = 120.0
 
@@ -55,7 +54,7 @@ _DEFAULT_BUDGET = object()
 @dataclass
 class Species:
     """One molecule to optimise: its SMILES, charge and unpaired electrons,
-    the geometry the screen starts from, and its bonds as sorted pairs."""
+    the geometry it starts from, and its bonds as sorted pairs."""
     smiles: str
     charge: int
     unpaired: int
@@ -82,7 +81,7 @@ def species_forms(smiles: str, charge: int, unpaired: int,
 
     A SMILES with an unassigned centre describes no single molecule: RDKit's
     embedding picks one form arbitrarily, and the bond check cannot see that
-    it is the wrong one. The screen optimises every form and keeps the lowest
+    it is the wrong one. The reader optimises every form and keeps the lowest
     that holds its bonds. `MAX_STEREO` bounds the expansion.
 
     `budget` is the seconds all of one species' RDKit work may take,
@@ -101,8 +100,8 @@ def species_forms(smiles: str, charge: int, unpaired: int,
     try:
         isomers = list(EnumerateStereoisomers(mol, options))
     except Exception:
-        # A molecule RDKit cannot enumerate is embedded as given, as before:
-        # one unbuildable species must not stop the whole screen.
+        # A molecule RDKit cannot enumerate is embedded as given: one
+        # unbuildable species must not stop the whole reference.
         isomers = [mol]
     forms = []
     for isomer in isomers:

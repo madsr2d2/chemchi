@@ -85,11 +85,13 @@ attempt holding the scan's keys plus `held`, `scanned` and
 `held_separation`, and its `folder` once planned. `set.json` carries its own
 `schema`, currently 2: schema 2 removed the set's `reacting_pair` and stores
 energies and the ceiling in kJ/mol, with a schema-1 file refused by every
-reader. `candidates.json` carries its own `schema`, currently 3: schema 2 added
+reader. `candidates.json` carries its own `schema`, currently 4: schema 2 added
 the Candidates' `starts`; schema 3 added `consent` (`supplied`, `defaults`,
 `unknown` and `crest_ok`: which inputs were supplied, are known defaults or are
-unknown, and which partners' conformer search is accepted), and a schema-2 file
-is still read. `explore --plan` and a planning `--ts` print it as a `consent:`
+unknown, and which partners' conformer search is accepted); schema 4 dropped
+the product screen's record (top-level `open_shell`, each partner's
+`energy_kj`, and each Candidate's `screen`), and schemas 2, 3 and 4 are still
+read, with a schema-3 file's screen keys ignored. `explore --plan` and a planning `--ts` print it as a `consent:`
 line and return it under `consent`, which is `null` for the invocation that
 read a schema-2 file. `explore --plan`, `--ts` and `--status` refuse a folder an older version
 planned, before they write or start anything: a `dock/g<N>` or `dock/h<N>`

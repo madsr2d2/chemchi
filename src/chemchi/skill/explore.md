@@ -29,7 +29,8 @@ mkdir -p REACTION/partners && cd REACTION
 chemchi new --smiles 'SMILES' --no-focus --draft partners/A
 chemchi describe partners/A
 chemchi propose partners/A --enumerate --atoms ...
-chemchi explore FOLDER --screen --solvent NAME
+chemchi explore FOLDER --plan --solvent NAME
+chemchi explore FOLDER --ts
 chemchi explore FOLDER --status
 ```
 **Two partners** (`## Present the partners`), the same commands in this order:
@@ -40,11 +41,12 @@ chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B
 chemchi describe partners/PARTNER_A
 chemchi describe partners/PARTNER_B
 chemchi propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...
-chemchi explore FOLDER --screen --solvent NAME
+chemchi explore FOLDER --plan --solvent NAME
+chemchi explore FOLDER --ts
 chemchi explore FOLDER --status
 ```
 **The three consents**, each before the tier it gates, in `The consent points`: **the
-bounds, the Search region and the solvent** before the enumeration and the screen; **the
+bounds, the Search region and the solvent** before the enumeration and the plan; **the
 conformer search** before `chemchi explore FOLDER --plan` derives CREST; **the plan's
 counts** after `--plan`, before `chemchi explore FOLDER --ts` or any ORCA job starts. With
 no person present, follow `## Unattended` instead.
@@ -76,20 +78,18 @@ The reaction coordinate is the **Bond-change set**: every bond the step forms or
 between the partners or within either, or within the one molecule. The workflow has four
 tiers, one command each, run from inside the Reaction folder:
 
-- `--screen` records each Candidate's product stability and reaction energy at GFN2, in
-  the run's solvent;
-- `--plan` builds the Start pool (a conformer search where one is needed, the docking
-  for two partners), makes the reference, re-marks the ceiling and writes `plan.json`:
+- `--plan` names the solvent, builds the Start pool (a conformer search where one is
+  needed, the docking for two partners), makes the reference and writes `plan.json`:
   the poses, the planned scans and the Nested bound. It starts no ORCA job;
-- `--ts` runs the planned scans, both OptTS stages, the gate, the merge and one IRC per
-  distinct saddle, planning first when there is no `plan.json`;
+- `--ts` runs the planned work, both OptTS stages, the gate, the merge and one IRC per
+  distinct saddle; it refuses a folder with no readable `plan.json`;
 - `--status` prints where the folder stands and starts no job: the findings, then `N
   more Candidates with nothing to report (--all)`. A row is a finding unless it reads
   `no plan`, `not planned` or `no peak` with no saddle; `--all` and `--json` give every row.
 
 Every tier that runs work rewrites `explore.md` from what the folder holds, so a
-`--screen` or `--plan` run again in a folder holding saddles still lists them; `--status`
-reports without rewriting it, so a stale table stays stale until the next tier. A tier
+`--plan` run again in a folder holding saddles still lists them; `--status` reports
+without rewriting it, so a stale table stays stale until the next tier. A tier
 that runs work takes minutes or hours: run it in the background, where the shell wakes
 you when it exits, and report the result then; `--status` answers at once and runs in
 place.
@@ -169,7 +169,7 @@ needs deprotonation or activation this workflow never does: prefer a strong one,
 each as a partner letter and a 0-based number (`a3 b5`); it keeps a large molecule's
 search small, and a marked heavy atom brings its own hydrogens. Start with the atoms you
 suspect and widen later if the result is thin: a wider region is a new `propose
---enumerate`, which replaces `candidates.json`, so the screen and `--plan` run again.
+--enumerate`, which replaces `candidates.json`, so `--plan` runs again.
 
 Show the region with `chemchi focus partners/PARTNER_A --beside partners/PARTNER_B
 --atoms ATOM_I --beside-atoms ATOM_J`: it turns the two picked atoms face to face, each
@@ -192,9 +192,8 @@ One molecule uses the same bounds, and `--max-form 0` is allowed for dissociatio
 electrocyclic openings. A region's pairs are generated inside the molecule first, not
 filtered out of every pair. Without a region, a run above 1,000 non-bond pairs is refused
 with the exact count and `--atoms`; a region of any size is allowed and every Candidate
-under the ceiling is searched. When the screen's time estimate is long, recommend a
-Search region around the atoms the person expects to react: ten heavy atoms can hold
-tens of thousands of Candidates.
+under the ceiling is searched. Recommend a Search region around the atoms the person
+expects to react: ten heavy atoms can hold tens of thousands of Candidates.
 
 A Candidate is a valid molecule only when RDKit's bond-order assignment and sanitisation
 accept its product, so the count is already the chemically possible one.
@@ -204,14 +203,11 @@ accept its product, so the count is already the chemically possible one.
 The person's three approvals are:
 
 1. **The bounds, the Search region and the solvent**, before the enumeration and the
-   screen. Ask for the bounds and the region, then for the solvent: an ALPB solvent, or
+   plan. Ask for the bounds and the region, then for the solvent: an ALPB solvent, or
    gas phase. There is no default solvent; every energy that follows is in the medium
-   the person names. `--screen` records it. The screen's estimated time is 0.21
-   core-seconds per distinct product species, from the measured set; say how many
-   species the Candidates hold and how long that is on the machine's cores. A species
-   with an open stereocentre costs one optimisation per form. For one molecule, say that
-   its charge is its own job input's and name a job that states none, rather than
-   reading it as neutral.
+   the person names. The first `--plan` must name it. For one molecule, say that its
+   charge is its own job input's and name a job that states none, rather than reading
+   it as neutral.
 2. **The conformer search**, only when a CREST search will run: before `--plan` derives
    and runs CREST on a flexible partner or a flexible one molecule. Name each flexible
    partner, its atom count, the levels (GFN2 optimisation on GFN-FF dynamics, quick
@@ -232,11 +228,10 @@ The person's three approvals are:
    `docking.md`, and `--conformers N` the conformers docked per flexible partner
    (default 10). Both are two-partner settings; a one-molecule plan docks nothing.
 
-A Candidate above the ceiling stays marked `above_ceiling` in `candidates.json` and is
-never scanned or deleted: releasing it needs no rerun. Once `reference.json` exists a
-Candidate near the line can cross it; the plan names it, it reads `above the ceiling`
-with no scan, and `--ts --ceiling X` releases it. An open-shell product is kept and
-marked but not run unless the screen allowed it.
+Every Candidate the region admits is kept. The Energy ceiling judges a TS guess's
+barrier against `reference.json`: a guess above it starts no OptTS, reads `above the
+ceiling`, and stays in the folder; `--ts --ceiling X` releases it. Every Candidate the
+region admits gets its plan.
 
 ## Unattended
 
@@ -248,40 +243,20 @@ no approval request in prose.
 mkdir -p REACTION/partners && cd REACTION
 chemchi new --smiles 'SMILES' --no-focus --draft partners/A
 chemchi propose partners/A --enumerate --atoms ...
-chemchi explore FOLDER --screen --solvent NAME
-chemchi explore FOLDER --plan --crest-ok all
+chemchi explore FOLDER --plan --solvent NAME --crest-ok all
 chemchi explore FOLDER --ts
 chemchi explore FOLDER --status
 ```
 On this path the ask-user widget rule, the two-turn rule of `## Present the partners` and
-the three consent points, the approval after `--plan` included, do not apply. Entering
-the path accepts the screen cost stated in `## The consent points` (0.21 core-seconds per
-distinct product species); no command has a flag or mode for it. For two partners
+the three consent points, the approval after `--plan` included, do not apply. For two partners
 write each partner's `new` line and pass both to `propose`. A caller overrides a default
 with its flag: `--max-form`, `--max-break`, `--max-changes`, `--starts`, `--ceiling`,
 `--poses`, `--conformers` or `--refresh-crest`. A changed solvent or Search region needs a
-fresh folder: `--screen` refuses a changed solvent, and a new region is a new enumeration.
+fresh folder: `--plan` refuses a changed solvent, and a new region is a new enumeration.
 A folder an older chemchi planned (`dock/g<N>`, or a record of another schema) is refused by
 `--plan`, `--ts` and `--status` with `rerun the plan in a fresh folder`.
 Report the plan's `consent:` line, which says what the caller supplied and what took its
 default, and only verified saddles; when none verified, say so.
-
-## The screen
-
-`chemchi explore FOLDER --screen --solvent NAME` (or `--solvent none`) optimises every
-distinct product molecule with GFN2 in the run's solvent, in a temporary folder that
-writes no job, and records for each Candidate whether the product held its bond graph
-(`stable`), its product energy in kJ/mol (products minus partners, at the same level
-and solvent), whether it is above the ceiling and whether it is open-shell. A product
-whose SMILES leaves a stereocentre open is optimised as each stereoisomer and the lowest
-form that holds its bonds is recorded; one that rearranges, or cannot be embedded within
-its budget, is unstable and the route never spends time on it. `candidates.json` keeps
-energies and the ceiling in kJ/mol, and a reaction energy is taken against the screen's
-partner sum until `reference.json` exists; for one molecule that sum is its own GFN2
-optimisation from its job geometry, which the reference replaces at `--plan`, and it
-needs no `new: smiles`. The screen prints the ceiling counts and says to run `--plan`
-for the pool, poses and scans; a long one prints `explore --screen: embedded N of M
-products` on standard error.
 
 ## The plan
 
@@ -492,9 +467,9 @@ partners/PARTNER_A partners/PARTNER_B --enumerate --product 'PRODUCT_SMILES'`. I
 `starts` defaults to 2; `--starts N` overrides it. The bounds rise to the smallest set
 that reaches the product, up to `--max-changes`; a product beyond that is refused with
 its count, and the Candidates are ranked fewest changes first. The consent points are
-the same, and the screen runs on those Candidates only.
+the same, and the plan runs on those Candidates only.
 
 A given mapped reaction is the one Candidate: `chemchi propose partners/PARTNER_A
 partners/PARTNER_B --enumerate --mapped REACTION`, with both sides' atoms mapped. Its
 `starts` also defaults to 2, and an explicit `--starts` wins. The exploration then has
-one consent point, and the screen runs on that one Candidate.
+one consent point, and the plan runs on that one Candidate.

@@ -41,7 +41,7 @@ handful of lines, and no scratch name is printed.
 
 `chemchi describe JOB` is the one structure report: its constitution, named groups and candidate reaction sites, and with `--ref` what changed. Run it first on any new molecule or product, then read (describe.md) for the site classes, the flags, the seven verdicts and the stereo rule.
 
-`chemchi explore FOLDER --screen`, `--plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands, printing only the Candidates with something to report, and `--status --all` prints every row. `chemchi changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
+`chemchi explore FOLDER --plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands, printing only the Candidates with something to report, and `--status --all` prints every row. `chemchi changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the final
@@ -115,7 +115,7 @@ are in reference.md; `--until change` returns on a new status or a new flag.
 
 Run a call that does work in the background, where the shell wakes you when
 it exits, and report the result then: `chemchi wait`; `chemchi explore FOLDER
---screen`, `--plan` and `--ts` (explore.md); any command on a `HOST:PATH`
+--plan` and `--ts` (explore.md); any command on a `HOST:PATH`
 root, whose mirror syncs first. A `sleep` loop around `show`, `conv` or
 `tail` holds your turn too. A read that answers at once, `show` or `view`,
 stays in place: its output is your next step.

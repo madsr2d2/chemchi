@@ -634,15 +634,14 @@ def test_a_one_molecule_charge_free_candidate_gets_a_concerted_scan():
                    "bonds": [[0, 1], [0, 2], [0, 3]]}
         changes = [{"atoms": [["A", 0], ["A", 1]], "classes": [0, 0],
                     "kind": "broken"}]
-        document = {"schema": 2, "partners": [partner],
+        document = {"schema": 4, "partners": [partner],
                     "bounds": {"max_form": 2, "max_break": 3, "max_changes": 5},
                     "region": None, "source": {"kind": "enumerated"},
-                    "solvent": None, "open_shell": False, "ceiling": None,
+                    "solvent": None, "ceiling": None,
                     "starts": 3,
                     "candidates": [{"rank": 1, "changes": changes,
                                     "products": [{"smiles": "[O-]C=O",
-                                                  "charge": -1, "unpaired": 0}],
-                                    "screen": None}]}
+                                                  "charge": -1, "unpaired": 0}]}]}
         setdoc = {"schema": 2, "partners": [partner], "changes": changes,
                   "source": {"kind": "given"}, "resolved": None}
         pose = pool.Pose(1, (("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0),
@@ -1156,54 +1155,6 @@ def test_two_candidates_never_share_a_nested_folder():
               len(nested_calls) == len(set(nested_calls)),
               f"{nested_calls}")
 
-
-def test_a_dropped_candidate_does_not_read_nested_scan_waiting():
-    print("\n#420/#421: a nested.json an earlier ceiling left does not make a "
-          "Candidate the plan dropped read `nested scan waiting`")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    dropped = _same_heavy_bonds_entry("c2", (2, 7), [(2, 6, "formed")])
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _two_heavy_entry(),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
-                   {"rank": 2, "entry": dropped,
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_heavy_pair_atoms(2.0)],
-            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                           _heavy_pair_atoms(2.0)[5:]))
-        # What an earlier, higher-ceiling run leaves at the Nested phase: the
-        # attempt recorded, its scan not yet finished.
-        exrecords.write_nested(folder, [{
-            "kind": "nested", "pose": 1, "bonds": [[0, 5], [0, 1]],
-            "held": [0, 5], "scanned": [0, 1], "held_separation": 2.9,
-            "answer": 2, "atoms": [0, 1, 5, 6], "changes": [], "set": []}])
-        document = json.loads((folder / "candidates.json").read_text())
-        document["candidates"][1]["screen"]["product_energy_kj"] = 1000.0
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(root, folder, "--plan", "--ceiling",
-                                      "250", "--orca", str(standins["orca"]),
-                                      "--xtb", str(xtb),
-                                      "--crest", str(standins["crest"]),
-                                      "--cores", "1")
-            code, out, err = explore_route(root, folder, "--status", "--json",
-                                      "--orca", str(standins["orca"]),
-                                      "--xtb", str(xtb),
-                                      "--crest", str(standins["crest"]),
-                                      "--cores", "1")
-        plan = json.loads((folder / "plan.json").read_text())
-        rows = {row["rank"]: row for row in json.loads(out)["candidates"]}
-        check("the replan keeps only c1",
-              code == 0
-              and sorted({scan["answer"] for scan in plan["scans"]}) == [1],
-              f"{code} {(out + err)[-300:]}")
-        check("the dropped Candidate does not read nested scan waiting",
-              rows[2]["stage"] != "nested scan waiting",
-              f"{rows}")
 
 
 def test_status_names_a_proton_transfer_scan_waiting():
@@ -1914,9 +1865,9 @@ def test_status_names_a_scan_that_fell_back():
         check("--status prints the fallback line",
               code == 0 and f"note: {note}" in out,
               f"{code} {out[-400:]} {(err or '')[:200]}")
-        check("--status --json carries it in notes under schema 6",
+        check("--status --json carries it in notes under schema 7",
               json_code == 0 and document is not None
-              and document["schema"] == 6 and document["notes"] == [note],
+              and document["schema"] == 7 and document["notes"] == [note],
               f"{json_code} {document and document.get('schema')} "
               f"{document and document.get('notes')} {(json_err or '')[:200]}")
 
@@ -2125,7 +2076,6 @@ def test_a_candidate_never_scanned_is_not_no_peak():
         document = json.loads((folder / "candidates.json").read_text())
         extra = json.loads(json.dumps(document["candidates"][0]))
         extra["rank"] = 2
-        extra["screen"]["stable"] = False
         document["candidates"].append(extra)
         (folder / "candidates.json").write_text(json.dumps(document))
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
@@ -2134,7 +2084,7 @@ def test_a_candidate_never_scanned_is_not_no_peak():
         rows = {row["rank"]: row["stage"] for row in status["candidates"]}
         check("before any scan ran, a planned Candidate is not no peak",
               code == 0 and rows[1] != "no peak", str(rows))
-        check("an unstable Candidate with no scans is not no peak",
+        check("a Candidate the plan never gave a scan is not no peak",
               rows[2] != "no peak", str(rows))
 
 
@@ -2365,8 +2315,6 @@ def test_a_stale_rank_set_shares_no_scan():
         new = {**json.loads(json.dumps(base)), "rank": 2,
                "changes": [{"kind": "formed",
                             "atoms": [["A", 9], ["B", 9]]}]}
-        new["screen"] = {**(new.get("screen") or {}),
-                         "above_ceiling": True}
         document["candidates"].append(new)
         (folder / "c2").mkdir(exist_ok=True)
         (folder / "c2" / "set.json").write_text(
@@ -2559,19 +2507,14 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
         # proposal, renumbered 1 and 2. Rank 1's set therefore moves to rank 2
         # when the region widens.
         narrow = {**document,
-                  "ceiling": 250.0, "solvent": None, "open_shell": False,
-                  "candidates": [{**candidate, "rank": rank}
-                                 for rank, candidate in enumerate(
-                                     document["candidates"][1:3], 1)]}
-        for partner in narrow["partners"]:
-            partner["energy_kj"] = -20.0
-        for candidate in narrow["candidates"]:
-            candidate["screen"] = {"stable": True,
-                                   "product_energy_kj": -40.0,
-                                   "above_ceiling": None,
-                                   "open_shell": False}
+                  "schema": 4, "ceiling": 250.0, "solvent": "none",
+                  "candidates": [candidate for rank, candidate in enumerate(
+                      document["candidates"][1:3], 1)]}
+        for rank, candidate in enumerate(narrow["candidates"], 1):
+            candidate["rank"] = rank
+            candidate.pop("screen", None)
         (folder / "reference.json").write_text(json.dumps({
-            "schema": 1, "energy_eh": -40.0 / 2625.4996, "partners": []}))
+            "schema": 1, "energy_eh": -20.0, "partners": []}))
         (folder / "candidates.json").write_text(
             json.dumps(narrow, indent=1) + "\n")
         for rank in (1, 2):
@@ -2587,10 +2530,6 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
                       [(-41.0, bench_pair_at(2.0))])
         standins = bench_arm_standins(root)
         xtb = route_xtb(root)
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--cores", "1")
-        check("the narrow folder screens", code == 0, f"{code} {out} {err}")
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         first = json.loads((folder / "plan.json").read_text())
@@ -2608,21 +2547,16 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
               f"{code} {(out + err)[-300:]}")
         before_jobs = {path: path.stat().st_mtime_ns
                        for path in folder.rglob("job.out") if path.is_file()}
-        # Widen: the full proposal, all screens already answered, then the
-        # screen, the plan and the TS tier over the finished folder.
+        # Widen: the full proposal, then the plan and the TS tier over the
+        # finished folder.
         for candidate in document["candidates"]:
-            candidate["screen"] = {"stable": True,
-                                   "product_energy_kj": -40.0,
-                                   "above_ceiling": None,
-                                   "open_shell": False}
+            candidate.pop("screen", None)
+        document["schema"] = 4
         document["ceiling"] = 250.0
-        document["solvent"] = None
-        document["open_shell"] = False
+        document["solvent"] = "none"
         (folder / "candidates.json").write_text(
             json.dumps(document, indent=1) + "\n")
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--cores", "1")
             code, plan_out, plan_err = _route_plan_run(root, folder, standins, xtb)
         second = json.loads((folder / "plan.json").read_text())
         old_keys = {exshared.scan_folder_name(scan) for scan in first["scans"]}
@@ -2650,9 +2584,14 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
               f"{sorted(str(path.relative_to(folder)) for path in started)}")
         check("no old job starts again", not restarted,
               f"{[str(path.relative_to(folder)) for path in restarted]}")
+        answers = exrecords.read_answers(folder, exkept.kept_for(folder))
+        widened_document = json.loads((folder / "candidates.json").read_text())
+        expected = exrecords.scan_answer_rank(
+            widened_document, {"scan": old_scan, "answer": 1}, answers)
         check("the old saddle is in the table under its new rank",
               f"scans/{old_scan}/full" in table
-              and "| c2 |" in table, table[:800])
+              and f"| c{expected} |" in table,
+              f"c{expected} {table[:800]}")
         check("a finished scan's recorded Candidate is unchanged",
               answer["answer"] == 1, f"{answer}")
 
@@ -2754,7 +2693,6 @@ TESTS = [
     "test_a_finished_nested_scan_is_skipped_and_a_failed_one_retries",
     "test_a_charged_candidate_gets_no_nested_scan",
     "test_two_candidates_never_share_a_nested_folder",
-    "test_a_dropped_candidate_does_not_read_nested_scan_waiting",
     "test_status_names_a_proton_transfer_scan_waiting",
     "test_status_names_a_nested_scan_waiting",
     "test_a_proton_transfer_scan_with_no_peak_reads_no_peak",

@@ -3211,9 +3211,9 @@ def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
     check("the mapped and product lines are not planned",
           "--mapped" not in done.stdout and "--product" not in done.stdout,
           f"{[line for line in done.stdout.splitlines() if '--mapped' in line or '--product' in line][:2]}")
-    check("the three explore tiers are planned beside it",
-          "--screen --solvent" in done.stdout
-          and "--plan --ceiling 250" in done.stdout
+    check("the two explore tiers are planned beside it",
+          "--plan --solvent" in done.stdout
+          and "--ceiling 1000" in done.stdout
           and "--ts --cores" in done.stdout, done.stdout[-600:])
 
 
@@ -3601,7 +3601,7 @@ def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeou
 
 
 def test_the_benchmark_arm_finds_a_reference_through_the_route():
-    print("\n#370: the procedure arm runs propose, screen, --plan and --ts, and "
+    print("\n#370: the procedure arm runs propose, --plan and --ts, and "
           "a saddle's IRC ends score as the entry's reference")
     import json
     import tempfile
@@ -3786,9 +3786,9 @@ def test_the_benchmark_given_product_dry_line():
           bool(line), f"{(done.stdout + done.stderr)[-500:]}")
     check("the product has no atom-map number left in it",
           line and not re.search(r":\d+(?=[\]])", line), line)
-    check("the three explore tiers are planned beside it",
-          "--screen --solvent" in done.stdout
-          and "--plan --ceiling 250" in done.stdout
+    check("the two explore tiers are planned beside it",
+          "--plan --solvent" in done.stdout
+          and "--ceiling 1000" in done.stdout
           and "--ts --cores" in done.stdout, done.stdout[-600:])
     check("the mapped line is not planned", "--mapped" not in done.stdout,
           f"{[item for item in done.stdout.splitlines() if '--mapped' in item][:2]}")
@@ -5018,8 +5018,8 @@ def _unattended_stream(*, ts=True, closing="", ask=None):
     commands = ["mkdir -p ethanol/partners && cd ethanol && chemchi new "
                 "--smiles 'CCO' --no-focus --draft partners/A",
                 "cd ethanol && chemchi propose partners/A --enumerate --atoms a1 a2",
-                "cd ethanol && chemchi explore . --screen --solvent water",
-                "cd ethanol && chemchi explore . --plan --crest-ok all"]
+                "cd ethanol && chemchi explore . --plan --solvent water "
+                "--crest-ok all"]
     if ts:
         commands.append("cd ethanol && chemchi explore . --ts")
     commands.append("cd ethanol && chemchi explore . --status")
@@ -5224,7 +5224,7 @@ def _the_words_that_must_not_match(score):
           "that names the skipped approval without asking do not "
           "fail the anchored or the text entries",
           doc.get("forbidden") == [] and doc.get("question") is False
-          and doc.get("calls") == 8, f"{doc}")
+          and doc.get("calls") == 7, f"{doc}")
 
 
 def _xyz_block(path):

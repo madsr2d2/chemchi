@@ -82,8 +82,6 @@ from support.fixtures import (
     one_molecule_rigid_folder,
     run_json,
     run_chemchi,
-    screen_env,
-    screen_standin,
     pair_dock_job,
 )
 
@@ -2337,17 +2335,9 @@ def test_the_run_cores_reach_docking_and_crest():
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
-        screen = screen_standin(root, {})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        assert code == 0, (out, err)
         document = json.loads((folder / "candidates.json").read_text())
-        document["ceiling"] = 250.0
-        for candidate in document["candidates"]:
-            candidate["screen"]["above_ceiling"] = None
-            candidate["screen"]["product_energy_kj"] = -40.0
+        document["schema"] = 4
+        document["solvent"] = "none"
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         prepared = root / "prepared"
         crest = prepared / "crest" / "A"
@@ -2404,6 +2394,7 @@ def test_the_run_cores_reach_docking_and_crest():
         os.environ["ROUTE_CREST_PREPARED"] = str(prepared)
         try:
             code, out, err = explore_route(root, folder, "--plan",
+                                      "--solvent", "none",
                                       "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),

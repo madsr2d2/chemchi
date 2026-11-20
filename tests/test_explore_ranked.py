@@ -200,7 +200,7 @@ def test_ts_one_is_the_lowest_first_step():
         check("--status carries the same ranked rows, and still the ts count "
               "and each Candidate's ts path",
               code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and status["schema"] == 6 and status["ts"] == 9
+              and status["schema"] == 7 and status["ts"] == 9
               and [row["ts"] for row in status["candidates"]]
               == ["scans/p7-0-5/full"],
               f"{code} {status and status.get('ranked')} {err[-200:]}")
@@ -578,13 +578,12 @@ def test_rank_index_is_invalidated_before_link_mutation():
 
 
 def test_rank_view_rebuilds_on_every_table_write():
-    print("\n#430: planning, a screen re-render, a finished TS run and an "
+    print("\n#430: planning, a second plan, a finished TS run and an "
           "interrupted one each rewrite the view with the table")
     import shutil
     from chemchi.core import explore_route as exroute
     from support.fixtures import (_route_env, _route_folder, _route_plan_run,
-                                  _route_ts, _explore_entry, bench_pair_at,
-                                  explore_route, screen_env, screen_standin)
+                                  _route_ts, _explore_entry, bench_pair_at)
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -614,12 +613,9 @@ def test_rank_view_rebuilds_on_every_table_write():
               and (folder / "ts" / "index.json").is_file(),
               f"{code} {view_links()} {(out + err)[-300:]}")
         reset()
-        screen = screen_standin(root, {})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                           "none", "--xtb", str(screen),
-                                           "--cores", "1")
-        check("a --screen over a planned folder re-renders the table and the view",
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        check("a second --plan re-renders the table and the view",
               code == 0 and view_links() == wanted, f"{code} {view_links()} "
               f"{(out + err)[-300:]}")
         reset()

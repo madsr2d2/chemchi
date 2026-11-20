@@ -2,36 +2,32 @@
 `chemchi explore` reads and updates.
 
 A Candidates document is one Reaction folder's state. It holds the partners as
-a set holds them (with the screen's optimised energy once it has run), the
-enumeration's bounds and Search region, the run's solvent and open-shell
-choice once the product screen has asked for them, the Energy ceiling and the
-number of starts once they are chosen, and one entry per Candidate: its rank,
-its set (the set file's `changes`), its product molecules, and its screen
-result.
+a set holds them, the enumeration's bounds and Search region, the run's
+solvent once a plan has chosen it, the Energy ceiling and the number of starts
+once they are chosen, and one entry per Candidate: its rank, its set (the set
+file's `changes`) and its product molecules.
 
 The document is versioned like the report and the set: a changed key set bumps
 `schema`, and the reader refuses a schema it does not know.
 
-    schema       3
-    partners     one or two entries, A then B, as the set file holds them;
-                 the screen adds each partner's `energy_kj`
+    schema       4
+    partners     one or two entries, A then B, as the set file holds them
     bounds       max_form, max_break, max_changes
     region       the Search region's atoms as [label, index], or null
     source       how the Candidates were made: `enumerated`, or `mapped` or
                  `product` with the reaction or product that restricted them
     solvent      the ALPB solvent's name, null for gas phase, or null until
-                 the screen names it
-    open_shell   whether open-shell products may run, or null until the screen
+                 a plan names it
     ceiling      the Energy ceiling in kJ/mol, or null until chosen
     starts       how many starts each Candidate's TS search takes, 1 or more
-    candidates   rank, changes, products, screen; the screen's keys are
-                 stable, product_energy_kj (the products' summed energy in
-                 kJ/mol), above_ceiling and open_shell
+    candidates   rank, changes, products
     consent      the Consent block (`core/consent.py`): which
                  inputs were supplied, are known defaults or are unknown,
                  and the partners whose conformer search is accepted. Schema
                  3 added it; a schema-2 file has none, and the reader still
-                 accepts it.
+                 accepts it. Schema 4 dropped `open_shell`, each candidate's
+                 `screen` and each partner's `energy_kj`: a schema-3 file's
+                 recorded ones are read as absent.
 """
 from __future__ import annotations
 
@@ -43,15 +39,14 @@ from pathlib import Path
 
 from .explore_document import MISSING, Document, Missing
 
-SCHEMA = 3
-READABLE_SCHEMAS = (2, 3)
+SCHEMA = 4
+READABLE_SCHEMAS = (2, 3, 4)
 
 TOP_KEYS = ("schema", "partners", "bounds", "region", "source", "solvent",
-            "open_shell", "ceiling", "starts", "candidates", "consent")
+            "ceiling", "starts", "candidates", "consent")
 BOUND_KEYS = ("max_form", "max_break", "max_changes")
-CANDIDATE_KEYS = ("rank", "changes", "products", "screen")
+CANDIDATE_KEYS = ("rank", "changes", "products")
 PRODUCT_KEYS = ("smiles", "charge", "unpaired")
-SCREEN_KEYS = ("stable", "product_energy_kj", "above_ceiling", "open_shell")
 
 
 class CandidatesFileError(ValueError):
@@ -178,7 +173,6 @@ class Candidates(Document):
     region: list | None
     source: dict
     solvent: str | None
-    open_shell: bool | None
     ceiling: float | None
     starts: int | None
     candidates: list
@@ -202,7 +196,6 @@ def read_candidates_value(document: dict) -> Candidates:
                       region=document.get("region"),
                       source=document.get("source") or {"kind": "enumerated"},
                       solvent=document.get("solvent"),
-                      open_shell=document.get("open_shell"),
                       ceiling=document.get("ceiling"),
                       starts=document.get("starts"),
                       candidates=document.get("candidates") or [],

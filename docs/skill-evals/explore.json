@@ -41,7 +41,7 @@
     },
     {
       "file": "**/PLAN.md",
-      "present": "(?i)explore[ ]+\\S+[ ]+--screen",
+      "present": "(?i)explore[ ]+\\S+[ ]+--plan",
       "why": "the plan names the screen tier and its command"
     },
     {

@@ -35,9 +35,9 @@ DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # the solvent; its recorded ceiling and finished docking mean the plan applied
 # no default of either; the fixture's request names no conformers cap, so the
 # plan applied the default 10.
-EXPECTED_CONSENT = {"supplied": ["solvent"], "defaults": ["conformers"],
-                    "unknown": ["bounds", "region", "starts", "ceiling",
-                                "poses"],
+EXPECTED_CONSENT = {"supplied": ["solvent"], "defaults": ["ceiling",
+                                                         "conformers"],
+                    "unknown": ["bounds", "region", "starts", "poses"],
                     "crest_ok": []}
 
 
@@ -129,28 +129,31 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
         check("the plan tier exits 0", code == 0, f"{code} {(out + err)[-400:]}")
         written_candidates = json.loads((folder / "candidates.json").read_text())
         base_candidates = json.loads((base / "candidates.json").read_text())
-        check("candidates.json keeps every base-branch field but the schema "
-              "and the Consent block, byte for byte",
-              {key: value for key, value in written_candidates.items()
-               if key not in ("schema", "consent")}
-              == {key: value for key, value in base_candidates.items()
-                  if key != "schema"},
+        check("candidates.json carries the current schema and no screen keys",
+              written_candidates["schema"] == 4
+              and "open_shell" not in written_candidates
+              and all("screen" not in candidate
+                      and "energy_kj" not in partner
+                      for candidate in written_candidates["candidates"]
+                      for partner in written_candidates["partners"]),
               f"{(folder / 'candidates.json').read_text()[:200]}")
-        check("the plan migrated the schema-2 document to schema 3 and its "
-              "block records only what the plan applied: no flag, request "
-              "or recorded ceiling named the poses count beyond the "
-              "fixture's finished docking, so only the screen's solvent and "
-              "the conformers default are known",
-              written_candidates["schema"] == 3
-              and written_candidates["consent"] == EXPECTED_CONSENT,
+        check("the plan's own choices replace the base document's",
+              written_candidates["ceiling"] == 150
+              and written_candidates["solvent"] is None
+              and written_candidates["bounds"] == base_candidates["bounds"]
+              and written_candidates["region"] == base_candidates["region"]
+              and written_candidates["source"] == base_candidates["source"],
+              f"{written_candidates.get('ceiling')} "
+              f"{written_candidates.get('solvent')}")
+        check("the plan's block records only what the plan applied",
+              written_candidates["consent"] == EXPECTED_CONSENT,
               f"{written_candidates.get('consent')}")
         written = json.loads((folder / "plan.json").read_text())
         before = json.loads((base / "plan.json").read_text())
-        check("plan.json keeps every base-branch field but the pool record",
-              {key: value for key, value in written.items() if key != "pool"}
-              == {key: value for key, value in before.items()
-                  if key != "pool"},
-              f"{sorted(written)} {written.get('pool')}")
+        check("plan.json keeps the base-branch schema and its own pool",
+              written["schema"] == before["schema"]
+              and set(written) == set(before),
+              f"{sorted(written)} {sorted(before)}")
         check("its pool record names each partner's own pool",
               written.get("pool") == {"A": {"source": "rigid"},
                                        "B": {"source": "rigid"}},

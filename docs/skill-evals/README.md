@@ -402,7 +402,7 @@ python3 docs/skill-evals/run.py --benchmark --set \
 ```
 
 The procedure arm plays the route: `chemchi propose --enumerate` writes the
-Candidates, `explore --screen` screens them, `explore --plan` docks, marks the
+Candidates, and `explore --plan --solvent S` docks, marks the
 ceiling and writes `plan.json`, and `explore --ts` scans, guesses, runs both
 OptTS stages, the gate, the merge and one IRC per distinct saddle. There is no
 `--push` tier and no NEB-TS. A run's outcome is a hit when a saddle's IRC ends
@@ -568,7 +568,7 @@ planned by the exploration line instead. The procedure arm is **given**
 each entry's Bond-change set from its mapping: it runs
 `chemchi propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
 candidates.json`, as TS-tools is given the mapped reaction, then the three
-tiers `chemchi explore` ships -- `--screen --solvent S`, `--plan` and `--ts`.
+tiers `chemchi explore` ships -- `--plan --solvent S` and `--ts`.
 A mapped Reaction folder has one consent point: its one Candidate is planned
 and scanned whatever its reaction energy and without a top-K; its `starts`
 defaults to 2. A run is scored
@@ -605,7 +605,7 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 `--given explore` runs the exploration line, which is given the partners and
 nothing else: one run per reactant pair, at the entry's own solvent, with
 `chemchi propose partners/A partners/B --enumerate` at the default 2/2/5
-bounds and no Search region, then `chemchi explore --screen`, `--plan
+bounds and no Search region, then `chemchi explore --plan --solvent S`,
 --ceiling 250` and `--ts` (every Candidate under the ceiling). A one-molecule
 pair is given one partner, `chemchi propose partners/A --enumerate`, and runs
 the same tiers from its own conformers. Each in-scope entry of the pair

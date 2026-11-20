@@ -46,30 +46,6 @@ def as_plan(plan: Plan | dict | None) -> Plan | None:
     return _plan_from({**{"schema": PLAN_SCHEMA}, **plan})
 
 
-@overload
-def as_reference(reference: Reference) -> Reference: ...
-
-
-@overload
-def as_reference(reference: dict) -> Reference: ...
-
-
-@overload
-def as_reference(reference: None) -> None: ...
-
-
-def as_reference(reference: Reference | dict | None) -> Reference | None:
-    """The reference record, whether the caller holds the record or a mapping."""
-    if isinstance(reference, Reference) or not isinstance(reference, dict):
-        return reference
-    schema = reference.get("schema")
-    return Reference(schema=schema if isinstance(schema, int) else REFERENCE_SCHEMA,
-                     level=reference.get("level"),
-                     solvent=reference.get("solvent"),
-                     partners=reference.get("partners") or [],
-                     energy_eh=reference.get("energy_eh"))
-
-
 def _write(path, record) -> bool:
     """Write a record, or a dictionary a caller built, as one JSON document:
     a temporary file beside the target is replaced over it, so a write that
@@ -170,7 +146,6 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
                       bounds=document["bounds"], region=document.get("region"),
                       source=document.get("source") or {"kind": "enumerated"},
                       solvent=document.get("solvent"),
-                      open_shell=document.get("open_shell"),
                       ceiling=document.get("ceiling"),
                       starts=document.get("starts"),
                       candidates=document["candidates"],

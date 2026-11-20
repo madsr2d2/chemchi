@@ -50,9 +50,7 @@ from support.fixtures import (
     _long_crest,
     _multilayer_mode_job,
     _one_molecule_flexible_folder,
-    _one_molecule_geometry_folder,
     _one_molecule_image_document,
-    _one_molecule_proposed_folder,
     _one_molecule_route_prepared,
     _one_molecule_ts,
     _one_partner_draft,
@@ -76,15 +74,11 @@ from support.fixtures import (
     _route_saddle,
     _route_table_folder,
     _route_ts,
-    _same_heavy_bonds_entry,
     _same_x,
-    _screen_folder,
-    _screen_results,
     _set_changes,
     _set_element,
     _two_heavy_entry,
     _water_formaldehyde_set,
-    _water_job,
     _with_prepared_crest,
     _write_heavy_profile,
     _xtb_pool_atoms,
@@ -102,8 +96,6 @@ from support.fixtures import (
     route_xtb,
     run_json,
     run_chemchi,
-    screen_env,
-    screen_standin,
     pair_dock_job,
 )
 import json
@@ -279,35 +271,6 @@ def _edit_xyz(job, change):
     path.write_text("\n".join(lines) + "\n")
 
 
-_COUNTING_SCREEN_XTB = r'''import json, os, shutil, sys
-if "--version" in sys.argv:
-    print("   * xtb version 6.7.1 (fake, counting screen)")
-    sys.exit(0)
-geometry = next(arg for arg in sys.argv[1:] if arg.endswith(".xyz"))
-lines = open(geometry).read().splitlines()
-count = int(lines[0])
-key = lines[1].strip()
-calls = os.environ.get("FAKE_XTB_CALLS")
-if calls:
-    with open(calls, "a") as handle:
-        handle.write(f"{count} {key}\n")
-results = json.load(open(os.environ["FAKE_XTB_RESULTS"]))
-answer = results.get(key, {"energy": -40.0})
-print(f"          :: TOTAL ENERGY               {answer['energy']} Eh", flush=True)
-if answer.get("converged", True):
-    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
-shutil.copyfile(geometry, "xtbopt.xyz")
-'''
-
-
-def _counting_screen_standin(root):
-    script = root / "counting-xtb"
-    script.write_text(f"#!{sys.executable}\n" + _COUNTING_SCREEN_XTB)
-    script.chmod(0o755)
-    (root / "results.json").write_text("{}")
-    return script
-
-
 def _finish_dock_job(job, energy):
     atoms = _xtb_pool_atoms(1.0)
     (job / "job.out").write_text("normal termination of xtb\n")
@@ -348,37 +311,6 @@ def _slow_crest(root, marker, prepared):
     path.chmod(0o755)
     return path
 
-
-def _screen_process_starts(root, candidates):
-    """A fresh folder of `candidates` identical Candidates, screened, with
-    every process start counted (a helper or an xtb, whoever starts it)."""
-    import subprocess
-    from pathlib import Path
-    from unittest import mock
-
-    from chemchi.core import chain
-
-    folder, _entries = _explore_folder(
-        Path(root), [{"rank": rank, "second": True}
-                     for rank in range(1, candidates + 1)], None)
-    xtb = screen_standin(Path(root), {"C|0|0": {"energy": -15.0},
-                                       "CC|0|0": {"energy": -30.0}})
-    started = []
-    real = subprocess.Popen
-
-    def counted(*args, **kwargs):
-        started.append(args[0] if args else kwargs.get("args"))
-        return real(*args, **kwargs)
-
-    with mock.patch.object(chain.subprocess, "Popen", counted):
-        with screen_env(Path(root)):
-            code, out, err = explore_route(
-                Path(root), folder, "--screen", "--solvent", "none",
-                "--xtb", str(xtb), "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"screen of {candidates}: exit {code}: "
-                             f"{(out + err)[:400]}")
-    return len(started)
 
 
 def _resolved_shape(document, atoms):
@@ -541,73 +473,6 @@ def test_a_multilayer_mode_is_resolved_whole_by_every_command():
                   and out == "", f"{code} {out!r} {err!r}")
 
 
-def test_the_geometry_gets_the_screen():
-    print("\nthe side column holds the list, summary and chart, and S, C and m switch it")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.tui.app import MonitorApp
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(200, 55)) as pilot:
-            side = app.query_one("#side")
-            table = app.query_one("#job_table")
-            summary = app.query_one("#summary")
-            chart = app.query_one("#chart")
-            geometry = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.status_known for j in app.jobs))
-                   and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            await pilot.pause(0.2)
-
-            check("the side column is 36 wide and holds the list, summary and chart, "
-                  "and the geometry takes the rest",
-                  side.region.width == 36
-                  and table.parent is side and summary.parent is side and chart.parent is side
-                  and geometry.region.x == 36 and geometry.region.width >= 160,
-                  f"{side.region} {geometry.region}")
-
-            list_height = table.region.height
-            await pilot.press("S")
-            await pilot.pause(0.2)
-            summary_hidden = summary.display is False and table.region.height > list_height
-            await pilot.press("S")
-            await pilot.pause(0.2)
-            summary_shown = summary.display is True
-
-            list_height = table.region.height
-            await pilot.press("C")
-            await pilot.pause(0.2)
-            chart_hidden = chart.display is False and table.region.height > list_height
-            await pilot.press("C")
-            await pilot.pause(0.2)
-            check("S hides the summary and C the chart, each growing the job list, "
-                  "and each key shows it again",
-                  summary_hidden and summary_shown
-                  and chart_hidden and chart.display is True,
-                  f"{summary_hidden} {summary_shown} {chart_hidden} {chart.display} "
-                  f"{list_height} -> {table.region.height}")
-
-            await pilot.press("m")
-            await pilot.pause(0.2)
-            maximized = side.display is False and geometry.region.width == 200
-            await pilot.press("m")
-            await pilot.pause(0.2)
-            check("m hides the side column and the geometry spans the screen, "
-                  "and m restores it",
-                  maximized and side.display is True
-                  and geometry.region.x == 36 and geometry.region.width == 164,
-                  f"{maximized} {side.display} {geometry.region}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        asyncio.run(drive(root))
-
 
 def test_the_env_file_also_resolves_the_binary():
     print("\nrun: <root>/.chemchi.env also names CHEMCHI_ORCA/CHEMCHI_CREST")
@@ -673,45 +538,6 @@ def test_the_env_file_also_resolves_the_binary():
                 else:
                     os.environ[key] = value
 
-
-def test_explore_screen_takes_a_partners_charge_from_its_smiles():
-    print("\n#307: the screen optimises a charged or radical partner at the "
-          "charge and unpaired electrons its SMILES states")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        # The Candidate's products are the partners themselves, so the
-        # reaction energy is 0 exactly when each partner is screened as the
-        # same species: hydroxide at -1, methyl with one unpaired electron.
-        products = [{"smiles": "[OH-]", "charge": -1, "unpaired": 0},
-                    {"smiles": "[CH3]", "charge": 0, "unpaired": 1}]
-        folder = _screen_folder(root, [products[0]])
-        path = folder / "candidates.json"
-        document = json.loads(path.read_text())
-        document["partners"][0].update(
-            {"smiles": "[OH-]", "elements": ["O", "H"], "bonds": [[0, 1]]})
-        document["partners"][1].update(
-            {"smiles": "[CH3]", "elements": ["C", "H", "H", "H"],
-             "bonds": [[0, 1], [0, 2], [0, 3]]})
-        document["candidates"][0]["products"] = products
-        path.write_text(json.dumps(document, indent=1))
-        binary = screen_standin(root, {"[OH-]|-1|0": {"energy": -10.0},
-                                        "[CH3]|0|1": {"energy": -20.0}})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "water", "--open-shell", "--xtb",
-                                      str(binary), "--cores", "1")
-        stored = json.loads(path.read_text())
-        screen = stored["candidates"][0]["screen"]
-        partners = sum(partner["energy_kj"] for partner in stored["partners"])
-        check("the reaction energy is 0: each partner went to xtb as its "
-              "SMILES states it",
-              code == 0 and screen and screen["product_energy_kj"] is not None
-              and abs(screen["product_energy_kj"] - partners) < 1e-9,
-              f"exit {code} {screen} {partners} {(out + err)[:300]}")
 
 
 def test_propose_prints_no_reacting_pair():
@@ -1134,70 +960,6 @@ def _propose_at_charge(root, charge, mult, block=""):
     return code, out + err
 
 
-def _screen_input(charge, mult, block=""):
-    """A screen row's mutation of the molecule's input."""
-    def mutate(job):
-        inside = job / "job.inp"
-        inside.write_text(_charge_input(inside.read_text(), charge, mult, block))
-    return mutate
-
-
-def _screen_without_input(job):
-    """A job the screen can load but whose input is gone."""
-    (job / "job.inp").unlink()
-    (job / "job.out").write_text(
-        "FINAL SINGLE POINT ENERGY -100.0\n"
-        "                             ****ORCA TERMINATED NORMALLY****\n")
-
-
-def _screen_charge_less(job):
-    """A job whose input parses but states no charge."""
-    lines = [line for line in (job / "job.inp").read_text().splitlines()
-             if not line.startswith("* ")]
-    (job / "job.inp").write_text(
-        "\n".join(lines) + "\n%coords\n  CTyp xyz\nend\n")
-
-
-def _screen_molecule_call(root, mutate):
-    """One `explore --screen` of a one-molecule Reaction folder: the exit code,
-    the stand-in's call lines for the molecule alone and the run's output.
-
-    The folder holds one product screened at charge 5, so a call line naming
-    `--chrg 5` is the product's and every other one is the molecule's own base
-    optimisation -- where the input's charge reaches the optimiser."""
-    import json
-
-    folder = root / "reaction"
-    (folder / "partners").mkdir(parents=True)
-    made = run_chemchi(["--root", str(folder), "--liveness", "mtime",
-                        "--no-cache", "new", "--smiles", "O",
-                        "--draft", str(folder / "partners" / "A"), "--no-focus"])
-    if made[0] != 0:
-        raise AssertionError(f"the fixture's new exited {made[0]}: "
-                             f"{(made[1] + made[2])[:300]}")
-    mutate(folder / "partners" / "A")
-    document = {
-        "schema": 2,
-        "partners": [{"label": "A", "job": "partners/A", "smiles": "O",
-                      "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]}],
-        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
-        "region": None, "source": {"kind": "enumerated"},
-        "solvent": None, "open_shell": None, "ceiling": None, "starts": 1,
-        "candidates": [{"rank": 1, "changes": [],
-                        "products": [{"smiles": "CO", "charge": 5,
-                                      "unpaired": 0}],
-                        "screen": None}],
-    }
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-    screen = screen_standin(root, {})
-    with screen_env(root) as calls:
-        code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                       "none", "--xtb", str(screen),
-                                       "--cores", "1")
-    started = calls.read_text().splitlines() if calls.is_file() else []
-    return code, [line for line in started if "--chrg 5" not in line], out + err
-
-
 def _partner_charge_free(root, name, text):
     """`candidates.charge_free` for a partner with no SMILES, read from its
     own job input under `root/name`."""
@@ -1213,8 +975,8 @@ def _partner_charge_free(root, name, text):
 
 
 def test_shared_charge_selection_preserves_multilayer_fallbacks():
-    print("\n#501: one whole-system charge selection for propose, `explore --screen` "
-          "and a partner's path read")
+    print("\n#501: one whole-system charge selection for propose and a partner's "
+          "path read")
     import tempfile
     from pathlib import Path
 
@@ -1240,32 +1002,6 @@ def test_shared_charge_selection_preserves_multilayer_fallbacks():
             check(f"propose: {name}",
                   code == 0 and lines == expected,
                   f"exit {code} {text.splitlines()}")
-
-    # The stand-in records the argv the screen starts. The molecule's own call
-    # carries the charge the input chose; the product's is --chrg 5.
-    screen_rows = [
-        ("a plain input", _screen_input(0, 1), "--chrg 0 --uhf 0"),
-        ("a QM/MM input whose total layer is -1", _screen_input(
-            0, 1, "%qmmm\n  Charge_Total -1\n  Mult_Total 2\nend\n"),
-         "--chrg -1 --uhf 1"),
-        ("a multilayer input with no total keeps the document's -2",
-         _screen_input(-2, 3, "%qmmm\n  Charge_Medium 0\n  Mult_Medium 1\nend\n"),
-         "--chrg -2 --uhf 2"),
-    ]
-    with tempfile.TemporaryDirectory() as tmp:
-        for index, (name, mutate, expected) in enumerate(screen_rows):
-            code, molecule, text = _screen_molecule_call(
-                Path(tmp) / f"screen{index}", mutate)
-            check(f"screen: {name}",
-                  code == 0 and len(molecule) == 1 and expected in molecule[0],
-                  f"exit {code} {molecule} {text[-200:]}")
-        for index, (name, mutate) in enumerate([("malformed", _screen_charge_less),
-                                                ("absent", _screen_without_input)]):
-            code, molecule, text = _screen_molecule_call(
-                Path(tmp) / f"none{index}", mutate)
-            check(f"screen: a {name} document has no charge to screen at",
-                  code != 0 and "its input states no charge" in text,
-                  f"exit {code} {text[-200:]}")
 
     # The candidates path: a partner with no SMILES reads its own input. The
     # product [O-]CC[O-] has Charge separation 2 (two formal charges with no
@@ -1787,9 +1523,8 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
               f"{derived[0]} {derived[1][:200]} {derived[2][:300]} {toml[:300]}")
 
 
-def test_plan_runs_in_order():  # noqa: PLR0915
-    print("\n#358: --plan runs CREST, the reference and then the docking, and "
-          "names a Candidate that crosses the re-marked ceiling")
+def test_plan_runs_in_order():
+    print("\n#358: --plan runs CREST, the reference and then the docking")
     import json
     import tempfile
     from pathlib import Path
@@ -1804,26 +1539,14 @@ def test_plan_runs_in_order():  # noqa: PLR0915
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
-        screen = screen_standin(root, {})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        assert code == 0, (out, err)
         document = json.loads((folder / "candidates.json").read_text())
-        document["ceiling"] = 200.0
-        base = sum(partner["energy_kj"] for partner in document["partners"])
-        for candidate in document["candidates"]:
-            candidate["screen"]["above_ceiling"] = None
-            candidate["screen"]["product_energy_kj"] = base
+        document["solvent"] = "none"
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
 
         prepared = root / "prepared"
         crest = prepared / "crest" / "A"
         crest.mkdir(parents=True)
         geometry = (folder / "partners" / "A" / "job.xyz").read_text()
-        # A lowest far below the screen's partner sum makes every Candidate
-        # cross the ceiling once the reference is in.
         (crest / "job.out").write_text(
             BENCH_CREST_LOG.replace("-12.51000", "-100.00000"))
         (crest / "crest_best.xyz").write_text(geometry)
@@ -1843,6 +1566,7 @@ def test_plan_runs_in_order():  # noqa: PLR0915
         os.environ["ROUTE_XTB_CALLS"] = str(calls)
         try:
             code, out, err = explore_route(root, folder, "--plan",
+                                      "--solvent", "none",
                                       "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
@@ -1860,8 +1584,8 @@ def test_plan_runs_in_order():  # noqa: PLR0915
               and any("--opt" in line for line in log)
               and log[-1].startswith("dock "),
               f"{code} {log} {(out + err)[-800:]}")
-        check("a Candidate over the re-marked ceiling is named",
-              "crossed the ceiling with the reference" in out, out)
+        check("the plan prints the barrier ceiling it applies",
+              "ceiling: 150 kJ/mol against reference.json" in out, out)
 
 
 def test_plan_reuses_a_matching_crest_search():
@@ -2147,29 +1871,6 @@ def test_ts_passes_refresh_crest_and_replans():
               f"{code} {'sentinel' in after} {(out + err)[-400:]}")
 
 
-def test_ts_passes_crest_ok_to_its_replan():
-    print("\n#385: --ts with --crest-ok passes consent through its replan")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _plan_one_flexible(root, keep=False)
-        _prepare_crest(root, "A", conformers=2)
-        crest = _crest_copies_prepared(root)
-        with _with_prepared_crest(root, root / "prepared"):
-            code, out, err = explore_route(
-                root, folder, "--ts", "--crest-ok", "A",
-                "--orca", str(bench_arm_standins(root)["orca"]),
-                "--xtb", str(route_xtb(root)),
-                "--crest", str(crest), "--cores", "1")
-        consent = json.loads((folder / "crest" / "consent.json").read_text())
-        check("the replan derived the search with the passed consent",
-              code == 0 and "A" in consent
-              and (folder / "plan.json").is_file(),
-              f"{code} {(out + err)[-500:]}")
-
 
 def test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on():
     print("\n#386: a search the plan runs with 7 under a floor of 20 is "
@@ -2365,55 +2066,6 @@ def test_nested_scans_stay_within_the_plans_bound():
               all(scan["kind"] != "nested" for scan in plan["scans"]),
               f"{[scan['kind'] for scan in plan['scans']]}")
 
-
-def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
-    print("\n#420: a lower ceiling's replan leaves the dropped Candidate's "
-          "set behind; its Nested work never starts")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    dropped = _same_heavy_bonds_entry("c2", (2, 7), [(2, 6, "formed")])
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _two_heavy_entry(),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
-                   {"rank": 2, "entry": dropped,
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_heavy_pair_atoms(2.0)],
-            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                           _heavy_pair_atoms(2.0)[5:]))
-        document = json.loads((folder / "candidates.json").read_text())
-        document["candidates"][1]["screen"]["product_energy_kj"] = 1000.0
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(root, folder, "--plan", "--ceiling",
-                                      "250", "--orca", str(standins["orca"]),
-                                      "--xtb", str(xtb),
-                                      "--crest", str(standins["crest"]),
-                                      "--cores", "1")
-        plan = json.loads((folder / "plan.json").read_text())
-        _write_heavy_profile(folder, plan, [0, 5], "interior")
-        _write_heavy_profile(folder, plan, [1, 6], "interior")
-        modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
-        with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = explore_route(root, folder, "--ts",
-                                      "--orca", str(standins["orca"]),
-                                      "--xtb", str(xtb),
-                                      "--crest", str(standins["crest"]),
-                                      "--cores", "1")
-        nested = exrecords.read_nested(folder, exkept.kept_for(folder)) or []
-        dropped_work = [attempt for attempt in nested
-                        if attempt.answer == 2]
-        check("the replan keeps only c1",
-              code == 0
-              and sorted({scan["answer"] for scan in plan["scans"]}) == [1],
-              f"{code} {plan['scans']} {(out + err)[-300:]}")
-        check("the dropped Candidate gets no Nested scan",
-              not dropped_work,
-              f"{[(a.answer, exshared.scan_folder_name(a.as_dict())) for a in nested]}")
 
 
 def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
@@ -2613,8 +2265,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         code3, text, err3 = explore_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
-        check("--status --json's pool is additive, under STATUS_SCHEMA 6",
-              code2 == 0 and status is not None and status["schema"] == 6
+        check("--status --json's pool is additive, under STATUS_SCHEMA 7",
+              code2 == 0 and status is not None and status["schema"] == 7
               and status["pool"] == {"source": "conf", "members": len(members),
                                      "lowest_eh": lowest},
               f"{code2} {status and status.get('pool')} "
@@ -2968,35 +2620,6 @@ def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
               text[-700:])
 
 
-def test_a_one_molecule_screen_measures_the_folder_being_screened():
-    print("\n#396: a screen run inside another one-molecule folder measures "
-          "the screened folder's molecule")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        # Propanal has 10 atoms; ethylene oxide has 7. Both folders sit under
-        # one root, so an unqualified `partners/A` would be ambiguous.
-        _one_molecule_proposed_folder(root, "r1", "CCC=O")
-        r2 = _one_molecule_proposed_folder(root, "r2", "C1CO1")
-        xtb = _counting_screen_standin(root)
-        old = os.getcwd()
-        os.chdir(root / "r1")
-        try:
-            with screen_env(root):
-                code, out, err = explore_route(root, r2, "--screen", "--solvent",
-                                          "none", "--xtb", str(xtb),
-                                          "--cores", "1")
-        finally:
-            os.chdir(old)
-        calls = ((root / "calls.log").read_text().splitlines()
-                 if (root / "calls.log").is_file() else [])
-        base = [line for line in calls if line.endswith(" |0|0")]
-        check("the screen exits 0 and optimises the screened folder's 7-atom "
-              "base", code == 0 and base and base[0].split()[0] == "7",
-              f"{code} calls {calls} {(out + err)[-300:]}")
-
 
 def test_a_one_molecule_plan_keeps_the_starts_it_stored():
     print("\n#396: a later one-molecule --plan uses the --starts candidates.json "
@@ -3181,8 +2804,8 @@ def test_a_dead_docking_is_not_a_clean_empty_plan():
               f"{code} {(out + err)[-300:]}")
         with _route_env(root, folder, root):
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
-        check("--ts on that folder says the docking died, not a clean empty run",
-              t_code != 0 and "dock" in (t_out + t_err),
+        check("--ts on that folder exits 2 naming --plan, not a clean empty run",
+              t_code == 2 and "--plan --solvent" in (t_out + t_err),
               f"{t_code} {(t_out + t_err)[-300:]}")
         marker.unlink()
         with _route_env(root, folder, root):
@@ -3192,26 +2815,6 @@ def test_a_dead_docking_is_not_a_clean_empty_plan():
               code == 0 and plan["poses"] and plan["scans"],
               f"{code} {len(plan['poses'])} {len(plan['scans'])}")
 
-
-def test_a_fresh_ts_says_the_docking_died():
-    print("\n#358: --ts with no plan and a dead docking names the build")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _entries = _plan_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        marker = root / "crash"
-        marker.write_text("")
-        xtb = _dying_xtb(root, marker)
-        standins = bench_arm_standins(root)
-        with _route_env(root, folder, root):
-            code, out, err = _route_ts(root, folder, standins, xtb)
-        check("--ts with no plan and a dead docking names the build",
-              code != 0 and "1089" in out + err,
-              f"{code} {(out + err)[-300:]}")
 
 
 def test_stored_starts_reach_the_plan():
@@ -3414,41 +3017,6 @@ def test_status_before_a_plan_prints():
               f"{code} {err[-200:]}")
 
 
-def test_explore_screen_resumes_and_reports_status():
-    print("\n#307: --status says where the folder stands, and a second "
-          "--screen starts no finished species")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}]))
-        code, out, err = explore_route(root, folder, "--status")
-        check("--status before the screen says it has not run",
-              code == 0 and "candidates: 1" in out and "screen: not run" in out,
-              f"exit {code} {(out + err).strip()[:300]}")
-        with screen_env(root) as calls:
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "1")
-            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        code, out, err = explore_route(root, folder, "--status")
-        check("--status after the screen counts what it found",
-              code == 0 and "candidates: 1" in out
-              and "screen: 1 stable, 0 unstable, 0 open-shell" in out
-              and "ceiling: not chosen" in out,
-              f"exit {code} {(out + err).strip()[:300]}")
-        with screen_env(root) as calls:
-            code, out, err = explore_route(root, folder, "--screen", "--xtb",
-                                      str(binary), "--cores", "1")
-            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        check("a second --screen starts no finished species and needs no solvent",
-              code == 0 and second == first and first > 0,
-              f"exit {code} first {first} second {second} {(out + err).strip()[:200]}")
-
 
 def test_an_unplanned_reaction_is_in_the_table():
     print("\n#358: a saddle whose IRC is another reaction is in the table, "
@@ -3504,8 +3072,8 @@ def test_status_without_a_plan_prints_only_the_count():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
-        check("--json without --all keeps every row under STATUS_SCHEMA 6",
-              code == 0 and status.get("schema") == 6
+        check("--json without --all keeps every row under STATUS_SCHEMA 7",
+              code == 0 and status.get("schema") == 7
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -3560,8 +3128,8 @@ def test_explore_status_names_the_plan_and_saddles():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the status is schema 6",
-              code == 0 and status.get("schema") == 6,
+        check("the status is schema 7",
+              code == 0 and status.get("schema") == 7,
               f"{code} {status and status.get('schema')} {err[-200:]}")
         check("it names the plan, scans and saddles",
               status.get("plan", {}).get("scans") == 2
@@ -3819,17 +3387,8 @@ def test_the_plan_docks_both_ensembles_at_the_conformer_cap():
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
-        screen = screen_standin(root, {})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        assert code == 0, (out, err)
         document = json.loads((folder / "candidates.json").read_text())
-        document["ceiling"] = 250.0
-        for candidate in document["candidates"]:
-            candidate["screen"]["above_ceiling"] = None
-            candidate["screen"]["product_energy_kj"] = -40.0
+        document["solvent"] = "none"
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         finished_crest(folder, "A", 20)
         finished_crest(folder, "B", 3)
@@ -4589,9 +4148,11 @@ def test_lowering_the_ceiling_narrows_the_plan():
         check("--starts 1 before any scan plans fewer scans than --starts 3",
               len(small["scans"]) < len(big["scans"]),
               f"{len(big['scans'])} -> {len(small['scans'])}")
-        check("a ceiling no Candidate is under plans no scan",
-              not kept and not low["scans"],
-              f"kept {len(kept)}, scans still planned {len(low['scans'])}")
+        check("a lower ceiling keeps every Candidate and is recorded",
+              len(kept) == len(document["candidates"]) and low["ceiling"] == -500
+              and len(low["scans"]) == len(small["scans"]),
+              f"kept {len(kept)}, ceiling {low['ceiling']}, "
+              f"scans {len(low['scans'])} vs {len(small['scans'])}")
 
 
 def test_a_scan_out_of_the_plan_takes_no_further_step():
@@ -4703,8 +4264,8 @@ def test_a_charged_candidate_with_only_shared_scans_is_planned():
 
 
 def test_plan_json_carries_the_notes():
-    print("\n#379: --plan --json and a --ts --json from no plan carry the "
-          "plan's notes, crossed and skipped Candidates")
+    print("\n#379: --plan --json carries the plan's notes and skipped "
+          "Candidates")
     import tempfile
     from pathlib import Path
 
@@ -4723,10 +4284,10 @@ def test_plan_json_carries_the_notes():
                 "explore", str(folder), "--plan", "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1"])
-        check("--plan --json carries notes, crossed and skipped",
-              code == 0 and set(("notes", "crossed_ceiling",
-                                 "charged_skipped")) <= set(doc or {})
-              and doc["charged_skipped"] == [1],
+        check("--plan --json carries notes and skipped",
+              code == 0 and set(("notes", "charged_skipped")) <= set(doc or {})
+              and doc["charged_skipped"] == [1]
+              and "crossed_ceiling" not in (doc or {}),
               f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
         (folder / "plan.json").unlink()
         with _route_env(root, folder, root / "prepared"):
@@ -4735,11 +4296,9 @@ def test_plan_json_carries_the_notes():
                 "explore", str(folder), "--ts", "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1"])
-        check("a --ts --json from no plan carries the same plan facts",
-              code == 0 and set(("notes", "crossed_ceiling",
-                                 "charged_skipped")) <= set(doc or {})
-              and doc["charged_skipped"] == [1],
-              f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
+        check("a --ts --json from no plan exits 2 naming --plan",
+              code == 2 and "--plan --solvent" in (err or ""),
+              f"{code} {(err or '')[-200:]}")
 
 
 def test_the_table_after_plan_says_no_scan_has_run():
@@ -4933,9 +4492,6 @@ def test_a_failed_plan_keeps_charged_concerted():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        document = json.loads((folder / "candidates.json").read_text())
-        document["candidates"][0]["screen"]["charge_free"] = False
-        (folder / "candidates.json").write_text(json.dumps(document))
         standins = bench_arm_standins(root)
         marker = root / "die"
         marker.write_text("x")
@@ -4952,337 +4508,13 @@ def test_a_failed_plan_keeps_charged_concerted():
               f"{first[0]} {second[0]} {plan.get('charged_concerted')}")
 
 
-def test_the_screen_retries_a_failed_embedding():
-    print("\n#359 item 1: a species whose first embedding fails is embedded "
-          "again from random coordinates")
-    from unittest import mock
-    from rdkit.Chem import AllChem
-    from chemchi.build import screen
-
-    real = AllChem.EmbedMultipleConfs
-    calls = []
-
-    def first_fails(mol, count, params, **kwargs):
-        calls.append(bool(getattr(params, "useRandomCoords", False)))
-        if len(calls) == 1:
-            return []
-        return real(mol, count, params, **kwargs)
-
-    with mock.patch.object(AllChem, "EmbedMultipleConfs", first_fails):
-        built = screen.species_forms("CCO", 0, 0)
-    check("the retry runs from random coordinates and builds the species",
-          len(built) == 1 and calls == [False, True], f"{calls} {built}")
 
 
-def test_the_screen_expands_unassigned_stereo():
-    print("\n#359 item 2: an unassigned centre gives every stereoisomer, and "
-          "the screen keeps the lowest that holds its bonds")
-    import tempfile
-    from pathlib import Path
-
-    from chemchi.build import screen
-    from chemchi.core.explore_screen import _settled
-
-    check("an unassigned centre gives both stereoisomers",
-          len(screen.species_forms("CC(Cl)Br", 0, 0)) == 2,
-          f"{len(screen.species_forms('CC(Cl)Br', 0, 0))}")
-    check("a stated centre gives one form",
-          len(screen.species_forms("C[C@H](Cl)Br", 0, 0)) == 1,
-          f"{len(screen.species_forms('C[C@H](Cl)Br', 0, 0))}")
-    capped = screen.species_forms("CC(Cl)C(Br)C(F)C(I)", 0, 0)
-    check("the expansion is capped", 0 < len(capped) <= screen.MAX_STEREO,
-          f"{len(capped)}")
-    check("an unreadable SMILES gives no forms",
-          screen.species_forms("not a smiles", 0, 0) == [], "")
-
-    form = screen.species_forms("CC(Cl)Br", 0, 0)[0]
-    held = {"energy": -20.0, "converged": True, "bonds": form.bonds}
-    higher = {"energy": -10.0, "converged": True, "bonds": form.bonds}
-    moved = {"energy": -30.0, "converged": True, "bonds": set()}
-    stable, energy = _settled([(form, higher), (form, held), (form, moved)])
-    check("the lowest energy among the forms that kept their bonds wins",
-          stable and energy == -20.0, f"{stable} {energy}")
-    stable, energy = _settled([(form, moved)])
-    check("a form that rearranged is not a stable product",
-          not stable and energy is None, f"{stable} {energy}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CC(Cl)Br", "charge": 0, "unpaired": 0}]
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}]))
-        with screen_env(root) as calls:
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "1")
-        optimised = calls.read_text().splitlines()
-        check("the screen optimises both stereoisomers of the product",
-              code == 0 and len(optimised) == 4,
-              f"exit {code} calls {len(optimised)} {(out + err)[:300]}")
 
 
-def test_the_embed_budget_bounds_a_slow_species():
-    print("\n#498: a species that will not embed within its budget gives no "
-          "forms and does not hold the screen")
-    import time
-
-    from unittest import mock
-
-    from chemchi.build import screen
-
-    cage = ("C1CC2CC3CC4CC5CC6CC7CC8CC9CC%10CC%11CC1C%11C%10C9C8C7C6C5C4C3C2")
-    with mock.patch.object(screen, "EMBED_BUDGET_S", 1.0):
-        started = time.monotonic()
-        built = screen.species_forms(cage, 0, 0)
-        spent = time.monotonic() - started
-    check("the budgeted species is unbuildable", built == [], f"{len(built)}")
-    check("and the call returns within the budget's bound", spent < 8.0,
-          f"{spent:.2f} s")
 
 
-def test_a_timed_out_embedding_is_a_failure():
-    print("\n#498: a timed-out embedding answers a negative conformer id, "
-          "which is a failure rather than a conformer")
-    from unittest import mock
 
-    from rdkit.Chem import AllChem
-    from chemchi.build import screen
-
-    calls = []
-
-    def timed_out(mol, count, params, **kwargs):
-        calls.append(getattr(params, "timeout", None))
-        return [-1]
-
-    with mock.patch.object(AllChem, "EmbedMultipleConfs", timed_out):
-        built = screen.species_forms("CCO", 0, 0)
-    check("a negative id gives no form, though [-1] is truthy",
-          built == [] and len(calls) == 2
-          and all(isinstance(timeout, int) and timeout >= 1
-                  for timeout in calls), f"{built} {calls}")
-
-
-def test_the_budget_expiring_in_the_last_form_drops_the_species():
-    print("\n#498: a species whose later form runs out of budget is dropped "
-          "whole, never partly")
-    from unittest import mock
-
-    from rdkit.Chem import AllChem
-    from chemchi.build import screen
-
-    clock = [0.0]
-    calls = []
-    real = AllChem.EmbedMultipleConfs
-    forms = len(screen.species_forms("CC(O)CC(C)O", 0, 0))
-    assert forms > 1, f"the species has {forms} form(s): the last cannot expire"
-
-    def crossing_embed(mol, count, params, **kwargs):
-        calls.append(1)
-        if len(calls) == forms:
-            # The last form's embedding meets the budget's edge and times
-            # out: RDKit answers a negative id and the clock is past.
-            clock[0] = 5.0
-            return [-1]
-        return real(mol, count, params, **kwargs)
-
-    with mock.patch.object(screen.time, "monotonic", lambda: clock[0]), \
-            mock.patch.object(AllChem, "EmbedMultipleConfs", crossing_embed):
-        built = screen.species_forms("CC(O)CC(C)O", 0, 0, budget=1.0)
-    check("the forms that finished before the expiry are not returned either",
-          built == [] and len(calls) == forms, f"{built} {len(calls)} {forms}")
-    check("and the species has forms when it does not expire",
-          forms > 1 and screen.species_forms("CC(O)CC(C)O", 0, 0) != [], "")
-
-
-def test_a_typical_species_is_unchanged_by_the_budget():
-    print("\n#498: the budget leaves a species that fits inside it exactly as "
-          "it was, and never drops one of its forms")
-    from chemchi.build import screen
-
-    for smiles in ("CCO", "C[C@H](N)C(=O)O", "CC(O)CC(C)O", "[OH-]"):
-        bounded = screen.species_forms(smiles, 0, 0)
-        unbounded = screen.species_forms(smiles, 0, 0, budget=None)
-        same = (len(bounded) == len(unbounded)
-                and all(one.bonds == other.bonds
-                        and all(abs(a[1] - b[1]) <= 1e-6
-                                and abs(a[2] - b[2]) <= 1e-6
-                                and abs(a[3] - b[3]) <= 1e-6
-                                and a[0] == b[0]
-                                for a, b in zip(one.atoms, other.atoms))
-                        and len(one.atoms) == len(other.atoms)
-                        for one, other in zip(bounded, unbounded)))
-        check(f"{smiles}: the default budget gives the unbounded forms",
-              same and bounded != [], f"{len(bounded)} {len(unbounded)}")
-
-
-_POOLED_PRODUCTS = ("CC", "CCC", "CCCC", "CO", "CCO", "CCN", "CCCl", "CCBr",
-                    "CC(Cl)Br", "CCOC", "c1ccccc1", "C1CCCCC1")
-
-
-def _screened_folder(root, products, results, workers=1):
-    """One screen over `products` in `root/reaction`: its exit code, its
-    output and the document it wrote."""
-    import json
-
-    from pathlib import Path
-
-    root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    folder = _screen_folder(root, products)
-    binary = screen_standin(root, results)
-    with screen_env(root):
-        code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                       "none", "--xtb", str(binary),
-                                       "--cores", str(workers))
-    document = json.loads((folder / "candidates.json").read_text())
-    return code, out, err, document
-
-
-def _screen_process(root, folder, binary, workers=2):
-    """The screen as its own program in its own session, so a test can signal
-    the run together with the stand-ins it started. The program installs the
-    interrupt handler a terminal gives it: the suite's own background jobs
-    start with SIGINT ignored, and a child that inherits that ignores Ctrl-C."""
-    from pathlib import Path
-
-    program = Path(root) / "screen_child.py"
-    program.write_text(
-        "import signal, sys\n"
-        "def interrupt(signum, frame):\n"
-        "    raise KeyboardInterrupt\n"
-        "signal.signal(signal.SIGINT, interrupt)\n"
-        "from chemchi.cli import main\n"
-        "sys.exit(main(sys.argv[1:]))\n")
-    return subprocess.Popen(
-        [sys.executable, str(program),
-         "--root", str(root), "--liveness", "mtime", "--no-cache",
-         "explore", str(folder), "--screen", "--solvent", "none",
-         "--xtb", str(binary), "--cores", str(workers)],
-        start_new_session=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, env=child_environment())
-
-
-def _wait_for_recorded(folder, seconds=60, count=1):
-    """The document once `count` of its Candidates have a screen, or None when
-    they do not within `seconds`. A checkpoint being written reads as not yet
-    readable."""
-    import json
-    import time
-
-    from pathlib import Path
-
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        try:
-            document = json.loads((Path(folder) / "candidates.json").read_text())
-        except (OSError, ValueError):
-            time.sleep(0.05)
-            continue
-        if sum(1 for candidate in document["candidates"]
-               if candidate.get("screen")) >= count:
-            return document
-        time.sleep(0.05)
-    return None
-
-
-def test_the_screen_pools_the_embedding_and_matches_the_serial_result():
-    print("\n#499: the screen's pool records what one worker records, "
-          "whatever order the species finish in")
-    import tempfile
-
-    from pathlib import Path
-
-    from chemchi.core.units import EH_TO_KJ_PER_MOL
-
-    products = [{"smiles": value, "charge": 0, "unpaired": 0}
-                for value in _POOLED_PRODUCTS]
-    energies = {f"{value}|0|0": -30.0 - index
-                for index, value in enumerate(_POOLED_PRODUCTS)}
-    # The first key in submission order is the slowest, so four workers finish
-    # the species in the reverse of the order they were submitted.
-    results = {key: {"energy": value, "sleep": 0.3 - 0.02 * index}
-               for index, (key, value) in enumerate(energies.items())}
-    results.update({"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}})
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        serial = _screened_folder(root / "one", products, results, 1)
-        pooled = _screened_folder(root / "four", products, results, 4)
-    check("both screens exit 0", serial[0] == 0 and pooled[0] == 0,
-          f"{serial[0]} {pooled[0]} {(serial[2] + pooled[2])[-300:]}")
-    check("four workers record exactly the Candidates one worker records",
-          serial[3]["candidates"] == pooled[3]["candidates"], "")
-    expected = [{"stable": True,
-                 "product_energy_kj": energies[f"{value}|0|0"] * EH_TO_KJ_PER_MOL,
-                 "above_ceiling": None, "open_shell": False}
-                for value in _POOLED_PRODUCTS]
-    check("each Candidate holds the energy the stand-in gave its own key",
-          [candidate["screen"] for candidate in pooled[3]["candidates"]]
-          == expected,
-          f"{[candidate['screen'] for candidate in pooled[3]['candidates']][:2]}")
-    check("the partners' energies are the stand-in's own",
-          [partner["energy_kj"] for partner in pooled[3]["partners"]]
-          == [-10.0 * EH_TO_KJ_PER_MOL, -20.0 * EH_TO_KJ_PER_MOL],
-          f"{[partner['energy_kj'] for partner in pooled[3]['partners']]}")
-
-
-def test_the_threaded_embedding_is_deterministic():
-    print("\n#499: four threads embed the same species exactly as one does")
-    from concurrent.futures import ThreadPoolExecutor
-
-    from chemchi.build import screen
-
-    smiles = ("CCO", "CC(Cl)Br", "C1CCCCC1", "CC(O)CC(C)O", "c1ccccc1", "CCN")
-    alone = [screen.species_forms(value, 0, 0) for value in smiles]
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        together = list(pool.map(
-            lambda value: screen.species_forms(value, 0, 0), smiles))
-
-    def close(one, other):
-        return (len(one.atoms) == len(other.atoms)
-                and one.bonds == other.bonds
-                and all(first[0] == second[0]
-                        and abs(first[1] - second[1]) <= 1e-6
-                        and abs(first[2] - second[2]) <= 1e-6
-                        and abs(first[3] - second[3]) <= 1e-6
-                        for first, second in zip(one.atoms, other.atoms)))
-
-    same = all(len(one) == len(other)
-               and all(close(first, second) for first, second in zip(one, other))
-               for one, other in zip(alone, together))
-    check("every form of every species agrees in atoms and bonds",
-          same and all(alone), f"{[len(forms) for forms in together]}")
-
-
-def test_a_candidate_with_no_products_is_screened_at_once():
-    print("\n#499: a Candidate with no products records an empty, stable sum")
-    import json
-    import tempfile
-
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _screen_folder(root, [{"smiles": "CC", "charge": 0,
-                                        "unpaired": 0}])
-        document = json.loads((folder / "candidates.json").read_text())
-        document["candidates"].append({"rank": 2, "changes": [], "products": [],
-                                       "screen": None})
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        binary = screen_standin(root, {"O|0|0": {"energy": -10.0},
-                                       "C|0|0": {"energy": -20.0},
-                                       "CC|0|0": {"energy": -30.0}})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                           "none", "--xtb", str(binary),
-                                           "--cores", "1")
-        written = json.loads((folder / "candidates.json").read_text())
-    check("the screen exits 0", code == 0, f"{code} {(out + err)[-300:]}")
-    check("the empty Candidate is stable with a product energy of 0",
-          written["candidates"][1]["screen"]
-          == {"stable": True, "product_energy_kj": 0, "above_ceiling": None,
-              "open_shell": False},
-          f"{written['candidates'][1]['screen']}")
 
 
 def test_the_candidates_checkpoint_survives_a_mid_write_failure():
@@ -5333,405 +4565,13 @@ def test_the_candidates_checkpoint_survives_a_mid_write_failure():
               path.read_text() == previous, path.read_text()[:60])
 
 
-def test_a_species_that_raises_fails_only_its_key():
-    print("\n#499: a species whose embedding raises records its own key "
-          "unbuildable and the rest finish")
-    import json
-    import tempfile
-
-    from pathlib import Path
-
-    from unittest import mock
-
-    from chemchi.build import screen as chemistry
-
-    products = [{"smiles": value, "charge": 0, "unpaired": 0}
-                for value in ("CC", "CCC", "CCO")]
-    real = chemistry.species_forms
-
-    def raiser(smiles, charge, unpaired, **kwargs):
-        if smiles == "CCC":
-            raise RuntimeError("this species will not embed")
-        return real(smiles, charge, unpaired, **kwargs)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}, {"energy": -31.0}, {"energy": -32.0}]))
-        with screen_env(root), mock.patch.object(chemistry, "species_forms",
-                                                 raiser):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                           "none", "--xtb", str(binary),
-                                           "--cores", "2")
-        written = json.loads((folder / "candidates.json").read_text())
-    check("the screen exits 0", code == 0, f"{code} {(out + err)[-400:]}")
-    check("the raising species' Candidate is unstable with no energy",
-          written["candidates"][1]["screen"]["stable"] is False
-          and written["candidates"][1]["screen"]["product_energy_kj"] is None,
-          f"{written['candidates'][1]['screen']}")
-    check("the other Candidates are recorded as usual",
-          [candidate["screen"]["stable"] for candidate in written["candidates"]]
-          == [True, False, True]
-          and written["candidates"][2]["screen"]["product_energy_kj"] is not None,
-          f"{[candidate['screen'] for candidate in written['candidates']]}")
 
 
-def test_a_partner_failure_records_no_candidate():
-    print("\n#499: a partner that cannot be optimised aborts the screen before "
-          "any Candidate is recorded")
-    import tempfile
-
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CC", "charge": 0, "unpaired": 0}]
-        results = {"O|0|0": {"energy": -10.0, "converged": False},
-                   "C|0|0": {"energy": -20.0}, "CC|0|0": {"energy": -30.0}}
-        code, out, err, written = _screened_folder(root, products, results, 1)
-    check("the command ends with the partner error",
-          code != 0 and "a partner could not be optimised" in err,
-          f"{code} {err[-300:]}")
-    check("no Candidate gained a screen",
-          all(candidate["screen"] is None for candidate in written["candidates"]),
-          f"{[candidate['screen'] for candidate in written['candidates']]}")
 
 
-def test_the_screen_reports_embedding_progress():
-    print("\n#499: a long screen prints one progress line per chunk of "
-          "embedded products, on standard error")
-    import tempfile
-
-    from pathlib import Path
-
-    products = [{"smiles": "C" * size, "charge": 0, "unpaired": 0}
-                for size in range(2, 27)]
-    results = {"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}}
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        first = _screened_folder(root / "first", products, results, 2)
-        second = _screened_folder(root / "second", products, results, 2)
-    assert first[0] == 0 and second[0] == 0, (first[2], second[2])
-    lines = [line for line in first[2].splitlines()
-             if line.startswith("explore --screen: embedded ")]
-    expected = ([f"explore --screen: embedded {count} of 25 products"
-                 for count in range(2, 25, 2)]
-                + ["explore --screen: embedded 25 of 25 products"])
-    check("the progress lines are the documented cadence, in rising order",
-          lines == expected, f"{lines}")
-    check("standard output holds no progress line",
-          "embedded" not in first[1], first[1][-200:])
-    check("the stdout of the same screen is the same with the pool beside it",
-          first[1] == second[1], f"{first[1][-200:]} {second[1][-200:]}")
 
 
-def test_an_interrupt_keeps_the_recorded_candidates():
-    print("\n#499: Ctrl-C ends the species still running, keeps what the "
-          "screen recorded, and ends the command")
-    import json
-    import tempfile
-    import threading
-    import time
 
-    from pathlib import Path
-
-    from unittest import mock
-
-    from chemchi.core import explore_screen as screen_module
-
-    products = [{"smiles": value, "charge": 0, "unpaired": 0}
-                for value in _POOLED_PRODUCTS]
-    results = {f"{value}|0|0": {"energy": -30.0 - index}
-               for index, value in enumerate(_POOLED_PRODUCTS)}
-    # The first species takes a minute, so it is still running when the
-    # interrupt lands and every later Candidate is still to come.
-    results["CC|0|0"]["sleep"] = 60
-    results.update({"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}})
-    real = screen_module.write_candidates
-    writes = []
-
-    def interrupted(path, document):
-        # The third checkpoint is where the terminal's Ctrl-C arrives; the
-        # handler's own write goes through.
-        writes.append(1)
-        if len(writes) == 3:
-            raise KeyboardInterrupt
-        return real(path, document)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, results)
-        idle = threading.active_count()
-        with screen_env(root), mock.patch.object(
-                screen_module, "write_candidates", interrupted):
-            started = time.monotonic()
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                           "none", "--xtb", str(binary),
-                                           "--cores", "2")
-            spent = time.monotonic() - started
-            deadline = time.monotonic() + 5
-            while (threading.active_count() > idle
-                   and time.monotonic() < deadline):
-                time.sleep(0.05)
-            left = threading.active_count() - idle
-        written = json.loads((folder / "candidates.json").read_text())
-    recorded = [candidate["screen"] for candidate in written["candidates"]]
-    check("the command ends on the interrupt within the bound",
-          code == 130 and spent < 15,
-          f"exit {code} in {spent:.1f} s {(out + err)[-300:]}")
-    check("the checkpoint keeps the Candidates recorded before the interrupt",
-          recorded[1] is not None and recorded[1]["product_energy_kj"] is not None,
-          f"{recorded}")
-    check("the species still running is not recorded",
-          recorded[0] is None, f"{recorded[:2]}")
-    check("no optimisation of the screen is left running", left <= 0,
-          f"{left} thread(s)")
-
-
-def test_the_screen_checkpoint_survives_a_kill():
-    print("\n#499: a killed screen keeps the Candidates it recorded, and a "
-          "rerun finishes the rest")
-    import json
-    import os
-    import signal
-    import tempfile
-
-    from pathlib import Path
-
-    from chemchi.core.units import EH_TO_KJ_PER_MOL
-
-    products = [{"smiles": value, "charge": 0, "unpaired": 0}
-                for value in _POOLED_PRODUCTS]
-    energies = {f"{value}|0|0": -30.0 - index
-                for index, value in enumerate(_POOLED_PRODUCTS)}
-    slow = {**{key: {"energy": value} for key, value in energies.items()}}
-    slow["C1CCCCC1|0|0"] = {"energy": energies["C1CCCCC1|0|0"], "sleep": 60}
-    slow.update({"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}})
-    clean = {**{key: {"energy": value} for key, value in energies.items()},
-             "O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}}
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _screen_folder(root / "killed", products)
-        binary = screen_standin(root / "killed", slow)
-        with screen_env(root / "killed"):
-            process = _screen_process(root / "killed", folder, binary, 1)
-            try:
-                recorded = _wait_for_recorded(folder)
-                os.killpg(process.pid, signal.SIGKILL)
-                process.communicate(timeout=15)
-            finally:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.communicate()
-        kept = json.loads((folder / "candidates.json").read_text())
-        binary = screen_standin(root / "killed", clean)
-        with screen_env(root / "killed"):
-            code, out, err = explore_route(
-                root / "killed", folder, "--screen", "--solvent", "none",
-                "--xtb", str(binary), "--cores", "1")
-        finished = json.loads((folder / "candidates.json").read_text())
-        whole = _screened_folder(root / "clean", products, clean, 1)[3]
-    check("a Candidate survived the kill with its own record",
-          recorded is not None
-          and any(candidate["screen"] == {
-              "stable": True,
-              "product_energy_kj": energies[f"{value}|0|0"] * EH_TO_KJ_PER_MOL,
-              "above_ceiling": None, "open_shell": False}
-              for candidate, value in zip(kept["candidates"], _POOLED_PRODUCTS)
-              if candidate["screen"] is not None),
-          f"{[candidate['screen'] for candidate in kept['candidates']][:3]}")
-    check("the rerun screen exits 0", code == 0, f"{code} {(out + err)[-300:]}")
-    check("the rerun's file equals a clean run's",
-          finished["candidates"] == whole["candidates"],
-          f"{[candidate['screen'] for candidate in finished['candidates']][:2]}")
-
-
-def test_a_real_interrupt_reaches_the_screen_after_rdkit_has_embedded():
-    print("\n#499: Ctrl-C after the species are embedded stops the screen and "
-          "keeps the checkpoint: RDKit's embedding leaves its own SIGINT "
-          "handler installed, which would swallow the signal")
-    import json
-    import os
-    import signal
-    import tempfile
-    import time
-
-    from pathlib import Path
-
-    from chemchi.core.explore_screen import SCREEN_POLL_S
-
-    products = [{"smiles": value, "charge": 0, "unpaired": 0}
-                for value in _POOLED_PRODUCTS]
-    results = {f"{value}|0|0": {"energy": -30.0 - index}
-               for index, value in enumerate(_POOLED_PRODUCTS)}
-    results["C1CCCCC1|0|0"]["sleep"] = 60
-    results.update({"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}})
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, results)
-        with screen_env(root):
-            process = _screen_process(root, folder, binary, 1)
-            try:
-                recorded = _wait_for_recorded(folder, count=len(products) - 1)
-                # An embedding still running holds RDKit's own handler, which
-                # takes the signal for itself; the stop is asked once every
-                # species is embedded and the screen has had a poll to put
-                # the person's handler back.
-                seen = [process.stdout.readline() for _line in range(len(products))]
-                time.sleep(2 * SCREEN_POLL_S)
-                # Only the program is signalled, not its group: the sleeping
-                # stand-in must not end on its own and let the screen finish.
-                os.kill(process.pid, signal.SIGINT)
-                started = time.time()
-                try:
-                    output = process.communicate(timeout=15)[0]
-                    took = time.time() - started
-                except subprocess.TimeoutExpired:
-                    took = None
-                    output = ""
-            finally:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    output = process.communicate()[0]
-            kept = json.loads((folder / "candidates.json").read_text())
-    check("the screen recorded the quick Candidates first", recorded is not None)
-    check("every species was embedded before the stop",
-          seen[-1].strip() == f"explore --screen: embedded {len(products)} of "
-          f"{len(products)} products", f"{seen}")
-    check("the interrupt ends the screen within 15 s", took is not None,
-          f"{took} {output[-4000:]}")
-    check("it exits as an interrupt", process.returncode == 130,
-          f"{process.returncode}")
-    check("the checkpoint keeps the recorded Candidates and not the stopped one",
-          sum(1 for candidate in kept["candidates"] if candidate["screen"])
-          == len(products) - 1 and kept["candidates"][-1]["screen"] is None,
-          f"{[bool(candidate['screen']) for candidate in kept['candidates']]}")
-
-
-def test_a_real_interrupt_reaches_the_screen_while_a_partner_optimises():
-    print("\n#499: Ctrl-C while a partner's optimisation runs and the product "
-          "species embed on the other workers stops the screen")
-    import os
-    import signal
-    import tempfile
-    import time
-
-    from pathlib import Path
-
-    from chemchi.core.explore_screen import SCREEN_POLL_S
-
-    smiles = _POOLED_PRODUCTS[:6]
-    products = [{"smiles": value, "charge": 0, "unpaired": 0} for value in smiles]
-    results = {f"{value}|0|0": {"energy": -30.0 - index}
-               for index, value in enumerate(smiles)}
-    results.update({"O|0|0": {"energy": -10.0, "sleep": 60},
-                    "C|0|0": {"energy": -20.0}})
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, results)
-        with screen_env(root):
-            process = _screen_process(root, folder, binary, 4)
-            try:
-                seen = [process.stdout.readline() for _line in range(len(products))]
-                time.sleep(2 * SCREEN_POLL_S)
-                os.kill(process.pid, signal.SIGINT)
-                try:
-                    process.communicate(timeout=15)
-                    ended = True
-                except subprocess.TimeoutExpired:
-                    ended = False
-            finally:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.communicate()
-    check("every species was embedded before the stop",
-          seen[-1].strip() == f"explore --screen: embedded {len(products)} of "
-          f"{len(products)} products", f"{seen}")
-    check("the interrupt ends the screen within 15 s", ended)
-    check("it exits as an interrupt", process.returncode == 130,
-          f"{process.returncode}")
-
-
-def test_a_partner_is_exempt_from_the_embedding_budget():
-    print("\n#498: a budget of zero still embeds the partners, because a "
-          "partner that cannot be embedded aborts the screen")
-    import json
-    import tempfile
-
-    from pathlib import Path
-
-    from unittest import mock
-
-    from chemchi.build import screen as chemistry
-    from chemchi.core.units import EH_TO_KJ_PER_MOL
-
-    products = [{"smiles": "CCO", "charge": 0, "unpaired": 0}]
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}]))
-        with screen_env(root), mock.patch.object(chemistry, "EMBED_BUDGET_S",
-                                                 0.0):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                          "none", "--xtb", str(binary),
-                                          "--cores", "1")
-        written = json.loads((folder / "candidates.json").read_text())
-    check("the screen exits 0 with no partner error",
-          code == 0 and "partner could not be optimised" not in (out + err),
-          f"{code} {(out + err)[-300:]}")
-    check("both partners are still embedded and energied",
-          [partner["energy_kj"] for partner in written["partners"]]
-          == [-10.0 * EH_TO_KJ_PER_MOL, -20.0 * EH_TO_KJ_PER_MOL],
-          f"{[partner['energy_kj'] for partner in written['partners']]}")
-    check("a product under the same budget is unbuildable",
-          written["candidates"][0]["screen"]
-          == {"stable": False, "product_energy_kj": None, "above_ceiling": None,
-              "open_shell": False},
-          f"{written['candidates'][0]['screen']}")
-
-
-def test_explore_screen_writes_at_intervals_not_per_candidate():
-    print("\n#359 item 3: the screen records its results at intervals, not "
-          "per Candidate")
-    import json
-    import tempfile
-    from pathlib import Path
-    from unittest import mock
-
-    from chemchi.core import explore_screen as screen_module
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "C", "charge": 0, "unpaired": index}
-                    for index in range(40)]
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0} for _ in products]))
-        real = screen_module.write_candidates
-        writes = []
-
-        def counted(path, document):
-            writes.append(1)
-            return real(path, document)
-
-        with screen_env(root), mock.patch.object(screen_module, "write_candidates",
-                                                  counted):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "2")
-        check("40 Candidates write the file at most eleven times",
-              code == 0 and 0 < len(writes) <= 11,
-              f"exit {code} writes {len(writes)} {(out + err)[:300]}")
-        document = json.loads((folder / "candidates.json").read_text())
-        check("every Candidate is still recorded",
-              all(candidate["screen"] is not None
-                  for candidate in document["candidates"]),
-              f"{[c['screen'] for c in document['candidates'][:2]]}")
 
 
 def test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on():
@@ -5886,10 +4726,8 @@ def test_plan_counts_equal_the_scans_ts_runs():
               f"{(out + err)[-300:]}")
 
 
-def test_ts_plans_first():
-    print("\n#371: --ts on a folder without plan.json runs the planning tier "
-          "first")
-    import json
+def test_ts_refuses_a_folder_with_no_plan():
+    print("\n#371: --ts on a folder without plan.json exits 2 and names --plan")
     import tempfile
     from pathlib import Path
 
@@ -5905,196 +4743,16 @@ def test_ts_plans_first():
         prepared.mkdir()
         with _route_env(root, folder, prepared, {}):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
-        check("--ts writes plan.json and runs the plan's scans",
-              code == 0 and plan.get("schema") == 6 and plan.get("scans"),
-              f"{code} {plan} {(out + err)[-400:]}")
+        text = (out + err).strip()
+        check("--ts exits 2 and names --plan --solvent",
+              code == 2 and "--plan --solvent" in text
+              and not (folder / "plan.json").is_file(),
+              f"{code} {text[-400:]}")
 
 
-def test_the_screen_runs_on_one_molecule_from_its_geometry():
-    print("\n#331: a one-molecule document with no new: smiles screens against "
-          "the molecule's own geometry as its provisional base")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    from chemchi.core.units import EH_TO_KJ_PER_MOL
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _one_molecule_geometry_folder(root)
-        document = json.loads((folder / "candidates.json").read_text())
-        check("the partner has no SMILES on its lineage",
-              not any(partner.get("smiles")
-                      for partner in document["partners"]),
-              f"{[partner.get('smiles') for partner in document['partners']]}")
-        # The molecule's provisional base is its own geometry, at -30 Eh; every
-        # product's stand-in energy is -40 Eh.
-        screen = screen_standin(root, {"|0|0": {"energy": -30.0}})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        screened = json.loads((folder / "candidates.json").read_text())
-        one = next((candidate for candidate in screened["candidates"]
-                    if len(candidate["products"]) == 1
-                    and candidate["screen"] and candidate["screen"]["stable"]), None)
-        base = -30.0 * EH_TO_KJ_PER_MOL
-        expected = (-40.0 - -30.0) * EH_TO_KJ_PER_MOL
-        check("the screen exits 0 and saves the molecule's provisional energy",
-              code == 0 and screened["partners"][0].get("energy_kj") is not None
-              and abs(screened["partners"][0]["energy_kj"] - base) < 1e-6,
-              f"{code} {screened['partners'][0].get('energy_kj')} "
-              f"{(out + err).strip()[:300]}")
-        check("its reaction energy is the products' energy minus the molecule's",
-              one is not None
-              and abs(exkept.candidate_reaction_energy(screened, one)
-                      - expected) < 1e-6,
-              f"{one and exkept.candidate_reaction_energy(screened, one)} "
-              f"expected {expected}")
-        check("its next-step line names the pool, not a docking",
-              "docking" not in out and "--plan for the pool" in out,
-              out.strip()[-200:])
 
 
-def test_explore_screen_records_stability_and_reaction_energy():
-    print("\n#307: explore --screen marks a product that rearranges unstable, "
-          "and computes the reaction energy from the stand-in's energies")
-    import json
-    import tempfile
-    from pathlib import Path
 
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CO", "charge": 0, "unpaired": 0},
-                    {"smiles": "CC", "charge": 0, "unpaired": 0}]
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}, {"energy": -30.0, "move": 5.0}]))
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "2")
-        document = json.loads((folder / "candidates.json").read_text())
-        first, second = (candidate["screen"] for candidate in document["candidates"])
-        # Hand-worked: the products' energies minus the partners' (-10 + -20
-        # = -30 Eh) is 0 Eh, and 0 Eh x 627.509 kcal/mol is 0.
-        partners = sum(partner["energy_kj"] for partner in document["partners"])
-        check("a held product is stable with a zero reaction energy",
-              code == 0 and first["stable"] is True
-              and abs(first["product_energy_kj"] - partners) < 1e-9,
-              f"exit {code} {(out + err).strip()[:300]} {first} {partners}")
-        check("a product whose geometry changed its bond graph is unstable",
-              second["stable"] is False, f"{second}")
-        check("the screen records exactly stable, product energy, above_ceiling "
-              "and open_shell",
-              list(first) == ["stable", "product_energy_kj", "above_ceiling",
-                              "open_shell"],
-              f"{list(first)}")
-        check("no job folder is written under the Reaction folder",
-              not any(folder.rglob("job.inp")) and not any(folder.rglob("job.toml"))
-              and not any(folder.rglob("job.xtb")),
-              f"{sorted(path.name for path in folder.rglob('*'))}")
-
-
-def test_explore_screen_marks_an_open_shell_product():
-    print("\n#307: a product with unpaired electrons is marked open-shell")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "[H][C][H]", "charge": 0, "unpaired": 2}]
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}]))
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        screen = document["candidates"][0]["screen"]
-        check("the carbene product is marked open-shell and still screened",
-              code == 0 and screen["open_shell"] is True
-              and screen["stable"] is True,
-              f"exit {code} {(out + err).strip()[:300]} {screen}")
-
-
-def test_the_screen_counts_read_the_reference():
-    print("\n#286: a repeated --screen counts its kept Candidates against "
-          "reference.json, as the funnel does")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0 + 10 / 2625.4996}]))
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        partners = sum(partner["energy_kj"] for partner in document["partners"])
-        # Hand-worked: the product is +10 kJ/mol above the screen's partners,
-        # so it is kept at +125; a reference 200 kJ/mol lower makes it +210.
-        (folder / "reference.json").write_text(json.dumps({
-            "schema": 1, "energy_eh": (partners - 200) / 2625.4996,
-            "partners": []}))
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "1")
-        check("the repeated screen's ceiling line reads the reference",
-              code == 0 and "ceiling +125: 0" in out,
-              f"exit {code} {(out + err).strip()[:400]}")
-
-
-def test_explore_screen_takes_and_records_the_solvent():
-    print("\n#307: --solvent water reaches the stand-in as --alpb water, gas "
-          "phase is absent, and the first screen must name one")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
-        folder = _screen_folder(root, products)
-        binary = screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}]))
-        with screen_env(root) as calls:
-            code, out, err = explore_route(root, folder, "--screen", "--xtb",
-                                      str(binary), "--cores", "1")
-        check("a first --screen without --solvent is refused",
-              code == 2 and "--solvent" in (out + err), f"exit {code} {out + err!r}")
-        with screen_env(root) as calls:
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "water", "--xtb", str(binary),
-                                      "--cores", "1")
-            water_calls = calls.read_text() if calls.is_file() else ""
-        document = json.loads((folder / "candidates.json").read_text())
-        check("--solvent water reaches the stand-in and is recorded",
-              code == 0 and "--alpb water" in water_calls
-              and document["solvent"] == "water",
-              f"exit {code} {water_calls!r} {document['solvent']!r}")
-
-        gas = _screen_folder(root / "gas", products)
-        binary = screen_standin(root / "gas", _screen_results(
-            products, [{"energy": -30.0}]))
-        with screen_env(root / "gas") as calls:
-            code, out, err = explore_route(root / "gas", gas, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary), "--cores", "1")
-            gas_calls = calls.read_text() if calls.is_file() else ""
-        check("--solvent none runs gas phase: no --alpb reaches the stand-in",
-              code == 0 and "--alpb" not in gas_calls
-              and json.loads((gas / "candidates.json").read_text())["solvent"] is None,
-              f"exit {code} {gas_calls!r}")
 
 
 def test_propose_enumerate_prints_progress():
@@ -6162,20 +4820,6 @@ def test_explore_arm_resolves_xtbexe_like_run():
             else:
                 os.environ["XTBEXE"] = saved
 
-
-def test_explore_screen_render_starts_no_process_per_candidate():
-    print("\n#343: --screen in a fresh folder starts the same number of "
-          "processes for 20 Candidates as for 60")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        twenty = _screen_process_starts(root / "twenty", 20)
-        sixty = _screen_process_starts(root / "sixty", 60)
-        check("the same number of processes",
-              twenty == sixty, f"20 Candidates: {twenty}, 60: {sixty}")
-        check("and the folder's size adds none", sixty < 10, f"{sixty}")
 
 
 def test_propose_resolves_a_set_onto_an_encounter_complex():
@@ -6729,66 +5373,212 @@ def test_show_resolves_a_renamed_runs_job_file():
               f"{code} {out[:200]!r} {err[:200]!r}")
 
 
-def test_a_finished_screen_reads_as_one():
-    print("\na finished deprotonation screen says what it found")
+
+
+
+def test_the_screen_tier_is_gone():
+    print("\n#551: `explore --screen` is an unknown option, exit 2")
     import tempfile
     from pathlib import Path
 
-
-    toml = (
-        "# chemchi crest job: test\n"
-        'input = "job.xyz"\n'
-        'runtype = "deprotonate"\n'
-        "threads = 2\n"
-        "\n"
-        "[calculation]\n"
-        "\n"
-        "[[calculation.level]]\n"
-        'method = "gfnff"\n'
-        "chrg = 0\n"
-        "uhf = 0\n"
-    )
-    log = (
-        "       ║    Conformer-Rotamer Ensemble Sampling Tool    ║\n"
-        " Command line input:\n"
-        " $ crest job.toml\n"
-        " structure      ΔE(kcal/mol)                 Etot(Eh)\n"
-        "         1            0.0000            -1.7531691900\n"
-        "         2            1.3000            -1.6194968900\n"
-        "> Sorted file was renamed to deprotonated.xyz\n"
-        " CREST terminated normally.\n"
-    )
-    deprotonated = (
-        "2\n"
-        "  -1.75316919  1.0\n"
-        "O     0.000000     0.000000     0.000000\n"
-        "H     0.957000     0.000000     0.000000\n"
-        "2\n"
-        "  -1.61949689  1.0\n"
-        "O     0.000000     0.000000     0.100000\n"
-        "H     0.957000     0.000000     0.100000\n"
-    )
-
-    with tempfile.TemporaryDirectory(prefix="chemchi_cli_screen_") as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        d = root / "screen"
-        d.mkdir()
-        (d / "job.xyz").write_text(WATER_XYZ)
-        (d / "job.toml").write_text(toml)
-        (d / "job.out").write_text(log)
-        (d / "deprotonated.xyz").write_text(deprotonated)
+        code, out, err = run_chemchi([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(root), "--screen"])
+        check("--screen exits 2 as an unknown option",
+              code == 2 and "unrecognized arguments: --screen" in err,
+              f"{code} {(out + err)[-300:]}")
 
-        base = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, out, err = run_chemchi([*base, "ls"])
-        row = next((line for line in out.splitlines() if "screen" in line), "")
-        check("ls lists the finished screen as the structures it found",
-              code == 0 and "2 structures" in row,
-              f"{code} {out!r} {err!r}")
 
-        code, out, err = run_chemchi([*base, "energies", "screen"])
-        check("energies ends by naming the lowest structure",
-              code == 0 and out.splitlines()[-1] == "dE from the lowest structure",
-              f"{code} {out!r} {err!r}")
+def test_plan_names_the_solvent_once_and_refuses_a_change():
+    print("\n#551: the first --plan must name the solvent, records it, and a "
+          "later plan refuses a different one")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        document = json.loads((folder / "candidates.json").read_text())
+        document["solvent"] = None
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = explore_route(
+                root, folder, "--plan", "--solvent", "water",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1")
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        candidates = json.loads((folder / "candidates.json").read_text())
+        check("the first plan runs and records water",
+              code == 0 and plan.get("solvent") == "water"
+              and candidates.get("solvent") == "water",
+              f"{code} {plan.get('solvent')} {candidates.get('solvent')} "
+              f"{(out + err)[-300:]}")
+        check("the Consent block lists the solvent under supplied",
+              "solvent" in (candidates.get("consent") or {}).get("supplied", []),
+              f"{candidates.get('consent')}")
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = explore_route(
+                root, folder, "--plan", "--solvent", "toluene",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1")
+        check("a later plan with a different solvent is refused, naming water",
+              code == 2 and "this folder's solvent is water" in (out + err),
+              f"{code} {(out + err)[-300:]}")
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--solvent", "water",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1")
+        check("--ts refuses --solvent as not applying",
+              code == 2 and "--solvent applies to --plan" in (out + err),
+              f"{code} {(out + err)[-300:]}")
+
+
+def test_the_candidates_file_drops_the_screen_and_reads_an_old_one():
+    print("\n#551: candidates.json v4 has no screen record; a schema-3 file "
+          "with one is still read")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        document = json.loads((folder / "candidates.json").read_text())
+        check("the current document is schema 4 with no screen keys",
+              document["schema"] == 4 and "open_shell" not in document
+              and "screen" not in document["candidates"][0]
+              and all("energy_kj" not in partner
+                      for partner in document["partners"]),
+              f"{document['schema']} {sorted(document)}")
+        old = json.loads(json.dumps(document))
+        old["schema"] = 3
+        old["open_shell"] = False
+        for partner in old["partners"]:
+            partner["energy_kj"] = -1.0
+        for candidate in old["candidates"]:
+            candidate["screen"] = {"stable": True, "product_energy_kj": -1.0,
+                                   "above_ceiling": None, "open_shell": False}
+        (folder / "candidates.json").write_text(json.dumps(old, indent=1))
+        code, out, err = explore_route(root, folder, "--status")
+        check("a schema-3 file with screen records is still read",
+              code == 0 and "candidates: 1" in out,
+              f"{code} {(out + err)[-300:]}")
+
+
+def test_the_default_ceiling_is_a_barrier_the_plan_prints():
+    print("\n#551: DEFAULT_CEILING is 150 and --plan prints what it judges")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = explore_route(
+                root, folder, "--plan",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1")
+        check("DEFAULT_CEILING is 150",
+              exshared.DEFAULT_CEILING == 150, f"{exshared.DEFAULT_CEILING}")
+        check("the plan says the ceiling is a barrier against reference.json",
+              code == 0 and "ceiling: 150 kJ/mol against reference.json" in out
+              and "a TS guess's barrier" in out,
+              f"{code} {out[-400:]}")
+
+
+def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
+    print("\n#551: a guess 160 kJ/mol up starts no OptTS, --status names it, "
+          "and raising the ceiling runs it without deleting the low run")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core.units import EH_TO_KJ_PER_MOL
+
+    def folder_with(root, name, top_kj):
+        folder, plan, standins, xtb = _route_folder(
+            root / name,
+            [{"rank": 1, "entry": _explore_entry(False),
+              "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+        prepared = _route_prepare(root / name, folder, plan,
+                                  {scan: "interior" for scan in names})
+        reference = exrecords.read_reference(folder).energy_eh
+        os.environ["ROUTE_SCAN_TOP"] = str(
+            reference + top_kj / EH_TO_KJ_PER_MOL)
+        return folder, names, prepared, standins, xtb
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, names, prepared, standins, xtb = folder_with(root, "high", 160)
+        try:
+            with _route_env(root / "high", folder, prepared,
+                            {scan: "interior" for scan in names}):
+                code, out, err = _route_ts(root / "high", folder, standins, xtb)
+        finally:
+            os.environ.pop("ROUTE_SCAN_TOP", None)
+        ts_active = [path for path in (folder / "scans").glob("*/ts-active")]
+        code_status, status, err_status = run_json([
+            "--root", str(root / "high"), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        row = (status or {}).get("candidates", [{}])[0]
+        check("the guess above 150 starts no OptTS",
+              code == 0 and not ts_active and "above the ceiling" in (out + err),
+              f"{code} {ts_active} {(out + err)[-400:]}")
+        check("--status names it above the ceiling",
+              code_status == 0 and row.get("stage") == "above the ceiling",
+              f"{code_status} {row} {(err_status or '')[-200:]}")
+        with _route_env(root / "high", folder, prepared,
+                        {scan: "interior" for scan in names}):
+            code, out, err = _route_ts(root / "high", folder, standins, xtb,
+                                       "--ceiling", "170")
+        ts_active = [path for path in (folder / "scans").glob("*/ts-active")]
+        check("raising the ceiling to 170 runs the same guess",
+              code == 0 and ts_active,
+              f"{code} {ts_active} {(out + err)[-400:]}")
+        kept = sorted(str(path.relative_to(folder))
+                      for path in (folder / "scans").rglob("*")
+                      if path.is_file())
+        with _route_env(root / "high", folder, prepared,
+                        {scan: "interior" for scan in names}):
+            code, out, err = _route_ts(root / "high", folder, standins, xtb,
+                                       "--ceiling", "100")
+        after = sorted(str(path.relative_to(folder))
+                       for path in (folder / "scans").rglob("*")
+                       if path.is_file())
+        check("lowering the ceiling deletes nothing",
+              code == 0 and set(kept) <= set(after),
+              f"{code} {sorted(set(kept) - set(after))}")
+
+        folder, names, prepared, standins, xtb = folder_with(root, "low", 140)
+        try:
+            with _route_env(root / "low", folder, prepared,
+                            {scan: "interior" for scan in names}):
+                code, out, err = _route_ts(root / "low", folder, standins, xtb)
+        finally:
+            os.environ.pop("ROUTE_SCAN_TOP", None)
+        ts_active = [path for path in (folder / "scans").glob("*/ts-active")]
+        check("a guess at 140 kJ/mol starts OptTS",
+              code == 0 and ts_active, f"{code} {ts_active} {(out + err)[-400:]}")
 
 BLACK_BOX_TESTS = [
     'test_cumulative_docking_keeps_its_last_section',
@@ -6796,7 +5586,6 @@ BLACK_BOX_TESTS = [
     'test_dock_poses_sets_nfinal',
     'test_a_multilayer_mode_is_resolved_whole_by_every_command',
     'test_the_env_file_also_resolves_the_binary',
-    'test_explore_screen_takes_a_partners_charge_from_its_smiles',
     'test_propose_enumerate_lists_water_and_formaldehydes_candidates',
     'test_propose_enumerate_counts_each_symmetry_class_once',
     'test_propose_enumerate_counts_h2_and_a_carbene_by_hand',
@@ -6816,8 +5605,6 @@ BLACK_BOX_TESTS = [
     'test_propose_enumerate_refuses_a_product_past_max_changes',
     'test_propose_enumerate_given_product_ranks_fewest_changes_first',
     'test_propose_enumerate_mapped_gives_one_candidate',
-    'test_explore_screen_records_stability_and_reaction_energy',
-    'test_explore_screen_marks_an_open_shell_product',
     'test_plan_starts_no_orca',
     'test_plan_keeps_the_two_closest_poses',
     'test_a_charged_pair_carries_its_charge_through_the_plan',
@@ -6826,22 +5613,18 @@ BLACK_BOX_TESTS = [
     'test_plan_refuses_each_changed_crest_field',
     'test_plan_resumes_a_matching_unfinished_crest_search',
     'test_plan_reuses_a_hand_derived_or_copied_crest_search',
-    'test_ts_passes_crest_ok_to_its_replan',
     'test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on',
     'test_a_refused_plan_writes_no_consent',
     'test_a_dead_docking_is_not_a_clean_empty_plan',
-    'test_a_fresh_ts_says_the_docking_died',
     'test_stored_starts_reach_the_plan',
     'test_ts_starts_on_a_planned_folder',
     'test_poses_on_a_later_plan',
     'test_ts_flags_replan',
     'test_status_before_a_plan_prints',
-    'test_explore_screen_resumes_and_reports_status',
     'test_the_plan_prints_the_proton_scans_and_the_nested_bound',
     'test_plan_json_is_schema_five_with_the_nested_bound',
     'test_a_schema_four_plan_makes_ts_ask_for_a_new_plan',
     'test_status_without_a_plan_prints_only_the_count',
-    'test_ts_plans_first',
     'test_the_plan_docks_both_ensembles_at_the_conformer_cap',
     'test_charged_concerted_is_remembered_by_a_later_plan',
     'test_plan_json_carries_the_notes',
@@ -6851,12 +5634,9 @@ BLACK_BOX_TESTS = [
     'test_a_lower_conformer_cap_docks_nothing_new',
     'test_a_failed_plan_keeps_charged_concerted',
     'test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on',
-    'test_the_screen_counts_read_the_reference',
-    'test_explore_screen_takes_and_records_the_solvent',
     'test_propose_enumerate_prints_progress',
     'test_propose_product_bounds_its_search',
     'test_show_resolves_a_renamed_runs_job_file',
-    'test_a_finished_screen_reads_as_one',
     'test_propose_resolve_refuses_to_overwrite_the_partner_set',
     'test_propose_resolve_refuses_an_ec_that_holds_the_product',
 ]
@@ -6870,9 +5650,7 @@ TESTS = [
     "test_derive_from_a_docker_result_drops_the_block_and_writes_its_charge",
     "test_dock_poses_sets_nfinal",
     "test_a_multilayer_mode_is_resolved_whole_by_every_command",
-    "test_the_geometry_gets_the_screen",
     "test_the_env_file_also_resolves_the_binary",
-    "test_explore_screen_takes_a_partners_charge_from_its_smiles",
     "test_propose_refuses_what_is_not_a_reaction_of_two_partners",
     "test_propose_enumerate_lists_water_and_formaldehydes_candidates",
     "test_propose_enumerate_counts_each_symmetry_class_once",
@@ -6902,9 +5680,6 @@ TESTS = [
     "test_propose_enumerate_refuses_a_product_past_max_changes",
     "test_propose_enumerate_given_product_ranks_fewest_changes_first",
     "test_propose_enumerate_mapped_gives_one_candidate",
-    "test_the_screen_runs_on_one_molecule_from_its_geometry",
-    "test_explore_screen_records_stability_and_reaction_energy",
-    "test_explore_screen_marks_an_open_shell_product",
     "test_plan_starts_no_orca",
     "test_plan_keeps_the_two_closest_poses",
     "test_a_charged_pair_carries_its_charge_through_the_plan",
@@ -6914,14 +5689,12 @@ TESTS = [
     "test_plan_resumes_a_matching_unfinished_crest_search",
     "test_plan_reuses_a_hand_derived_or_copied_crest_search",
     "test_ts_passes_refresh_crest_and_replans",
-    "test_ts_passes_crest_ok_to_its_replan",
     "test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on",
     "test_ts_passes_crest_floor_and_replans",
     "test_a_refused_plan_writes_no_consent",
     "test_a_second_tier_is_refused_while_a_plan_waits_in_crest",
     "test_a_late_pair_does_not_renumber_planned_poses",
     "test_a_dead_docking_is_not_a_clean_empty_plan",
-    "test_a_fresh_ts_says_the_docking_died",
     "test_stored_starts_reach_the_plan",
     "test_ts_starts_on_a_planned_folder",
     "test_poses_on_a_later_plan",
@@ -6929,7 +5702,6 @@ TESTS = [
     "test_plan_catches_a_stopped_step",
     "test_a_planned_scan_answers_after_renumbering",
     "test_status_before_a_plan_prints",
-    "test_explore_screen_resumes_and_reports_status",
     "test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest",
     "test_a_rigid_molecules_plan_and_status_name_the_conf_pool",
     "test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied",
@@ -6937,7 +5709,6 @@ TESTS = [
     "test_a_pair_runs_no_search_for_a_supplied_pool",
     "test_ts_asks_for_crest_only_while_a_search_can_run",
     "test_a_pair_accepts_a_supplied_search_without_a_readable_identity",
-    "test_a_one_molecule_screen_measures_the_folder_being_screened",
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",
     "test_a_one_molecule_plan_keeps_charged_concerted",
     "test_a_stopped_one_molecule_plan_keeps_charged_concerted",
@@ -6946,11 +5717,15 @@ TESTS = [
     "test_plan_json_is_schema_five_with_the_nested_bound",
     "test_a_schema_four_plan_makes_ts_ask_for_a_new_plan",
     "test_nested_scans_stay_within_the_plans_bound",
-    "test_a_candidate_the_plan_dropped_gets_no_nested_scan",
     "test_an_unplanned_reaction_is_in_the_table",
     "test_explore_status_names_the_plan_and_saddles",
     "test_status_without_a_plan_prints_only_the_count",
-    "test_ts_plans_first",
+    "test_ts_refuses_a_folder_with_no_plan",
+    "test_the_screen_tier_is_gone",
+    "test_plan_names_the_solvent_once_and_refuses_a_change",
+    "test_the_candidates_file_drops_the_screen_and_reads_an_old_one",
+    "test_the_default_ceiling_is_a_barrier_the_plan_prints",
+    "test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed",
     "test_plan_counts_equal_the_scans_ts_runs",
     "test_the_plans_dock_line_parses_as_chemchi_dock",
     "test_a_rerun_with_more_conformers_keeps_existing_poses",
@@ -6978,35 +5753,13 @@ TESTS = [
     "test_a_lower_conformer_cap_docks_nothing_new",
     "test_a_failed_plan_keeps_its_conformer_cap",
     "test_a_failed_plan_keeps_charged_concerted",
-    "test_the_screen_retries_a_failed_embedding",
-    "test_the_screen_expands_unassigned_stereo",
-    "test_the_embed_budget_bounds_a_slow_species",
-    "test_a_timed_out_embedding_is_a_failure",
-    "test_the_budget_expiring_in_the_last_form_drops_the_species",
-    "test_a_typical_species_is_unchanged_by_the_budget",
-    "test_the_screen_pools_the_embedding_and_matches_the_serial_result",
-    "test_the_threaded_embedding_is_deterministic",
-    "test_a_candidate_with_no_products_is_screened_at_once",
     "test_the_candidates_checkpoint_survives_a_mid_write_failure",
-    "test_a_species_that_raises_fails_only_its_key",
-    "test_a_partner_failure_records_no_candidate",
-    "test_the_screen_reports_embedding_progress",
-    "test_an_interrupt_keeps_the_recorded_candidates",
-    "test_the_screen_checkpoint_survives_a_kill",
-    "test_a_real_interrupt_reaches_the_screen_after_rdkit_has_embedded",
-    "test_a_real_interrupt_reaches_the_screen_while_a_partner_optimises",
-    "test_a_partner_is_exempt_from_the_embedding_budget",
-    "test_explore_screen_writes_at_intervals_not_per_candidate",
     "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",
     "test_a_plan_stopped_in_crest_keeps_its_cap",
-    "test_the_screen_counts_read_the_reference",
-    "test_explore_screen_takes_and_records_the_solvent",
     "test_propose_enumerate_prints_progress",
     "test_explore_arm_resolves_xtbexe_like_run",
-    "test_explore_screen_render_starts_no_process_per_candidate",
     "test_propose_product_bounds_its_search",
     "test_show_resolves_a_renamed_runs_job_file",
-    "test_a_finished_screen_reads_as_one",
     "test_propose_resolve_refuses_to_overwrite_the_partner_set",
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
 ]

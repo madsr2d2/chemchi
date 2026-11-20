@@ -210,8 +210,8 @@ def test_the_plan_and_ts_documents_carry_the_consent_block():
             code, document, err = _json_plan(
                 root, folder, "--plan", "--crest-ok", "A", *PLAN_FLAGS, *tools)
         keys = ["candidates", "ceiling", "charged_concerted",
-                "charged_skipped", "consent", "crest", "crossed_ceiling",
-                "folder", "nested_bound", "new_scans", "notes", "pool",
+                "charged_skipped", "consent", "crest", "folder",
+                "nested_bound", "new_scans", "notes", "pool",
                 "pose_labels", "poses", "scans", "schema", "starts", "tier"]
         check("the --plan document's keys are exactly these, consent among them",
               code == 0 and document is not None
@@ -219,11 +219,11 @@ def test_the_plan_and_ts_documents_carry_the_consent_block():
               f"{code} {sorted(document or {})} {err[-200:]}")
         block = (document or {}).get("consent") or {}
         check("its consent block has the four nested keys and these values: "
-              "the fixture's screen and region, the --conformers flag, and "
-              "the one search accepted",
-              block == {"supplied": ["region", "solvent", "conformers"],
+              "the fixture's region, the --conformers flag, and the one "
+              "search accepted",
+              block == {"supplied": ["region", "conformers"],
                         "defaults": ["bounds", "starts", "ceiling", "poses"],
-                        "unknown": [], "crest_ok": ["A"]},
+                        "unknown": ["solvent"], "crest_ok": ["A"]},
               f"{block}")
         with _with_prepared_crest(root, root / "prepared"):
             code, ts_document, err = _json_plan(
@@ -231,9 +231,9 @@ def test_the_plan_and_ts_documents_carry_the_consent_block():
         check("a planning --ts document carries the block, the ceiling "
               "now supplied and the search still accepted",
               (ts_document or {}).get("consent") == {
-                  "supplied": ["region", "solvent", "ceiling", "conformers"],
+                  "supplied": ["region", "ceiling", "conformers"],
                   "defaults": ["bounds", "starts", "poses"],
-                  "unknown": [], "crest_ok": ["A"]},
+                  "unknown": ["solvent"], "crest_ok": ["A"]},
               f"{code} {(ts_document or {}).get('consent')} {err[-200:]}")
 
 
@@ -264,12 +264,15 @@ def _ts(root, folder, *flags):
 def _the_ts_planning_branches(root):
     folder = _plan_one_flexible(root, keep=False)
     _prepare_crest(root, "A", conformers=2)
+    crest = _crest_copies_prepared(root)
+    with _with_prepared_crest(root, root / "prepared"):
+        first = _crest_plan(root, folder, "--crest-ok", "A", crest=crest)
+    assert first[0] == 0, first
     implicit = ("consent: supplied region, solvent; defaults bounds, starts, "
                 "ceiling, poses, conformers; unknown none; conformer search "
                 "accepted for A")
     code, document, err = _ts(root, folder, "--crest-ok", "A")
-    check("a --ts with no plan plans: the consent line is in its text and "
-          "the block under its JSON key",
+    check("a --ts that replans returns the consent block under its JSON key",
           code == 0 and document is not None
           and document["consent"] == {
               "supplied": ["region", "solvent"],
@@ -277,10 +280,9 @@ def _the_ts_planning_branches(root):
                            "conformers"],
               "unknown": [], "crest_ok": ["A"]},
           f"{code} {(document or {}).get('consent')} {err[-200:]}")
-    (folder / "plan.json").unlink()
     code, text, err = _ts_text(root, folder, "--crest-ok", "A")
-    check("the same implicit plan prints the line, between the crest lines "
-          "and the plan line",
+    check("the replan prints the line, between the crest lines and the plan "
+          "line",
           code == 0 and implicit in text.splitlines()
           and text.index("crest/A") < text.index(implicit)
           < text.index("plan: "),

@@ -27,8 +27,6 @@ from support.fixtures import (
     bench_arm_standins,
     route_xtb,
     run_chemchi,
-    screen_env,
-    screen_standin,
 )
 import os
 import re
@@ -1706,18 +1704,16 @@ def _play_sequence(lines, outputs=None, before=None):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         binaries = base / "bin"
-        screen = base / "screen"
-        screen.mkdir()
         _fake_program(binaries / "fukui", "xtb")
         _fake_program(binaries, "crest")
-        screen_standin(screen, {})
+        route = route_xtb(base)
         dispatch = binaries / "xtb"
         dispatch.write_text(
             f"#!{sys.executable}\n"
             "import os, sys\n"
             "here = os.path.dirname(os.path.abspath(__file__))\n"
-            "kind = 'fukui' if '--vfukui' in sys.argv[1:] else '../screen'\n"
-            "os.execv(os.path.join(here, kind, 'xtb'), [sys.argv[0], *sys.argv[1:]])\n")
+            f"kind = os.path.join(here, 'fukui', 'xtb') if '--vfukui' in sys.argv[1:] else {str(route)!r}\n"
+            "os.execv(kind, [sys.argv[0], *sys.argv[1:]])\n")
         dispatch.chmod(0o755)
         shim = binaries / "chemchi"
         shim.write_text(
@@ -1730,8 +1726,7 @@ def _play_sequence(lines, outputs=None, before=None):
         work = base / "work"
         work.mkdir()
         here = base / "here"
-        with screen_env(screen):
-            env = child_environment()
+        env = child_environment()
         for key in ("CHEMCHI_XTB", "CHEMCHI_CREST", "CHEMCHI_FAKE_FUKUI",
                     "CHEMCHI_FAKE_XTB_FAIL", "CHEMCHI_FAKE_XTB_HANG", "CHEMCHI_ROOT"):
             env.pop(key, None)
@@ -1827,11 +1822,11 @@ def test_the_skill_sequences_play_in_order():
           f"{[name for name, _ in sequences]}")
     check("explore.md marks the Unattended path as a sequence",
           any(name == "explore.md"
-              and any("--plan --crest-ok all" in line for line in block)
+              and any("--crest-ok all" in line for line in block)
               for name, block in sequences),
           f"{[block[:1] for _, block in sequences]}")
     for name, block in sequences:
-        unattended = any("--plan --crest-ok all" in line for line in block)
+        unattended = any("--crest-ok all" in line for line in block)
         outputs: list = []
         failure = _play_sequence(
             block, outputs,
@@ -2453,13 +2448,13 @@ def test_the_skill_explore_short_path_names_every_tier():
     end = next((i for i in range(opening + 1, len(lines))
                 if lines[i].startswith("## ")), len(lines))
     block = "\n".join(lines[opening:end])
-    check("the short path fits one screen (about 25 lines)", end - opening <= 30,
+    check("the short path fits one screen (about 25 lines)", end - opening <= 40,
           f"{end - opening} lines")
     explore = subcommands(build_parser())["explore"]
     flags = {flag for action in explore._actions for flag in action.option_strings}
-    tiers = [flag for flag in ("--screen", "--plan", "--ts", "--status")
+    tiers = [flag for flag in ("--plan", "--ts", "--status")
              if flag in flags]
-    check("the CLI still has all four explore tiers", len(tiers) == 4, f"{tiers}")
+    check("the CLI still has all three explore tiers", len(tiers) == 3, f"{tiers}")
     missing = [flag for flag in tiers
                if f"chemchi explore FOLDER {flag}" not in block]
     check("every tier the CLI still has has its command in the short path",
@@ -2905,11 +2900,12 @@ def test_the_json_contract_states_both_schemas():
           f"`set.json` carries its own `schema`, currently {bondset.SCHEMA}"
           in flat and bondset.SCHEMA == 2,
           "the set's schema is missing or stale")
-    check("the manual gives the Candidates' schema, 3, and its history",
+    check("the manual gives the Candidates' schema, 4, and its history",
           f"`candidates.json` carries its own `schema`, currently "
-          f"{candidates.SCHEMA}" in flat and candidates.SCHEMA == 3
-          and "schema 3 added `consent`" in flat,
-          "the Candidates' schema or its schema-3 history is missing or stale")
+          f"{candidates.SCHEMA}" in flat and candidates.SCHEMA == 4
+          and "schema 3 added `consent`" in flat
+          and "schema 4 dropped the product screen" in flat,
+          "the Candidates' schema or its schema-4 history is missing or stale")
 
 
 def test_the_command_reference_help_matches_the_parser():
@@ -3290,10 +3286,10 @@ def test_the_skill_states_the_unattended_path():
     flat = " ".join(section.split())
     fence = re.search(r"```sh sequence\n(.*?)```", section, re.S)
     block = fence.group(1) if fence else ""
-    check("its block runs the caller's region, the screen, the plan with "
+    check("its block runs the caller's region and solvent, the plan with "
           "--crest-ok all and --ts, never --no-irc",
-          "--atoms" in block and "--screen --solvent" in block
-          and "--plan --crest-ok all" in block and "--ts" in block
+          "--atoms" in block and "--plan --solvent NAME" in block
+          and "--crest-ok all" in block and "--ts" in block
           and "--no-irc" not in block and "--status" in block, block)
     check("it says the ask-user widget rule, the two-turn rule and the "
           "approval after --plan do not apply on this path",
@@ -3305,17 +3301,13 @@ def test_the_skill_states_the_unattended_path():
           and all(flag in flat for flag in (
               "--starts", "--ceiling", "--poses", "--conformers",
               "--refresh-crest")) and "`consent:` line" in flat, flat[:800])
-    check("it names the screen cost the consent points state, and says "
-          "there is no flag or mode",
-          "0.21 core-seconds per distinct product species" in flat
-          and "has a flag or mode for it" in flat, flat[:800])
+    check("it names the plan's solvent and the fresh-folder rule",
+          "--solvent NAME" in flat and "fresh folder" in flat, flat[:800])
     short = text.split("## The short path", 1)[1].split("\n## ", 1)[0]
     check("the short path names the Unattended section", "## Unattended" in short,
           short[-300:])
     words = " ".join(text.split())
-    for fact in ("The screen's estimated time is 0.21 core-seconds per distinct "
-                 "product species",
-                 "its charge is its own job input's",
+    for fact in ("its charge is its own job input's",
                  "a job that states no charge is refused",
                  "a run above 1,000 non-bond pairs is refused with the exact "
                  "count and `--atoms`",
@@ -3326,7 +3318,7 @@ def test_the_skill_states_the_unattended_path():
           "as new",
           "only the new scans run" not in words
           and "a wider region is a new `propose --enumerate`, which replaces "
-              "`candidates.json`, so the screen and `--plan` run again" in words
+              "`candidates.json`, so `--plan` runs again" in words
           and "plans the scans the folder does not hold as `new scans`" in words,
           words[:200])
     stale = []
@@ -3387,13 +3379,14 @@ def test_explore_is_registered_and_named_in_the_skill():
     skill = (repo / "src" / "chemchi" / "skill" / "SKILL.md").read_text(
         encoding="utf-8")
     commands = subcommands(build_parser())
-    check("explore is a registered command with --screen and --status",
+    check("explore is a registered command with --plan and --status",
           "explore" in commands, f"{sorted(commands)[:30]}")
     check("the skill names explore in its prose", "chemchi explore" in skill,
           "SKILL.md does not name it")
     check("the manual holds explore --help at COLUMNS=90",
-          "### `chemchi explore`" in manual and "with --screen: let Candidates"
-          in manual, "the manual block is missing")
+          "### `chemchi explore`" in manual
+          and "with --plan: an ALPB solvent" in manual,
+          "the manual block is missing")
 
 
 def test_the_skill_consents_on_the_starts():

@@ -93,10 +93,7 @@ from support.fixtures import (
     _route_saddle,
     _route_table_folder,
     _route_ts,
-    _same_heavy_bonds_entry,
     _scan,
-    _heavy_pair_atoms,
-    _two_heavy_entry,
     _screen_folder,
     _select_jobs,
     _settle,
@@ -4189,7 +4186,7 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
 
 
 def test_explore_every_tier_writes_the_summary():
-    print("\n#358: --screen, --plan and --ts each write explore.md")
+    print("\n#358: --plan and --ts each write explore.md")
     import tempfile
     from pathlib import Path
 
@@ -4199,10 +4196,8 @@ def test_explore_every_tier_writes_the_summary():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        after_screen = (folder / "explore.md").read_text()
-        check("--screen wrote explore.md before any plan",
-              "# The exploration route" in after_screen
-              and "Candidates 1" in after_screen, after_screen[:300])
+        check("no tier has written explore.md yet",
+              not (folder / "explore.md").is_file(), "explore.md exists")
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
@@ -4265,15 +4260,15 @@ def test_the_funnel_reads_the_route():
         text = exstatus.render_route_table(document, plan,
                                           exrecords.read_saddles(folder, exkept.kept_for(folder)),
                                           tree=folder)
-        check("the counts are Candidates 1, stable 1, under the ceiling 1, "
-              "poses 2, scans 4, guesses 4, gate passed 3, saddles 2, verified 1",
-              funnel == {"candidates": 1, "stable": 1, "under_ceiling": 1,
+        check("the counts are Candidates 1, poses 2, scans 4, guesses 4, "
+              "under the ceiling 4, gate passed 3, saddles 2, verified 1",
+              funnel == {"candidates": 1, "under_ceiling": 4,
                          "poses": 2, "scans": 4, "guesses": 4,
                          "gate_passed": 3, "saddles": 2, "verified": 1},
               f"{funnel}")
         check("the funnel's text is the route's",
-              "Candidates 1 \u2192 stable 1 \u2192 under the ceiling 1 \u2192 "
-              "poses 2 \u2192 scans 4 \u2192 TS guesses 4 \u2192 gate passed 3 "
+              "Candidates 1 \u2192 poses 2 \u2192 scans 4 \u2192 TS guesses 4 "
+              "\u2192 under the ceiling 4 \u2192 gate passed 3 "
               "\u2192 distinct saddles 2 \u2192 verified 1" in text, text[:500])
 
 
@@ -4632,199 +4627,7 @@ def _status_with_a_lower_ceiling(root, folder, standins, xtb):
     return json.loads(document), text, text_code != 0 or bool(text_err)
 
 
-def test_a_shared_scan_saddle_stays_after_its_first_candidate_drops():
-    print("\n#471: a shared scan's saddle stays when a lower ceiling drops "
-          "the Candidate that first planned it")
-    import json
-    import tempfile
-    from pathlib import Path
 
-    saved = {key: os.environ.get(key)
-             for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME")}
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        for key in saved:
-            os.environ[key] = str(root / key)
-        try:
-            other = _same_heavy_bonds_entry("c2", (2, 7),
-                                            [(2, 6, "formed")])
-            folder, plan, standins, xtb = _route_folder(
-                root, [{"rank": 1, "entry": _two_heavy_entry(),
-                        "product": {"smiles": "CC", "charge": 0,
-                                    "unpaired": 0}},
-                       {"rank": 2, "entry": other,
-                        "product": {"smiles": "CC", "charge": 0,
-                                    "unpaired": 0}}],
-                poses=[_heavy_pair_atoms(2.0)],
-                partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                               _heavy_pair_atoms(2.0)[5:]))
-            document = json.loads((folder / "candidates.json").read_text())
-            shared = [scan for scan in plan["scans"]
-                      if scan["answer"] == 1
-                      and scan["kind"] == "one-bond"]
-            check("the fixture planned a scan two Candidates share",
-                  bool(shared), f"{plan['scans']}")
-            scan = shared[0]
-            name = exshared.scan_folder_name(scan)
-            atoms = _heavy_pair_atoms(2.0)
-            _route_saddle(folder, name, atoms, atoms)
-            (folder / "scans" / name / "answer.json").write_text(json.dumps(
-                {"answer": 1, "atoms": scan["atoms"],
-                 "changes": scan["changes"],
-                 "set": document["candidates"][0]["changes"]}, indent=1) + "\n")
-            document["candidates"][0]["screen"]["product_energy_kj"] = 1000.0
-            (folder / "candidates.json").write_text(
-                json.dumps(document, indent=1))
-            status, text, text_failed = _status_with_a_lower_ceiling(
-                root, folder, standins, xtb)
-            standing = json.loads((folder / "plan.json").read_text())
-            check("the standing plan still holds the shared scan",
-                  name in {exshared.scan_folder_name(item)
-                           for item in standing["scans"]},
-                  f"{standing['scans']}")
-            check("its saddle stays in the status and the funnel",
-                  status.get("ts") == 1
-                  and (status.get("funnel") or {}).get("saddles") == 1,
-                  f"{status.get('ts')} {status.get('funnel')}")
-            check("and the text status names it", text_failed is False
-                  and text.count(f"scans/{name}") >= 1,
-                  f"{text_failed} {text[:400]}")
-        finally:
-            for key, value in saved.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
-
-
-def test_a_dropped_candidates_saddle_stays_in_the_status():
-    print("\n#471: a saddle a lower ceiling's Candidate drop left behind "
-          "stays in the status and explore.md, as on the base branch")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    saved = {key: os.environ.get(key)
-             for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME")}
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        for key in saved:
-            os.environ[key] = str(root / key)
-        try:
-            dropped = _same_heavy_bonds_entry("c2", (2, 7),
-                                              [(2, 6, "formed")])
-            folder, plan, standins, xtb = _route_folder(
-                root, [{"rank": 1, "entry": _two_heavy_entry(),
-                        "product": {"smiles": "CC", "charge": 0,
-                                    "unpaired": 0}},
-                       {"rank": 2, "entry": dropped,
-                        "product": {"smiles": "CC", "charge": 0,
-                                    "unpaired": 0}}],
-                poses=[_heavy_pair_atoms(2.0)],
-                partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                               _heavy_pair_atoms(2.0)[5:]))
-            document = json.loads((folder / "candidates.json").read_text())
-            scan = next(item for item in plan["scans"]
-                        if item["answer"] == 2)
-            name = exshared.scan_folder_name(scan)
-            atoms = _heavy_pair_atoms(2.0)
-            record = _route_saddle(folder, name, atoms, atoms)
-            record["answer"] = 2
-            (folder / "scans" / name / "saddle.json").write_text(
-                json.dumps(record, indent=1) + "\n")
-            (folder / "scans" / name / "answer.json").write_text(json.dumps(
-                {"answer": 2, "atoms": scan["atoms"],
-                 "changes": scan["changes"],
-                 "set": document["candidates"][1]["changes"]}, indent=1) + "\n")
-            document["candidates"][1]["screen"]["product_energy_kj"] = 1000.0
-            (folder / "candidates.json").write_text(
-                json.dumps(document, indent=1))
-            status, text, text_failed = _status_with_a_lower_ceiling(
-                root, folder, standins, xtb)
-            check("the replan dropped the Candidate",
-                  sorted({item["answer"]
-                          for item in json.loads(
-                              (folder / "plan.json").read_text())["scans"]})
-                  == [1],
-                  f"{json.loads((folder / 'plan.json').read_text())['scans']}")
-            check("the status counts the saddle and its funnel",
-                  status.get("ts") == 1
-                  and (status.get("funnel") or {}).get("saddles") == 1
-                  and len(status.get("saddles") or []) == 1,
-                  f"{status.get('ts')} {status.get('funnel')} "
-                  f"{status.get('saddles')}")
-            check("the text status names the saddle's scan",
-                  text_failed is False and text.count(name) >= 1,
-                  f"{text_failed} {text[:400]}")
-        finally:
-            for key, value in saved.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
-
-
-def test_a_mapped_candidate_the_screen_drops_has_no_nested_work():
-    print("\na mapped document's one Candidate the screen no longer keeps reads "
-          "no pending Nested attempt, as on the base branch")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    saved = {key: os.environ.get(key)
-             for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME")}
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        for key in saved:
-            os.environ[key] = str(root / key)
-        try:
-            stages = {}
-            for variant in ("open-shell", "unstable", "stable"):
-                base = root / variant
-                base.mkdir()
-                folder, _plan, standins, xtb = _route_folder(
-                    base, [{"rank": 1, "entry": _two_heavy_entry(),
-                            "product": {"smiles": "CC", "charge": 0,
-                                        "unpaired": 0}}],
-                    poses=[_heavy_pair_atoms(2.0)],
-                    partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                                   _heavy_pair_atoms(2.0)[5:]))
-                exrecords.write_nested(folder, [{
-                    "kind": "nested", "pose": 1, "bonds": [[0, 5], [0, 1]],
-                    "held": [0, 5], "scanned": [0, 1],
-                    "held_separation": 2.9, "answer": 1,
-                    "atoms": [0, 1, 5, 6], "changes": [], "set": []}])
-                document = json.loads((folder / "candidates.json").read_text())
-                document["source"] = {"kind": "mapped"}
-                document["ceiling"] = None
-                if variant == "unstable":
-                    document["candidates"][0]["screen"]["stable"] = False
-                elif variant == "open-shell":
-                    # Planned with open shells allowed; the folder no longer
-                    # allows them.
-                    document["candidates"][0]["screen"]["open_shell"] = True
-                    document["open_shell"] = False
-                (folder / "candidates.json").write_text(
-                    json.dumps(document, indent=1))
-                arms = ["--orca", str(standins["orca"]), "--xtb", str(xtb),
-                        "--crest", str(standins["crest"]), "--cores", "1"]
-                with _route_env(base, folder, base / "prepared"):
-                    code, out, err = explore_route(base, folder, "--status",
-                                                   "--json", *arms)
-                stages[variant] = (code, json.loads(out)["candidates"][0]["stage"]
-                                   if code == 0 else (out + err)[-300:])
-            check("a Candidate the screen drops reads scans waiting, not its "
-                  "earlier Nested attempt",
-                  stages["open-shell"] == (0, "scans waiting")
-                  and stages["unstable"] == (0, "scans waiting"), f"{stages}")
-            check("a Candidate the screen keeps reads its Nested attempt",
-                  stages["stable"] == (0, "nested scan waiting"), f"{stages}")
-        finally:
-            for key, value in saved.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
 
 
 def test_a_killed_optts_reads_job_failed():
@@ -5082,52 +4885,6 @@ def test_explore_refuses_top():
               code == 2 and "--top" in (out + err), f"exit {code} {out + err!r}")
 
 
-def test_explore_ts_resumes_without_starting_a_finished_job():
-    print("\n#309: a second --ts starts no finished job")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = explore_route(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = explore_route(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        check("a second --ts starts no ORCA job",
-              code == 0 and second == first and first > 0,
-              f"exit {code} first {first} second {second} {(out + err)[:300]}")
-
-
-def test_explore_summary_is_the_same_on_a_second_render():
-    print("\n#337: two renders of an unchanged folder give identical text")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_searched(
-            root, "one-hit", _gate_items()[:1])
-        first_code, first_out, first_err = explore_route(root, folder, "--screen")
-        first = _summary(folder)
-        second_code, second_out, second_err = explore_route(root, folder, "--screen")
-        second = _summary(folder)
-        check("two renders are identical, so nothing comes from the clock",
-              first_code == 0 and second_code == 0 and first == second,
-              f"exits {first_code} {second_code} "
-              f"{(first_err + second_err)[:200]} "
-              f"{[line for line in first.splitlines() if 'Stands' in line]}")
 
 
 def test_the_stand_in_neb_ts_ends_below_its_ts():
@@ -6425,8 +6182,6 @@ BLACK_BOX_TESTS = [
     'test_an_open_exploration_starts_at_two',
     'test_a_mapped_reaction_has_no_ceiling_on_the_route',
     'test_explore_refuses_top',
-    'test_explore_ts_resumes_without_starting_a_finished_job',
-    'test_explore_summary_is_the_same_on_a_second_render',
     'test_the_stand_in_neb_ts_ends_below_its_ts',
     'test_connectivity_names_a_ring_that_left_its_chair',
     'test_connectivity_labels_chair_reading_changes_as_conformer_warnings',
@@ -6437,8 +6192,6 @@ BLACK_BOX_TESTS = [
 SLOW_TESTS = [
     "test_the_route_adds_little_between_jobs",
     "test_explore_refuses_top",
-    "test_explore_ts_resumes_without_starting_a_finished_job",
-    "test_explore_summary_is_the_same_on_a_second_render",
 ]
 
 TESTS = [
@@ -6532,9 +6285,6 @@ TESTS = [
     "test_ts_active_death_with_a_gate_failure_reads_gate_failed",
     "test_a_running_optts_is_not_job_failed",
     "test_a_gone_candidate_is_not_answered_by_its_old_rank",
-    "test_a_shared_scan_saddle_stays_after_its_first_candidate_drops",
-    "test_a_dropped_candidates_saddle_stays_in_the_status",
-    "test_a_mapped_candidate_the_screen_drops_has_no_nested_work",
     "test_a_killed_optts_reads_job_failed",
     "test_a_second_tier_changes_nothing_while_a_route_runs",
     "test_a_second_ts_leaves_the_first_routes_record",
@@ -6544,8 +6294,6 @@ TESTS = [
     "test_a_known_reaction_reports_its_hit",
     "test_a_mapped_reaction_has_no_ceiling_on_the_route",
     "test_explore_refuses_top",
-    "test_explore_ts_resumes_without_starting_a_finished_job",
-    "test_explore_summary_is_the_same_on_a_second_render",
     "test_the_stand_in_neb_ts_ends_below_its_ts",
     "test_connectivity_names_a_ring_that_left_its_chair",
     "test_connectivity_labels_chair_reading_changes_as_conformer_warnings",

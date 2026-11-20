@@ -205,15 +205,29 @@ def read_scan_profile(path: Path | str) -> list:
             found.append((float(match.group(1)), atoms))
     return found
 
-def scan_guess(profile: list):
-    """A scan's TS guess: the highest frame's atoms when the log holds exactly
-    19 frames and that frame is neither the first nor the last; else None."""
+def scan_peak(profile: list):
+    """A scan's TS guess and its frame energy: the highest frame when the log
+    holds exactly 19 frames and that frame is neither the first nor the last,
+    as `(atoms, energy)`; else None."""
     if len(profile) != SCAN_POINTS:
         return None
     top = max(range(len(profile)), key=lambda index: profile[index][0])
     if top in (0, len(profile) - 1):
         return None
-    return profile[top][1]
+    return profile[top][1], profile[top][0]
+
+def scan_guess(profile: list):
+    """A scan's TS guess atoms, or None when the scan has no peak."""
+    peak = scan_peak(profile)
+    return None if peak is None else peak[0]
+
+def scan_barrier_kj(profile: list, reference: Reference | None) -> float | None:
+    """A scan guess's barrier against `reference.json`, in kJ/mol, or None
+    when the scan has no peak or no reference measures it."""
+    peak = scan_peak(profile)
+    if peak is None or reference is None or reference.energy_eh is None:
+        return None
+    return (peak[1] - reference.energy_eh) * EH_TO_KJ_PER_MOL
 
 def _route_keywords(run_type: str, solvent: str | None) -> str:
     return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
@@ -615,6 +629,7 @@ class RouteRun:
         self.charge = 0
         self.mult = 1
         self.scans: dict = {}
+        self.barriers: dict = {}
         self.guesses: dict = {}
         self.passes: list = []
         self.kept: list = []
@@ -650,6 +665,7 @@ class RouteRun:
         source = ((self.plan.pool or {}).get("source")) or "dock"
         self.poses = {pose.index: pose for pose in source_poses(self.tree, source)}
         self.entries = route_scan_entries(self.tree)
+        self.reference = read_reference(self.tree)
         self.charge, self.mult = pair_charge_mult(self.arm, self.tree,
                                                   self.document)
 
@@ -685,8 +701,7 @@ class RouteRun:
         # replanned to a lower ceiling leaves the dropped Candidate's
         # `set.json` behind, and its work is work the plan never showed.
         kept_ranks = {candidate["rank"] for candidate in chosen(
-            self.document, self.plan.ceiling,
-            bool(self.document.open_shell), read_reference(self.tree))}
+            self.document, None, True, read_reference(self.tree))}
         sets = self._nested_sets(kept_ranks)
         kept = self.kept_set()
         saddles = read_saddles(self.tree, kept)
@@ -823,9 +838,24 @@ class RouteRun:
             self.timing("scan", entry["folder"], start, time.time())
         profile = read_scan_profile(job / "xtbscan.log")
         self.scans[entry["folder"]] = scan_guess(profile)
+        self.barriers[entry["folder"]] = scan_barrier_kj(
+            profile, self.reference)
 
     def run_stages(self, name: str) -> None:
         if self.stop.is_set():
+            return
+        barrier = self.barriers.get(name)
+        if barrier is None:
+            # No reference means no barrier: the guess cannot be judged
+            # against a missing zero, so it starts nothing.
+            self.notes.append(f"{name}: the guess's barrier is unknown without "
+                              "reference.json; no OptTS")
+            return
+        ceiling = self.plan.ceiling
+        if ceiling is not None and barrier > ceiling:
+            self.notes.append(f"{name}: the guess's barrier {barrier:.1f} "
+                              f"kJ/mol is above the ceiling {ceiling:g}; "
+                              "no OptTS")
             return
         scan = self._entry(name)
         folder = route_scan_paths(self.tree, scan)
@@ -955,7 +985,7 @@ class RouteRun:
             kept.append(candidate)
         self._record_merges(merged_into)
         self.kept = kept
-        self.reference = read_reference(self.tree)
+        self.reference = self.reference or read_reference(self.tree)
 
     def _record_merges(self, merged_into: dict) -> None:
         # Record the saddle each folded pass was absorbed by, so a render

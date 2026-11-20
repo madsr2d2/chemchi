@@ -572,112 +572,6 @@ KEPT_AFTER = ("    return exkept.kept_for(tree, document, None, "
               "sets=sets, poses=poses)")
 
 
-def test_compare_trees_replanned_status_detects_hidden_saddles():
-    print("\na lower ceiling's replan keeps a dropped scan's saddle in the "
-          "status, and hiding it is reported on the post-replan reads")
-    with tempfile.TemporaryDirectory() as tmp:
-        scratch = Path(tmp)
-        template = compare_trees.build_fixtures(scratch / "fixtures")
-        standins = compare_trees.build_standins(scratch / "bin")
-
-        def run(folder, high_rank, shared):
-            scenario = _scenario_named(f"replan:{folder}")
-            outcomes = compare_trees.run_scenario(
-                scenario, Path(CHECKOUT), template, scratch / f"run-{folder}",
-                standins)
-            fixture = scratch / f"run-{folder}" / "tree" / folder
-            plan = json.loads((fixture / "plan.json").read_text())
-            saddle = next((fixture / "scans").glob("*/saddle.json")).parent.name
-            return (plan, saddle, json.loads(outcomes[3].stdout),
-                    outcomes[2].stdout)
-
-        shared_plan, shared_saddle, shared_status, shared_text = run(
-            "replan_shared", 1, True)
-        dropped_plan, dropped_saddle, dropped_status, dropped_text = run(
-            "replan_dropped", 2, False)
-        shared_bonds = [tuple(tuple(pair) for pair in scan["bonds"])
-                        for scan in shared_plan["scans"]]
-        check("the shared replan keeps only the merged shared scan and "
-              "Candidate 2's scans",
-              ((0, 5),) in shared_bonds and ((1, 6),) not in shared_bonds
-              and ((0, 5), (1, 6)) not in shared_bonds
-              and any(scan["answer"] == 2 for scan in shared_plan["scans"]),
-              shared_bonds)
-        check("the dropped replan keeps only Candidate 1's scans",
-              bool(dropped_plan["scans"])
-              and all(scan["answer"] == 1 for scan in dropped_plan["scans"]),
-              [(scan["bonds"], scan["answer"]) for scan in dropped_plan["scans"]])
-        for name, status, text, saddle in (
-                ("replan_shared", shared_status, shared_text, shared_saddle),
-                ("replan_dropped", dropped_status, dropped_text, dropped_saddle)):
-            check(f"{name}: the status keeps the historical saddle",
-                  status.get("ts") == 1
-                  and (status.get("funnel") or {}).get("saddles") == 1
-                  and len(status.get("saddles") or []) == 1,
-                  f"{status.get('ts')} {status.get('funnel')} "
-                  f"{status.get('saddles')}")
-            check(f"{name}: its text names the recorded scan",
-                  saddle in text, f"{saddle} {text[:400]}")
-        check("the shared saddle's folder is the shared scan's",
-              shared_saddle == "p1-0-5", shared_saddle)
-
-        old = _copy_src(scratch, "old")
-        new = _copy_src(scratch, "new", [(
-            "src/chemchi/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
-        code, out, err = _tool(None, str(old), str(new), "--only", "explore")
-        blocks = _case_blocks(out)
-        check("the run exits 1", code == 1, (out + err)[-1200:])
-        check("the plan and replan steps are equal",
-              not ({"explore[replan_shared]:plan-1500",
-                    "explore[replan_shared]:replan-250",
-                    "explore[replan_dropped]:plan-1500",
-                    "explore[replan_dropped]:replan-250"} & blocks),
-              sorted(blocks))
-        check("every post-replan status read differs",
-              {"explore[replan_shared]:status",
-               "explore[replan_shared]:status:json",
-               "explore[replan_dropped]:status",
-               "explore[replan_dropped]:status:json"} <= blocks,
-              sorted(blocks))
-
-
-def test_compare_trees_mapped_status_detects_stale_nested_attempts():
-    print("\na mapped Candidate the screen drops reads no pending Nested "
-          "attempt, and losing that filter is reported")
-    with tempfile.TemporaryDirectory() as tmp:
-        scratch = Path(tmp)
-        template = compare_trees.build_fixtures(scratch / "fixtures")
-        standins = compare_trees.build_standins(scratch / "bin")
-        stages = {}
-        for variant in ("unstable", "open-shell", "stable"):
-            scenario = _scenario_named(f"mapped:{variant}")
-            outcomes = compare_trees.run_scenario(
-                scenario, Path(CHECKOUT), template,
-                scratch / f"run-{variant}", standins)
-            stages[variant] = json.loads(outcomes[2].stdout)["candidates"][0]["stage"]
-        check("the screen's two refusals read scans waiting and the kept one "
-              "reads nested scan waiting",
-              stages == {"unstable": "scans waiting",
-                         "open-shell": "scans waiting",
-                         "stable": "nested scan waiting"}, stages)
-
-        old = _copy_src(scratch, "old")
-        new = _copy_src(scratch, "new", [(
-            "src/chemchi/core/explore_kept.py",
-            "by_screen=one_consent(document))", "by_screen=False)")])
-        code, out, err = _tool(None, str(old), str(new), "--only", "explore")
-        blocks = _case_blocks(out)
-        check("the run exits 1", code == 1, (out + err)[-1200:])
-        check("both excluded cases differ on both reads",
-              {"explore[mapped_unstable]:status",
-               "explore[mapped_unstable]:status:json",
-               "explore[mapped_open_shell]:status",
-               "explore[mapped_open_shell]:status:json"} <= blocks,
-              sorted(blocks))
-        check("the stable positive control stays equal",
-              not ({"explore[mapped_stable]:status",
-                    "explore[mapped_stable]:status:json"} & blocks),
-              sorted(blocks))
 
 
 CACHE_RELINK_EDIT = (
@@ -702,12 +596,6 @@ def test_compare_trees_stateful_execution_preserves_each_step():
         old = _copy_src(scratch, "old")
         warm_new = _copy_src(scratch, "warm-new", [CACHE_RELINK_EDIT])
         resume_new = _copy_src(scratch, "resume-new", [CACHE_PENDING_EDIT])
-        kept_new = _copy_src(scratch, "kept-new", [(
-            "src/chemchi/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
-        mapped_new = _copy_src(scratch, "mapped-new", [(
-            "src/chemchi/core/explore_kept.py",
-            "by_screen=one_consent(document))", "by_screen=False)")])
-
         resetting = _checkout_with(scratch, "resetting", [(
             "tests/compare_trees.py",
             "    for step in scenario.steps:\n",
@@ -732,47 +620,6 @@ def test_compare_trees_stateful_execution_preserves_each_step():
         listed_cases = [line for line in listed.splitlines()
                         if not line.startswith("note")]
         check("omitting the append misses the resumed-convergence loss",
-              code == 0
-              and _compare_summary(out) == (len(listed_cases), 0),
-              (out + err)[-1200:])
-
-        noreplan = _checkout_with(scratch, "noreplan", [(
-            "tests/compare_trees.py",
-            "    steps = [*_replan_plan_steps(folder, high_rank, shared)]",
-            "    steps = [_replan_plan_steps(folder, high_rank, shared)[0]]")])
-        code, out, err = _tool(noreplan, str(old), str(kept_new),
-                               "--only", "explore")
-        _, listed, _ = _tool(noreplan, "--list", "--only", "explore")
-        listed_cases = [line for line in listed.splitlines()
-                        if not line.startswith("note")]
-        check("omitting the replan misses the hidden saddle",
-              code == 0
-              and _compare_summary(out) == (len(listed_cases), 0),
-              (out + err)[-1200:])
-
-        nostatus = _checkout_with(scratch, "nostatus", [(
-            "tests/compare_trees.py",
-            "    steps.extend(_replan_status_steps(folder))", "    pass")])
-        code, out, err = _tool(nostatus, str(old), str(kept_new),
-                               "--only", "explore")
-        _, listed, _ = _tool(nostatus, "--list", "--only", "explore")
-        listed_cases = [line for line in listed.splitlines()
-                        if not line.startswith("note")]
-        check("omitting the post-plan status misses the hidden saddle",
-              code == 0
-              and _compare_summary(out) == (len(listed_cases), 0),
-              (out + err)[-1200:])
-
-        nomapped = _checkout_with(scratch, "nomapped", [(
-            "tests/compare_trees.py",
-            'MAPPED_VARIANTS = ("unstable", "open-shell", "stable")',
-            "MAPPED_VARIANTS = ()")])
-        code, out, err = _tool(nomapped, str(old), str(mapped_new),
-                               "--only", "explore")
-        _, listed, _ = _tool(nomapped, "--list", "--only", "explore")
-        listed_cases = [line for line in listed.splitlines()
-                        if not line.startswith("note")]
-        check("omitting the mapped scenarios misses the stale Nested attempt",
               code == 0
               and _compare_summary(out) == (len(listed_cases), 0),
               (out + err)[-1200:])
@@ -876,8 +723,6 @@ TESTS = [
     "test_compare_trees_liveness_reads_the_process_table",
     "test_compare_trees_warm_reads_detect_lost_first_geometry_orders",
     "test_compare_trees_resumed_reads_detect_lost_pending_convergence",
-    "test_compare_trees_replanned_status_detects_hidden_saddles",
-    "test_compare_trees_mapped_status_detects_stale_nested_attempts",
     "test_compare_trees_stateful_execution_preserves_each_step",
     "test_compare_trees_scenarios_are_isolated",
 ]

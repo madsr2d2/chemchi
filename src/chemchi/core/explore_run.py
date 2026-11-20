@@ -90,17 +90,22 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
 
 
 def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:
-    """The route's TS tier. A folder with no `plan.json` runs the planning
-    tier's steps first, so `--ts` on a screened folder needs no separate
-    `--plan` call. A flag that changes the plan replans first, and the
-    planning tier's lines are shown with the route's."""
+    """The route's TS tier. A folder with no readable `plan.json` is refused,
+    naming the plan command: the ceiling lives in the plan, and an old plan
+    is never replaced by this call. A flag that changes the plan replans
+    first, and the planning tier's lines are shown with the route's."""
     folder = Path(options.folder)
     plan = exrecords.read_plan(folder)
-    replan = (plan is None or options.starts is not None
+    if plan is None:
+        raise ExploreError(f"explore --ts: {folder} holds no plan this chemchi "
+                           "reads: run "
+                           f"`explore {folder} --plan --solvent NAME` first")
+    replan = (options.starts is not None
               or options.charged_concerted or options.ceiling is not None
               or options.poses is not None or options.conformers is not None
               or options.refresh_crest is not None
-              or options.crest_floor is not None)
+              or options.crest_floor is not None
+              or options.crest_ok is not None)
     plan_lines: list = []
     plan_extra: dict = {}
     if replan:

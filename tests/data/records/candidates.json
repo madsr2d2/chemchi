@@ -1,5 +1,5 @@
 {
- "schema": 2,
+ "schema": 4,
  "partners": [
   {
    "label": "A",
@@ -29,8 +29,7 @@
      0,
      4
     ]
-   ],
-   "energy_kj": -52509.992789598
+   ]
   },
   {
    "label": "B",
@@ -60,8 +59,7 @@
      0,
      4
     ]
-   ],
-   "energy_kj": -52509.992789598
+   ]
   }
  ],
  "bounds": {
@@ -74,7 +72,6 @@
   "kind": "enumerated"
  },
  "solvent": null,
- "open_shell": false,
  "ceiling": 250.0,
  "starts": 2,
  "candidates": [
@@ -122,13 +119,7 @@
      "charge": 0,
      "unpaired": 0
     }
-   ],
-   "screen": {
-    "stable": true,
-    "product_energy_kj": -105019.985579196,
-    "above_ceiling": false,
-    "open_shell": false
-   }
+   ]
   }
  ]
 }

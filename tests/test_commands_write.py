@@ -85,8 +85,6 @@ from support.fixtures import (
     route_xtb,
     run_json,
     run_chemchi,
-    screen_env,
-    screen_standin,
     pair_request,
     xtb_dock_job,
 )
@@ -110,13 +108,6 @@ def _docker_input_without_a_result(root):
     (root / "guest.xyz").write_text("2\n0 1\nO 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
     return root
 
-
-def _screen_one_molecule(root, folder):
-    """Screen a one-molecule folder with the suite's stand-in xtb."""
-    screen = screen_standin(root, {})
-    with screen_env(root):
-        return explore_route(root, folder, "--screen", "--solvent", "none",
-                        "--xtb", str(screen), "--cores", "1")
 
 
 def _slow_dying_xtb(root):
@@ -2369,7 +2360,6 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
         for name in ("candidates.json", "plan.json", "reference.json"):
             (folder / name).unlink(missing_ok=True)
         _one_molecule_proposed_folder(root, "reaction", "C=CC")
-        screened = _screen_one_molecule(root, folder)
         second, out2, err2 = one_molecule_plan(root, folder)
         after = (folder / "conf" / "1" / "job.xyz").read_text()
         plan2 = (json.loads((folder / "plan.json").read_text())
@@ -2378,9 +2368,8 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
               first == 0 and plan1.get("pool") == {"source": "conf"}
               and len(plan1.get("scans") or []) > 0,
               f"{first} {plan1.get('pool')} {(err1 or '')[-300:]}")
-        check("the propene screen runs and the second plan exits 0",
-              screened[0] == 0 and second == 0,
-              f"{screened[0]} {second} {(out2 + err2)[-400:]}")
+        check("the propene plan exits 0",
+              second == 0, f"{second} {(out2 + err2)[-400:]}")
         check("conf/ is rebuilt with the new molecule's member geometry",
               before != after, "conf/1/job.xyz is byte-for-byte unchanged")
         check("the rebuilt pool plans the propene Candidate's scans",
@@ -2649,17 +2638,9 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
-        screen = screen_standin(root, {})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        assert code == 0, (out, err)
         document = json.loads((folder / "candidates.json").read_text())
-        document["ceiling"] = 250.0
-        for candidate in document["candidates"]:
-            candidate["screen"]["above_ceiling"] = None
-            candidate["screen"]["product_energy_kj"] = -40.0
+        document["schema"] = 4
+        document["solvent"] = "none"
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         crest = root / "dying-crest"
         crest.write_text("#!/bin/sh\n"

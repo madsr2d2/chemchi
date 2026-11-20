@@ -1,5 +1,5 @@
-"""The exploration's status and rendering: the screen and route
-tables, the funnel, the status rows and the CREST facts they print.
+"""The exploration's status and rendering: the route table, the funnel, the
+status rows and the CREST facts they print.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .units import EH_TO_KJ_PER_MOL
 from . import explore_records as exrecords
 from . import explore_kept as exkept
 from . import explore_ranked as exranked
-from .explore_kept import scan_shared_with, chosen, every_kept, one_consent, pool_record
+from .explore_kept import scan_shared_with, every_kept, pool_record
 from .explore_pools import source_poses
 from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS, scan_folder_name
 from .candidates import Candidates, as_candidates
@@ -24,7 +24,8 @@ from .explore_records import (Plan, Reference, as_plan, record_name, same_saddle
                               answer_ranks, plan_path, read_answers,
                               read_nested, read_passes, read_plan, read_reference,
                               read_saddles, saddle_members)
-from .explore_route import comment_energy, normal_termination, route_owner
+from .explore_route import (comment_energy, normal_termination,
+                            read_scan_profile, route_owner, scan_peak)
 from .explore_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, docking_answer, reactant_species, same_species
 
 def _plain(record: dict | Document) -> dict:
@@ -246,34 +247,56 @@ def route_groups(tree: Path | str, document: Candidates | dict, saddles: list,
     return {"reactions": reactions, "unverified": unverified,
             "h_lost": h_lost, "no_change": no_change}
 
+def scan_barrier(tree: Path | str, name: str, reference: Reference | None):
+    """A planned scan's guess barrier in kJ/mol against `reference.json`, or
+    None when the scan has no peak or no reference measures it."""
+    profile = read_scan_profile(Path(tree) / "scans" / name / "scan"
+                                / "xtbscan.log")
+    peak = scan_peak(profile)
+    if peak is None or reference is None or reference.energy_eh is None:
+        return None
+    return (peak[1] - reference.energy_eh) * EH_TO_KJ_PER_MOL
+
+
+def above_ceiling(tree: Path | str, scans: list, ceiling: float | None,
+                  reference: Reference | None) -> set:
+    """The planned scans whose guess lies above the barrier ceiling. A
+    ceiling of None judges nothing."""
+    found: set[str] = set()
+    if ceiling is None:
+        return found
+    for scan in scans:
+        name = scan_folder_name(scan)
+        barrier = scan_barrier(tree, name, reference)
+        if barrier is not None and barrier > ceiling:
+            found.add(name)
+    return found
+
+
 def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dict | None,
                  saddles: list | None = None) -> dict:
-    """The route's funnel: Candidates, stable, under the ceiling, poses,
-    scans, TS guesses, gate passes, distinct saddles and verified saddles."""
+    """The route's funnel: Candidates, poses, scans, TS guesses under the
+    ceiling, gate passes, distinct saddles and verified saddles."""
     document = as_candidates(document)
     stored = as_plan(plan)
     if stored is None:  # a route's funnel is read from its written plan
         raise StatusRecordError("plan.json could not be read")
     plan = stored
     reference = read_reference(tree)
-    screens = [candidate["screen"] for candidate in document.candidates
-               if candidate["screen"] is not None]
-    stable = sum(1 for screen in screens if screen["stable"])
-    ceiling = plan.ceiling
-    under = len(chosen(document, ceiling, bool(document.open_shell),
-                       reference))
-    scans = len(plan.scans or [])
+    scans = plan.scans or []
     guesses = len(list(Path(tree).glob("scans/*/ts-active")))
     gates = len(list(Path(tree).glob("scans/*/pass.json")))
+    under_scans = above_ceiling(tree, scans, plan.ceiling, reference)
     if saddles is None:
         saddles = read_saddles(tree, _kept(tree, document, plan))
     saddles = [_plain(record) for record in saddles]
     return {
         "candidates": len(document.candidates),
-        "stable": stable,
-        "under_ceiling": under,
+        "under_ceiling": guesses - len(
+            [name for name in under_scans
+             if (Path(tree) / "scans" / name / "ts-active").is_dir()]),
         "poses": len(plan.poses or []),
-        "scans": scans,
+        "scans": len(scans),
         "guesses": guesses,
         "gate_passed": gates,
         "saddles": len(saddles),
@@ -421,31 +444,6 @@ def _ts_cell(record: dict, ts: dict | None) -> str:
     number = (ts or {}).get(record.get("scan"))
     return "" if number is None else f"ts/{number}"
 
-def render_screen_table(document: Candidates | dict,
-                        reference: Reference | dict | None = None) -> str:
-    """`explore.md` after the screen and before a plan: the screen's funnel
-    and the route's limits."""
-    document = as_candidates(document)
-    screens = [candidate["screen"] for candidate in document.candidates
-               if candidate["screen"] is not None]
-    stable = sum(1 for screen in screens if screen["stable"])
-    ceiling = document.ceiling
-    if ceiling is not None or one_consent(document):
-        under = len(chosen(document, ceiling, bool(document.open_shell),
-                           reference))
-    else:
-        under = 0
-    lines = ["# The exploration route", "",
-             f"Candidates {len(document.candidates)} \u2192 stable {stable} "
-             f"\u2192 under the ceiling {under}", "",
-             "The product screen has run; no scan plan exists yet. Run "
-             "`chemchi explore FOLDER --plan` for the docking, poses and scan "
-             "counts.", "",
-             "## Known limits", ""]
-    lines += [f"- {limit}" for limit in ROUTE_LIMITS]
-    lines.append("")
-    return "\n".join(lines)
-
 def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
                        plan: Plan | dict | None, saddles: list,
                        notes: list | None = None,
@@ -486,11 +484,10 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
     linear_limit = _linear_limit(document, saddles, ranks, members, marks, tree)
     funnel = route_funnel(tree, document, stored, saddles=saddles)
     lines = ["# The exploration route", ""]
-    lines += [f"Candidates {funnel['candidates']} \u2192 stable "
-              f"{funnel['stable']} \u2192 under the ceiling "
-              f"{funnel['under_ceiling']} \u2192 poses {funnel['poses']} "
-              f"\u2192 scans {funnel['scans']} \u2192 TS guesses "
-              f"{funnel['guesses']} \u2192 gate passed "
+    lines += [f"Candidates {funnel['candidates']} \u2192 poses "
+              f"{funnel['poses']} \u2192 scans {funnel['scans']} "
+              f"\u2192 TS guesses {funnel['guesses']} \u2192 under the "
+              f"ceiling {funnel['under_ceiling']} \u2192 gate passed "
               f"{funnel['gate_passed']} \u2192 distinct saddles "
               f"{funnel['saddles']} \u2192 verified {funnel['verified']}", ""]
     skipped = (stored.charged_skipped if stored else []) or []
@@ -887,7 +884,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                      ranks: dict | None = None,
                      marks: dict | None = None,
                      sets: dict | None = None, poses: dict | None = None,
-                     bonds: dict | None = None) -> dict:
+                     bonds: dict | None = None, above: set | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
@@ -951,7 +948,9 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                       if not _scan_finished(tree,
                                             scan_folder_name(scan))]
         owner = route_owner(tree)
-        if not unfinished:
+        if above and all(scan_folder_name(scan) in above for scan in scans):
+            stage = "above the ceiling"
+        elif not unfinished:
             stage = "no peak"
         elif all(_job_died(Path(tree) / "scans" / scan_folder_name(scan)
                            / "scan" / "job.out") for scan in unfinished):
@@ -967,6 +966,13 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
             # died, as `_guess_state` reads the same job.
             stage = "job failed"
     elif not mine:
+        if above and all(scan_folder_name(scan) in above for scan in guesses):
+            stage = "above the ceiling"
+            return {
+                "rank": rank, "stage": stage, "scans": len(scans),
+                "guesses": len(guesses), "saddles": 0,
+                "ts": None, "imaginary_modes": None,
+            }
         states = [_guess_state(tree, scan_folder_name(scan))
                   for scan in guesses]
         if all(state in ("failed", "stopped") for state in states):
@@ -1047,12 +1053,12 @@ def held_fallback_notes(tree: Path | str, plan: Plan | None,
             found.append(text)
     return found
 
-def read_status(tree: Path | str, document: Candidates | dict, arm: object=None, cores: int = 1,  # noqa: PLR0913, PLR0915
+def read_status(tree: Path | str, document: Candidates | dict, arm: object=None, cores: int = 1,  # noqa: PLR0913
                 records: list | None = None, reader: object=None,
                 *, strict: bool = False) -> dict:
     """The totals and each Candidate's state `--status` prints, from the
     route's plan, scans and saddles. A folder with no plan has only the
-    screen's counts; its rows carry the route's keys with nothing run.
+    Candidates; its rows carry the route's keys with nothing run.
 
     A render reads each `answer.json` and `saddle.json` once: the plan's
     scans and the saddles are read here and passed to every row. `nested.json`
@@ -1065,23 +1071,13 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
     that still pass them and are unused: the status path builds no `Arm`."""
     document = as_candidates(document)
     tree = Path(tree)
-    results = [candidate["screen"] for candidate in document.candidates
-               if candidate["screen"] is not None]
     counts: dict = {
         "candidate_count": len(document.candidates),
-        "stable": sum(1 for result in results if result["stable"]),
-        "unstable": sum(1 for result in results if not result["stable"]),
-        "open_shell": sum(1 for result in results if result["open_shell"]),
-        "screened": bool(results),
-        "kept": 0, "pushed": 0, "reached": 0, "searched": 0, "ts": 0,
+        "kept": len(document.candidates), "pushed": 0, "reached": 0,
+        "searched": 0, "ts": 0,
         "reactions": 0, "neb": 0, "notes": [], "ranked": [],
     }
-    ceiling = document.ceiling
     reference = read_reference(tree, strict=strict)
-    if ceiling is not None or one_consent(document):
-        kept = chosen(document, ceiling, bool(document.open_shell),
-                      reference)
-        counts["kept"] = len(kept)
     plan = read_plan(tree, strict=strict)
     sets: dict = {}
     pool_poses_list: list = []
@@ -1128,6 +1124,7 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
             for candidate in document.candidates]
         return counts
     all_scans = plan.scans or []
+    above = above_ceiling(tree, all_scans, plan.ceiling, reference)
     ranks = answer_ranks(document, all_scans, answers)
     bonds: dict = {}
     members = saddle_members(document, saddles, answers, passes)
@@ -1153,6 +1150,6 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
                          members=members, sets=sets, poses=poses, bonds=bonds,
-                         nested=nested or [])
+                         nested=nested or [], above=above)
         for candidate in document.candidates]
     return counts

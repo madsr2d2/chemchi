@@ -16,11 +16,11 @@ from . import graph as cgr
 # A ceiling and every energy `explore` prints and `candidates.json` stores
 # are kJ/mol.
 
-# The Energy ceiling's counts the screen prints, in kJ/mol, and its default.
-# The screen and `explore.md`'s funnel both read them here.
-CEILINGS = (125, 250, 375)
-
-DEFAULT_CEILING = 250
+# The Energy ceiling's default, in kJ/mol, measured as a TS guess's barrier
+# against `reference.json`. The grid test on the dioxirane insertion measured
+# a 74 kJ/mol barrier against the separated partners, so 150 keeps the
+# measured reactions and drops the rest.
+DEFAULT_CEILING = 150
 
 
 # A step's wait limit: an exploration runs on the person's machine for hours,

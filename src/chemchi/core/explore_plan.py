@@ -27,13 +27,14 @@ from . import explore_status as exstatus
 from . import explore_kept as exkept, explore_pools as expools
 from . import pool, runner
 from .chain import XTB_DOCK_BUILD
-from .explore_screen import SCREEN_TIMEOUT_S, optimise, partner_forms
+from .explore_optimise import SPECIES_TIMEOUT_S, optimise, partner_forms
 from . import consent
 from .candidates import Candidates, as_candidates
 from .explore_document import Missing
 from .explore_records import (Plan, Reference, as_plan, read_set,
                               write_candidates)
-from .explore_session import ExploreRequest, cores, environment
+from .explore_session import (ExploreRequest, cores, environment,
+                              plan_solvent)
 from .explore_shared import DEFAULT_CEILING, ExploreError
 from .explore_summary import render_summary, write_on_stop
 
@@ -257,14 +258,10 @@ def _requested(value: int | Missing | None) -> int | None:
     return value if isinstance(value, int) else None
 
 
-def _how_ceiling(options: ExploreRequest, document: Candidates) -> str | None:
-    """How the ceiling this plan applies came to be: supplied when
-    `--ceiling` names it, a default when neither the flag nor the folder
-    holds one, and None when it is the folder's own recorded ceiling (its
-    provenance stands). Read before `mark` records the value."""
-    if options.ceiling is not None:
-        return consent.SUPPLIED
-    return consent.DEFAULT if document.ceiling is None else None
+def _how_ceiling(options: ExploreRequest) -> str:
+    """How the ceiling this plan applies came to be: supplied when `--ceiling`
+    names it, else the implementation's default."""
+    return consent.SUPPLIED if options.ceiling is not None else consent.DEFAULT
 
 
 def _accepted_searches(plan: chain.Plan | _OneCrestPlan, folder: Path) -> list[str]:
@@ -503,22 +500,17 @@ def _verify_dock_partners(folder: Path, plan: chain.Plan,
         "fresh folder")
 
 
-def _above_ranks(document: Candidates | dict, ceiling,
-                  reference: Reference | dict | None) -> set:
-    document = as_candidates(document)
-    if ceiling is None:
-        return set()
-    found = set()
-    for candidate in document.candidates:
-        value = exkept.candidate_reaction_energy(document, candidate,
-                                                  reference)
-        if value is not None and value > ceiling:
-            found.add(candidate["rank"])
-    return found
-
-
 def _plan_pose_count(held: Plan | None, poses) -> int:
     return len(held.poses if held else poses)
+
+
+def _ceiling_line(ceiling: float | None) -> str:
+    """The plan's line naming what the Energy ceiling judges: a TS guess's
+    barrier against `reference.json`, not a product's energy."""
+    if ceiling is None:
+        return "ceiling: none (the mapped reaction has no filter)"
+    return (f"ceiling: {ceiling:g} kJ/mol against reference.json "
+            "(a TS guess's barrier)")
 
 
 def _nested_line(bound: int) -> str:
@@ -568,7 +560,7 @@ def _optimise_member(binary, member: Path, charge: int, mult: int,  # noqa: PLR0
     try:
         done = subprocess.run(command, cwd=member, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True,
-                              timeout=SCREEN_TIMEOUT_S, env=env)
+                              timeout=SPECIES_TIMEOUT_S, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ExploreError(f"explore --plan: {member.relative_to(member.parents[1])}: "
                          f"the member could not be optimised ({exc})") from None
@@ -767,16 +759,14 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     that pool's lowest member, and no docking runs."""
     document = as_candidates(document)
     folder = path.parent
-    if not any(candidate["screen"] is not None
-               for candidate in document.candidates):
-        raise ExploreError("explore --plan needs the product screen: run "
-                         "--screen --solvent NAME first")
     _one_crest_flags(options)
     core_count = cores(options)
     # The starts are the ones stored by an earlier plan when this call names
     # none, as the two-partner plan keeps them.
     starts = pool.starts(document, options.starts)
     old_plan = exrecords.read_plan(folder)
+    solvent_name, solvent_how = plan_solvent(options, document, old_plan)
+    document.solvent = solvent_name
     named = _pool_specs(options.pool, 1)
     # A supplied pool is this call's when it names one, and the folder's when
     # an earlier plan copied one in.
@@ -798,7 +788,6 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     notes: list = []
     kept: list = []
     skipped: list = []
-    crossed: list = []
     crest_reports: list = []
     crest_records: dict = {}
     pool_source = "conf"
@@ -858,12 +847,9 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             # A different supplied pool is a different zero: the reference is
             # rewritten from it, as a first plan writes it.
             old_reference = None
-        how_ceiling = _how_ceiling(options, document)
+        how_ceiling = _how_ceiling(options)
         ceiling = (options.ceiling if options.ceiling is not None
-                   else (document.ceiling
-                         if document.ceiling is not None
-                         else DEFAULT_CEILING))
-        before = _above_ranks(document, ceiling, old_reference)
+                   else DEFAULT_CEILING)
         reference = old_reference
         if reference is None:
             lowest = min(poses, key=lambda pose: pose.energy_eh)
@@ -878,20 +864,19 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
                     "label": "A", "job": job, "source": source,
                     "energy_eh": lowest.energy_eh}]))
         state.reference = reference
-        explanning.mark(document, ceiling, reference)
+        document.ceiling = ceiling
         # `--poses` and `--conformers` are option provenance: a one-molecule
         # plan applies neither, and no default is recorded for them.
         _record_consent(document, {
             "ceiling": how_ceiling,
+            "solvent": solvent_how,
             "poses": (consent.SUPPLIED if options.poses is not None else None),
             "conformers": (consent.SUPPLIED if options.conformers is not None
                            else None)},
             _accepted_searches(_OneCrestPlan(draft, document.solvent, core_count),
                                folder) if pool_source == "crest/A" else [])
         write_candidates(path, document)
-        crossed = sorted(_above_ranks(document, ceiling, reference) - before)
-        kept = exkept.chosen(document, ceiling,
-                              bool(document.open_shell), reference)
+        kept = exkept.chosen(document)
         state.kept = kept
         sets = {}
         for candidate in kept:
@@ -940,8 +925,10 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
     pool_lines = (list(crest_reports) if pool_source == "crest/A"
                   else [explanning.pool_line(record)])
+    ceiling_line = _ceiling_line(ceiling)
     lines = [*pool_lines,
              consent.line(consent.report(document)),
+             *([ceiling_line] if ceiling_line else []),
              f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
              f"concerted, {proton} proton-transfer) · "
              f"{_plan_pose_count(kept_plan, poses)} poses "
@@ -952,9 +939,6 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         lines.append("charged, no concerted/nested scan: "
                      + ", ".join(f"c{rank}" for rank in skipped)
                      + " (--charged-concerted includes them)")
-    if crossed:
-        lines.append("crossed the ceiling with the reference: "
-                     + ", ".join(f"c{rank}" for rank in crossed))
     lines += [f"note: {note}" for note in notes]
     extra = {"ceiling": ceiling, "starts": starts,
              "poses": _plan_pose_count(kept_plan, poses),
@@ -963,7 +947,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
              "scans": merged, "new_scans": fresh,
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
-             "crossed_ceiling": crossed, "notes": notes,
+             "notes": notes,
              "pool": record, "crest": crest_records,
              "nested_bound": bound, "consent": consent.report(document)}
     if stopped is not None:
@@ -1200,16 +1184,14 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     if len(document.partners) == 1:
         return _plan_one(options, document, path)
     named = _pool_specs(options.pool, 2)
-    if not any(candidate["screen"] is not None
-               for candidate in document.candidates):
-        raise ExploreError("explore --plan needs the product screen: run "
-                         "--screen --solvent NAME first")
     core_count = cores(options)
     notes: list = []
     starts = options.starts if options.starts is not None else int(
         document.starts or 2)
     starts = max(1, starts)
     old_plan = exrecords.read_plan(folder)
+    solvent_name, solvent_how = plan_solvent(options, document, old_plan)
+    document.solvent = solvent_name
     # A supplied partner's search is not this plan's to run, whether this
     # call names it or an earlier plan copied it in.
     supplied = set(named) | _kept_supplied(folder, old_plan)
@@ -1259,7 +1241,6 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     bound = 0
     kept: list = []
     skipped: list = []
-    crossed: list = []
     ceiling, reference = None, None
     crest_reports: list = []
     crest_records: dict = {}
@@ -1382,18 +1363,14 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                              f"{' '.join(str(exc).split())}")
         state.reference = reference
         mapped = exkept.one_consent(document)
-        how_ceiling = None if mapped else _how_ceiling(options, document)
+        how_ceiling = None if mapped else _how_ceiling(options)
         ceiling = None if mapped else (
             options.ceiling if options.ceiling is not None
-            else (document.ceiling
-                  if document.ceiling is not None
-                  else DEFAULT_CEILING))
-        before = _above_ranks(document, ceiling,
-                              old_reference)
-        if ceiling is not None:
-            explanning.mark(document, ceiling, reference)
+            else DEFAULT_CEILING)
+        document.ceiling = ceiling
         _record_consent(document, {
             "ceiling": how_ceiling,
+            "solvent": solvent_how,
             "poses": (consent.SUPPLIED if options.poses is not None
                       else None if stored_poses else consent.DEFAULT),
             "conformers": (consent.SUPPLIED if options.conformers is not None
@@ -1401,8 +1378,6 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                            else consent.DEFAULT)},
             _accepted_searches(plan, folder))
         write_candidates(path, document)
-        crossed = sorted(_above_ranks(
-            document, ceiling, reference) - before)
         dock_failures = []
         for _step in range(2):
             lines = _plan_dock_steps(plan, dock_poses)
@@ -1430,9 +1405,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                 f"explore --plan: the docking did not finish "
                 f"({names})" + (f": {detail}" if detail
                                 else ""))
-        kept = state.kept = exkept.chosen(
-            document, ceiling, bool(document.open_shell),
-            reference)
+        kept = state.kept = exkept.chosen(document)
         sets = {}
         for candidate in kept:
             refused = exroute.write_set(arm, folder, env, view,
@@ -1484,8 +1457,10 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
     pool_lines = [explanning.pool_line(records[name], name)
                   for name in ("A", "B") if name in supplied]
+    ceiling_line = _ceiling_line(ceiling)
     lines = [*pool_lines, *crest_reports,
              consent.line(consent.report(document)),
+             *([ceiling_line] if ceiling_line else []),
              f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
              f"concerted, {proton} proton-transfer) \u00b7 "
              f"{_plan_pose_count(kept_plan, poses)} poses "
@@ -1496,9 +1471,6 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         lines.append("charged, no concerted/nested scan: "
                      + ", ".join(f"c{rank}" for rank in skipped)
                      + " (--charged-concerted includes them)")
-    if crossed:
-        lines.append("crossed the ceiling with the reference: "
-                     + ", ".join(f"c{rank}" for rank in crossed))
     lines += [f"note: {note}" for note in notes]
     extra = {"ceiling": ceiling, "starts": starts,
              "poses": _plan_pose_count(kept_plan, poses),
@@ -1507,7 +1479,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
              "scans": merged, "new_scans": fresh,
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
-             "crossed_ceiling": crossed, "notes": notes,
+             "notes": notes,
              "pool": records,
              "crest": crest_records,
              "nested_bound": bound, "consent": consent.report(document)}
@@ -1525,9 +1497,9 @@ def _make_reference(arm, folder: Path, document: Candidates | dict, binaries: di
                     env: dict, supplied=()) -> Reference:
     """Make `reference.json` from each partner's own energy: a flexible
     partner's lowest CREST conformer, read directly, and a rigid partner's
-    internal xtb optimisation in a temporary folder, as the screen does. A
-    supplied partner's is its copied pool's lowest frame."""
-    from ..build import screen as chemistry
+    internal xtb optimisation in a temporary folder. A supplied partner's is
+    its copied pool's lowest frame."""
+    from ..build import species as chemistry
 
     document = as_candidates(document)
     reader = chain.Reader(arm, folder)

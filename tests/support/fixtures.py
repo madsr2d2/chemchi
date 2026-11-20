@@ -1053,6 +1053,9 @@ if "--input" in args:
             energies.append(-20.0 - 0.001 * index)
         else:
             energies.append(-20.0 - 0.001 * (points - 1 - index))
+    top = os.environ.get("ROUTE_SCAN_TOP")
+    if top:
+        energies[points // 2] = float(top)
     frames = "".join(f"{count}\nenergy: {energy:.10f}\n" + "\n".join(atoms) + "\n"
                      for energy in energies)
     open("xtbscan.log", "w").write(frames)
@@ -1131,19 +1134,15 @@ def one_molecule_rigid_folder(root, smiles="C1CC1"):
         raise AssertionError(f"the fixture found no ring-opening Candidate for "
                              f"{smiles}")
     document["candidates"] = chosen
+    document["schema"] = 4
+    document["solvent"] = "none"
     (folder / "candidates.json").write_text(json.dumps(document, indent=1) + "\n")
-    screen = screen_standin(root, {})
-    with screen_env(root):
-        screened = explore_route(root, folder, "--screen", "--solvent", "none",
-                            "--xtb", str(screen), "--cores", "1")
-    if screened[0] != 0:
-        raise AssertionError(f"the fixture's screen exited {screened[0]}: "
-                             f"{(screened[1] + screened[2])[:300]}")
     return folder
 
 
 def one_molecule_plan(root, folder, *extra, xtb=None):
-    return explore_route(root, folder, "--plan",
+    solvent = () if "--solvent" in extra else ("--solvent", "none")
+    return explore_route(root, folder, "--plan", *solvent,
                     "--xtb", str(xtb or route_xtb(root)),
                     "--cores", "1", *extra)
 
@@ -1478,32 +1477,27 @@ def bench_pair_at(distance=1.52):
 
 def bench_candidates_document(tree, entry, rank=1, starts=3, source=None):
     """A Reaction folder's candidates.json and Candidate `rank`'s partner set,
-    with the mapped reaction's changes and a filled screen, so an exploration
-    tier reads it instead of running `propose` and `--screen`."""
+    with the mapped reaction's changes, so an exploration tier reads it
+    instead of running `propose`."""
     import json
     from pathlib import Path
 
     tree = Path(tree)
     document = json.loads(bench_write_set(tree, f"c{rank}", entry,
                                            resolved=False).read_text())
-    for partner in document["partners"]:
-        partner["energy_kj"] = 0.0
     payload = {
-        "schema": 2,
+        "schema": 4,
         "partners": document["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,
         "source": source or {"kind": "mapped", "value": "a mapped reaction"},
-        "solvent": None,
-        "open_shell": False,
+        "solvent": "none",
         "ceiling": None,
         "starts": starts,
         "candidates": [{
             "rank": rank,
             "changes": document["changes"],
             "products": [{"smiles": "CC", "charge": 0, "unpaired": 0}],
-            "screen": {"stable": True, "product_energy_kj": -100.0,
-                       "above_ceiling": None, "open_shell": False},
         }],
     }
     (tree / "candidates.json").write_text(json.dumps(payload, indent=1) + "\n")
@@ -2974,25 +2968,15 @@ def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,  # no
 
     folder, written = _explore_folder(root, entries, None,
                                       partner_atoms=partner_atoms)
-    products = [item.get("product") or {"smiles": "CC", "charge": 0,
-                                        "unpaired": 0} for item in written]
-    # The partners are two methanes at -20 Eh each, so a product at -40 Eh is
-    # at 0 kJ/mol and under any ceiling the test sets.
-    screen = screen_standin(root, _screen_results(
-        products, [{"energy": -40.0} for _ in products]))
-    with screen_env(root):
-        code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                  "none", "--xtb", str(screen), "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"the plan fixture's --screen exited {code}: "
-                             f"{(out + err)[:400]}")
     document = json.loads((folder / "candidates.json").read_text())
     document["ceiling"] = ceiling
+    document["solvent"] = "none"
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     if reference:
-        partners = sum(partner["energy_kj"] for partner in document["partners"])
+        # The route stand-in's scan frames are at -20 Eh, so the default
+        # barrier ceiling keeps every guess.
         (folder / "reference.json").write_text(json.dumps({
-            "schema": 1, "energy_eh": partners / 2625.4996, "partners": []}))
+            "schema": 1, "energy_eh": -20.0, "partners": []}))
     if poses is not None:
         pair_dock_job(folder / "dock", 1, 1,
                       [(-41.0 + 0.01 * index, atoms)
@@ -3078,17 +3062,10 @@ def _plan_one_flexible(root, keep=True, solvent=None):
     proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                   out="candidates.json")
     assert proposed[0] == 0, proposed
-    screen = screen_standin(root, {})
-    with screen_env(root):
-        code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                  solvent or "none", "--xtb", str(screen),
-                                  "--cores", "1")
-    assert code == 0, (out, err)
     document = json.loads((folder / "candidates.json").read_text())
-    document["ceiling"] = 250.0 if keep else -1000.0
-    for candidate in document["candidates"]:
-        candidate["screen"]["above_ceiling"] = None
-        candidate["screen"]["product_energy_kj"] = -40.0
+    document["schema"] = 4
+    document["solvent"] = solvent or "none"
+    document["ceiling"] = 250.0
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     return folder
 
@@ -3162,7 +3139,7 @@ def _dying_xtb(root, marker):
 def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):  # noqa: PLR0913
     keys = ("ROUTE_SCAN_PEAKS", "ROUTE_PREPARED", "ROUTE_TREE",
             "ROUTE_XTB_CALLS", "ROUTE_SCAN_HANG", "ROUTE_SCAN_HANG_MARKER",
-            "CHEMCHI_TEST_TREE", "CHEMCHI_TEST_PREPARED",
+            "ROUTE_SCAN_TOP", "CHEMCHI_TEST_TREE", "CHEMCHI_TEST_PREPARED",
             "CHEMCHI_TEST_CALLS")
     saved = {key: os.environ.get(key) for key in keys}
     peaks = root / "scan-peaks.json"
@@ -3203,6 +3180,7 @@ def _route_folder(root, entries, poses, partner_atoms=None):
     prepared.mkdir(exist_ok=True)
     with _route_env(root, folder, prepared):
         code, out, err = explore_route(root, folder, "--plan",
+                                  "--solvent", "none",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -3590,17 +3568,16 @@ def _one_molecule_image_document():
         return {"rank": rank,
                 "changes": [{"kind": "formed", "atoms": atoms,
                              "classes": classes}],
-                "products": [{"smiles": "C", "charge": 0, "unpaired": 0}],
-                "screen": None}
+                "products": [{"smiles": "C", "charge": 0, "unpaired": 0}]}
 
     return {
-        "schema": 2,
+        "schema": 4,
         "partners": [{"label": "A", "job": "partners/A", "smiles": None,
                       "elements": ["C"] * 10, "bonds": []}],
         "bounds": {"max_form": 1, "max_break": 0, "max_changes": 1},
         "region": [["A", 2], ["A", 4], ["A", 9]],
         "source": {"kind": "enumerated"},
-        "solvent": None, "open_shell": None, "ceiling": None, "starts": 3,
+        "solvent": None, "ceiling": None, "starts": 3,
         "candidates": [candidate(1, [["A", 2], ["A", 9]], [2, 9]),
                        candidate(2, [["A", 4], ["A", 9]], [2, 9]),
                        candidate(3, [["A", 2], ["A", 3]], [2, 3])],
@@ -3616,7 +3593,8 @@ def _route_ts(root, folder, standins, xtb, *extra):
 
 
 def _route_plan_run(root, folder, standins, xtb, *extra):
-    return explore_route(root, folder, "--plan",
+    solvent = () if "--solvent" in extra else ("--solvent", "none")
+    return explore_route(root, folder, "--plan", *solvent,
                     "--orca", str(standins["orca"]),
                     "--xtb", str(xtb),
                     "--crest", str(standins["crest"]),
@@ -3740,16 +3718,10 @@ def _plan_two_flexible(root, a=20, b=3, smiles=("OCc1ccccc1", "OCCC"),
     proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                   out="candidates.json")
     assert proposed[0] == 0, proposed
-    screen = screen_standin(root, {})
-    with screen_env(root):
-        code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                  "none", "--xtb", str(screen), "--cores", "1")
-    assert code == 0, (out, err)
     document = json.loads((folder / "candidates.json").read_text())
+    document["schema"] = 4
+    document["solvent"] = "none"
     document["ceiling"] = 250.0
-    for candidate in document["candidates"]:
-        candidate["screen"]["above_ceiling"] = None
-        candidate["screen"]["product_energy_kj"] = -40.0
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     for name, count in (("A", a), ("B", b)):
         if count is None:
@@ -3916,14 +3888,14 @@ def _explore_folder(root, entries, products, source=None, partner_atoms=None):
         product = item.get("product") or {"smiles": "CC", "charge": 0,
                                           "unpaired": 0}
         candidates.append({"rank": item["rank"], "changes": document["changes"],
-                           "products": [product], "screen": None})
+                           "products": [product]})
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
-        "schema": 2, "partners": first["partners"],
+        "schema": 4, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,
         "source": source or {"kind": "enumerated"},
-        "solvent": None, "open_shell": None, "ceiling": None, "starts": 2,
+        "solvent": "none", "ceiling": None, "starts": 2,
         "candidates": candidates,
     }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
@@ -3954,7 +3926,6 @@ def passive_replan_folder(root, name="replan_shared", *, high_rank=1,
     reaction energy is 0 kJ/mol, the other's is 1000 kJ/mol, and the ceiling
     decides whether the second one is kept."""
     import json
-    from chemchi.core.units import EH_TO_KJ_PER_MOL
 
     product = {"smiles": "CC", "charge": 0, "unpaired": 0}
     entries = [
@@ -3966,24 +3937,12 @@ def passive_replan_folder(root, name="replan_shared", *, high_rank=1,
     folder, _ = _passive_reaction(
         root, name, entries,
         partner_atoms=(_heavy_pair_atoms(2.0)[:5], _heavy_pair_atoms(2.0)[5:]))
-    base_kj = -40.0 * EH_TO_KJ_PER_MOL
     document = json.loads((folder / "candidates.json").read_text())
-    for partner in document["partners"]:
-        partner["energy_kj"] = -20.0 * EH_TO_KJ_PER_MOL
     (folder / "reference.json").write_text(json.dumps(
         {"schema": 1, "energy_eh": -40.0, "partners": []}))
     pair_dock_job(folder / "dock", 1, 1, [(-41.0, _heavy_pair_atoms(2.0))])
     document["ceiling"] = ceiling
     document["solvent"] = "none"
-    document["open_shell"] = False
-    for candidate in document["candidates"]:
-        candidate["screen"] = {
-            "stable": True,
-            "product_energy_kj": base_kj + (
-                1000.0 if candidate["rank"] == high_rank else 0.0),
-            "above_ceiling": None,
-            "open_shell": False,
-        }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     return folder
 
@@ -4029,10 +3988,9 @@ def install_recorded_saddle(folder, *, shared):
 
 
 def passive_mapped_folder(root, name):
-    """A complete one-Candidate mapped Reaction folder with the screen's one
-    consent point recorded: no ceiling, and a product energy at 0 kJ/mol."""
+    """A complete one-Candidate mapped Reaction folder: no ceiling and a
+    finished reference."""
     import json
-    from chemchi.core.units import EH_TO_KJ_PER_MOL
 
     entries = [{"rank": 1, "entry": _two_heavy_entry(),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}]
@@ -4040,21 +3998,12 @@ def passive_mapped_folder(root, name):
         root, name, entries, source={"kind": "mapped"},
         partner_atoms=(_heavy_pair_atoms(2.0)[:5], _heavy_pair_atoms(2.0)[5:]))
     document = json.loads((folder / "candidates.json").read_text())
-    for partner in document["partners"]:
-        partner["energy_kj"] = -20.0 * EH_TO_KJ_PER_MOL
     pair_dock_job(folder / "dock", 1, 1, [(-41.0, _heavy_pair_atoms(2.0))])
     (folder / "reference.json").write_text(json.dumps(
         {"schema": 1, "energy_eh": -40.0, "partners": []}))
     document["source"] = {"kind": "mapped"}
     document["ceiling"] = None
     document["solvent"] = "none"
-    document["open_shell"] = False
-    document["candidates"][0]["screen"] = {
-        "stable": True,
-        "product_energy_kj": -40.0 * EH_TO_KJ_PER_MOL,
-        "above_ceiling": None,
-        "open_shell": False,
-    }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     return folder
 
@@ -4078,17 +4027,6 @@ def install_mapped_nested_variant(folder, variant):
     document = json.loads((folder / "candidates.json").read_text())
     document["source"] = {"kind": "mapped"}
     document["ceiling"] = None
-    document["open_shell"] = False
-    screen = document["candidates"][0]["screen"]
-    if variant == "unstable":
-        screen["stable"] = False
-    elif variant == "open-shell":
-        screen["open_shell"] = True
-    elif variant == "stable":
-        screen["stable"] = True
-        screen["open_shell"] = False
-    else:
-        raise ValueError(f"unknown mapped variant: {variant!r}")
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
 
 
@@ -4215,19 +4153,10 @@ def _given_reaction_route(root, propose):
     if code != 0:
         raise AssertionError(f"propose exited {code}: {(out + err)[:400]}")
     document = json.loads((root / "candidates.json").read_text())
-    screen = screen_standin(root, {
-        "C|0|0": {"energy": -10.0},
-        "[H]C([H])([H])C([H])([H])[H]|0|0": {"energy": -19.5},
-        "[H][H]|0|0": {"energy": -1.0}})
-    with screen_env(root):
-        code, out, err = explore_route(root, root, "--screen", "--solvent", "none",
-                                  "--xtb", str(screen), "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"screen exited {code}: {(out + err)[:400]}")
-    document = json.loads((root / "candidates.json").read_text())
-    partners = sum(partner["energy_kj"] for partner in document["partners"])
+    document["solvent"] = "none"
+    (root / "candidates.json").write_text(json.dumps(document, indent=1))
     (root / "reference.json").write_text(json.dumps({
-        "schema": 1, "energy_eh": partners / 2625.4996, "partners": []}))
+        "schema": 1, "energy_eh": -20.0, "partners": []}))
     pair_dock_job(root / "dock", 1, 1,
                   [(-75.0 + 0.001 * number, bench_pair_at(2.0 + 0.01 * number))
                    for number in (1, 2, 3)])
@@ -4287,19 +4216,15 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901
     bench_write_set(folder, "c1", entry, resolved=False)
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
-        "schema": 2, "partners": first["partners"],
+        "schema": 4, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None, "source": {"kind": "enumerated"},
-        "solvent": None, "open_shell": False, "ceiling": 60,
+        "solvent": "none", "ceiling": 60,
         "starts": max(1, len(numbers)),
         "candidates": [{
             "rank": 1, "changes": first["changes"],
-            "products": [{"smiles": "S1SSSSSSS1", "charge": 0, "unpaired": 0}],
-            "screen": {"stable": True, "product_energy_kj": -10.0,
-                       "above_ceiling": False, "open_shell": False}}],
+            "products": [{"smiles": "S1SSSSSSS1", "charge": 0, "unpaired": 0}]}],
     }
-    for partner in document["partners"]:
-        partner["energy_kj"] = 0.0
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
 
     def ec_atoms(distance):

@@ -10,9 +10,8 @@ from pathlib import Path
 from . import bondset, candidates, chain, pool
 from .bondset import BondSet, as_set
 from .candidates import Candidates, as_candidates
-from .explore_kept import candidate_reaction_energy
 from .explore_pools import dock_pool
-from .explore_records import Reference, as_reference, read_set
+from .explore_records import read_set
 from . import graph as cgr
 
 from . import explore_shared as shared
@@ -26,23 +25,6 @@ from .geometry import bonds
 # --------------------------------------------------------------------------
 
 
-
-
-
-def mark(document: Candidates | dict, ceiling: float,
-         reference: Reference | dict | None = None) -> None:
-    """Record a ceiling given in kJ/mol, and each screened Candidate's place
-    against it. A Candidate above it stays in the document, marked, never
-    deleted; with `reference.json` present the verdict is taken against it."""
-    document = as_candidates(document)
-    reference = as_reference(reference)
-    document.ceiling = ceiling
-    for candidate in document.candidates:
-        result = candidate["screen"]
-        energy = candidate_reaction_energy(document, candidate, reference)
-        if result is None or energy is None:
-            continue
-        result["above_ceiling"] = energy > ceiling
 
 
 

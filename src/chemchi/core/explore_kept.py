@@ -1,6 +1,6 @@
 """Which Candidates and scans a plan now keeps, for a derived record's reader:
-the Candidates a ceiling keeps, the kept set built from them, and the identity
-a shared scan answers to."""
+every Candidate the document names, the kept set built from them, and the
+identity a shared scan answers to."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,80 +8,31 @@ from pathlib import Path
 from . import bondset, candidates, pool
 from .candidates import Candidates, as_candidates
 from .explore_pools import dock_pool, source_poses, supplied_pool
-from .explore_records import (Plan, Reference, as_reference, read_candidates,
+from .explore_records import (Plan, Reference, read_candidates,
                               read_plan, read_reference, read_provenance, read_set)
 from .explore_shared import Kept, ScanIdentity, scan_folder_name, set_signature
-from .units import EH_TO_KJ_PER_MOL
 
 
-def partner_energy_kj(document: Candidates | dict) -> float | None:
-    """The screen's summed partner energy in kJ/mol, or None until it saved
-    every partner's."""
-    document = as_candidates(document)
-    values = [partner.get("energy_kj") for partner in document.partners]
-    if not values or any(value is None for value in values):
-        return None
-    return sum(values)
-
-
-def candidate_reaction_energy(document: Candidates | dict, candidate: dict,
-                              reference: Reference | dict | None = None) -> float | None:
-    """A Candidate's reaction energy in kJ/mol: its products' summed energy
-    less the partners' -- the screen's own sum until `reference.json` exists,
-    the reference's from then on. None when the screen
-    saved no product energy or there is no base to take it from."""
-    document = as_candidates(document)
-    reference = as_reference(reference)
-    product = (candidate.get("screen") or {}).get("product_energy_kj")
-    if product is None:
-        return None
-    if reference is None:
-        base = partner_energy_kj(document)
-    elif reference.energy_eh is None:
-        base = None
-    else:
-        base = reference.energy_eh * EH_TO_KJ_PER_MOL
-    return None if base is None else product - base
-
-
-def kept(document: Candidates | dict, ceiling: float | None, allow_open_shell: bool,
+def kept(document: Candidates | dict, ceiling: float | None = None,
+         allow_open_shell: bool = True,
          reference: Reference | dict | None = None) -> list:
-    """The Candidates a ceiling in kJ/mol keeps: stable, with a reaction
-    energy under it, and with no unpaired electrons unless they may run. A
-    null ceiling keeps every stable Candidate, which is a mapped reaction's
-    one consent point. The reaction energy is `candidate_reaction_energy`'s:
-    against the screen's partner sum, or `reference.json` once it exists."""
-    document = as_candidates(document)
-    reference = as_reference(reference)
-    found = []
-    for candidate in document.candidates:
-        result = candidate["screen"]
-        if not result or not result["stable"]:
-            continue
-        energy = candidate_reaction_energy(document, candidate, reference)
-        if energy is None:
-            continue
-        if ceiling is not None and energy > ceiling:
-            continue
-        if result["open_shell"] and not allow_open_shell:
-            continue
-        found.append(candidate)
-    return found
+    """Every Candidate the document names. A Candidate's grid is what the
+    Energy ceiling judges; the arguments stay for the callers that pass
+    them."""
+    return list(as_candidates(document).candidates)
+
+
+def chosen(document: Candidates | dict, ceiling: float | None = None,
+           allow_open_shell: bool = True,
+           reference: Reference | dict | None = None) -> list:
+    """The Candidates a tier runs: every Candidate the document names."""
+    return kept(document, ceiling, allow_open_shell, reference)
 
 
 def one_consent(document: Candidates | dict) -> bool:
     """Whether a given mapped reaction made this document. Its one Candidate
-    has no Energy ceiling and no top-K: the screen alone decides whether it
-    runs."""
+    has no Energy ceiling and no top-K: the reaction itself is the consent."""
     return candidates.is_mapped(as_candidates(document))
-
-
-def chosen(document: Candidates | dict, ceiling: float | None, allow_open_shell: bool,
-           reference: Reference | dict | None = None) -> list:
-    """The Candidates a tier runs: a mapped document's one Candidate, kept by
-    the screen alone, or the Candidates a ceiling keeps."""
-    return kept(document, None if one_consent(document) else ceiling,
-                allow_open_shell, reference)
 
 
 def _candidate_bonds(tree, candidate: dict, pose_index: int | None,  # noqa: C901, PLR0912, PLR0913
@@ -231,13 +182,13 @@ def kept_sets(document: Candidates | dict | None, ceiling: float | None,  # noqa
               plan: Plan | dict | None = None,
               tree: Path | str | None = None, sets: dict | None = None,
               poses: dict | None = None,
-              by_screen: bool = False) -> Kept:
+              mapped_only: bool = False) -> Kept:
     """The kept set of the plan that now stands, for a derived record's
     reader: the signatures and ranks of the Candidates `chosen` keeps, and
-    the scans the plan lists. `by_screen` says the document's one Candidate
-    is kept by the screen alone (a mapped document), so `chosen` decides
-    even with no ceiling."""
-    if ceiling is None and not by_screen:
+    the scans the plan lists. `mapped_only` says the document's one Candidate
+    is kept by the mapped reaction alone, so `chosen` decides even with no
+    ceiling."""
+    if ceiling is None and not mapped_only:
         # No ceiling has dropped anything: the folder's own document is the
         # plan that stands, and every Candidate in it is kept.
         kept = list(getattr(document, "candidates", []) or [])
@@ -294,9 +245,9 @@ def kept_for(tree: Path | str, document: Candidates | dict | None = None,  # noq
     document = as_candidates(document)
     if isinstance(plan, _Unread):
         plan = read_plan(tree, strict=strict)
-    return kept_sets(document, document.ceiling, bool(document.open_shell),
+    return kept_sets(document, document.ceiling, True,
                      read_reference(tree, strict=strict), plan=plan, tree=tree,
-                     sets=sets, poses=poses, by_screen=one_consent(document))
+                     sets=sets, poses=poses, mapped_only=one_consent(document))
 
 
 def all_kept_for(tree: Path | str):

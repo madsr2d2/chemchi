@@ -207,7 +207,7 @@ def exploration_runs(document: dict, wanted=None) -> list:
 def exploration_lines(run: dict, cores: int, tree: str = "TREE",
                       given: str = "explore") -> list:
     """The four commands one procedure run lines up: the enumeration, the
-    screen, the plan and the TS tier. `given` says what the line is given:
+    the plan and the TS tier. `given` says what the line is given:
     the mapped reaction as one Candidate (no ceiling, no top), the product
     with the exploration's ceiling and K, or the partners alone. A
     one-molecule run names one partner (#394)."""
@@ -218,21 +218,23 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
     if given == "set":
         propose = (f"chemchi propose {partners} --enumerate --mapped "
                    f"{shlex.quote(run['mapped'])} --out candidates.json")
-        plan = f"chemchi explore {tree} --plan {flags}"
+        plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
+                f"--ceiling 1000 {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     elif given == "product":
         propose = (f"chemchi propose {partners} --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
-        plan = f"chemchi explore {tree} --plan --ceiling 250 {flags}"
+        plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
+                f"--ceiling 1000 {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     else:
         propose = (f"chemchi propose {partners} --enumerate "
                    "--out candidates.json")
-        plan = f"chemchi explore {tree} --plan --ceiling 250 {flags}"
+        plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
+                f"--ceiling 1000 {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     return [
         propose,
-        f"chemchi explore {tree} --screen --solvent {solvent} {flags}",
         plan,
         ts,
     ]
@@ -264,7 +266,7 @@ def _exploration_hits(document: dict, entries: list, records: list) -> dict:
 
 def _job_wall_seconds(arm, tree, env) -> float:
     """Every job's own run time in a tree, summed: the exploration line's
-    CPU cost, with the screen's own seconds added by its caller."""
+    CPU cost."""
     total = 0.0
     for path in sorted(Path(tree).rglob("job.inp")):
         relative = str(path.parent.relative_to(tree))
@@ -298,7 +300,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                     wanted=None, log=print, created=None, development=False,
                     given: str = "explore") -> list:
     """Play a procedure line through `chemchi explore`: enumerate the run's
-    Candidates, screen them, push them, and search them for TSs. The
+    Candidates and search them for TSs. The
     exploration line scores each entry by the table's reactions; the given-set
     and given-product lines score each entry with the scorer's stages, reading
     the Reaction folder's `c<rank>/ec-G/…` layout."""
@@ -386,18 +388,8 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                         "--crest", str(binaries["CREST"])]
         screen_seconds = 0.0
         if not refused:
-            screen_started = time.time()
-            screen = run_command(["explore", str(tree), "--screen", "--solvent",
-                                  run.get("solvent") or "none", "--cores", str(cores),
-                                  *binary_flags])
-            screen_seconds = round(time.time() - screen_started, 1)
-            if screen.returncode != 0:
-                log(f"# {given} {run['number']}: the screen failed: "
-                    f"{(screen.stdout + screen.stderr).strip()[-300:]}")
-                continue
-            plan = ["explore", str(tree), "--plan"]
-            if given != "set":
-                plan += ["--ceiling", "250"]
+            plan = ["explore", str(tree), "--plan", "--solvent",
+                    run.get("solvent") or "none", "--ceiling", "1000"]
             plan += ["--cores", str(cores), *binary_flags]
             ts = ["explore", str(tree), "--ts", "--cores", str(cores),
                   *binary_flags]
@@ -461,7 +453,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
         funnel = counts.get("funnel") or {}
         funnel = {
             "Candidates": counts["candidate_count"],
-            "stable": counts["stable"],
+            "stable": counts.get("kept", counts["candidate_count"]),
             "under the ceiling": counts["kept"],
             "poses": funnel.get("poses", 0),
             "scans": funnel.get("scans", 0),

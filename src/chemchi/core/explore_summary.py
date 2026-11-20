@@ -1,5 +1,5 @@
 """The exploration's summary: `explore.md` written from what the folder
-holds, as the screen's counts or the route's table.
+holds, as the route's table or, before a plan, its Candidates count.
 """
 from __future__ import annotations
 
@@ -25,13 +25,17 @@ def render_summary(arm: chain.ArmLike | None, folder: Path,  # noqa: PLR0913
                     reference: exrecords.Reference | dict | None = None,
                     reference_note: str | None = None) -> dict:
     """Write `explore.md` from what the folder holds. A route folder's table
-    is the route's; before a plan the screen's counts are all there is."""
+    is the route's; before a plan the Candidates count is all there is."""
     plan = exrecords.read_plan(folder)
     if plan is not None:
         write_route_table(folder, document, plan, notes or [], arm=arm)
         return exstatus.read_status(folder, document, arm, cores=cores)
+    document = candidates.as_candidates(document)
     (folder / "explore.md").write_text(
-        exstatus.render_screen_table(document, reference))
+        "# The exploration route\n\n"
+        f"Candidates {len(document.candidates)}\n\n"
+        "No plan exists yet. Run `chemchi explore FOLDER --plan --solvent NAME` "
+        "for the pool, reference and plan.\n")
     return exstatus.read_status(folder, document, None, cores=cores)
 
 

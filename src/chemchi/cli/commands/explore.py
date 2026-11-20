@@ -6,16 +6,15 @@ A Reaction folder is the folder `chemchi propose --enumerate` wrote its
 it was not asked for; the tiers' own jobs are its state, so a call resumes
 what a cut one left.
 
-`--screen` runs the product screen: every distinct product molecule is
-optimised with GFN2 in a temporary folder (no job is written), and each
-Candidate records whether it held its bond graph, its reaction energy and
-whether it has unpaired electrons. `--status` prints the folder's counts.
+`--plan` chooses the solvent, builds the Start pool, makes `reference.json`
+and plans the route; `--ts` runs the planned work; `--status` prints the
+folder's counts.
 
-The work of each tier lives in the exploration's core: the screen in
-`core/explore_screen.py`, the plan in `core/explore_plan.py`, the route in
-`core/explore_route.py` and `core/explore_run.py`, and the summary each
-writes in `core/explore_summary.py`. This module reads the flags, calls the
-tier and renders its report.
+The work of each tier lives in the exploration's core: the plan in
+`core/explore_plan.py`, the route in `core/explore_route.py` and
+`core/explore_run.py`, and the summary each writes in
+`core/explore_summary.py`. This module reads the flags, calls the tier and
+renders its report.
 """
 from __future__ import annotations
 
@@ -29,39 +28,29 @@ from ...core import explore_planning as explanning
 from ...core import explore_records as exrecords
 from ...core import explore_route as exroute
 from ...core import explore_run as exrun
-from ...core import explore_screen as exscreen
 from ...core import explore_session as exsession
 from ...core import explore_shared as exshared
 from ...core import explore_status as exstatus
-from ...core import explore_kept as exkept
 from ...core.candidates import Candidates, as_candidates
-from ...core.explore_records import Reference
 from ...core.explore_session import ExploreRequest
 from ._shared import Answer, Command, Result, UsageError, output, read_common, Kind
 
 NAME = "explore"
 HELP = "run one tier of a Reaction folder's exploration, or report where it stands"
-EXAMPLE = "chemchi explore reaction --screen --solvent water"
-
-# The Energy ceiling's counts the screen prints, in kJ/mol; the default and
-# the funnel's copy live in `core.explore_shared`.
-CEILINGS = exshared.CEILINGS
+EXAMPLE = "chemchi explore reaction --plan --solvent water"
 
 # `explore --status --json` has its own schema, apart from the outer one every
 # command carries: 2 added `candidates`, one row per Candidate; 3 reads every
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
 # scans, saddles, funnel and reactions, and pins the route row keys; 5 adds
 # `notes`, the scans whose held frame fell back to the pose.
-STATUS_SCHEMA = 6
+STATUS_SCHEMA = 7
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("folder", metavar="REACTION_FOLDER",
                    help="the folder holding candidates.json")
-    tier = p.add_mutually_exclusive_group(required=True)
-    tier.add_argument("--screen", action="store_true",
-                      help="run the product screen: optimise every product in the "
-                           "run's solvent and record what held")
+    tier = p.add_mutually_exclusive_group()
     tier.add_argument("--status", action="store_true",
                       help="print where the folder stands: the Candidates with "
                            "something to report (--all for every row)")
@@ -72,21 +61,18 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                            "pool, or the search --pool names; starts no ORCA job")
     tier.add_argument("--push", action="store_true", help=argparse.SUPPRESS)
     tier.add_argument("--ts", action="store_true",
-                      help="run the planned scans, both OptTS stages, the gate, "
-                           "the merge and one IRC per saddle; plans the folder "
-                           "first when it holds no plan.json")
+                      help="run the planned work, both OptTS stages, the gate, "
+                           "the merge and one IRC per saddle")
     p.add_argument("--all", action="store_true",
                    help="with --status: print every Candidate's row, not only the "
                         "findings")
     p.add_argument("--solvent", metavar="NAME",
-                   help="for the first --screen: an ALPB solvent, or 'none' for gas "
-                        "phase; later tiers read it from candidates.json")
-    p.add_argument("--open-shell", action="store_true",
-                   help="with --screen: let Candidates whose product has unpaired "
-                        "electrons run")
+                   help="with --plan: an ALPB solvent, or 'none' for gas phase; "
+                        "the first plan must name it, and later plans read it "
+                        "from plan.json")
     p.add_argument("--ceiling", type=float, metavar="KJ",
-                   help="with --plan or --ts: the Energy ceiling in kJ/mol (default: "
-                        "250, or the ceiling candidates.json already holds)")
+                   help="with --plan or --ts: the barrier in kJ/mol above which a "
+                        "TS guess starts no OptTS (default: 150)")
     p.add_argument("--starts", type=int, metavar="N",
                    help="how many of a Candidate's closest poses the plan scans and "
                         "the TS search takes (default: 2, or 3 for one molecule), "
@@ -138,16 +124,18 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
 
 def _read(args) -> ExploreRequest:
     """The command line as the request a tier runs with."""
+    if not (args.plan or args.ts or args.status or args.push):
+        raise UsageError("one of the arguments --status --plan --ts is required")
     common = read_common(args)
     return ExploreRequest(root=common.root, liveness=common.liveness,
                              quiet_after=common.quiet_after,
                              no_cache=common.no_cache,
-                             folder=args.folder, screen=args.screen,
+                             folder=args.folder,
                              status=args.status, all_rows=args.all,
                              plan=args.plan, push=args.push, ts=args.ts,
                              charged_concerted=args.charged_concerted,
                              no_irc=args.no_irc,
-                             solvent=args.solvent, open_shell=args.open_shell,
+                             solvent=args.solvent,
                              ceiling=args.ceiling, starts=args.starts,
                              poses=args.poses, conformers=args.conformers,
                              pool=args.pool, crest_ok=args.crest_ok,
@@ -155,29 +143,6 @@ def _read(args) -> ExploreRequest:
                              refresh_crest=args.refresh_crest,
                              orca=args.orca, xtb=args.xtb, crest=args.crest,
                              cores=args.cores)
-
-
-def _screen_lines(document: Candidates | dict,
-                  reference: Reference | dict | None = None) -> list:
-    document = as_candidates(document)
-    results = [candidate["screen"] for candidate in document.candidates
-               if candidate["screen"] is not None]
-    stable = sum(1 for result in results if result["stable"])
-    unstable = len(results) - stable
-    open_shell = sum(1 for result in results if result["open_shell"])
-    lines = [f"candidates: {len(document.candidates)} \u00b7 stable: {stable} \u00b7 "
-             f"unstable: {unstable} \u00b7 open-shell: {open_shell}"]
-    if exkept.one_consent(document):
-        lines.append("ceiling: none (the mapped reaction's Candidate)")
-    else:
-        counts = " \u00b7 ".join(
-            f"+{ceiling}: {len(exkept.kept(document, ceiling, True, reference))}"
-            for ceiling in CEILINGS)
-        lines.append(f"ceiling {counts}")
-    stage = ("the pool" if len(document.partners) == 1
-             else "the docking")
-    lines.append(f"plan: run --plan for {stage}, poses and scan counts")
-    return lines
 
 
 def _ts_text(row: dict) -> str:
@@ -203,7 +168,7 @@ def _status_is_finding(row: dict) -> bool:
     return row["saddles"] > 0 or row["stage"] not in QUIET_STAGES
 
 
-def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0912, PLR0915
+def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0912
                   show_all: bool = False,
                   folder=None) -> list:
     document = as_candidates(document)
@@ -260,11 +225,10 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
         funnel = counts.get("funnel") or {}
         if funnel:
             lines.append(
-                f"Candidates {funnel['candidates']} \u2192 stable "
-                f"{funnel['stable']} \u2192 under the ceiling "
-                f"{funnel['under_ceiling']} \u2192 poses {funnel['poses']} "
-                f"\u2192 scans {funnel['scans']} \u2192 TS guesses "
-                f"{funnel['guesses']} \u2192 gate passed "
+                f"Candidates {funnel['candidates']} \u2192 poses "
+                f"{funnel['poses']} \u2192 scans {funnel['scans']} "
+                f"\u2192 TS guesses {funnel['guesses']} \u2192 under the "
+                f"ceiling {funnel['under_ceiling']} \u2192 gate passed "
                 f"{funnel['gate_passed']} \u2192 distinct saddles "
                 f"{funnel['saddles']} \u2192 verified {funnel['verified']}")
         if folder is not None:
@@ -279,20 +243,8 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
             lines.append(f"note: {note}")
         append_rows()
         return lines
-    if not counts["screened"]:
-        lines.append("screen: not run")
-    else:
-        lines.append(f"screen: {counts['stable']} stable, "
-                     f"{counts['unstable']} unstable, "
-                     f"{counts['open_shell']} open-shell")
-        if exkept.one_consent(document):
-            lines.append("ceiling: none (the mapped reaction's Candidate)")
-        elif document.ceiling is None:
-            lines.append("ceiling: not chosen")
-        else:
-            lines.append(f"ceiling: {document.ceiling:g} kJ/mol")
-    lines.append("plan: not run: run --plan for the docking, poses and scan "
-                 "counts")
+    lines.append("plan: not run: run --plan --solvent NAME for the pool, "
+                 "reference and plan")
     append_rows()
     return lines
 
@@ -317,8 +269,8 @@ def _render(answer: ExploreAnswer) -> Result:
 
 
 def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912, PLR0915
-    """Run the tier the request asks for: the product screen, the plan, the
-    TS search, or a report of where the folder stands."""
+    """Run the tier the request asks for: the plan, the TS search, or a
+    report of where the folder stands."""
     chain.reset_children()
     try:
         if flags.push:
@@ -347,6 +299,9 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
             raise UsageError("--crest-floor needs --plan or --ts")
         if flags.crest_ok is not None and not (flags.plan or flags.ts):
             raise UsageError("--crest-ok needs --plan or --ts")
+        if flags.solvent is not None and not flags.plan:
+            raise UsageError("--solvent applies to --plan: --ts and --status "
+                             "read it from plan.json")
         tier = "plan" if flags.plan else "ts" if flags.ts else "status"
         if flags.plan or flags.ts or flags.status:
             # Before anything is stored, written or started: a folder an older
@@ -379,7 +334,7 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
                     f"explore --status: {removed} was made by the removed route "
                     "(the Aligned EC, push, Target complex and NEB-TS chain), "
                     "which chemchi no longer reads: start a new exploration "
-                    "folder with --screen, then --plan and --ts")
+                    "folder with --plan --solvent, then --ts")
             try:
                 counts = exstatus.read_status(Path(flags.folder), document,
                                               strict=True)
@@ -391,29 +346,19 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
                                            "folder": str(Path(flags.folder)), "tier": "status",
                                            "ceiling": _ceiling_kj(document), **counts},
                                  lines=lines, uncapped=False)
-        if flags.ts:
-            lines, extra = exrun.run_ts(flags, document, path)
-            return ExploreAnswer(document={"folder": str(Path(flags.folder)), "tier": "ts",
-                                           "candidates": len(document.candidates),
-                                           "ceiling": _ceiling_kj(document), **extra},
-                                 lines=lines)
-        reference = exscreen.run_screen(flags, document, path)
-        lines = _screen_lines(document, reference)
+        lines, extra = exrun.run_ts(flags, document, path)
         return ExploreAnswer(document={"folder": str(Path(flags.folder)),
-                                       "tier": "screen",
+                                       "tier": "ts",
                                        "candidates": len(document.candidates),
-                                       "stable": sum(1 for candidate in document.candidates
-                                                     if candidate["screen"]
-                                                     and candidate["screen"]["stable"]),
-                                       "ceiling": _ceiling_kj(document)},
+                                       "ceiling": _ceiling_kj(document), **extra},
                              lines=lines)
     except exshared.ExploreError as exc:
         raise UsageError(str(exc)) from None
 
 
 def handler(args: argparse.Namespace) -> Result:
-    """Run the tier the command line asks for: the product screen, the plan,
-    the TS search, or a report of where the folder stands."""
+    """Run the tier the command line asks for: the plan, the TS search, or a
+    report of where the folder stands."""
     return _render(explore_tier(_read(args)))
 
 

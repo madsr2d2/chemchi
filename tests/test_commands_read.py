@@ -2064,7 +2064,7 @@ def test_every_reader_refuses_a_schema_1_file():
             "open_shell": None, "ceiling": None, "candidates": []}))
 
         calls = [
-            ("explore --screen", ["explore", str(folder), "--screen"]),
+            ("explore --plan", ["explore", str(folder), "--plan", "--solvent", "none"]),
             ("explore --ts", ["explore", str(folder), "--ts"]),
             ("explore --status", ["explore", str(folder), "--status"]),
             ("changes --against", ["changes", "complex", "hydrate",
@@ -2445,8 +2445,8 @@ def test_no_irc_reads_unverified():
               record["verified"] is False and record["no_irc"] is True
               and "## Unverified saddles (--no-irc)" in text,
               f"{record} {text[:500]}")
-        check("--status --json marks it unverified and uses schema 6",
-              code_status == 0 and status.get("schema") == 6
+        check("--status --json marks it unverified and uses schema 7",
+              code_status == 0 and status.get("schema") == 7
               and status["candidates"][0]["stage"] == "unverified",
               f"{code_status} {status} {err_status[-200:]}")
 
@@ -2542,8 +2542,8 @@ def test_status_marks_a_symmetry_image():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
-        check("the status row key set is unchanged, and STATUS_SCHEMA is 6",
-              code == 0 and status.get("schema") == 6
+        check("the status row key set is unchanged, and STATUS_SCHEMA is 7",
+              code == 0 and status.get("schema") == 7
               and list(row) == ["rank", "stage", "scans", "guesses", "saddles",
                                 "ts", "imaginary_modes"],
               f"{code} {status and status.get('schema')} {row}")

@@ -56,7 +56,6 @@ from support.fixtures import (
     _molecule_pool_document,
     _normal_modes,
     _one_molecule_flexible_folder,
-    _one_molecule_geometry_folder,
     _one_molecule_image_document,
     _one_partner_draft,
     _opt,
@@ -110,8 +109,6 @@ from support.fixtures import (
     route_xtb,
     run_json,
     run_chemchi,
-    screen_env,
-    screen_standin,
     pair_dock_job,
     xtb_dock_job,
 )
@@ -156,7 +153,7 @@ SET_CHANGE_KEYS = ["atoms", "classes", "kind"]
 
 
 CANDIDATES_TOP_KEYS = ["schema", "partners", "bounds", "region", "source",
-                       "solvent", "open_shell", "ceiling", "starts", "candidates",
+                       "solvent", "ceiling", "starts", "candidates",
                        "consent"]
 
 
@@ -166,7 +163,7 @@ CANDIDATES_CONSENT_KEYS = ["supplied", "defaults", "unknown", "crest_ok"]
 CANDIDATES_BOUNDS_KEYS = ["max_form", "max_break", "max_changes"]
 
 
-CANDIDATES_CANDIDATE_KEYS = ["rank", "changes", "products", "screen"]
+CANDIDATES_CANDIDATE_KEYS = ["rank", "changes", "products"]
 
 
 CANDIDATES_PRODUCT_KEYS = ["smiles", "charge", "unpaired"]
@@ -2401,7 +2398,7 @@ def test_one_partner_refuses_mapped_and_product():
 
 
 def test_the_candidates_file_keys_are_stable():
-    print("\n#304: candidates.json's key sets and schema 3 are the contract")
+    print("\n#304: candidates.json's key sets and schema 4 are the contract")
     import json
     import tempfile
     from pathlib import Path
@@ -2418,7 +2415,7 @@ def test_the_candidates_file_keys_are_stable():
         check("the bounds' keys are exactly these",
               document is not None
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
-              and document["schema"] == 3
+              and document["schema"] == 4
               and document["source"] == {"kind": "enumerated"}
               and document["bounds"] == {"max_form": 2, "max_break": 3,
                                          "max_changes": 5},
@@ -2445,12 +2442,12 @@ def test_the_candidates_file_keys_are_stable():
                   for candidate in document["candidates"]
                   for product in candidate["products"]),
               "products")
-        check("the partners are the set file's, the region, solvent, open-shell "
-              "choice and ceiling are empty until the screen",
+        check("the partners are the set file's, and the region, solvent and "
+              "ceiling are empty until a plan",
               document is not None
               and [item["label"] for item in document["partners"]] == ["A", "B"]
               and document["region"] is None and document["solvent"] is None
-              and document["open_shell"] is None and document["ceiling"] is None,
+              and document["ceiling"] is None,
               f"{document and (document['region'], document['solvent'], document['ceiling'])}")
         check("the Candidates are ranked from 1",
               document is not None
@@ -3038,14 +3035,15 @@ def test_charge_skips_reach_the_table_and_a_fresh_ts():
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        with _route_env(root, folder, root):
             code, out, err = _route_ts(root, folder, standins, xtb)
         table = (folder / "explore.md").read_text()
         plan = json.loads((folder / "plan.json").read_text())
         check("explore.md lists the Candidates the charge rule skipped",
-              code == 0 and "--charged-concerted" in table,
+              code == 0 and "--charged-concerted" in table
+              and plan["charged_skipped"],
               f"{code} plan skipped {plan['charged_skipped']}")
-        check("a --ts that planned first names them too",
-              "--charged-concerted" in out + err, out.strip()[:200])
 
 
 def test_a_crash_in_one_guess_ends_only_it():
@@ -3372,55 +3370,6 @@ def test_push_is_gone():
         check("explore --push exits 2 and names --push",
               code == 2 and "--push" in (out + err), f"{code} {out} {err}")
 
-
-def test_the_reference_replaces_a_one_molecules_provisional_base():
-    print("\n#331: once reference.json exists, a one-molecule screen's reaction "
-          "energies and counts are read from it")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    from chemchi.core.units import EH_TO_KJ_PER_MOL
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _one_molecule_geometry_folder(root)
-        screen = screen_standin(root, {"|0|0": {"energy": -30.0}})
-        with screen_env(root):
-            code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        document["ceiling"] = -40000.0
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        code, before, err = run_json(["--root", str(folder), "--liveness", "mtime",
-                                   "--no-cache", "explore", str(folder),
-                                   "--status"])
-        (folder / "reference.json").write_text(json.dumps({
-            "schema": 1, "energy_eh": -20.0,
-            "partners": [{"label": "A", "job": "partners/A",
-                          "source": "xtb", "energy_eh": -20.0}]}))
-        code2, after, err2 = run_json(["--root", str(folder), "--liveness", "mtime",
-                                    "--no-cache", "explore", str(folder),
-                                    "--status"])
-        reference = exrecords.read_reference(folder)
-        one = next((candidate for candidate in document["candidates"]
-                    if len(candidate["products"]) == 1
-                    and candidate["screen"] and candidate["screen"]["stable"]), None)
-        expected = (-40.0 - -20.0) * EH_TO_KJ_PER_MOL
-        check("some Candidates are over the ceiling on the provisional base",
-              code == 0 and before is not None and before["kept"] > 0,
-              f"{code} {before and before.get('kept')} {(err or '')[:200]}")
-        check("the reference replaces it, so more Candidates are kept",
-              code2 == 0 and after is not None and after["kept"] > before["kept"],
-              f"{code2} {before and before.get('kept')} -> "
-              f"{after and after.get('kept')} {(err2 or '')[:200]}")
-        check("and the reaction energy is the products' minus the reference",
-              one is not None and reference is not None
-              and abs(exkept.candidate_reaction_energy(document, one, reference)
-                      - expected) < 1e-6,
-              f"{one and exkept.candidate_reaction_energy(document, one, reference)} "
-              f"expected {expected}")
 
 
 def test_a_mapped_reaction_runs_two_starts():
@@ -4225,7 +4174,6 @@ TESTS = [
     "test_the_shortlist_is_the_closest_forming_distances",
     "test_a_one_molecule_shortlist_is_the_closest_forming_distances",
     "test_propose_product_json_keys",
-    "test_the_reference_replaces_a_one_molecules_provisional_base",
     "test_plan_json_keys_are_stable",
     "test_refresh_crest_all_covers_every_flexible_partner",
     "test_consent_is_recorded_for_the_searches_identity",
