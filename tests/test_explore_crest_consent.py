@@ -54,6 +54,12 @@ def _plan_consent_line(out):
                  if line.startswith("consent:")), "")
 
 
+def _consent_before_count(out):
+    """The plan's consent line without the worst-case point count it ends
+    with, for the tests that read what the line says about acceptance."""
+    return _plan_consent_line(out).split("; worst-case points ")[0]
+
+
 def _one_flexible(root):
     """A flexible A with a rigid B, one search accepted and finished."""
     folder = _plan_one_flexible(root)
@@ -91,7 +97,7 @@ def _entries_not_accepted(root):
         check(f"{label} is not an acceptance: crest_ok is empty and the "
               "line says none",
               code == 0 and _accepted(folder) == []
-              and _plan_consent_line(out).endswith(
+              and _consent_before_count(out).endswith(
                   "conformer search accepted for none"),
               f"{code} {_plan_consent_line(out)} {_accepted(folder)}")
     # A resume cut between the consent write and the search folder: the
@@ -104,7 +110,7 @@ def _entries_not_accepted(root):
     check("a resume cut between the consent and the search folder derives "
           "the search on the recorded acceptance and reports it",
           code == 0 and _accepted(folder) == ["A"]
-          and _plan_consent_line(out).endswith("conformer search accepted for A"),
+          and _consent_before_count(out).endswith("conformer search accepted for A"),
           f"{code} {(out + err)[-300:]} {_accepted(folder)}")
 
 
@@ -135,7 +141,7 @@ def _two_flexible(root):
     code, out, err = _plan(root, folder, "--crest-ok", "all")
     check("--crest-ok all accepts both partners, in A, B order",
           code == 0 and _accepted(folder) == ["A", "B"]
-          and _plan_consent_line(out).endswith(
+          and _consent_before_count(out).endswith(
               "conformer search accepted for A, B"),
           f"{code} {(out + err)[-300:]} {_accepted(folder)}")
     # A search folder copied elsewhere without its consent entry.
@@ -146,7 +152,7 @@ def _two_flexible(root):
     check("a copied search folder with no consent entry reuses its searches "
           "and accepts none",
           code == 0 and _accepted(copy) == []
-          and _plan_consent_line(out).endswith("conformer search accepted for none"),
+          and _consent_before_count(out).endswith("conformer search accepted for none"),
           f"{code} {(out + err)[-300:]} {_accepted(copy)}")
 
 
@@ -159,7 +165,7 @@ def _no_search_to_accept(root):
     code, out, err = one_molecule_plan(root / "rigid", folder)
     check("a rigid molecule accepts no search",
           code == 0 and _accepted(folder) == []
-          and _plan_consent_line(out).endswith("conformer search accepted for none"),
+          and _consent_before_count(out).endswith("conformer search accepted for none"),
           f"{code} {(out + err)[-300:]}")
     flexible = _one_molecule_flexible_folder(root / "supplied")
     source = _finished_supplied_search(root / "supplied", flexible)
@@ -280,10 +286,12 @@ def _the_ts_planning_branches(root):
               "unknown": [], "crest_ok": ["A"]},
           f"{code} {(document or {}).get('consent')} {err[-200:]}")
     code, text, err = _ts_text(root, folder, "--crest-ok", "A")
-    check("the replan prints the line, between the crest lines and the plan "
-          "line",
-          code == 0 and implicit in text.splitlines()
-          and text.index("crest/A") < text.index(implicit)
+    consent_lines = [line for line in text.splitlines()
+                     if line.startswith(implicit + "; worst-case points ")]
+    check("the replan prints the line with its worst-case point count, "
+          "between the crest lines and the plan line",
+          code == 0 and consent_lines
+          and text.index("crest/A") < text.index(consent_lines[0])
           < text.index("plan: "),
           f"{code} {_plan_consent_line(text)} {err[-200:]}")
     code, text, err = _ts_text(root, folder, "--crest-ok", "A",
@@ -292,7 +300,10 @@ def _the_ts_planning_branches(root):
                 "bounds, starts, poses, conformers; unknown none; conformer "
                 "search accepted for A")
     check("--ts --ceiling 200 replans and prints the line with the ceiling "
-          "supplied", code == 0 and override in text.splitlines(),
+          "supplied",
+          code == 0 and any(line.startswith(override)
+                            and "; worst-case points " in line
+                            for line in text.splitlines()),
           f"{code} {_plan_consent_line(text)} {err[-200:]}")
     code, text, err = _ts_text(root, folder)
     check("a --ts with no trigger does not plan: no consent line",
@@ -317,7 +328,8 @@ def _the_one_molecule_branch(root):
     check("a one-molecule plan prints the line: poses and conformers are "
           "option provenance, defaults on a fresh enumeration whatever the "
           "pool size",
-          code == 0 and _plan_consent_line(text) == line,
+          code == 0 and _plan_consent_line(text).startswith(line)
+          and "; worst-case points " in _plan_consent_line(text),
           f"{code} {_plan_consent_line(text)} {err[-200:]}")
     code, document, err = _json_plan(root, folder, "--plan", "--xtb",
                                      str(route_xtb(root)), "--cores", "1")

@@ -232,9 +232,13 @@ _OLD_DOCK_ENTRY = re.compile(r"[gh][0-9]+")
 FRESH_FOLDER = "rerun the plan in a fresh folder"
 
 
-def _record_problem(path: Path, name: str, schemas: tuple) -> str | None:
+def _record_problem(path: Path, name: str, schemas: tuple,
+                    current: int, older_ok: bool = False) -> str | None:
     """Why the record at `path` is not one this version reads, or None when it
-    is absent (a normal state) or reads at one of `schemas`."""
+    is absent (a normal state), reads at one of `schemas`, or -- with
+    `older_ok` -- carries a schema older than `current`. The refusal names
+    `current`, the schema this version writes, never the older one it also
+    admits."""
     try:
         text = path.read_text()
     except FileNotFoundError:
@@ -247,14 +251,17 @@ def _record_problem(path: Path, name: str, schemas: tuple) -> str | None:
         return f"{name} is malformed ({exc})"
     if not isinstance(document, dict) or not isinstance(document.get("schema"), int):
         return f"{name} names no schema"
-    if document["schema"] not in schemas:
-        return (f"{name} is schema {document['schema']}, "
-                f"not {schemas[-1]}")
+    schema = document["schema"]
+    if older_ok and schema <= current:
+        return None
+    if schema not in schemas:
+        return f"{name} is schema {schema}, not {current}"
     return None
 
 
 def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
-                     request_schemas: tuple = (REQUEST_SCHEMA,)) -> str | None:
+                     request_schemas: tuple = (REQUEST_SCHEMA,),
+                     plan_older_ok: bool = False) -> str | None:
     """What makes a Reaction folder unreadable by this version, or None: a
     direct `dock/g<N>` or `dock/h<N>` entry of whatever kind (a link is not
     followed), or a pool, plan or request record of another schema, or one
@@ -262,8 +269,9 @@ def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
     The text names the entry, record or schema; an explore entry adds
     `FRESH_FOLDER` to it.
 
-    `plan_schemas` is empty for `--plan` and `--ts`, which replace a plan of
-    an older schema or name `--plan`; `--status` admits the schema-6 plan an
+    `plan_older_ok` admits a plan older than this version, which `--plan`
+    replaces and `--ts` names `--plan` for; a newer, wrong or malformed plan
+    is still refused by every tier. `--status` admits the schema-6 plan an
     old folder holds. Both plan and request admit schema 2/3 records."""
     tree = Path(tree)
     dock = tree / "dock"
@@ -278,12 +286,15 @@ def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
                 "names jobs by guest and host and not by their pair")
     records: list[tuple] = []
     if plan_schemas:
-        records.append((plan_path(tree), plan_schemas))
-    records.extend([(request_path(dock), request_schemas),
-                    (request_path(tree), request_schemas),
-                    (dock / POOL_FILE, (POOL_SCHEMA,))])
-    for path, schemas in records:
-        problem = _record_problem(path, str(path.relative_to(tree)), schemas)
+        records.append((plan_path(tree), plan_schemas, PLAN_SCHEMA,
+                        plan_older_ok))
+    records.extend([
+        (request_path(dock), request_schemas, REQUEST_SCHEMA, False),
+        (request_path(tree), request_schemas, REQUEST_SCHEMA, False),
+        (dock / POOL_FILE, (POOL_SCHEMA,), POOL_SCHEMA, False)])
+    for path, schemas, current, older_ok in records:
+        problem = _record_problem(path, str(path.relative_to(tree)), schemas,
+                                  current, older_ok)
         if problem is not None:
             return problem
     return None

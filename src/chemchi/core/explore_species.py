@@ -62,7 +62,7 @@ def matches_answering_candidate(tree: Path | str, document: Candidates | dict,  
     if record is None:
         return False
     if members is None:
-        kept = kept_sets(document, None, True)
+        kept = kept_sets(document)
         members = saddle_members(document, [record],
                                  answers or read_answers(tree, kept),
                                  read_passes(tree, kept)).get(

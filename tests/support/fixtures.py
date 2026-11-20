@@ -1010,12 +1010,24 @@ def explore_route(root, folder, *extra):
                      "explore", str(folder), *extra])
 
 
-_ROUTE_SCAN_XTB = r'''import json, os, shutil, sys, time
+_ROUTE_SCAN_XTB = r'''import atexit, json, math, os, shutil, sys, time
 args = sys.argv[1:]
 log = os.environ.get("ROUTE_XTB_CALLS")
 if log:
     with open(log, "a") as handle:
         handle.write(" ".join(args) + " @ " + os.getcwd() + "\n")
+times = os.environ.get("ROUTE_XTB_TIMES")
+if times:
+    with open(times, "a") as handle:
+        handle.write(json.dumps({"event": "start", "time": time.time(),
+                                 "cwd": os.getcwd()}) + "\n")
+
+    def _ended():
+        with open(times, "a") as handle:
+            handle.write(json.dumps({"event": "end", "time": time.time(),
+                                     "cwd": os.getcwd()}) + "\n")
+
+    atexit.register(_ended)
 if "--version" in args:
     print("   * xtb version 6.7.0 (fake, route)")
     sys.exit(0)
@@ -1039,6 +1051,9 @@ if "dock" in args:
     print("normal termination of xtb", flush=True)
     sys.exit(0)
 if "--input" in args:
+    pause = float(os.environ.get("ROUTE_SCAN_SLEEP") or 0)
+    if pause:
+        time.sleep(pause)
     here = os.path.basename(os.getcwd())
     if here.startswith("row-"):
         here = os.path.basename(os.path.dirname(os.getcwd())) + "/" + here
@@ -1050,30 +1065,78 @@ if "--input" in args:
     mode = modes.get(here, "last")
     lines = open("pose.xyz").read().splitlines()
     count = int(lines[0])
-    atoms = lines[2:2 + count]
-    stated = [line for line in open("scan.inp").read().splitlines()
-              if line.strip().startswith("1:")]
-    points = int(stated[0].split(",")[-1]) if stated else 19
+    atoms = [line.split() for line in lines[2:2 + count]]
+    constraints = {}
+    scan = None
+    for line in open("scan.inp").read().splitlines():
+        text = line.strip()
+        if text.startswith("distance:"):
+            fields = [field.strip() for field in
+                      text[len("distance:"):].split(",")]
+            constraints[len(constraints) + 1] = (
+                int(fields[0]) - 1, int(fields[1]) - 1,
+                None if fields[2] == "auto" else float(fields[2]))
+        elif scan is None and ":" in text:
+            number, rest = text.split(":", 1)
+            if number.strip().isdigit():
+                begin, end, points = [field.strip()
+                                      for field in rest.split(",")]
+                scan = (int(number), float(begin), float(end), int(points))
+    points = scan[3] if scan else 19
     if mode == "short":
         points = min(points, 10)
+    scanned = scan[0] if scan else 1
+    targets = {}
+    for number, (first, second, value) in constraints.items():
+        targets[number] = value
+        if value is None:
+            targets[number] = math.dist(
+                [float(atoms[first][axis]) for axis in (1, 2, 3)],
+                [float(atoms[second][axis]) for axis in (1, 2, 3)])
+
+    def place(frame, first, second, target):
+        vector = [float(frame[second][axis]) - float(frame[first][axis])
+                  for axis in (1, 2, 3)]
+        length = math.sqrt(sum(value * value for value in vector))
+        if length == 0:
+            vector, length = [1.0, 0.0, 0.0], 1.0
+        scale = target / length
+        for axis, value in enumerate(vector, 1):
+            frame[second][axis] = (
+                f"{float(frame[first][axis]) + value * scale:.8f}")
+
     energies = []
     for index in range(points):
         if mode == "interior":
             top = min(max(1, points // 2), points - 1)
-            energies.append(-20.0 - 0.001 * abs(index - top))
+            energy = -20.0 - 0.001 * abs(index - top)
         elif mode == "first":
-            energies.append(-20.0 - 0.001 * index)
+            energy = -20.0 - 0.001 * index
         elif mode == "high":
-            energies.append(-19.9)
+            energy = -19.9
         elif mode == "retry" and points == 2:
-            energies.append(-20.001 + 0.011 * index)
+            energy = -20.001 + 0.011 * index
         else:
-            energies.append(-20.0 - 0.001 * (points - 1 - index))
+            energy = -20.0 - 0.001 * (points - 1 - index)
+        energies.append(energy)
     top = os.environ.get("ROUTE_SCAN_TOP")
     if top:
         energies[points // 2] = float(top)
-    frames = "".join(f"{count}\nenergy: {energy:.10f}\n" + "\n".join(atoms) + "\n"
-                     for energy in energies)
+    frames = ""
+    for index, energy in enumerate(energies):
+        frame = [list(atom) for atom in atoms]
+        for _round in range(40):
+            for number in sorted(constraints):
+                first, second, _value = constraints[number]
+                if number == scanned and scan is not None:
+                    target = (scan[1] if points == 1 else
+                              scan[1] + (scan[2] - scan[1]) * index
+                              / (points - 1))
+                else:
+                    target = targets[number]
+                place(frame, first, second, target)
+        frames += (f"{count}\nenergy: {energy:.10f}\n"
+                   + "\n".join(" ".join(atom) for atom in frame) + "\n")
     open("xtbscan.log", "w").write(frames)
     print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
     print("normal termination of xtb", flush=True)
@@ -1597,8 +1660,9 @@ sys.exit(0)
 
 BENCH_ROUTE_XTB = '''#!/usr/bin/env python3
 """The route's stand-in xtb: it answers --version, writes an xtb docking's
-one pose, serves a 19-point $scan, and writes an --opt result."""
-import json, os, shutil, sys
+one pose, serves a $scan whose frames sit at its constraints, and writes an
+--opt result."""
+import json, math, os, shutil, sys
 args = sys.argv[1:]
 if "--version" in args:
     print("   * xtb version 6.7.1 (fake)")
@@ -1621,8 +1685,44 @@ if "--input" in args:
     mode = modes.get(here, "last")
     lines = open("pose.xyz").read().splitlines()
     count = int(lines[0])
-    atoms = lines[2:2 + count]
-    points = 19
+    atoms = [line.split() for line in lines[2:2 + count]]
+    constraints = {}
+    scan = None
+    for line in open("scan.inp").read().splitlines():
+        text = line.strip()
+        if text.startswith("distance:"):
+            fields = [field.strip() for field in
+                      text[len("distance:"):].split(",")]
+            constraints[len(constraints) + 1] = (
+                int(fields[0]) - 1, int(fields[1]) - 1,
+                None if fields[2] == "auto" else float(fields[2]))
+        elif scan is None and ":" in text:
+            number, rest = text.split(":", 1)
+            if number.strip().isdigit():
+                begin, end, points = [field.strip()
+                                      for field in rest.split(",")]
+                scan = (int(number), float(begin), float(end), int(points))
+    points = scan[3] if scan else 19
+    scanned = scan[0] if scan else 1
+    targets = {}
+    for number, (first, second, value) in constraints.items():
+        targets[number] = value
+        if value is None:
+            targets[number] = math.dist(
+                [float(atoms[first][axis]) for axis in (1, 2, 3)],
+                [float(atoms[second][axis]) for axis in (1, 2, 3)])
+
+    def place(frame, first, second, target):
+        vector = [float(frame[second][axis]) - float(frame[first][axis])
+                  for axis in (1, 2, 3)]
+        length = math.sqrt(sum(value * value for value in vector))
+        if length == 0:
+            vector, length = [1.0, 0.0, 0.0], 1.0
+        scale = target / length
+        for axis, value in enumerate(vector, 1):
+            frame[second][axis] = (
+                f"{float(frame[first][axis]) + value * scale:.8f}")
+
     energies = []
     for index in range(points):
         if mode == "interior":
@@ -1632,9 +1732,22 @@ if "--input" in args:
             energies.append(-20.0 - 0.001 * index)
         else:
             energies.append(-20.0 - 0.001 * (points - 1 - index))
-    open("xtbscan.log", "w").write("".join(
-        f"{count}\\nenergy: {energy:.10f}\\n" + "\\n".join(atoms) + "\\n"
-        for energy in energies))
+    frames = ""
+    for index, energy in enumerate(energies):
+        frame = [list(atom) for atom in atoms]
+        for _round in range(40):
+            for number in sorted(constraints):
+                first, second, _value = constraints[number]
+                if number == scanned and scan is not None:
+                    target = (scan[1] if points == 1 else
+                              scan[1] + (scan[2] - scan[1]) * index
+                              / (points - 1))
+                else:
+                    target = targets[number]
+                place(frame, first, second, target)
+        frames += (f"{count}\\nenergy: {energy:.10f}\\n"
+                   + "\\n".join(" ".join(atom) for atom in frame) + "\\n")
+    open("xtbscan.log", "w").write(frames)
     print("normal termination of xtb", flush=True)
     sys.exit(0)
 if "--opt" in args:
@@ -3153,9 +3266,10 @@ def _dying_xtb(root, marker):
 @contextlib.contextmanager
 def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):  # noqa: PLR0913
     keys = ("ROUTE_SCAN_PEAKS", "ROUTE_PREPARED", "ROUTE_TREE",
-            "ROUTE_XTB_CALLS", "ROUTE_SCAN_HANG", "ROUTE_SCAN_HANG_MARKER",
-            "ROUTE_SCAN_TOP", "CHEMCHI_TEST_TREE", "CHEMCHI_TEST_PREPARED",
-            "CHEMCHI_TEST_CALLS")
+            "ROUTE_XTB_CALLS", "ROUTE_XTB_TIMES", "ROUTE_SCAN_HANG",
+            "ROUTE_SCAN_HANG_MARKER", "ROUTE_SCAN_SLEEP", "ROUTE_SCAN_TOP",
+            "CHEMCHI_TEST_TREE",
+            "CHEMCHI_TEST_PREPARED", "CHEMCHI_TEST_CALLS")
     saved = {key: os.environ.get(key) for key in keys}
     peaks = root / "scan-peaks.json"
     peaks.write_text(json.dumps(modes or {}))

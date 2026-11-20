@@ -1,5 +1,7 @@
 # A unimolecular reaction starts from its conformers
 
+Superseded in part by ADR 0064: the product screen it names is removed; the one conformer search stands.
+
 ## Status
 
 Accepted. Amends ADR 0023 for one molecule; ADR 0022's reference and ADR

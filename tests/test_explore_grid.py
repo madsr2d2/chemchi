@@ -10,11 +10,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from support.runner import (
     FAILURES,
     check,
+    child_environment,
     run_script,
     suite_tmpdir,
 )
 from support.fixtures import (
     _explore_entry,
+    _finish_scan,
     _heavy_pair_atoms,
     _route_env,
     _route_folder,
@@ -27,6 +29,8 @@ from support.fixtures import (
 )
 
 from chemchi.core import explore_grid
+from chemchi.core import explore_kept as exkept
+from chemchi.core import explore_records as exrecords
 from chemchi.core import explore_shared as exshared
 from chemchi.core.geometry import COVALENT_RADII
 
@@ -128,13 +132,20 @@ def test_a_driver_is_formed_at_its_axis_end_or_within_the_bond_limit():
     end = 1.72
     axis = {"atoms": [0, 1], "kind": "approach", "begin": 1.60,
             "end": end, "points": 2, "driver": 0}
+
+    def frame(distance):
+        return [("C", 0.0, 0.0, 0.0), ("O", distance, 0.0, 0.0)]
+
     check("the axis end counts as formed even though it is past the rule's limit",
-          explore_grid.satisfied(axis, 1, ["C", "O"])
+          explore_grid.satisfied_on(axis, frame(end), ["C", "O"])
           and end > 1.2 * _covalent("C", "O"),
           f"{end} against {1.2 * _covalent('C', 'O')}")
-    check("a point inside the bond limit is formed too",
-          explore_grid.satisfied(axis, 0, ["C", "O"]),
+    check("a geometry inside the bond limit is formed too",
+          explore_grid.satisfied_on(axis, frame(1.60), ["C", "O"]),
           f"{explore_grid.axis_value(axis, 0)}")
+    check("a geometry past both the end and the limit is not formed",
+          not explore_grid.satisfied_on(axis, frame(1.80), ["C", "O"]),
+          "1.80")
 
 
 # --------------------------------------------------------------------------
@@ -343,11 +354,16 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
                 "--cores", "1")
         rows = _row_folders(folder, name)
         record = json.loads((folder / "scans" / name / "grid.json").read_text())
+        full = math.prod(axis["points"] for axis in grid["axes"])
+        print("computed", record["computed"], "of", full, "points in the full grid")
         check("only the rows before the stopping row ran",
               rows == ["row-0", "row-1"], f"{rows}")
         check("grid.json reports the computed and not-computed points",
               record["computed"] == 4 and record["not_computed"] >= 2,
               f"{record['computed']} {record['not_computed']}")
+        check("the early stop computed fewer points than the full grid",
+              record["computed"] < full,
+              f"{record['computed']} of {full}")
         code, doc, err = run_json(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
              "explore", str(folder), "--status"])
@@ -483,6 +499,575 @@ def test_the_old_scan_kinds_are_gone_from_the_package():
     check("the package holds none of the old names", not hits, f"{hits[:10]}")
 
 
+# --------------------------------------------------------------------------
+# The xtb inputs, the returned geometry and the review's failures.
+# --------------------------------------------------------------------------
+def test_the_axis_inputs_are_the_measured_ones():
+    print("\ninput: the scanned axis is constraint 1 and a held value is in A")
+    from chemchi.core.explore_route import axis_scan_input
+
+    atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
+             ("O", 3.0, 0.0, 0.0)]
+    outer = {"atoms": [0, 2], "kind": "approach", "begin": 3.0,
+             "end": 1.72, "points": 3, "driver": 0}
+    inner = {"atoms": [1, 2], "kind": "hydrogen", "begin": 1.91,
+             "end": 0.97, "points": 2, "driver": 1}
+    outer_scan = """$constrain
+  force constant=1.0
+  distance: 1, 3, auto
+  distance: 2, 3, auto
+$scan
+  1: 3.000000, 1.720000, 3
+$end
+"""
+    row_scan = """$constrain
+  force constant=1.0
+  distance: 2, 3, auto
+  distance: 1, 3, 1.720000
+$scan
+  1: 1.910000, 0.970000, 2
+$end
+"""
+    one_d = """$constrain
+  force constant=1.0
+  distance: 1, 3, auto
+$scan
+  1: 3.000000, 1.720000, 3
+$end
+"""
+    written_outer = axis_scan_input(
+        outer, atoms, outer["points"], {"atoms": [1, 2], "value": None})
+    written_row = axis_scan_input(
+        inner, atoms, inner["points"], {"atoms": [0, 2], "value": 1.72})
+    written_one = axis_scan_input(outer, atoms, outer["points"])
+    check("the outer 2D scan drives its own axis and holds the inner at auto",
+          written_outer == outer_scan, written_outer)
+    check("a row scan drives the inner axis and holds the outer in A",
+          written_row == row_scan, written_row)
+    check("a 1D grid writes one scanned axis", written_one == one_d,
+          written_one)
+    check("no held distance is written in Bohr",
+          "1.8897" not in written_row and "3.250000" not in written_row,
+          written_row)
+
+
+def test_the_stand_in_places_each_frame_at_its_constraint():
+    print("\nstand-in: every frame sits at the distance its input drove")
+    import math
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core.explore_route import read_scan_profile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        with _route_env(root, folder, root / "prepared", {name: "last"}):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+        profile = read_scan_profile(
+            folder / "scans" / name / "xtbscan.log")
+        first, last = profile[0][1], profile[-1][1]
+        axis = grid["axes"][0]
+        distances = [math.dist(atoms[axis["atoms"][0]][1:],
+                               atoms[axis["atoms"][1]][1:])
+                     for _energy, atoms in profile]
+        check("the frames run from the pose to the axis end",
+              code == 0 and math.isclose(distances[0], axis["begin"], abs_tol=1e-4)
+              and math.isclose(distances[-1], axis["end"], abs_tol=1e-4),
+              f"{code} {distances[:2]} ... {distances[-1]} "
+              f"{(out + err)[-200:]}")
+        check("the geometry moved, not just the comment",
+              first != last, f"{first[:2]} {last[:2]}")
+
+
+def test_the_product_region_is_read_from_the_returned_geometry():
+    print("\nregion: a point is formed from the geometry xtb returned, not "
+          "from the value the plan asked for")
+    axes = [{"atoms": [0, 1], "kind": "approach", "begin": 2.0,
+             "end": 1.82, "points": 3, "driver": 0}]
+
+    def frame(distance):
+        return [("C", 0.0, 0.0, 0.0), ("C", distance, 0.0, 0.0)]
+
+    # The plan's last value is the axis end; the run came back at 2.40 there
+    # and at the end on the middle point.
+    geometries = [[frame(2.0), frame(1.82), frame(2.40)]]
+    region = explore_grid.product_region(axes, geometries, ["C", "C"])
+    check("the region follows the returned frames",
+          region == [(0, 1)], f"{region}")
+
+
+def test_bottleneck_a_stopped_point_on_the_only_route_gives_no_guess():
+    print("\nearly stop: a point that was stopped to None cuts the only route")
+    found = explore_grid.guess([[0, 1], [1, 2], [None, None]], {(2, 1)})
+    check("the product is unreachable through a stopped point",
+          found is None, f"{found}")
+
+
+def test_early_stop_keeps_the_same_guess_under_the_ceiling():
+    print("\nearly stop: rows stopped after the guess row do not move it")
+    full = [[0, 1], [1, 2], [2, 3], [9, 9], [9, 9]]
+    stopped = [[0, 1], [1, 2], [2, 3], [None, None], [None, None]]
+    product = {(2, 1)}
+    before = explore_grid.guess(full, product)
+    after = explore_grid.guess(stopped, product)
+    print("guess", before and before["point"], before and before["energy"],
+          "with rows 3-4 stopped")
+    check("the same guess comes back with and without the early stop",
+          before is not None and after is not None
+          and before["point"] == after["point"]
+          and before["energy"] == after["energy"], f"{before} {after}")
+
+
+def _failing_xtb(root, real, only=None):
+    """An xtb stand-in whose `--input` run ends as the real one did on the
+    branch's 1-D input: a fatal error and xtb's abnormal end. With `only`,
+    just the folder with that name fails."""
+    from pathlib import Path
+
+    path = Path(root) / "failing-xtb"
+    path.write_text(f"""#!{sys.executable}
+import os, sys
+REAL = {str(real)!r}
+ONLY = {only!r}
+args = sys.argv[1:]
+if "--input" in args and (ONLY is None
+                         or os.path.basename(os.getcwd()) == ONLY):
+    print("[ERROR] Program stopped due to fatal error")
+    print("-1- userdata_scan: Constraint '1' is not defined")
+    print("abnormal termination of xtb")
+    sys.exit(128)
+os.execv(REAL, [REAL] + args)
+""")
+    path.chmod(0o755)
+    return path
+
+
+def test_a_grid_whose_xtb_failed_reads_job_failed():
+    print("\nstatus: a grid whose xtb scan ended in error reads job failed, "
+          "and an outer scan with no frames starts no row")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        failing = _failing_xtb(root, xtb)
+        name = exshared.scan_folder_name(plan["grids"][0])
+        with _route_env(root, folder, root / "prepared", {name: "interior"}):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(failing), "--crest", str(standins["crest"]),
+                "--cores", "1")
+        record = json.loads(
+            (folder / "scans" / name / "grid.json").read_text())
+        code_s, status, err_s = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        stage = (status or {}).get("candidates", [{}])[0].get("stage")
+        check("grid.json records the failed scan",
+              record.get("failed") is True and record.get("failure"),
+              f"{record.get('failed')} {record.get('failure')}")
+        check("--status reads job failed, not no peak",
+              code_s == 0 and stage == "job failed",
+              f"{code_s} {stage} {(err_s or '')[-200:]}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        failing = _failing_xtb(root, xtb)
+        name = exshared.scan_folder_name(plan["grids"][0])
+        with _route_env(root, folder, root / "prepared", {name: "last"}):
+            explore_route(root, folder, "--ts",
+                          "--orca", str(standins["orca"]),
+                          "--xtb", str(failing),
+                          "--crest", str(standins["crest"]), "--cores", "1")
+        rows = sorted(path.name for path in
+                      (folder / "scans" / name).glob("row-*"))
+        check("an outer scan with no frames starts no row", not rows, f"{rows}")
+
+
+def test_a_sigterm_during_a_two_axis_grid_ends_the_route():
+    print("\nstop: SIGTERM while a 2-D grid's outer scan runs ends the route")
+    import signal
+    import subprocess
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        name = exshared.scan_folder_name(plan["grids"][0])
+        marker = root / "scan-hang.marker"
+        with _route_env(root, folder, root / "prepared", {name: "last"},
+                        hang=name):
+            process = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import sys; from chemchi.cli import main; "
+                 "sys.exit(main(sys.argv[1:]))",
+                 "--root", str(root), "--liveness", "mtime", "--no-cache",
+                 "explore", str(folder), "--ts",
+                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                 "--crest", str(standins["crest"]), "--cores", "2"],
+                env=child_environment(), start_new_session=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            deadline = time.time() + 60
+            while time.time() < deadline and not marker.is_file():
+                time.sleep(0.2)
+            check("the stand-in reached the hanging outer scan",
+                  marker.is_file(), "")
+            process.terminate()
+            try:
+                out, _ = process.communicate(timeout=60)
+                timed_out = False
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                os.killpg(process.pid, signal.SIGKILL)
+                out, _ = process.communicate()
+        rows = sorted(path.name for path in
+                      (folder / "scans" / name).glob("row-*"))
+        check("the route exits within 60 s of SIGTERM", not timed_out,
+              f"exit {process.returncode} {out[-300:]}")
+        check("no row starts after the stop", not rows, f"{rows}")
+
+
+def test_rows_run_in_parallel_across_the_workers():
+    print("\nrows: two rows of one grid are in flight together at two workers")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        name = exshared.scan_folder_name(plan["grids"][0])
+        times = root / "xtb-times.jsonl"
+        saved = os.environ.get("ROUTE_XTB_TIMES")
+        saved_sleep = os.environ.get("ROUTE_SCAN_SLEEP")
+        os.environ["ROUTE_XTB_TIMES"] = str(times)
+        os.environ["ROUTE_SCAN_SLEEP"] = "0.3"
+        try:
+            with _route_env(root, folder, root / "prepared", {name: "last"}):
+                code, out, err = explore_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "4")
+        finally:
+            if saved is None:
+                os.environ.pop("ROUTE_XTB_TIMES", None)
+            else:
+                os.environ["ROUTE_XTB_TIMES"] = saved
+            if saved_sleep is None:
+                os.environ.pop("ROUTE_SCAN_SLEEP", None)
+            else:
+                os.environ["ROUTE_SCAN_SLEEP"] = saved_sleep
+        events = [json.loads(line) for line in times.read_text().splitlines()
+                  if line.strip()] if times.is_file() else []
+        spans = {}
+        for event in events:
+            if "/row-" in event["cwd"]:
+                spans.setdefault(Path(event["cwd"]).name, {})[
+                    event["event"]] = event["time"]
+        rows = [(name_, span["start"], span["end"])
+                for name_, span in spans.items()
+                if "start" in span and "end" in span]
+        overlaps = [(a[0], b[0]) for index, a in enumerate(rows)
+                    for b in rows[index + 1:]
+                    if a[1] < b[2] and b[1] < a[2]]
+        moments = sorted([[start, 1] for _n, start, _e in rows]
+                         + [[end, -1] for _n, _s, end in rows])
+        live = peak = 0
+        for _moment, step in moments:
+            live += step
+            peak = max(peak, live)
+        check("two rows ran at the same time", bool(overlaps), f"{overlaps[:4]}")
+        check("at most the two workers were in flight", peak <= 2, f"peak {peak}")
+        check("the route ran", code == 0, f"{code} {(out + err)[-300:]}")
+
+
+def test_a_failed_retry_falls_back_to_the_guess():
+    print("\nretry: a retry that also fails starts the full stage from the "
+          "grid's guess")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {name: "interior",
+                 **{f"{name}/row-{index}": "first" for index in range(19)}}
+        modes[f"{name}/row-9"] = "retry"
+        prepared = _route_prepare(root, folder, plan, modes)
+        bench_ts(prepared, f"scans/{name}/ts-active-retry",
+                 bench_pair_at(1.60), imaginary=(-150.0,))
+        (prepared / "scans" / name / "ts-active-retry" / "job.hess").write_text(
+            "$hessian\n$end\n")
+        saved = os.environ.get("CHEMCHI_TEST_FAIL_IF")
+        os.environ["CHEMCHI_TEST_FAIL_IF"] = "TS_Active_Atoms"
+        try:
+            with _route_env(root, folder, prepared, modes):
+                code, out, err = explore_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        finally:
+            if saved is None:
+                os.environ.pop("CHEMCHI_TEST_FAIL_IF", None)
+            else:
+                os.environ["CHEMCHI_TEST_FAIL_IF"] = saved
+        record = folder / "scans" / name / "pass.json"
+        full = folder / "scans" / name / "full" / "guess.xyz"
+        check("the full stage starts from the guess and pass.json says so",
+              record.is_file()
+              and json.loads(record.read_text()).get("start") == "guess"
+              and full.is_file()
+              and full.read_text().splitlines()[1] == "the grid's guess",
+              f"{record.is_file()} "
+              f"{json.loads(record.read_text()).get('start') if record.is_file() else None} "
+              f"{full.read_text().splitlines()[:2] if full.is_file() else None} "
+              f"{(out + err)[-300:]}")
+        check("both TS-active runs failed", code == 0,
+              f"{code} {(out + err)[-300:]}")
+
+
+def test_a_died_grid_reads_job_failed_while_the_route_runs_on():
+    print("\nstatus: one grid whose scan died reads job failed, and the "
+          "route still runs the next grid")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0), bench_pair_at(2.1)])
+        first, second = plan["grids"]
+        first_name = exshared.scan_folder_name(first)
+        second_name = exshared.scan_folder_name(second)
+        failing = _failing_xtb(root, xtb, only=first_name)
+        with _route_env(root, folder, root / "prepared", {}):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(failing), "--crest", str(standins["crest"]),
+                "--cores", "1")
+        first_record = json.loads(
+            (folder / "scans" / first_name / "grid.json").read_text())
+        second_record = json.loads(
+            (folder / "scans" / second_name / "grid.json").read_text())
+        check("the died grid is failed and the other grid ran",
+              code == 0 and first_record.get("failed") is True
+              and second_record.get("failed") is False
+              and second_record.get("guess") is not None,
+              f"{code} {first_record.get('failed')} "
+              f"{second_record.get('failed')} {second_record.get('guess')} "
+              f"{(out + err)[-300:]}")
+
+
+def test_a_failed_grid_starts_no_optts():
+    print("\na failure: a grid with no guess starts no TS-active stage")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        failing = _failing_xtb(root, xtb)
+        name = exshared.scan_folder_name(plan["grids"][0])
+        with _route_env(root, folder, root / "prepared", {name: "interior"}):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(failing), "--crest", str(standins["crest"]),
+                "--cores", "1")
+        active = folder / "scans" / name / "ts-active"
+        check("a failed grid starts no OptTS", code == 0 and not active.is_dir(),
+              f"{code} {active.is_dir()} {(out + err)[-300:]}")
+
+
+def test_the_funnel_counts_distinct_ordered_driver_lists():
+    print("\nfunnel: two poses of one Candidate are one coordinate and two grids")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0), bench_pair_at(2.1)])
+        code, status, err = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        funnel = (status or {}).get("funnel") or {}
+        check("two poses give one coordinate and two grids",
+              code == 0 and len(plan["grids"]) == 2
+              and funnel.get("coordinates") == 1
+              and funnel.get("grids") == 2,
+              f"{code} {len(plan['grids'])} {funnel} {(err or '')[-200:]}")
+
+
+def test_early_stop_with_no_route_to_the_product_gives_no_guess():
+    print("\nearly stop: a high row before the product leaves the grid no peak")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {name: "last", f"{name}/row-3": "high"}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+        record = json.loads((folder / "scans" / name / "grid.json").read_text())
+        check("the stopped-before-product grid has no guess and is not failed",
+              code == 0 and record["guess"] is None
+              and record.get("failed") is False
+              and record["not_computed"] > 0, f"{code} {record}")
+        code_s, status, err_s = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        stage = (status or {}).get("candidates", [{}])[0].get("stage")
+        check("--status reads no peak, never barrierless",
+              code_s == 0 and stage == "no peak",
+              f"{code_s} {stage} {(err_s or '')[-200:]}")
+
+
+def test_the_stopping_row_is_the_third_row():
+    print("\nearly stop: with one worker the grid stops after its third row")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {name: "last", f"{name}/row-2": "high"}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "2")
+        rows = sorted(path.name for path in
+                      (folder / "scans" / name).glob("row-*"))
+        record = json.loads((folder / "scans" / name / "grid.json").read_text())
+        check("rows 0, 1 and the stopping row 2 ran, and no later row",
+              code == 0 and rows == ["row-0", "row-1", "row-2"],
+              f"{code} {rows} {(out + err)[-300:]}")
+        check("the counts report the stopped rows",
+              record["computed"] == 6 and record["not_computed"] > 0,
+              f"{record['computed']} {record['not_computed']}")
+
+
+def test_story_six_an_unfinished_second_grid_reads_waiting():
+    print("\nstory 6: two grids, one no peak and one unfinished, read waiting")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0), bench_pair_at(2.1)])
+        first, second = plan["grids"]
+        _finish_scan(folder, first)
+        code, status, err = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        stage = (status or {}).get("candidates", [{}])[0].get("stage")
+        check("one finished grid with no peak and one unfinished reads waiting",
+              code == 0 and stage == "grids waiting",
+              f"{code} {stage} {(err or '')[-200:]}")
+        _finish_scan(folder, second)
+        code, status, err = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        stage = (status or {}).get("candidates", [{}])[0].get("stage")
+        check("both finished with no peak reads no peak",
+              code == 0 and stage == "no peak",
+              f"{code} {stage} {(err or '')[-200:]}")
+
+
+def test_a_shared_grid_answers_to_the_higher_ranked_candidate():
+    print("\nrecords: a grid's answer comes from the plan, not answer.json")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        exrecords.write_answer(folder / "scans" / name, exrecords.Answer(
+            answer=2, atoms=grid["atoms"], changes=grid["changes"],
+            set=grid.get("set")))
+        document = exrecords.read_candidates(folder / "candidates.json")
+        standing = exrecords.read_plan(folder)
+        kept = exkept.kept_sets(document, plan=standing, tree=folder)
+        identity = kept.scan_identity(name, 2)
+        check("the shared grid answers to the first Candidate in rank order",
+              plan["grids"][0]["answer"] == 1 and identity.answer == 1,
+              f"{plan['grids'][0]['answer']} {identity.answer} {identity}")
+
+
 BLACK_BOX_TESTS = [
     "test_plan_writes_grids_and_shares_one_by_its_drivers",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
@@ -491,6 +1076,16 @@ BLACK_BOX_TESTS = [
     "test_raising_the_ceiling_runs_only_the_not_computed_rows",
     "test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it",
     "test_charged_concerted_is_an_unknown_option",
+    "test_a_grid_whose_xtb_failed_reads_job_failed",
+    "test_a_sigterm_during_a_two_axis_grid_ends_the_route",
+    "test_rows_run_in_parallel_across_the_workers",
+    "test_a_failed_retry_falls_back_to_the_guess",
+    "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
+    "test_a_failed_grid_starts_no_optts",
+    "test_the_funnel_counts_distinct_ordered_driver_lists",
+    "test_early_stop_with_no_route_to_the_product_gives_no_guess",
+    "test_the_stopping_row_is_the_third_row",
+    "test_story_six_an_unfinished_second_grid_reads_waiting",
 ]
 
 SLOW_TESTS = []
@@ -515,6 +1110,22 @@ TESTS = [
     "test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it",
     "test_charged_concerted_is_an_unknown_option",
     "test_the_old_scan_kinds_are_gone_from_the_package",
+    "test_the_axis_inputs_are_the_measured_ones",
+    "test_the_stand_in_places_each_frame_at_its_constraint",
+    "test_the_product_region_is_read_from_the_returned_geometry",
+    "test_bottleneck_a_stopped_point_on_the_only_route_gives_no_guess",
+    "test_early_stop_keeps_the_same_guess_under_the_ceiling",
+    "test_a_grid_whose_xtb_failed_reads_job_failed",
+    "test_a_sigterm_during_a_two_axis_grid_ends_the_route",
+    "test_rows_run_in_parallel_across_the_workers",
+    "test_a_failed_retry_falls_back_to_the_guess",
+    "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
+    "test_a_failed_grid_starts_no_optts",
+    "test_the_funnel_counts_distinct_ordered_driver_lists",
+    "test_early_stop_with_no_route_to_the_product_gives_no_guess",
+    "test_the_stopping_row_is_the_third_row",
+    "test_story_six_an_unfinished_second_grid_reads_waiting",
+    "test_a_shared_grid_answers_to_the_higher_ranked_candidate",
 ]
 
 

@@ -88,8 +88,10 @@ The docking folder's `pool.json` is schema 2, its rows `point`, `a`, `b` and
 `structure`, and its `request.json` is schema 3, naming `conformers`, `poses`
 and `partners`, the two upstream jobs the folder's `a<N>-b<M>` jobs were made
 from. A grid folder holds `grid.json` (its schema, `name`, `pose`, `drivers`,
-`axes`, `e_stop`, `rows`, `computed`, `not_computed`, `guess`, `guess_energy`
-and `above_ceiling`), the outer scan, and one `row-<N>` folder per row. An old
+`axes`, `e_stop`, `rows`, `computed`, `not_computed`, `guess`, `guess_energy`,
+`above_ceiling`, `failed` and `failure`), the outer scan, and one `row-<N>`
+folder per row. `failed` is true and `failure` names why when the outer scan
+or a row ended in xtb error or wrote no frame; such a grid gives no guess. An old
 folder's `nested.json` is schema 1: `schema` and `attempts`, an attempt
 holding the old scan's keys plus `held`, `scanned` and `held_separation`, and
 its `folder` once planned. `set.json` carries its own

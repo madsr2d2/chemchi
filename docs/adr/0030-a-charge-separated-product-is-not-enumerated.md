@@ -1,5 +1,7 @@
 # A charge-separated product is not an enumerated Candidate
 
+Superseded in part by ADR 0064: the Concerted scan it amends is replaced by Coordinate grids; the charge-separation rule is unchanged.
+
 ## Status
 
 Accepted. Amends ADR 0020's enumeration rule and ADR 0024's charge-free

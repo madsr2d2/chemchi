@@ -14,7 +14,7 @@ import socket
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -24,7 +24,7 @@ from .geometry import bonds, read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import BOHR_PER_ANGSTROM, ExploreError, Failure, INTERRUPTED, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, Stopped, TIMEOUT, TimedOut, USAGE
+from .explore_shared import ExploreError, Failure, INTERRUPTED, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, Stopped, TIMEOUT, TimedOut, USAGE
 from .explore_kept import every_kept
 from .explore_planning import partner_jobs
 from . import explore_grid
@@ -137,18 +137,20 @@ def scan_xyz(atoms: list, comment: str) -> str:
 
 def axis_scan_input(axis: dict, atoms: list, points: int,
                      held: dict | None = None) -> str:
-    """One axis' xtb `$scan`: the scanned coordinate runs from the axis' own
-    begin to its end in `points` steps; a held coordinate is fixed at its
-    value in Bohr, or `auto` when the row starts from the pose."""
+    """One axis' xtb `$scan`: the scanned coordinate is the first
+    `$constrain` line, so `$scan 1:` drives it, and it runs from the axis'
+    own begin to its end in `points`; a held coordinate is the second line,
+    fixed at its value in A, or `auto` when the row starts from the pose."""
     lines = ["$constrain", "  force constant=1.0"]
+    first, second = axis["atoms"]
+    lines.append(f"  distance: {first + 1}, {second + 1}, auto")
     if held is not None:
         first, second = held["atoms"]
         if held.get("value") is None:
             lines.append(f"  distance: {first + 1}, {second + 1}, auto")
         else:
             lines.append(f"  distance: {first + 1}, {second + 1}, "
-                         f"{held['value'] * BOHR_PER_ANGSTROM:.6f}")
-    first, second = axis["atoms"]
+                         f"{held['value']:.6f}")
     begin = explore_grid.axis_value(axis, 0)
     end = explore_grid.axis_value(axis, points - 1)
     lines.append("$scan")
@@ -410,8 +412,13 @@ class RouteRun:
                                                   self.document)
 
     def _run_grids(self) -> None:
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-            list(workers.map(self.run_grid, self.entries))
+        # Grids run in plan order, and one grid's rows are the work spread
+        # over the route's workers: a row is one xtb scan, so a grid with
+        # many rows keeps every worker busy on its own.
+        for entry in self.entries:
+            if self.stop.is_set():
+                break
+            self.run_grid(entry)
         self.guesses = {name: guess for name, guess in self.grid_guesses.items()
                         if guess is not None}
 
@@ -425,9 +432,10 @@ class RouteRun:
 
     # -- one grid and one guess -------------------------------------------
     def _run_axis(self, folder: Path, axis: dict, atoms: list, points: int,  # noqa: PLR0913
-                  held: dict | None, label: str) -> list:
+                  held: dict | None, label: str) -> tuple[list, str | None]:
         """Run one axis' 1D `$scan` from `atoms`, or read the frames a
-        finished one left. Returns `(energy, atoms)` frames."""
+        finished one left. Returns `(energy, atoms)` frames and why the scan
+        is unusable, or None: xtb ended in error, or wrote no frame."""
         folder.mkdir(parents=True, exist_ok=True)
         if not (folder / "pose.xyz").is_file():
             (folder / "pose.xyz").write_text(scan_xyz(atoms, label))
@@ -449,27 +457,40 @@ class RouteRun:
                 (folder / "job.out").write_text(str(exc) + "\n")
             self.timing("scan", str(folder.relative_to(self.tree)), start,
                         time.time())
-        return read_scan_profile(folder / "xtbscan.log")
+        profile = read_scan_profile(folder / "xtbscan.log")
+        if not normal_termination(folder / "job.out"):
+            return profile, "xtb did not end normally"
+        if not profile:
+            return profile, "the scan wrote no frames"
+        return profile, None
 
     def _energies(self, profile: list, points: int) -> list:
         values = [energy for energy, _atoms in profile[:points]]
         return values + [None] * (points - len(values))
 
-    def run_grid(self, entry: dict) -> None:  # noqa: C901, PLR0915
+    def _geometries(self, profile: list, points: int) -> list:
+        frames = [atoms for _energy, atoms in profile[:points]]
+        return frames + [None] * (points - len(frames))
+
+    def _write_grid_answer(self, grid: dict, folder: Path) -> None:
+        answer = folder / "answer.json"
+        if answer.is_file():
+            return
+        recorded = next((candidate for candidate in self.document.candidates
+                         if candidate["rank"] == grid["answer"]), None)
+        write_answer(folder, Answer(
+            answer=grid["answer"], atoms=grid["atoms"],
+            changes=grid["changes"],
+            set=(grid.get("set") if grid.get("set") is not None
+                 else (None if recorded is None
+                       else recorded.get("changes")))))
+
+    def run_grid(self, entry: dict) -> None:
         grid = entry
         name = entry["folder"]
         folder = route_scan_paths(self.tree, grid)
         folder.mkdir(parents=True, exist_ok=True)
-        answer = folder / "answer.json"
-        if not answer.is_file():
-            recorded = next((candidate for candidate in self.document.candidates
-                             if candidate["rank"] == grid["answer"]), None)
-            write_answer(folder, Answer(
-                answer=grid["answer"], atoms=grid["atoms"],
-                changes=grid["changes"],
-                set=(grid.get("set") if grid.get("set") is not None
-                     else (None if recorded is None
-                           else recorded.get("changes")))))
+        self._write_grid_answer(grid, folder)
         if self.stop.is_set():
             return
         pose = self.poses.get(grid["pose"])
@@ -492,77 +513,49 @@ class RouteRun:
         outer, inner = axes[0], (axes[1] if len(axes) > 1 else None)
         held_inner = (None if inner is None
                       else {"atoms": inner["atoms"], "value": None})
-        outer_profile = self._run_axis(
+        outer_profile, failure = self._run_axis(
             folder, outer, pose.atoms, outer["points"], held_inner,
             pose.label)
         outer_energies = self._energies(outer_profile, outer["points"])
-        profiles: list = []
-        rows: list = []
-        stopped_at = None
         if inner is None:
             matrix = [outer_energies]
-            computed = sum(1 for energy in outer_energies if energy is not None)
-            not_computed = len(outer_energies) - computed
-            rows = [{"index": 0, "outer": None,
-                     "energies": outer_energies}]
-            profiles = [outer_profile]
+            geometries = [self._geometries(outer_profile, outer["points"])]
+            rows = [{"index": 0, "outer": None, "energies": outer_energies}]
+        elif failure is not None:
+            # An outer scan with no usable frame gives the rows nothing to
+            # start from, so none runs.
+            matrix = [[None] * inner["points"]
+                      for _ in range(outer["points"])]
+            geometries = [[None] * inner["points"]
+                          for _ in range(outer["points"])]
+            rows = [{"index": index, "outer": outer_energies[index],
+                     "energies": matrix[index]}
+                    for index in range(outer["points"])]
         else:
-            matrix = []
-            computed = not_computed = 0
-            for index in range(outer["points"]):
-                if stopped_at is not None:
-                    energies = [None] * inner["points"]
-                    matrix.append(energies)
-                    rows.append({"index": index, "outer": outer_energies[index],
-                                 "energies": energies})
-                    not_computed += inner["points"]
-                    continue
-                if above(outer_energies[index]):
-                    stopped_at = index
-                    energies = [None] * inner["points"]
-                    matrix.append(energies)
-                    rows.append({"index": index, "outer": outer_energies[index],
-                                 "energies": energies})
-                    not_computed += inner["points"]
-                    continue
-                frame = (outer_profile[index][1]
-                         if index < len(outer_profile) else pose.atoms)
-                held = {"atoms": outer["atoms"],
-                        "value": math.dist(frame[outer["atoms"][0]][1:],
-                                           frame[outer["atoms"][1]][1:])}
-                profile = self._run_axis(
-                    folder / f"row-{index}", inner, frame, inner["points"],
-                    held, f"row {index}")
-                energies = self._energies(profile, inner["points"])
-                matrix.append(energies)
-                profiles.append(profile)
-                computed += sum(1 for energy in energies if energy is not None)
-                not_computed += sum(1 for energy in energies if energy is None)
-                rows.append({"index": index, "outer": outer_energies[index],
-                             "energies": energies})
-                if (e_stop is not None and energies
-                        and all(energy is not None and above(energy)
-                                for energy in energies)):
-                    stopped_at = index
-        product = set(explore_grid.product_region(axes, elements))
+            matrix, geometries, rows, row_failure = self._run_rows(
+                folder, pose, outer, inner, outer_profile, outer_energies,
+                above)
+            failure = failure or row_failure
+        computed, not_computed = self._count_points(matrix)
+        product = (set() if failure is not None else
+                   set(explore_grid.product_region(axes, geometries, elements)))
         found = explore_grid.guess(matrix, product)
         guess_atoms = None
         guess_energy = None
         if found is not None:
             row, column = found["point"]
-            profile = profiles[row] if row < len(profiles) else []
-            if column < len(profile) and profile[column][1]:
-                guess_atoms = profile[column][1]
-                guess_energy = profile[column][0]
+            guess_atoms = geometries[row][column]
+            guess_energy = matrix[row][column]
         barrier = scan_barrier_kj(guess_energy, self.reference)
+        above_ceiling = bool(ceiling is not None and barrier is not None
+                             and barrier > ceiling)
         self.grid_guesses[name] = guess_atoms
         self.barriers[name] = barrier
         self.grid_data[name] = {
             "computed": computed, "not_computed": not_computed,
             "e_stop": e_stop, "guess": None if found is None else found["point"],
             "path": [] if found is None else found["path"],
-            "above_ceiling": bool(ceiling is not None and barrier is not None
-                                  and barrier > ceiling),
+            "above_ceiling": above_ceiling,
         }
         (folder / "grid.json").write_text(json.dumps({
             "schema": 1, "name": name, "pose": grid["pose"],
@@ -574,9 +567,79 @@ class RouteRun:
             "computed": computed, "not_computed": not_computed,
             "guess": None if found is None else list(found["point"]),
             "guess_energy": guess_energy,
-            "above_ceiling": bool(ceiling is not None and barrier is not None
-                                  and barrier > ceiling),
+            "above_ceiling": above_ceiling,
+            "failed": failure is not None,
+            "failure": failure,
         }, indent=1) + "\n")
+
+    def _run_rows(self, folder: Path, pose, outer: dict, inner: dict,  # noqa: PLR0913
+                  outer_profile: list, outer_energies: list,
+                  above) -> tuple[list, list, list, str | None]:
+        """A 2D grid's rows: submitted in outer-axis order, at most the
+        route's workers in flight, and none once a finished row lies wholly
+        above `E_stop` or the route is stopped. Returns the energy matrix,
+        the geometry matrix, the rows and the first row's failure."""
+        points = inner["points"]
+        count = outer["points"]
+        matrix = [[None] * points for _ in range(count)]
+        geometries = [[None] * points for _ in range(count)]
+        failure = None
+        stopped = False
+
+        def trips(energies) -> bool:
+            return bool(energies) and all(
+                energy is not None and above(energy) for energy in energies)
+
+        with ThreadPoolExecutor(max_workers=self.worker_count) as pool:
+            pending: dict = {}
+            next_index = 0
+
+            def submit() -> None:
+                nonlocal next_index, stopped
+                while (not stopped and not self.stop.is_set()
+                       and len(pending) < self.worker_count
+                       and next_index < count):
+                    index = next_index
+                    if above(outer_energies[index]):
+                        stopped = True
+                        next_index = count
+                        return
+                    frame = (outer_profile[index][1]
+                             if index < len(outer_profile) else pose.atoms)
+                    held = {"atoms": outer["atoms"],
+                            "value": math.dist(
+                                frame[outer["atoms"][0]][1:],
+                                frame[outer["atoms"][1]][1:])}
+                    future = pool.submit(
+                        self._run_axis, folder / f"row-{index}", inner,
+                        frame, points, held, f"row {index}")
+                    pending[future] = index
+                    next_index += 1
+
+            submit()
+            while pending:
+                done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+                for future in done:
+                    index = pending.pop(future)
+                    profile, row_failure = future.result()
+                    if row_failure is not None and failure is None:
+                        failure = f"row {index}: {row_failure}"
+                    matrix[index] = self._energies(profile, points)
+                    geometries[index] = self._geometries(profile, points)
+                    if trips(matrix[index]):
+                        stopped = True
+                        next_index = count
+                submit()
+        rows = [{"index": index, "outer": outer_energies[index],
+                 "energies": matrix[index]} for index in range(count)]
+        return matrix, geometries, rows, failure
+
+    def _count_points(self, matrix: list) -> tuple[int, int]:
+        computed = sum(1 for row in matrix for energy in row
+                       if energy is not None)
+        not_computed = sum(1 for row in matrix for energy in row
+                           if energy is None)
+        return computed, not_computed
 
     def run_stages(self, name: str) -> None:
         if self.stop.is_set():
@@ -602,7 +665,7 @@ class RouteRun:
         start = "guess"
         if not prior[1]:
             retry = self._retry_active(name, grid, folder)
-            if retry is not None:
+            if retry is not None and retry[1]:
                 prior = retry
                 start = "retry"
         passed = self._full_stage(name, grid, folder, prior)

@@ -566,14 +566,6 @@ def _scenario_named(name):
                 if scenario.name == name)
 
 
-KEPT_BEFORE = ("    return every_kept(document, as_plan(plan), tree, "
-               "sets=sets, poses=poses)")
-KEPT_AFTER = ("    return exkept.kept_for(tree, document, None, "
-              "sets=sets, poses=poses)")
-
-
-
-
 CACHE_RELINK_EDIT = (
     "src/chemchi/core/cache.py",
     "    _relink(state, parser._start_point)\n", "")

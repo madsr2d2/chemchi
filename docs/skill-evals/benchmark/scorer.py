@@ -235,7 +235,7 @@ def route_records(tree, document: dict) -> list:
     tree = Path(tree)
     found = []
     for record in explore_records.read_saddles(
-            tree, explore_kept.kept_for(tree)):
+            tree, explore_kept.all_kept_for(tree)):
         if record.reaction is None:
             continue
         marks = explore_status.route_marks(tree, document, record)

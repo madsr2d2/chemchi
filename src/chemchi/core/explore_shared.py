@@ -263,12 +263,6 @@ ROUTE_ENERGY = 0.4      # kJ/mol, the merge's energy
 
 ROUTE_FREQUENCY = 5.0   # cm-1, the merge's lowest imaginary mode
 
-SCAN_POINTS = 19
-
-
-# xtb reads a `$constrain` distance in Bohr, while a `$scan` value is in A.
-BOHR_PER_ANGSTROM = 1.8897
-
 ROUTE_LIMITS = (
     "A reaction forming three bonds has no set. R76 and R82 are missed, at "
     "unknown height. R80 and R81 are not found by this route either, and R101 "

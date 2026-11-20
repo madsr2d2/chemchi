@@ -1802,8 +1802,10 @@ def _check_the_unattended_run(name, outputs):
     line = ("consent: supplied region, solvent; defaults bounds, starts, "
             "ceiling, poses, conformers; unknown none; conformer search "
             "accepted for none")
-    check(f"{name}: the Unattended plan step prints the exact consent line",
-          line in plan.splitlines(), plan[-400:])
+    check(f"{name}: the Unattended plan step prints the exact consent line "
+          "with its worst-case point count",
+          any(found.startswith(line + "; worst-case points ")
+              for found in plan.splitlines()), plan[-400:])
     funnel = re.search(r"→ verified (\d+)\b", status)
     check(f"{name}: the Unattended status step shows a verified saddle",
           funnel is not None and int(funnel.group(1)) >= 1, status[-400:])
@@ -3861,7 +3863,8 @@ def test_the_docs_describe_the_coordinate_grid():
 
     adr = root / "docs" / "adr" / "0064-explore-drives-a-coordinate-grid.md"
     check("the Coordinate grid ADR exists", adr.is_file())
-    for number in ("0020", "0024", "0031", "0052"):
+    for number in ("0020", "0022", "0024", "0027", "0029", "0030", "0031",
+                   "0052"):
         path = next((root / "docs" / "adr").glob(f"{number}-*.md"))
         check(f"ADR {number} is superseded in part by ADR 0064",
               "Superseded in part by ADR 0064" in path.read_text(), path.name)

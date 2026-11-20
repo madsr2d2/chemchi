@@ -27,8 +27,11 @@ APPROACH_EXTRA = 0.3
 # test's grid estimate was 93 kJ/mol against a 94 kJ/mol saddle.
 E_STOP_MARGIN = 50.0
 
-# A product region point is a driver's axis end when its value is this close.
-END_TOLERANCE = 1e-9
+# A returned geometry counts as sitting on a driver's axis end when it is this
+# close: a relaxed scan point can miss the value it was held at by a few
+# hundredths of an Angstrom. The measured O-insertion run reached 1.744 A at
+# an axis end of 1.72 A, and that point is the end of the approach.
+GEOMETRY_TOLERANCE = 0.05
 
 
 def _is_hydrogen(element: str) -> bool:
@@ -169,31 +172,40 @@ def axes_for(drivers: list) -> list:
     return prepared
 
 
-def satisfied(axis: dict, index: int, elements: list) -> bool:
-    """Whether a driver is formed at this axis point: at its axis end or,
-    for a formed bond, within the bond rule's limit. A broken driver is
-    satisfied at its end."""
-    value = axis_value(axis, index)
+def _satisfied_value(axis: dict, value: float, elements: list,
+                     tolerance: float) -> bool:
     if axis["kind"] == "broken":
-        return value >= axis["end"] - END_TOLERANCE
-    if abs(value - axis["end"]) <= 1e-6:
+        return value >= axis["end"] - tolerance
+    if abs(value - axis["end"]) <= tolerance:
         return True
     first, second = axis["atoms"]
     return value <= bond_limit(elements[first], elements[second])
 
 
-def product_region(axes: list, elements: list) -> list:
-    """The grid points whose every driver is satisfied."""
-    if not axes:
+def satisfied_on(axis: dict, atoms: list, elements: list) -> bool:
+    """Whether a driver is formed on the geometry xtb returned for a point:
+    its measured distance is at the axis end or, for a formed bond, within
+    the bond rule's limit. A broken driver is satisfied at its end."""
+    first, second = axis["atoms"]
+    return _satisfied_value(axis, _distance(atoms, (first, second)), elements,
+                            GEOMETRY_TOLERANCE)
+
+
+def product_region(axes: list, geometries: list, elements: list) -> list:
+    """The grid points whose every driver is formed on the geometry xtb
+    returned for that point: an axis is not satisfied by the value the plan
+    asked for when the run came back somewhere else. `geometries[row][column]`
+    is that point's frame, or None when it was not computed."""
+    if not axes or not geometries:
         return []
-    if len(axes) == 1:
-        return [(0, index) for index in range(axes[0]["points"])
-                if satisfied(axes[0], index, elements)]
-    return [(row, column)
-            for row in range(axes[0]["points"])
-            for column in range(axes[1]["points"])
-            if satisfied(axes[0], row, elements)
-            and satisfied(axes[1], column, elements)]
+    found = []
+    for row, frames in enumerate(geometries):
+        for column, atoms in enumerate(frames):
+            if atoms is None:
+                continue
+            if all(satisfied_on(axis, atoms, elements) for axis in axes):
+                found.append((row, column))
+    return found
 
 
 def _neighbours(point: tuple, rows: int, columns: int):

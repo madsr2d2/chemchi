@@ -905,7 +905,8 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
                   else [explanning.pool_line(record)])
     ceiling_line = _ceiling_line(ceiling)
     lines = [*pool_lines,
-             consent.line(consent.report(document)),
+             consent.line(consent.report(document))
+             + f"; worst-case points {worst}",
              *([ceiling_line] if ceiling_line else []),
              f"grids: {len(merged)} · worst-case points {worst}",
              f"plan: {len(merged)} grids · "
@@ -1421,7 +1422,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                   for name in ("A", "B") if name in supplied]
     ceiling_line = _ceiling_line(ceiling)
     lines = [*pool_lines, *crest_reports,
-             consent.line(consent.report(document)),
+             consent.line(consent.report(document))
+             + f"; worst-case points {worst}",
              *([ceiling_line] if ceiling_line else []),
              f"grids: {len(merged)} \u00b7 worst-case points {worst}",
              f"plan: {len(merged)} grids \u00b7 "

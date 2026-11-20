@@ -8,25 +8,20 @@ from pathlib import Path
 from . import bondset, candidates, pool
 from .candidates import Candidates, as_candidates
 from .explore_pools import dock_pool, source_poses, supplied_pool
-from .explore_records import (Plan, Reference, read_candidates,
-                              read_plan, read_reference, read_provenance, read_set)
+from .explore_records import (Plan, read_candidates, read_plan,
+                              read_provenance, read_set)
 from .explore_shared import Kept, ScanIdentity, scan_folder_name, set_signature
 
 
-def kept(document: Candidates | dict, ceiling: float | None = None,
-         allow_open_shell: bool = True,
-         reference: Reference | dict | None = None) -> list:
+def kept(document: Candidates | dict) -> list:
     """Every Candidate the document names. A Candidate's grid is what the
-    Energy ceiling judges; the arguments stay for the callers that pass
-    them."""
+    Energy ceiling judges, so no ceiling drops one from this list."""
     return list(as_candidates(document).candidates)
 
 
-def chosen(document: Candidates | dict, ceiling: float | None = None,
-           allow_open_shell: bool = True,
-           reference: Reference | dict | None = None) -> list:
+def chosen(document: Candidates | dict) -> list:
     """The Candidates a tier runs: every Candidate the document names."""
-    return kept(document, ceiling, allow_open_shell, reference)
+    return kept(document)
 
 
 def one_consent(document: Candidates | dict) -> bool:
@@ -99,7 +94,7 @@ def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0
     already has them passes them and reads nothing twice. Identities are
     worked out on the first record that asks for one, not for every scan."""
     from .explore_records import read_set
-    scans = getattr(plan, "scans", None) or []
+    scans = getattr(plan, "grids", None) or getattr(plan, "scans", None) or []
     rows = {scan_folder_name(scan): scan for scan in scans}
     kept_ranks = {candidate["rank"] for candidate in kept_candidates}
     ordered = sorted((candidate for candidate
@@ -151,34 +146,22 @@ def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0
     return resolve
 
 
-def kept_sets(document: Candidates | dict | None, ceiling: float | None,  # noqa: PLR0913
-              allow_open_shell: bool,
-              reference: Reference | dict | None = None, *,
+def kept_sets(document: Candidates | dict | None, *,
               plan: Plan | dict | None = None,
               tree: Path | str | None = None, sets: dict | None = None,
-              poses: dict | None = None,
-              mapped_only: bool = False) -> Kept:
+              poses: dict | None = None) -> Kept:
     """The kept set of the plan that now stands, for a derived record's
-    reader: the signatures and ranks of the Candidates `chosen` keeps, and
-    the scans the plan lists. `mapped_only` says the document's one Candidate
-    is kept by the mapped reaction alone, so `chosen` decides even with no
-    ceiling."""
-    if ceiling is None and not mapped_only:
-        # No ceiling has dropped anything: the folder's own document is the
-        # plan that stands, and every Candidate in it is kept.
-        kept = list(getattr(document, "candidates", []) or [])
-    elif document is None:  # no document keeps nothing
-        kept = []
-    else:
-        kept = chosen(document, ceiling, allow_open_shell, reference)
-    known = list(getattr(document, "candidates", []) or [])
+    reader: the signatures and ranks of every Candidate the document names,
+    and the scans the plan lists. The Energy ceiling judges a Candidate's
+    guess, never whether it is planned, so no ceiling drops one."""
+    kept = list(getattr(document, "candidates", []) or [])
     scans = (_scan_resolver(tree, document, plan, kept, sets=sets,
                             poses=poses)
              if plan is not None and tree is not None else None)
     return Kept({set_signature(candidate.get("changes")) for candidate in kept},
                 {candidate["rank"] for candidate in kept},
-                {set_signature(candidate.get("changes")) for candidate in known},
-                {candidate["rank"] for candidate in known},
+                {set_signature(candidate.get("changes")) for candidate in kept},
+                {candidate["rank"] for candidate in kept},
                 scans=scans)
 
 
@@ -187,48 +170,17 @@ def every_kept(document: Candidates | dict | None,
                tree: Path | str | None = None, *,
                sets: dict | None = None,
                poses: dict | None = None) -> Kept:
-    """The kept set that holds every Candidate the document names, and every
-    scan the standing plan lists. The callers whose output the base branch
-    showed unfiltered -- the route status, the funnel, the route table and
-    `explore.md`, the route's merge and the saddles the route returns --
-    pass this, so their output does not change; a reader that shows only the
-    Candidates a new ceiling keeps uses `kept_sets` instead."""
-    return kept_sets(document, None, True, plan=plan, tree=tree,
+    """Every Candidate the document names and every scan the standing plan
+    lists: the route status, the funnel, the route table and `explore.md`,
+    the route's merge and the saddles the route returns read this, so every
+    planned Candidate is shown whatever the ceiling says about its guess."""
+    return kept_sets(document, plan=plan, tree=tree,
                      sets=sets, poses=poses)
-
-
-class _Unread:
-    """A plan the caller has not read, distinct from a folder holding none."""
-
-
-_UNREAD = _Unread()
-
-
-def kept_for(tree: Path | str, document: Candidates | dict | None = None,  # noqa: PLR0913
-             plan: Plan | dict | _Unread | None = _UNREAD, *,
-             strict: bool = False,
-             sets: dict | None = None, poses: dict | None = None):
-    """The kept set the folder's standing plan keeps, for a derived record's
-    reader. A folder that holds no readable Candidates document keeps
-    nothing. A caller that already read the document and plan passes them,
-    so neither is read twice."""
-    if document is None:
-        try:
-            document = read_candidates(Path(tree) / "candidates.json")
-        except candidates.CandidatesFileError:
-            return kept_sets({}, None, True)
-    document = as_candidates(document)
-    if isinstance(plan, _Unread):
-        plan = read_plan(tree, strict=strict)
-    return kept_sets(document, document.ceiling, True,
-                     read_reference(tree, strict=strict), plan=plan, tree=tree,
-                     sets=sets, poses=poses, mapped_only=one_consent(document))
 
 
 def all_kept_for(tree: Path | str):
     """Every Candidate the folder's document names, and every scan its plan
-    lists: the set a caller passes when the base branch's output showed the
-    route's records unfiltered."""
+    lists: the kept set a record reader takes from a folder."""
     try:
         document = read_candidates(Path(tree) / "candidates.json")
     except candidates.CandidatesFileError:

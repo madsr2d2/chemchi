@@ -1,5 +1,7 @@
 # A one-molecule enumeration keeps every symmetry image
 
+Superseded in part by ADR 0064: the product screen's product set and screening cost are gone; the symmetry images stand.
+
 ## Status
 
 Accepted. Amends ADR 0027's one-molecule enumeration; ADR 0024's scans and

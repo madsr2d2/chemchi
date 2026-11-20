@@ -301,9 +301,12 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
     if saddles is None:
         saddles = read_saddles(tree, _kept(tree, document, plan))
     saddles = [_plain(record) for record in saddles]
+    coordinates = {
+        tuple((tuple(driver) for driver in grid.get("drivers") or []))
+        for grid in grids}
     return {
         "candidates": len(document.candidates),
-        "coordinates": len(grids),
+        "coordinates": len(coordinates),
         "grids": len(grids),
         "under_ceiling": under,
         "poses": len(plan.poses or []),
@@ -809,8 +812,11 @@ def _scan_ended(tree, name: str) -> bool:
     return (folder / "grid.json").is_file() or (
         folder / "scan" / "job.out").is_file()
 
-def _scan_finished(tree, name: str) -> bool:
-    return _scan_ended(tree, name)
+def _scan_failed(tree, name: str) -> bool:
+    """Whether the grid folder's record says its xtb scan ended in error or
+    wrote no frame."""
+    record = grid_record(tree, name)
+    return bool(record and record.get("failed"))
 
 def _job_died(path) -> bool:
     """Whether an output shows its program ended in an error. A job whose
@@ -942,8 +948,6 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
         # so a crashed route's scans still wait. A route
         # that is running or stopped keeps precedence over the scan kind.
         owner = route_owner(tree)
-        unfinished = [scan for scan in scans
-                      if not _scan_ended(tree, scan_folder_name(scan))]
         if owner == "running":
             stage = "running"
         elif owner == "stopped":
@@ -951,27 +955,21 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
         else:
             stage = "grids waiting"
     elif not guesses:
-        unfinished = [scan for scan in scans
-                      if not _scan_finished(tree,
-                                            scan_folder_name(scan))]
         owner = route_owner(tree)
+        failed = [scan for scan in scans
+                  if _scan_failed(tree, scan_folder_name(scan))]
         if above and all(scan_folder_name(scan) in above for scan in scans):
             stage = "above the ceiling"
-        elif not unfinished:
-            stage = "no peak"
-        elif all(_job_died(Path(tree) / "scans" / scan_folder_name(scan)
-                           / "job.out") for scan in unfinished):
-            # A scan that died reads so whoever owns the route, as a guess
-            # does.
-            stage = "job failed"
         elif owner == "running":
             stage = "running"
         elif owner == "stopped":
             stage = "stopped"
-        else:
-            # Killed with no error line in a run that wasn't stopped: it
-            # died, as `_guess_state` reads the same job.
+        elif failed:
+            # A grid whose xtb scan ended in error, or wrote no frame, is a
+            # failed job and never reads as chemistry with no peak.
             stage = "job failed"
+        else:
+            stage = "no peak"
     elif not mine:
         if above and all(scan_folder_name(scan) in above for scan in guesses):
             stage = "above the ceiling"

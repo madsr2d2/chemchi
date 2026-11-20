@@ -3205,17 +3205,17 @@ def test_a_same_graph_reaction_is_counted_and_marked():
               ("C", 0.0, 0.0, 11.4), ("O", 1.4, 0.0, 0.0),
               ("C", 2.8, 0.0, 0.0)]
         _route_saddle(folder, "p1-0-5", rc, pc)
-        same = exstatus.route_marks(folder, document, exrecords.read_saddles(folder, exkept.kept_for(folder))[0])
+        same = exstatus.route_marks(folder, document, exrecords.read_saddles(folder, exkept.all_kept_for(folder))[0])
         check("the same-graph saddle is a reaction and is marked",
               same["same_graph"] is True and same["no_change"] is False,
               f"{same}")
         # Ends with one graph and no change at all are no reaction.
         _route_saddle(folder, "p2-0-5", rc, rc)
         marks = [exstatus.route_marks(folder, document, record)
-                 for record in exrecords.read_saddles(folder, exkept.kept_for(folder))]
+                 for record in exrecords.read_saddles(folder, exkept.all_kept_for(folder))]
         no_change = [mark for mark in marks if mark["no_change"]]
         text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder, exkept.kept_for(folder)), tree=folder)
+                                          exrecords.read_saddles(folder, exkept.all_kept_for(folder)), tree=folder)
         check("a saddle whose ends show no change is not a reaction",
               len(no_change) == 1 and "## No change of bonds" in text,
               f"{marks} {text[:600]}")
@@ -3294,7 +3294,7 @@ def test_a_merged_candidates_set_can_be_the_hit():
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row
                 for row in exstatus.read_status(folder, document)["candidates"]}

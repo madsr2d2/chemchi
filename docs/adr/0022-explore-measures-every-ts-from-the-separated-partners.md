@@ -1,5 +1,7 @@
 # Every TS is measured from the separated partners
 
+Superseded in part by ADR 0064: the product screen whose helper it names is removed, and the Energy ceiling judges a TS guess's barrier.
+
 An exploration's table used to headline each reaction by E(TS) − E(RC), the
 barrier from the lower end of that TS's own IRC. That number is local: a step
 between two deep minima reads high, and a step out of a loosely bound complex
