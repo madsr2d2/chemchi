@@ -1,5 +1,7 @@
 # A partner's supplied pool feeds the docking
 
+_Amended by ADR 0065: an exploration no longer docks; a supplied partner's conformers feed its Aligned ECs, and the docking this record describes is `chemchi dock`'s alone._
+
 ## Status
 
 Accepted. Amends ADR 0028 for a two-partner plan; ADR 0027's docking, ADR

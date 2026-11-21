@@ -412,14 +412,12 @@ def job_end(view: View | None, job: str) -> JobEnd:
 
 
 class Plan:
-    """One run's plan: its partners, the folder a pose read looks in and the
-    set's own paths. The lines a tier runs are built from it by the
-    command."""
+    """One run's plan: its partners and the jobs they come from. The lines a
+    tier runs are built from it by the command."""
 
     def __init__(self, run: dict, entry: dict, drafts: dict,  # noqa: PLR0913
                  view: View | None, cores: int,
                  timeout: Callable[[str], str] | None = None,
-                 dock: str = "ec", set_path: str = "set.json",
                  jobs: dict | None = None,
                  supplied: Iterable = ()):
         self.run = run
@@ -435,10 +433,6 @@ class Plan:
         # The partners whose Start pool is a finished search copied in under
         # `pool/<name>` rather than one this plan's search found.
         self.supplied = set(supplied or ())
-        # The one docking job's name, and the partner set `propose --resolve`
-        # reads. Every Candidate starts from the same Start pool.
-        self.dock = dock
-        self.set_path = set_path
         # A step's wait limit: its named placeholder in the dry mode, the
         # run's remaining wall-clock seconds in a real run.
         self.timeout: Callable[[str], str] = timeout or (lambda name: str(name))

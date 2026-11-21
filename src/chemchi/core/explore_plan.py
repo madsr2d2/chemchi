@@ -117,7 +117,6 @@ def _plan_crew(document: Candidates | dict, view, cores: int,
         explanning.entry_for(document, candidate),
         explanning.drafts_for(view.reader.arm, view.reader.tree, document),
         view, cores, timeout=exshared.plan_timeout,
-        dock=explanning.docking_name(document, candidate), set_path="set.json",
         jobs=explanning.partner_jobs(document), supplied=supplied)
 
 

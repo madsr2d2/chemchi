@@ -369,10 +369,12 @@ Two partners placed for one Candidate: each bond the set forms between them
 held at its covalent sum + 1.2 Å, no other contact between them under the
 clash limit (2.8 Å between heavy atoms, 2.0 Å with a hydrogen), then relaxed
 in xtb with those distances held. It belongs to its Candidate, and it is built
-from one conformer of each partner, the pairs taken in order of summed
-conformer energy; `--starts` says how many. Its strain is how far the
-placement fell short of those distances and limits, and an Aligned EC over the
-strain threshold is marked strained and still runs.
+from one conformer of each partner: the first takes the lowest summed-energy
+pair and each next the lowest pair whose conformers no earlier start has used;
+`--starts` says how many. Its strain is the fit's cost, the weighted squared
+deviation of those distances plus the squared overlap of every contact under
+its clash limit, and an Aligned EC whose cost is above 2.0 is marked strained
+and still runs.
 _Avoid_: aligned start, aligned pose, encounter pose
 
 **Pose**:

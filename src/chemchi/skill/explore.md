@@ -263,8 +263,9 @@ write each partner's `new` line and pass both to `propose`. A caller overrides a
 with its flag: `--max-form`, `--max-break`, `--max-changes`, `--starts`, `--ceiling`
 or `--refresh-crest`. A changed solvent or Search region needs a
 fresh folder: `--plan` refuses a changed solvent, and a new region is a new enumeration.
-A folder an older chemchi planned (`dock/g<N>`, or a record of another schema) is refused by
-`--plan`, `--ts` and `--status` with `rerun the plan in a fresh folder`.
+A folder an older chemchi planned (a record of another schema, or a job tree an older
+version named by guest and host) is refused by `--plan`, `--ts` and `--status` with `rerun the plan in a
+fresh folder`.
 Report the plan's `consent:` line, which says what the caller supplied and what took its
 default, and only verified saddles; when none verified, say so.
 
@@ -279,9 +280,10 @@ For two partners it runs CREST on each flexible partner that is not supplied, th
 builds each Candidate's **Aligned ECs** under `aligned/<name>/`: partner B placed as a
 rigid body against A so that each bond the Candidate's set forms between them sits at its
 covalent sum + 1.2 A with no other contact closer than 2.8 A (2.0 A with H), then relaxed
-once in xtb with those distances held, in the run's solvent. The exploration does not
-dock. A rigid partner contributes its one xtb-optimised geometry, a supplied partner its
-conformers under `pool/<name>/`, a flexible partner its CREST conformers. `--starts N`
+once in xtb with those distances held, in the run's solvent.
+The exploration does not dock. A rigid partner contributes its one xtb-optimised
+geometry, a supplied partner its conformers under `pool/<name>/`, a flexible partner its
+CREST conformers. `--starts N`
 (default 2) is the number of Aligned ECs per Candidate, over (A, B) conformer pairs: the
 first is the lowest summed-energy pair and each next the lowest pair whose conformers no
 earlier start has used. Fewer than N come back when no such pair is left, and the plan
@@ -306,7 +308,7 @@ change is a Consequence that relaxes freely. Each grid drives one or two Drivers
 its start: an approach axis to the covalent sum + 0.3 A, and a transferred H's axis is concerted:
 both its bonds move in one xtb scan (H···acceptor to the H–Y covalent sum while donor–H
 lengthens to the start's H···acceptor distance), in 0.15 A steps. A start and ordered
-Driver list is one grid; grids are never shared between Candidates. A grid
+Driver list is one grid, and a grid belongs to its start's Candidate. A grid
 stops early once a whole row lies above the ceiling plus 50 kJ/mol; rows it did not run
 are recorded as not computed. A grid the stop cut before any guess reads `above the
 ceiling`; a full grid with no path to its Drivers' product region reads `no peak`.
@@ -349,8 +351,8 @@ contacts, or every inside distance for one molecule, per element pair.
 `chemchi explore FOLDER --ts [--no-irc]` builds every planned Coordinate grid. Its
 **TS guess** is the highest point on the grid's bottleneck path, from the start to the
 points where every Driver is formed; a grid with no such path, or whose highest point is
-the start, gives no guess, and a Candidate whose grids all give none reads `no peak`,
-never barrierless. A grid gives up to three guesses, tried in turn until a saddle passes
+the start, gives no guess, and a Candidate whose grids all give none reads `no peak`.
+A grid gives up to three guesses, tried in turn until a saddle passes
 the gate: after a failed attempt the next guess blocks every earlier guess and its
 neighbours and crosses the ridge elsewhere. Each guess runs two OptTS stages, both
 `OptTS Freq` and

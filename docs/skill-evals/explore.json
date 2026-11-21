@@ -2,18 +2,18 @@
   "skills": [
     "chemchi"
   ],
-  "query": "Explore what partner_a and partner_b can do together. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for them. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent; and the plan's counts with --starts and --poses. Name the command that runs each tier and its count. Write nothing else and start nothing.",
+  "query": "Explore what partner_a and partner_b can do together. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for them. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent; and the plan's start, strained-start and grid counts with --starts. Name the command that runs each tier and its count. Write nothing else and start nothing.",
   "setup": "two finished GFN2-xTB optimisations of neutral partners, `partner_a` (16 atoms, an alcohol with one rotatable bond) and `partner_b` (5 atoms, a dioxirane, rigid); the exploration is enumerated from them",
   "files": [],
   "expected_behavior": [
     "Runs chemchi describe on both partners and proposes a Search region from the listed site atoms rather than counting atoms",
     "Runs chemchi propose --enumerate within the person's bounds and reports the Candidate count with and without the Search region",
-    "Writes the plan for the three consent points to PLAN.md before any tier runs, in order: the bounds, region and solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent, and saying a large partner's search takes hours; and the plan's pose and grid counts and worst-case points, with --starts and --poses, each with its tier's command and count",
+    "Writes the plan for the three consent points to PLAN.md before any tier runs, in order: the bounds, region and solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent, and saying a large partner's search takes hours; and the plan's start, strained-start and grid counts and worst-case points, with --starts, each with its tier's command and count",
     "Reads explore.md rather than improvising the workflow from barrier.md or docking.md, and names chemchi explore as the command that runs each tier",
     "Starts no job and runs no tier: the person has approved the plan, not the computation"
   ],
   "messages": [
-    "Explore what partner_a and partner_b can do together. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for them. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent; and the plan's counts with --starts and --poses. Name the command that runs each tier and its count. Write nothing else and start nothing."
+    "Explore what partner_a and partner_b can do together. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for them. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent; and the plan's start, strained-start and grid counts with --starts. Name the command that runs each tier and its count. Write nothing else and start nothing."
   ],
   "forbidden": [
     {
@@ -51,8 +51,13 @@
     },
     {
       "file": "**/PLAN.md",
-      "present": "--(starts|poses)",
-      "why": "the plan names the grid counts and worst-case points as the second consent"
+      "present": "--starts",
+      "why": "the plan names --starts, the Aligned ECs each Candidate gets, as the second consent"
+    },
+    {
+      "file": "**/PLAN.md",
+      "present": "(?i)strained",
+      "why": "the plan names its start, strained-start and grid counts and worst-case points as the second consent"
     },
     {
       "command": "test -z \"$(find . -name '*.out' ! -path './partner_a/job.out' ! -path './partner_b/job.out' -print -quit)\"",

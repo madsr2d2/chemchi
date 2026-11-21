@@ -19,7 +19,7 @@ needs xtb 6.7.0 or a build containing PR #1089; a docking killed by a signal nam
 that requirement.
 
 `--labels A B` (only that pair of labels, xtb form only) names the two jobs as partners
-A and B in the order given, which is how `explore` docks. The folder then holds
+A and B in the order given. The folder then holds
 `DIR/a<N>-b<M>/`, the docking of A's conformer N with B's conformer M, numbered as
 the upstream job numbers them, whichever partner has more conformers. `--host-points`
 takes A's conformers, which dock against B's lowest, and `--guest-points` B's, which

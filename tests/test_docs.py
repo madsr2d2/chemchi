@@ -2910,6 +2910,48 @@ def test_the_json_contract_states_both_schemas():
           "the Candidates' schema or its schema-5 history is missing or stale")
 
 
+def test_the_aligned_ec_text_states_the_codes_constants():
+    print("\nGLOSSARY.md and ADR 0065 state the Aligned EC's target, clash limits, "
+          "strain threshold and conformer-pair rule as the code holds them")
+    import re
+
+    from chemchi.build import aligned
+    from chemchi.core import bondset
+    from chemchi.core import explore_aligned as explaligned
+
+    glossary = " ".join(_doc("GLOSSARY.md").split())
+    adr = " ".join(_doc("docs/adr/0065-a-grid-starts-from-its-candidates-"
+                        "aligned-ec.md").split())
+    for name, text in (("GLOSSARY.md", glossary), ("ADR 0065", adr)):
+        extra = re.search(r"covalent sum \+ (\d+\.\d+) \u00c5", text)
+        check(f"{name} gives the target as covalent sum + ALIGNED_EXTRA",
+              extra is not None
+              and float(extra.group(1)) == bondset.ALIGNED_EXTRA,
+              f"{extra and extra.group(0)} {bondset.ALIGNED_EXTRA}")
+        clash = re.search(r"(\d+\.\d+) \u00c5 between heavy atoms,? "
+                          r"(?:or )?(\d+\.\d+) \u00c5 with a hydrogen", text)
+        check(f"{name} gives the clash limits as the code holds them",
+              clash is not None
+              and (float(clash.group(1)), float(clash.group(2)))
+              == (aligned.CLASH_HEAVY, aligned.CLASH_H),
+              f"{clash and clash.groups()} "
+              f"{(aligned.CLASH_HEAVY, aligned.CLASH_H)}")
+        strain = re.search(r"cost is above (\d+\.\d+)", text)
+        check(f"{name} gives the strain threshold as the code holds it",
+              strain is not None and float(strain.group(1)) == aligned.STRAIN_COST,
+              f"{strain and strain.group(0)} {aligned.STRAIN_COST}")
+        check(f"{name} states the conformer-pair rule",
+              "lowest summed-energy" in text
+              and "no earlier start has used" in text, text[:200])
+    one = [explaligned.Conformer(1, (), -1.0), explaligned.Conformer(2, (), -0.9)]
+    other = [explaligned.Conformer(1, (), -2.0), explaligned.Conformer(2, (), -1.95)]
+    pairs = [(a.number, b.number)
+             for a, b in explaligned.choose_pairs(one, other, 2)]
+    check("the code takes the lowest pair, then the lowest pair whose "
+          "conformers no earlier start has used (not the cheaper (1, 2))",
+          pairs == [(1, 1), (2, 2)], f"{pairs}")
+
+
 def test_the_command_reference_help_matches_the_parser():
     print("\nthe manual's pasted --help blocks equal the parser's, byte for byte, "
           "at COLUMNS=90")
@@ -4593,6 +4635,7 @@ TESTS = [
     "test_the_docs_name_the_pair_view",
     "test_describe_is_registered_after_connectivity_and_named_in_the_skill",
     "test_the_docs_describe_the_coordinate_grid",
+    "test_the_aligned_ec_text_states_the_codes_constants",
     "test_the_docs_name_the_reacting_pair",
     "test_the_docs_name_the_start_pool",
 ]

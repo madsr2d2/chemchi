@@ -56,14 +56,9 @@ def entry_for(document: Candidates | dict, candidate: dict) -> dict:
             "multiplicity": 1, "charge": 0, "forming_bonds": [], "pair_key": "",
             "scope": "in", "mapped": None}
 
-def docking_name(document: Candidates | dict, candidate: dict) -> str:
-    """The one docking job of a Reaction folder: every Candidate's starts come
-    from its Start pool, so no pair names it."""
-    return "dock"
-
 def run_for(document: Candidates | dict, candidate: dict) -> dict:
     """One Candidate's run as the chain reads it: the partners' SMILES, the
-    run's solvent, the Start pool's one docking and the Candidate's rank."""
+    run's solvent and the Candidate's rank."""
     document = as_candidates(document)
     return {
         "smiles": [partner.get("smiles") or "" for partner in document.partners],
@@ -71,8 +66,7 @@ def run_for(document: Candidates | dict, candidate: dict) -> dict:
         "given": None,
         "product": None,
         "mapped": None,
-        # The chain writes one unbiased docking and reads its poses as the
-        # Candidate's shortlisted starts.
+        # The Candidate's start count.
         "starts": document.starts or 1,
         "rank": candidate["rank"],
     }

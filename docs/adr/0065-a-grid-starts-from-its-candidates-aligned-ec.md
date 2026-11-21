@@ -39,14 +39,16 @@ saddles.
 ## Decision
 
 - **Aligned EC.** For each Candidate and each of its `--starts` conformer
-  pairs (in order of summed conformer energy), partner B is placed as a rigid
+  pairs, partner B is placed as a rigid
   body against partner A. Each bond the set forms between the partners is
   placed at its covalent sum + 1.2 Å. No other contact between the partners
   may be under 2.8 Å between heavy atoms or 2.0 Å with a hydrogen. The fit is
   a random-restart search seeded from the set's signature and the two
   conformers, so a Candidate gets the same start whatever its rank. One xtb
-  optimisation then holds those distances in the run's solvent. A fit over
-  the strain threshold is marked strained and still runs. Every set has a
+  optimisation then holds those distances in the run's solvent. A fit whose
+  cost is above 2.0 is marked strained and still runs. The first start takes
+  the lowest summed-energy conformer pair, and each next the lowest pair whose
+  conformers no earlier start has used. Every set has a
   forming pair between the partners, so every fit has a target.
 - **Grids.** A grid is identified by its start and its ordered Drivers. It
   belongs to that start's Candidate, so no grid is shared. IRC attribution is

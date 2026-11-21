@@ -1,7 +1,8 @@
 """The Start pool's rules: the duplicate rule, one scoring function and the
 shortlist.
 
-Exploration starts every Candidate from a pool of docked poses.
+A one-molecule exploration starts every Candidate from a pool of its own
+conformers, and `propose --resolve` reads docked poses the same way.
 This module holds the three rules over plain data and the standard library,
 so the CLI and the chain read the pool the same way:
 
