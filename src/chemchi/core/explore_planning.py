@@ -131,7 +131,9 @@ def pool_line(record: dict, name: str | None = None) -> str:
     return f"{prefix}: " + str(source)
 
 def _grid_key(grid: dict) -> tuple:
-    return (grid["start"],
+    # The name carries the Candidate's set signature: two Candidates with the
+    # same start and Drivers own two grids.
+    return (grid["start"], grid.get("name"),
             tuple((tuple(axis["atoms"]), round(float(axis["end"]), 6))
                   for axis in grid["axes"]),
             tuple(tuple(pair) for pair in grid["drivers"]))

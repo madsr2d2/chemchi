@@ -452,6 +452,9 @@ def _read_finished(directory: Path, inputs: str) -> dict | None:
     return record
 
 
+RELAX_TIMEOUT_S = 900.0
+
+
 def _run_xtb(context: BuildContext, command: list, directory: Path) -> str:
     """One xtb run in `directory`, its output returned. The process is one
     the plan can end: a stop ends every one in flight."""
@@ -464,7 +467,12 @@ def _run_xtb(context: BuildContext, command: list, directory: Path) -> str:
             env=_thread_env(context.env))
         context.active.add(process)
     try:
-        out, _err = process.communicate()
+        try:
+            out, _err = process.communicate(timeout=RELAX_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            out, _err = process.communicate()
+            out = (out or "") + f"\nheld relaxation stopped after {RELAX_TIMEOUT_S:.0f} s\n"
     finally:
         with context.lock:
             context.active.discard(process)

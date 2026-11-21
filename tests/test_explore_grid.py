@@ -1988,6 +1988,33 @@ def test_a_ts_active_that_never_converges_is_noted_once_per_grid():
               document.count(phrase) == 1, f"{document.count(phrase)}")
 
 
+def test_a_replan_keeps_two_candidates_grids_on_one_start_apart():
+    """Two one-molecule Candidates on one pool member with the same Driver and
+    different broken bonds own two grids; a replan that adds the second keeps
+    both, and one that swaps them carries the new Candidate's grid."""
+    from chemchi.core import explore_planning as ep
+    from chemchi.core import graph as cgr
+    atoms = (("C", 0.0, 0.0, 0.0), ("C", 1.54, 0.0, 0.0),
+             ("C", 3.08, 0.0, 0.0), ("O", 0.0, 3.0, 0.0))
+    x = {"rank": 1, "changes": [
+        {"kind": cgr.FORMED, "atoms": [["A", 0], ["A", 3]]},
+        {"kind": cgr.BROKEN, "atoms": [["A", 0], ["A", 1]]}]}
+    y = {"rank": 2, "changes": [
+        {"kind": cgr.FORMED, "atoms": [["A", 0], ["A", 3]]},
+        {"kind": cgr.BROKEN, "atoms": [["A", 1], ["A", 2]]}]}
+    kinds = [cgr.FORMED, cgr.BROKEN]
+    gx = ep._grid_row("p1", x, [(0, 3), (0, 1)], kinds, atoms)
+    gy = ep._grid_row("p1", y, [(0, 3), (1, 2)], kinds, atoms)
+    check("two Candidates' grids are named apart", gx["name"] != gy["name"])
+    merged, fresh = ep.replanned_grids([gx], [gx, gy])
+    check("adding Y keeps both grids",
+          sorted(g["answer"] for g in merged) == [1, 2] and fresh == 1,
+          f"{[g['answer'] for g in merged]}, fresh {fresh}")
+    merged, fresh = ep.replanned_grids([gy], [gx])
+    check("swapping Y for X carries X's grid",
+          [g["name"] for g in merged] == [gx["name"]] and fresh == 1,
+          f"{[g['name'] for g in merged]}")
+
 BLACK_BOX_TESTS = [
     "test_plan_writes_one_grid_per_start_with_the_worst_case_point_count",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
@@ -2025,6 +2052,7 @@ TESTS = [
     "test_bottleneck_with_the_pose_as_the_highest_gives_no_peak",
     "test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling",
     "test_plan_writes_one_grid_per_start_with_the_worst_case_point_count",
+    "test_a_replan_keeps_two_candidates_grids_on_one_start_apart",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
     "test_a_failed_ts_active_retries_once_from_the_next_path_point",
     "test_a_failed_attempt_moves_aside_and_the_next_guess_runs",

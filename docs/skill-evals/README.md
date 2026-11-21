@@ -402,12 +402,12 @@ python3 docs/skill-evals/run.py --benchmark --set \
 ```
 
 The procedure arm plays the route: `chemchi propose --enumerate` writes the
-Candidates, and `explore --plan --solvent S` docks, marks the
-ceiling and writes `plan.json`, and `explore --ts` builds the grids, guesses, runs both
+Candidates, and `explore --plan --solvent S` builds each
+Candidate's Aligned ECs, marks the ceiling and writes `plan.json`, and `explore --ts` builds the grids, guesses, runs both
 OptTS stages, the gate, the merge and one IRC per distinct saddle. There is no
 `--push` tier and no NEB-TS. A run's outcome is a hit when a saddle's IRC ends
 hold the entry's reference condensed graph; the funnel is the route's
-`Candidates`, `coordinates`, `grids`, `under the ceiling`, `poses`, `TS
+`Candidates`, `coordinates`, `grids`, `under the ceiling`, `aligned`, `TS
 guesses`, `gate passed`, `distinct saddles`, `verified`, `grid points
 computed`, `grid points stopped` and `reference reached`.
 `--dry --entries R4` prints those three tiers.
@@ -612,7 +612,7 @@ the same tiers from its own conformers. Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's
 reference CGR; its CPU time is the sum of the jobs' run times. Its record
 section carries the funnel (Candidates, coordinates, grids, under the ceiling,
-poses, TS guesses, gate passed, distinct saddles, verified, grid points
+aligned, TS guesses, gate passed, distinct saddles, verified, grid points
 computed, grid points stopped, reference reached) and one row per pair.
 
 ```bash
