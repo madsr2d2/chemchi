@@ -56,6 +56,13 @@ saddles.
 - **Transferred hydrogen axis.** One axis moves H···acceptor from the start's
   distance to the H–Y covalent sum, and donor–H from the start's distance to
   the start's H···acceptor distance, as one concerted xtb scan.
+- **A guess margin.** OptTS starts for a TS guess up to the ceiling + 100
+  kJ/mol, and a grid stops early 50 kJ/mol above that. On the model system a
+  relaxed grid's guess lay 32–51 kJ/mol above the saddle OptTS reached from
+  it, so a guess judged at the 150 kJ/mol ceiling hid c40 (saddle 136) and
+  c161 (saddle 162): at the default ceiling the route found 1 of the 4
+  reactions, with the margin 3. A saddle over the ceiling is listed with its
+  barrier. The cost is OptTS on more guesses (322 against 62 there).
 - **No docking in exploration.** A two-partner exploration does not dock and
   reads no pose. A supplied partner's conformers feed its Aligned ECs. The
   reference is unchanged. `chemchi dock` and its pool stay.

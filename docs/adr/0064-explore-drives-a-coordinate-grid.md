@@ -57,7 +57,8 @@ The grid's barrier estimate was 93 kJ/mol against the saddle's 94.
   next point along the path on the product side.
 - **Barrier ceiling and early stop.** `--ceiling` now judges a guess's barrier
   against `reference.json`, with a default of 150 kJ/mol. A guess above it
-  starts no OptTS and is listed. `E_stop` is the ceiling + 50 kJ/mol; a grid
+  starts no OptTS and is listed. `E_stop` is the ceiling + 50 kJ/mol (ADR 0065
+  adds a guess margin of 100 kJ/mol to both); a grid
   stops once every point of a finished row is above it, or when the outer
   scan passes it. A row is never cut short, and rows not run are recorded as
   not computed and treated as above `E_stop` by the path. Raising the ceiling

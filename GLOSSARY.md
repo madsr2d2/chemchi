@@ -474,7 +474,7 @@ start's to the start's H···acceptor distance, in steps of about 0.15 Å. It i
 built from a scan of the outer axis and one scan of the inner axis per row.
 For two partners a grid belongs to its Aligned EC's Candidate and is shared
 with none. It stops early once a whole row lies above the Energy ceiling plus
-a margin.
+the guess margin plus a further margin.
 _Avoid_: 2D scan, PES scan, nested scan
 
 **TS guess**:
@@ -553,10 +553,11 @@ none.
 _Avoid_: reactive atoms, reacting pair, active site
 
 **Energy ceiling**:
-The highest barrier, a TS guess's energy against `reference.json` at the xtb
-level, in kJ/mol, for which OptTS starts. It also sets where a Coordinate grid
-stops early. A guess above it is listed, not run. It no longer judges a
-product's energy.
+The highest barrier, against `reference.json` at the xtb level, in kJ/mol,
+that the search looks for. A TS guess lies above the saddle OptTS reaches from
+it, so OptTS starts for a guess up to the ceiling plus a guess margin; a guess
+above that is listed, not run. It also sets where a Coordinate grid stops
+early. It no longer judges a product's energy.
 _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:

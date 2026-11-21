@@ -6364,6 +6364,7 @@ BLACK_BOX_TESTS = [
 ]
 
 SLOW_TESTS = [
+    "test_a_lower_pass_in_a_later_run_is_one_saddle",
     "test_the_route_adds_little_between_jobs",
     "test_explore_refuses_top",
     "test_a_folded_ts_is_named_under_the_saddle_it_merged_into",

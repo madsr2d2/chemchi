@@ -4464,8 +4464,9 @@ def test_the_default_ceiling_is_a_barrier_the_plan_prints():
 
 
 def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
-    print("\n#551: a guess 160 kJ/mol up starts no OptTS, --status names it, "
-          "and raising the ceiling runs it without deleting the low run")
+    print("\na guess more than the guess margin over the ceiling (260 kJ/mol "
+          "against 150 + 100) starts no OptTS, --status names it, and raising "
+          "the ceiling runs it without deleting the low run")
     import os
     import tempfile
     from pathlib import Path
@@ -4488,7 +4489,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, names, prepared, standins, xtb = folder_with(root, "high", 160)
+        folder, names, prepared, standins, xtb = folder_with(root, "high", 260)
         try:
             with _route_env(root / "high", folder, prepared,
                             {scan: "interior" for scan in names}):
@@ -4500,7 +4501,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
             "--root", str(root / "high"), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the guess above 150 starts no OptTS",
+        check("the guess above 150 + 100 starts no OptTS",
               code == 0 and not ts_active and "above the ceiling" in (out + err),
               f"{code} {ts_active} {(out + err)[-400:]}")
         check("--status names it above the ceiling",
@@ -4511,7 +4512,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
             code, out, err = _route_ts(root / "high", folder, standins, xtb,
                                        "--ceiling", "170")
         ts_active = [path for path in (folder / "scans").glob("*/ts-active")]
-        check("raising the ceiling to 170 runs the same guess",
+        check("raising the ceiling to 170 (cutoff 270) runs the same guess",
               code == 0 and ts_active,
               f"{code} {ts_active} {(out + err)[-400:]}")
         kept = sorted(str(path.relative_to(folder))
@@ -4528,7 +4529,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
               code == 0 and set(kept) <= set(after),
               f"{code} {sorted(set(kept) - set(after))}")
 
-        folder, names, prepared, standins, xtb = folder_with(root, "low", 140)
+        folder, names, prepared, standins, xtb = folder_with(root, "low", 160)
         try:
             with _route_env(root / "low", folder, prepared,
                             {scan: "interior" for scan in names}):
@@ -4536,7 +4537,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
         finally:
             os.environ.pop("ROUTE_SCAN_TOP", None)
         ts_active = [path for path in (folder / "scans").glob("*/ts-active")]
-        check("a guess at 140 kJ/mol starts OptTS",
+        check("a guess at 160 kJ/mol, over the ceiling and inside the margin, starts OptTS",
               code == 0 and ts_active, f"{code} {ts_active} {(out + err)[-400:]}")
 
 BLACK_BOX_TESTS = [

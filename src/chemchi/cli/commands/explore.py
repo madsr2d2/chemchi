@@ -73,8 +73,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                         "the first plan must name it, and later plans read it "
                         "from plan.json")
     p.add_argument("--ceiling", type=float, metavar="KJ",
-                   help="with --plan or --ts: the barrier in kJ/mol above which a "
-                        "TS guess starts no OptTS (default: 150)")
+                   help="with --plan or --ts: the highest barrier in kJ/mol the "
+                        "search looks for; a TS guess more than 100 kJ/mol above "
+                        "it starts no OptTS (default: 150)")
     p.add_argument("--starts", type=int, metavar="N",
                    help="how many starts the plan grids and the TS search take for "
                         "each Candidate: Aligned ECs from that many conformer pairs "

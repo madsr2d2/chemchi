@@ -24,8 +24,15 @@ GRID_STEP = 0.15
 # formed at its axis end whatever its elements are.
 APPROACH_EXTRA = 0.3
 
-# A grid stops once a whole row lies above the ceiling plus this margin. The
-# test's grid estimate was 93 kJ/mol against a 94 kJ/mol saddle.
+# A guess starts OptTS up to the ceiling plus this margin. A relaxed grid's
+# guess lies above the saddle OptTS reaches from it: on the H2O2 model system
+# by 32, 36 and 51 kJ/mol (guesses 152, 172 and 213 against saddles 120, 136
+# and 162), so a guess at the ceiling itself would hide saddles under it.
+GUESS_MARGIN = 100.0
+
+# A grid stops once a whole row lies above the guess cutoff (the ceiling plus
+# GUESS_MARGIN) plus this margin. The test's grid estimate was 93 kJ/mol
+# against a 94 kJ/mol saddle.
 E_STOP_MARGIN = 50.0
 
 # A returned geometry counts as sitting on a driver's axis end when it is this

@@ -1156,7 +1156,7 @@ if "--input" in args:
             elif mode == "first":
                 energy = -20.0 - 0.001 * index
             elif mode == "high":
-                energy = -19.9
+                energy = -19.8
             elif mode == "retry" and points == 2:
                 energy = -20.001 + 0.011 * index
             else:

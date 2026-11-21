@@ -239,8 +239,10 @@ The person's three approvals are:
    partners Aligned ECs from N conformer pairs, for one molecule N of its conformers.
 
 Every Candidate the region admits is kept. The Energy ceiling judges a TS guess's
-barrier against `reference.json`: a guess above it starts no OptTS, reads `above the
-ceiling`, and stays in the folder; `--ts --ceiling X` releases it. Every Candidate the
+barrier against `reference.json`: a guess overestimates the saddle, so a guess starts
+OptTS up to the ceiling + 100 kJ/mol; one above that starts no OptTS, reads `above the
+ceiling`, and stays in the folder; `--ts --ceiling X` releases it. A saddle OptTS finds
+over the ceiling is listed with its barrier. Every Candidate the
 region admits gets its plan.
 
 ## Unattended
@@ -309,7 +311,7 @@ its start: an approach axis to the covalent sum + 0.3 A, and a transferred H's a
 both its bonds move in one xtb scan (H···acceptor to the H–Y covalent sum while donor–H
 lengthens to the start's H···acceptor distance), in 0.15 A steps. A start and ordered
 Driver list is one grid, and a grid belongs to its start's Candidate. A grid
-stops early once a whole row lies above the ceiling plus 50 kJ/mol; rows it did not run
+stops early once a whole row lies above the ceiling plus 150 kJ/mol; rows it did not run
 are recorded as not computed. A grid the stop cut before any guess reads `above the
 ceiling`; a full grid with no path to its Drivers' product region reads `no peak`.
 

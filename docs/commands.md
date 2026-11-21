@@ -1106,8 +1106,9 @@ options:
                         findings
   --solvent NAME        with --plan: an ALPB solvent, or 'none' for gas phase; the first
                         plan must name it, and later plans read it from plan.json
-  --ceiling KJ          with --plan or --ts: the barrier in kJ/mol above which a TS
-                        guess starts no OptTS (default: 150)
+  --ceiling KJ          with --plan or --ts: the highest barrier in kJ/mol the search
+                        looks for; a TS guess more than 100 kJ/mol above it starts no
+                        OptTS (default: 150)
   --starts N            how many starts the plan grids and the TS search take for each
                         Candidate: Aligned ECs from that many conformer pairs of two
                         partners, pool members of one molecule (default: 2, or 3 for one

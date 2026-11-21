@@ -572,9 +572,10 @@ class RouteRun:
         if not axes:
             return
         elements = [atom[0] for atom in pose.atoms]
-        ceiling = self.plan.ceiling
-        e_stop = (None if ceiling is None or self.reference is None
-                  else ceiling + explore_grid.E_STOP_MARGIN)
+        cutoff = (None if self.plan.ceiling is None
+                  else self.plan.ceiling + explore_grid.GUESS_MARGIN)
+        e_stop = (None if cutoff is None or self.reference is None
+                  else cutoff + explore_grid.E_STOP_MARGIN)
 
         def above(energy):
             barrier = scan_barrier_kj(energy, self.reference)
@@ -617,12 +618,12 @@ class RouteRun:
 
         def over_ceiling(energy):
             barrier = scan_barrier_kj(energy, self.reference)
-            return bool(ceiling is not None and barrier is not None
-                        and barrier > ceiling)
+            return bool(cutoff is not None and barrier is not None
+                        and barrier > cutoff)
 
         found = explore_grid.guesses(
             matrix, product,
-            above=None if ceiling is None or self.reference is None
+            above=None if cutoff is None or self.reference is None
             else over_ceiling)
         recorded = []
         for guess in found:
@@ -632,8 +633,8 @@ class RouteRun:
                 "point": guess["point"], "path": guess["path"],
                 "energy": guess["energy"], "atoms": geometries[row][column],
                 "barrier": barrier,
-                "above_ceiling": bool(ceiling is not None and barrier is not None
-                                      and barrier > ceiling),
+                "above_ceiling": bool(cutoff is not None and barrier is not None
+                                      and barrier > cutoff),
             })
         first = recorded[0] if recorded else None
         self.grid_data[name] = {
@@ -756,7 +757,8 @@ class RouteRun:
             return False
         if guesses[0].get("above_ceiling"):
             self.notes.append(f"{name}: the guess's barrier {barrier:.1f} "
-                              f"kJ/mol is above the ceiling {self.plan.ceiling:g}; "
+                              f"kJ/mol is above the ceiling {self.plan.ceiling:g} "
+                              f"plus the guess margin {explore_grid.GUESS_MARGIN:g}; "
                               "no OptTS")
             return False
         return True
