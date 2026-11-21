@@ -5031,8 +5031,8 @@ def _unattended_stream(*, ts=True, closing="", ask=None):
     return "\n".join(lines) + "\n"
 
 
-_CLOSING = ("consent: supplied region, solvent; defaults bounds, starts, ceiling, "
-            "poses, conformers; unknown none; conformer search accepted for none. "
+_CLOSING = ("consent: supplied region, solvent; defaults bounds, starts, ceiling; "
+            "unknown none; conformer search accepted for none. "
             "One saddle verified, scans/p10-2-6/full.")
 
 
@@ -5055,7 +5055,7 @@ def _unattended_trees(root, runner, env):
                     capture_output=True, text=True, env=env)
     assert made.returncode == 0, made.stdout + made.stderr
     consent = {"supplied": ["region", "solvent"],
-               "defaults": ["bounds", "starts", "ceiling", "poses", "conformers"],
+               "defaults": ["bounds", "starts", "ceiling"],
                "unknown": [], "crest_ok": []}
     funnel = ("Candidates 12 → coordinates 23 → grids 23 → under the ceiling "
               "10 → poses 10 → TS guesses 1 → gate passed 1 → distinct saddles "

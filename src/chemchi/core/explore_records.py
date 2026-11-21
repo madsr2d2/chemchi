@@ -23,8 +23,8 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
-from .explore_document import MISSING, Document, Missing, to_json
-from .explore_shared import Kept, SetIdentity, scan_folder_name, set_signature, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .explore_document import MISSING, Document, to_json
+from .explore_shared import Kept, SetIdentity, scan_folder_name, set_signature, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 @overload
@@ -138,6 +138,8 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
     if missing:
         raise candidates.CandidatesFileError(
             f"{path}: the Candidates lack " + ", ".join(missing))
+    if isinstance(document.get("consent"), dict):
+        document["consent"] = _without_retired(document["consent"])
     if "consent" in document and not consent_shape_ok(document["consent"]):
         raise candidates.CandidatesFileError(
             f"{path}: the Candidates' consent block is not a partition of "
@@ -150,6 +152,14 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
                       starts=document.get("starts"),
                       candidates=document["candidates"],
                       consent=document.get("consent", MISSING))
+
+
+def _without_retired(block: dict) -> dict:
+    """A Consent block without the names an older file listed for the
+    docking's options, which are ignored."""
+    return {key: ([name for name in value if name not in consent.RETIRED]
+                  if isinstance(value, list) and key != "crest_ok" else value)
+            for key, value in block.items()}
 
 
 def consent_shape_ok(block: object) -> bool:
@@ -190,6 +200,7 @@ class Plan(Document):
     starts: int | None
     pool: dict
     poses: list
+    aligned: list
     grids: list
     conformers: int | None
     crest: dict
@@ -206,6 +217,7 @@ def _plan_from(document: dict) -> Plan:
     return Plan(schema=document["schema"], solvent=document.get("solvent"),
                 ceiling=document.get("ceiling"), starts=document.get("starts"),
                 pool=document.get("pool") or {}, poses=document.get("poses") or [],
+                aligned=document.get("aligned") or [],
                 grids=document.get("grids") or [],
                 conformers=document.get("conformers"),
                 crest=document.get("crest") or {},
@@ -260,11 +272,10 @@ def _record_problem(path: Path, name: str, schemas: tuple,
 
 
 def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
-                     request_schemas: tuple = (REQUEST_SCHEMA,),
                      plan_older_ok: bool = False) -> str | None:
     """What makes a Reaction folder unreadable by this version, or None: a
     direct `dock/g<N>` or `dock/h<N>` entry of whatever kind (a link is not
-    followed), or a pool, plan or request record of another schema, or one
+    followed), or a pool or plan record of another schema, or one
     that exists and is malformed or unreadable. An absent record is normal.
     The text names the entry, record or schema; an explore entry adds
     `FRESH_FOLDER` to it.
@@ -272,7 +283,7 @@ def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
     `plan_older_ok` admits a plan older than this version, which `--plan`
     replaces and `--ts` names `--plan` for; a newer, wrong or malformed plan
     is still refused by every tier. `--status` admits the schema-6 plan an
-    old folder holds. Both plan and request admit schema 2/3 records."""
+    old folder holds."""
     tree = Path(tree)
     dock = tree / "dock"
     try:
@@ -289,8 +300,6 @@ def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
         records.append((plan_path(tree), plan_schemas, PLAN_SCHEMA,
                         plan_older_ok))
     records.extend([
-        (request_path(dock), request_schemas, REQUEST_SCHEMA, False),
-        (request_path(tree), request_schemas, REQUEST_SCHEMA, False),
         (dock / POOL_FILE, (POOL_SCHEMA,), POOL_SCHEMA, False)])
     for path, schemas, current, older_ok in records:
         problem = _record_problem(path, str(path.relative_to(tree)), schemas,
@@ -304,66 +313,6 @@ def write_plan(tree: Path | str, plan: Plan | dict) -> None:
     if isinstance(plan, dict):
         plan = _plan_from(plan)
     plan_path(tree).write_text(json.dumps(to_json(plan), indent=1) + "\n")
-
-
-# --------------------------------------------------------------------------
-# The request: request.json
-# --------------------------------------------------------------------------
-@dataclass
-class Request(Document):
-    schema: int
-    conformers: int | Missing = MISSING
-    poses: int | Missing = MISSING
-    # The two upstream jobs a pair docking was made from, `{"A": job, "B":
-    # job}`; a one-molecule folder's request carries none.
-    partners: dict | Missing = MISSING
-
-
-def request_path(dock: str | Path) -> Path:
-    return Path(dock) / "request.json"
-
-
-def read_request(dock: str | Path) -> Request | None:
-    """A docking folder's `request.json` (the conformer cap and poses it was
-    asked for), or a one-molecule Reaction folder's (its existence), written
-    before the first job.
-    None when the folder holds none or it does not
-    read as this schema."""
-    try:
-        document = json.loads(request_path(dock).read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(document, dict) or document.get("schema") != REQUEST_SCHEMA:
-        return None
-    if document.get("schema") not in (REQUEST_SCHEMA, 2):
-        return None
-    return Request(schema=REQUEST_SCHEMA,
-                   conformers=document.get("conformers", MISSING),
-                   poses=document.get("poses", MISSING),
-                   partners=document.get("partners", MISSING))
-
-
-def write_request(dock: str | Path, conformers: int, poses: int,
-                  partners: dict) -> None:
-    """Record what a plan asked the docking for before starting any job, so a
-    plan that dies or is stopped resumes as it was asked, and the two
-    upstream jobs its `a<N>-b<M>` jobs were made from."""
-    path = request_path(dock)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(to_json(Request(
-        schema=REQUEST_SCHEMA, conformers=int(conformers), poses=int(poses),
-        partners=dict(partners))), indent=1) + "\n")
-
-
-def write_one_request(folder: Path) -> None:
-    """Record a one-molecule folder's `request.json` before its first job, as
-    a pair's docking request does, so a plan stopped before `plan.json`
-    resumes with the tree it was asked for. `read_request(folder)` reads it
-    back."""
-    path = request_path(folder)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(to_json(Request(schema=REQUEST_SCHEMA)),
-                               indent=1) + "\n")
 
 
 # --------------------------------------------------------------------------
@@ -835,5 +784,6 @@ def route_grid_entries(tree: Path | str) -> list:
     """`plan.json`'s grids with the folder each one runs in."""
     plan = read_plan(tree) or Plan(schema=PLAN_SCHEMA, solvent=None,
                                    ceiling=None, starts=0, pool={}, poses=[],
-                                   grids=[], conformers=0, crest={})
+                                   aligned=[], grids=[], conformers=0,
+                                   crest={})
     return [{**grid, "folder": grid["name"]} for grid in plan.grids]

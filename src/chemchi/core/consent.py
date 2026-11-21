@@ -20,8 +20,11 @@ SUPPLIED = "supplied"
 DEFAULT = "defaults"
 UNKNOWN = "unknown"
 
-NAMES = ("bounds", "region", "starts", "solvent", "ceiling", "poses",
-         "conformers")
+NAMES = ("bounds", "region", "starts", "solvent", "ceiling")
+
+# The names a schema-4 file's block still lists: they named the docking's
+# options, which an exploration no longer has.
+RETIRED = ("poses", "conformers")
 KEYS = ("supplied", "defaults", "unknown", "crest_ok")
 
 
@@ -111,21 +114,14 @@ def line(block_: dict | None) -> str:
 def enumeration(prior: candidates.Candidates | None, *, bounds: bool,
                 region: bool) -> dict:
     """The block a new enumeration writes: `bounds` and `region` supplied or
-    default as the command line says, the published starts, ceiling, poses
-    and conformers defaults, and the solvent unknown (it has no default).
-    Over a schema-3 file the names it supplied stay supplied and its
-    `crest_ok` stays, and the poses and conformers keep the provenance the
-    file recorded, since an enumeration does not reset their values (they
-    live on in the docking request); over a schema-2 file they and the
-    solvent are unknown, since their history was never written."""
+    default as the command line says, the published starts and ceiling
+    defaults, and the solvent unknown (it has no default). Over an earlier
+    file the names it supplied stay supplied and its `crest_ok` stays."""
     supplied = {name for name, flagged in (("bounds", bounds),
                                            ("region", region)) if flagged}
     defaults = {"starts", "ceiling"} | ({"bounds", "region"} - supplied)
     crest_ok: list = []
     if prior is not None and isinstance(prior.consent, dict):
-        supplied |= set(prior.consent[SUPPLIED])
-        defaults |= {"poses", "conformers"} & set(prior.consent[DEFAULT])
+        supplied |= set(prior.consent[SUPPLIED]) & set(NAMES)
         crest_ok = prior.consent["crest_ok"]
-    elif prior is None:
-        defaults |= {"poses", "conformers"}
     return block(supplied, defaults, crest_ok)

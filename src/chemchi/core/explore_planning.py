@@ -7,7 +7,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from . import bondset, chain, pool
+from . import chain, pool
 from .bondset import as_set
 from .candidates import Candidates, as_candidates
 from .explore_pools import dock_pool
@@ -112,17 +112,15 @@ def drafts_for(arm: chain.ArmLike, tree: Path | str,
 def plan_for(arm: chain.ArmLike, tree: Path | str,  # noqa: PLR0913
              document: Candidates | dict, candidate: dict, cores: int,
              dock: str | None = None) -> chain.Plan:
-    """One Candidate's plan: its set, its run and the docking it shares. A
-    Start pool's plan follows the Candidate's shortlisted pose numbers."""
+    """One Candidate's plan: its set, its run and the docking folder a pose
+    read looks in."""
     view = chain.View(chain.Reader(arm, tree))
-    plan = chain.Plan(run_for(document, candidate), entry_for(document, candidate),
+    return chain.Plan(run_for(document, candidate), entry_for(document, candidate),
                       drafts_for(arm, tree, document), view, cores,
                       timeout=lambda name: str(shared.STEP_TIMEOUT_S),
                       dock=dock or docking_name(document, candidate),
                       set_path=f"c{candidate['rank']}/set.json",
                       jobs=partner_jobs(document))
-    plan.set_numbers(shortlist_numbers(plan))
-    return plan
 
 
 
@@ -209,67 +207,104 @@ def pool_poses(plan: chain.Plan) -> list:
     return poses
 
 def _grid_key(grid: dict) -> tuple:
-    return (grid["pose"],
+    return (grid["start"],
             tuple((tuple(axis["atoms"]), round(float(axis["end"]), 6))
                   for axis in grid["axes"]),
             tuple(tuple(pair) for pair in grid["drivers"]))
 
 
-def plan_grids(document: Candidates | dict, sets: dict, poses: list,
-               starts: int, tree: Path | str | None = None) -> tuple[list, list]:
-    """The Coordinate grids a run plans, and the (rank, pose) pairs whose
-    coordinate is degenerate in both axes.
-
-    Every kept Candidate's shortlisted pose is mapped onto its set. The
-    changed bonds are classified into Drivers and Consequences; a grid is one
-    (pose, ordered Driver list) and answers to the first Candidate in rank
-    order that planned it. The `atoms` and `changes` are that Candidate's
-    whole resolved set, so the TS-active OptTS and the gate read one
-    Candidate's set."""
+def _grid_row(start: str, candidate: dict, pairs: list, kinds: list,
+              geometry: tuple) -> dict | None:
+    """One Candidate's grid from one start: the set's changes as atom pairs in
+    the start's own numbering, classified into Drivers and Consequences. None
+    when the set has no Driver."""
     from . import explore_grid
 
+    changes = [{"bond": list(pair), "kind": kind}
+               for pair, kind in zip(pairs, kinds, strict=True)]
+    classes = explore_grid.classify(changes, list(geometry))
+    drivers = classes["drivers"]
+    if not drivers:
+        return None
+    axes = explore_grid.axes_for(drivers)
+    return {
+        "name": explore_grid.grid_name(
+            start, shared.set_signature(candidate["changes"]), drivers),
+        "start": start,
+        "answer": candidate["rank"],
+        "drivers": [list(driver["bond"]) for driver in drivers],
+        "axes": axes,
+        "atoms": sorted({atom for pair in pairs for atom in pair}),
+        "changes": changes,
+        "consequences": [
+            {"bond": list(change["bond"]), "kind": change["kind"]}
+            for change in classes["consequences"]],
+        "set": candidate["changes"],
+    }
+
+
+def plan_grids(document: Candidates | dict, sets: dict, poses: list,
+               starts: int, tree: Path | str | None = None) -> tuple[list, list]:
+    """A one-molecule plan's Coordinate grids, and the (rank, start) pairs
+    whose coordinate is degenerate in both axes.
+
+    Every kept Candidate's shortlisted pool members are its starts, a start
+    named `p<member>`. The changed bonds are classified into Drivers and
+    Consequences, and a grid is one Candidate's, from one start and its
+    ordered Driver list: two Candidates that share a member each have their
+    own grid. The `atoms` and `changes` are the Candidate's whole resolved
+    set, so the TS-active OptTS and the gate read one Candidate's set."""
     document = as_candidates(document)
     sets = {rank: as_set(setdoc) for rank, setdoc in sets.items()}
-    grids, seen, no_grid = [], set(), []
+    grids, no_grid = [], []
     for candidate in document.candidates:
         rank = candidate["rank"]
         setdoc = sets.get(rank)
         if setdoc is None:
             continue
-        shortlist = pool.shortlist(setdoc, poses, starts)
-        for pose in shortlist:
+        for pose in pool.shortlist(setdoc, poses, starts):
             found = pool.resolve(setdoc, pose.atoms)
             if found is None:
                 continue
             pairs = [tuple(sorted(pair)) for pair in found.changes]
-            changes = [{"bond": list(pair), "kind": change["kind"]}
-                       for pair, change in zip(pairs, setdoc.changes)]
-            classes = explore_grid.classify(changes, pose.atoms)
-            drivers = classes["drivers"]
-            if not drivers:
+            start = pose_start(pose.index)
+            grid = _grid_row(start, candidate, pairs,
+                             [change["kind"] for change in setdoc.changes],
+                             pose.atoms)
+            if grid is None:
                 continue
-            axes = explore_grid.axes_for(drivers)
-            if all(axis["points"] == 1 for axis in axes):
-                no_grid.append((rank, pose.index))
+            if all(axis["points"] == 1 for axis in grid["axes"]):
+                no_grid.append((rank, start))
                 continue
-            grid = {
-                "name": explore_grid.grid_name(pose.index, drivers),
-                "pose": pose.index,
-                "answer": rank,
-                "drivers": [list(driver["bond"]) for driver in drivers],
-                "axes": axes,
-                "atoms": sorted({atom for pair in pairs for atom in pair}),
-                "changes": changes,
-                "consequences": [
-                    {"bond": list(change["bond"]), "kind": change["kind"]}
-                    for change in classes["consequences"]],
-                "set": candidate["changes"],
-            }
-            key = _grid_key(grid)
-            if key in seen:
-                continue
-            seen.add(key)
             grids.append(grid)
+    return grids, no_grid
+
+
+def pose_start(index: int) -> str:
+    """The name a one-molecule pool member's grid refers to it by."""
+    return f"p{index}"
+
+
+def plan_start_grids(document: Candidates | dict,
+                     built: list) -> tuple[list, list]:
+    """A two-partner plan's Coordinate grids, one for each Aligned EC, and
+    the (rank, start) pairs whose coordinate is degenerate in both axes. A
+    start belongs to one Candidate, so its grid is that Candidate's and is
+    shared with no other."""
+    document = as_candidates(document)
+    by_rank = {candidate["rank"]: candidate for candidate in document.candidates}
+    grids, no_grid = [], []
+    for start in built:
+        candidate = by_rank[start.answer]
+        grid = _grid_row(start.name, candidate, start.pairs,
+                         [change["kind"] for change in candidate["changes"]],
+                         start.atoms)
+        if grid is None:
+            continue
+        if all(axis["points"] == 1 for axis in grid["axes"]):
+            no_grid.append((start.answer, start.name))
+            continue
+        grids.append(grid)
     return grids, no_grid
 
 
@@ -291,24 +326,6 @@ def merged_grids(old: list, new: list) -> tuple[list, int]:
     fresh = [grid for grid in new if _grid_key(grid) not in held]
     return [*kept, *fresh], len(fresh)
 
-
-def shortlist_numbers(plan: chain.Plan | None,
-                      count: int | None = None) -> list:
-    """A Candidate's shortlisted pose numbers: the closest distinct poses of
-    the Start pool, the shortlist grown to the run's `starts` when that is
-    above three."""
-    if plan is None or plan.tree is None:
-        return []
-    try:
-        document = read_set(plan.tree / plan.set_path)
-    except (OSError, bondset.SetFileError):
-        return []
-    poses = pool_poses(plan)
-    if not poses:
-        return []
-    wanted = count if count is not None else int(
-        plan.run.get("starts") or 2)
-    return [pose.index for pose in pool.shortlist(document, poses, wanted)]
 
 def refuse_unknown_sets(tree: Path | str) -> None:
     """Refuse a `c<rank>/set.json` or `c<rank>/ec-<G>/set.json` this chemchi

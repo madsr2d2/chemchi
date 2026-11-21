@@ -27,6 +27,8 @@ from .units import EH_TO_KJ_PER_MOL
 from . import explore_shared as shared
 from .explore_shared import ExploreError, Failure, INTERRUPTED, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, Stopped, TIMEOUT, TimedOut, USAGE
 from .explore_kept import kept_sets
+from . import explore_aligned as explaligned
+from . import explore_planning as explanning
 from .explore_planning import partner_jobs
 from . import explore_grid
 from .explore_pools import source_poses
@@ -331,6 +333,13 @@ def _job_converged(view, job: str) -> bool:
     return bool((shown.get("job") or {}).get("opt_converged"))
 
 @dataclass(frozen=True)
+class Begin:
+    """The geometry a grid scans from and the label its first frame carries."""
+    atoms: tuple
+    label: str
+
+
+@dataclass(frozen=True)
 class RouteInputs:
     """Everything one route run needs, as one value: the arm and the tree,
     the environment, the standing document and plan, the binaries and the
@@ -413,7 +422,7 @@ class RouteRun:
         # beside each other and a grid's rows share the same workers.
         self.scan_slots = threading.Semaphore(self.worker_count)
         # What this run recorded, filled in as the phases run.
-        self.poses: dict = {}
+        self.starts: dict = {}
         self.entries: list = []
         self.charge = 0
         self.mult = 1
@@ -450,12 +459,27 @@ class RouteRun:
                 self._finish()
 
     def _prepare(self) -> None:
-        source = ((self.plan.pool or {}).get("source")) or "dock"
-        self.poses = {pose.index: pose for pose in source_poses(self.tree, source)}
+        self.starts = self._read_starts()
         self.entries = route_grid_entries(self.tree)
         self.reference = read_reference(self.tree)
         self.charge, self.mult = pair_charge_mult(self.arm, self.tree,
                                                   self.document)
+
+    def _read_starts(self) -> dict:
+        """Every start the plan names, by name, with the geometry its grid
+        scans from: a one-molecule pool member read from its pool, an Aligned
+        EC read from its folder."""
+        found: dict = {}
+        source = (self.plan.pool or {}).get("source")
+        if isinstance(source, str):
+            for pose in source_poses(self.tree, source):
+                found[explanning.pose_start(pose.index)] = Begin(
+                    pose.atoms, pose.label)
+        for entry in self.plan.aligned or []:
+            atoms = explaligned.read_start_atoms(self.tree, entry["name"])
+            if atoms is not None:
+                found[entry["name"]] = Begin(atoms, entry["name"])
+        return found
 
     def _run_grids(self) -> None:
         # Grids run over the route's workers, and so do one grid's rows: the
@@ -540,9 +564,9 @@ class RouteRun:
         self._write_grid_answer(grid, folder)
         if self.stop.is_set():
             return
-        pose = self.poses.get(grid["pose"])
+        pose = self.starts.get(grid["start"])
         if pose is None:
-            self.notes.append(f"{name}: no pose {grid['pose']} in the pool")
+            self.notes.append(f"{name}: no start {grid['start']} in the plan")
             return
         axes = grid["axes"]
         if not axes:
@@ -620,7 +644,7 @@ class RouteRun:
             "above_ceiling": bool(first is not None and first["above_ceiling"]),
         }
         (folder / "grid.json").write_text(json.dumps({
-            "schema": 1, "name": name, "pose": grid["pose"],
+            "schema": 1, "name": name, "start": grid["start"],
             "drivers": grid["drivers"],
             "axes": [explore_grid.axis_record(axis) for axis in axes],
             "e_stop": e_stop, "rows": rows,

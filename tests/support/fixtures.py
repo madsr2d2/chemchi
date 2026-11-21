@@ -1032,7 +1032,7 @@ if "--version" in args:
     print("   * xtb version 6.7.0 (fake, route)")
     sys.exit(0)
 here = os.path.basename(os.getcwd())
-if here.startswith("row-") or not here.startswith("p"):
+if here.startswith("row-") or os.path.basename(os.path.dirname(os.getcwd())) != "scans":
     here = os.path.basename(os.path.dirname(os.getcwd()))
 if os.environ.get("ROUTE_SCAN_HANG") == here:
     marker = os.environ.get("ROUTE_SCAN_HANG_MARKER")
@@ -1050,6 +1050,33 @@ if "dock" in args:
         f"{len(atoms)}\n-41.0000000000\n" + "\n".join(atoms) + "\n")
     print("normal termination of xtb", flush=True)
     sys.exit(0)
+if "--input" in args and args[args.index("--input") + 1] == "hold.inp":
+    # An Aligned EC's held relaxation: the geometry comes back with each held
+    # pair at its distance.
+    lines = open(args[0]).read().splitlines()
+    count = int(lines[0])
+    atoms = [line.split() for line in lines[2:2 + count]]
+    held = []
+    for line in open("hold.inp").read().splitlines():
+        text = line.strip()
+        if text.startswith("distance:"):
+            fields = [field.strip() for field in text[len("distance:"):].split(",")]
+            held.append((int(fields[0]) - 1, int(fields[1]) - 1, float(fields[2])))
+    for _round in range(40):
+        for first, second, target in held:
+            vector = [float(atoms[second][axis]) - float(atoms[first][axis])
+                      for axis in (1, 2, 3)]
+            length = math.sqrt(sum(value * value for value in vector)) or 1.0
+            for axis, value in enumerate(vector, 1):
+                atoms[second][axis] = (
+                    f"{float(atoms[first][axis]) + value * target / length:.8f}")
+    open("xtbopt.xyz", "w").write(
+        f"{count}\nenergy: -20.0000000000 gnorm: 0.001\n"
+        + "\n".join(" ".join(atom) for atom in atoms) + "\n")
+    print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
+    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
 if "--input" in args:
     pause = float(os.environ.get("ROUTE_SCAN_SLEEP") or 0)
     if pause:
@@ -1057,7 +1084,7 @@ if "--input" in args:
     here = os.path.basename(os.getcwd())
     if here.startswith("row-"):
         here = os.path.basename(os.path.dirname(os.getcwd())) + "/" + here
-    elif not here.startswith("p"):
+    elif os.path.basename(os.path.dirname(os.getcwd())) != "scans":
         here = os.path.basename(os.path.dirname(os.getcwd()))
     modes = {}
     if os.environ.get("ROUTE_SCAN_PEAKS"):
@@ -1713,6 +1740,33 @@ if "dock" in args:
     atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
     open("final_structures.xyz", "w").write(
         f"{len(atoms)}\\n-41.0000000000\\n" + "\\n".join(atoms) + "\\n")
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+if "--input" in args and args[args.index("--input") + 1] == "hold.inp":
+    # An Aligned EC's held relaxation: the geometry comes back with each held
+    # pair at its distance.
+    lines = open(args[0]).read().splitlines()
+    count = int(lines[0])
+    atoms = [line.split() for line in lines[2:2 + count]]
+    held = []
+    for line in open("hold.inp").read().splitlines():
+        text = line.strip()
+        if text.startswith("distance:"):
+            fields = [field.strip() for field in text[len("distance:"):].split(",")]
+            held.append((int(fields[0]) - 1, int(fields[1]) - 1, float(fields[2])))
+    for _round in range(40):
+        for first, second, target in held:
+            vector = [float(atoms[second][axis]) - float(atoms[first][axis])
+                      for axis in (1, 2, 3)]
+            length = math.sqrt(sum(value * value for value in vector)) or 1.0
+            for axis, value in enumerate(vector, 1):
+                atoms[second][axis] = (
+                    f"{float(atoms[first][axis]) + value * target / length:.8f}")
+    open("xtbopt.xyz", "w").write(
+        f"{count}\\nenergy: -20.0000000000 gnorm: 0.001\\n"
+        + "\\n".join(" ".join(atom) for atom in atoms) + "\\n")
+    print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
+    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
     print("normal termination of xtb", flush=True)
     sys.exit(0)
 if "--input" in args:
@@ -3365,6 +3419,32 @@ def _route_folder(root, entries, poses, partner_atoms=None):
     return folder, json.loads((folder / "plan.json").read_text()), standins, xtb
 
 
+def _flexible_route_folder(root, conformers=4, starts=2):
+    """A planned folder of a rigid methane against a flexible propanol with
+    `conformers` CREST conformers, planned at `--starts N`: each Candidate has
+    up to N Aligned ECs and so N grids. The reference is moved to -20 Eh, where
+    the route stand-in's scan frames lie, so no guess is judged above the
+    ceiling."""
+    import json
+
+    folder = _plan_two_flexible(root, None, conformers, smiles=("C", "OCCC"))
+    standins = bench_arm_standins(root)
+    xtb = route_xtb(root)
+    prepared = root / "prepared"
+    prepared.mkdir(exist_ok=True)
+    with _route_env(root, folder, prepared):
+        code, out, err = explore_route(
+            root, folder, "--plan", "--solvent", "none",
+            "--orca", str(standins["orca"]), "--xtb", str(xtb),
+            "--crest", str(standins["crest"]), "--cores", "1",
+            "--starts", str(starts))
+    if code != 0:
+        raise AssertionError(f"the fixture's --plan exited {code}: {out}{err}")
+    (folder / "reference.json").write_text(json.dumps({
+        "schema": 1, "energy_eh": -20.0, "partners": []}))
+    return folder, json.loads((folder / "plan.json").read_text()), standins, xtb
+
+
 def _route_prepare(root, folder, plan, modes, full=None):
     """The ORCA outputs the stand-in copies for each interior-peak scan:
     TS-active, full and an IRC; and the xtb ends the IRC leaves."""
@@ -3783,31 +3863,6 @@ def _route_plan_run(root, folder, standins, xtb, *extra):
                     "--cores", "1", *extra)
 
 
-def _fake_conformer_plan(counts, conformers=10):
-    """A Plan whose drafts have `counts` conformers each and whose finished
-    CREST jobs hold that many frames, with no tree behind it."""
-    from chemchi.core import chain
-
-    class Draft:
-        rigid = False
-
-        def __init__(self, count):
-            self.count = count
-
-    class View:
-        tree = tempfile.gettempdir()
-
-        def finished(self, job):
-            return True
-
-        def scan(self, job):
-            return [{} for _ in range(counts[job.rsplit("/", 1)[1]])]
-
-    return chain.Plan({"solvent": None}, {}, {"A": Draft(counts["A"]),
-                                              "B": Draft(counts["B"])},
-                      View(), 1, conformers=conformers)
-
-
 def _procs_under(folder):
     """Every process whose working directory is under `folder`: ours by
     construction, since `folder` is a fresh temporary tree."""
@@ -4102,7 +4157,7 @@ def _passive_reaction(root, name, entries, *, source=None, partner_atoms=None):
     return target, written
 
 
-def passive_replan_folder(root, name="replan_shared", *, high_rank=1,
+def passive_replan_folder(root, name="replan_dropped", *, high_rank=1,
                           ceiling=1500.0):
     """A complete two-Candidate Reaction folder whose screen is recorded, so
     `explore --plan` runs against it without a screen tier: one Candidate's
@@ -4123,17 +4178,16 @@ def passive_replan_folder(root, name="replan_shared", *, high_rank=1,
     document = json.loads((folder / "candidates.json").read_text())
     (folder / "reference.json").write_text(json.dumps(
         {"schema": 1, "energy_eh": -40.0, "partners": []}))
-    pair_dock_job(folder / "dock", 1, 1, [(-41.0, _heavy_pair_atoms(2.0))])
     document["ceiling"] = ceiling
     document["solvent"] = "none"
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     return folder
 
 
-def install_recorded_saddle(folder, *, shared):
-    """Install one scan's recorded saddle and answer after the ceiling-1500
-    plan: the shared one-bond scan a later plan still holds, or Candidate 2's
-    own scan a lower ceiling drops. Returns the scan folder's name."""
+def install_recorded_saddle(folder):
+    """Install Candidate 2's recorded saddle and answer after the ceiling-1500
+    plan, on the grid of its own that a lower ceiling drops. Returns the scan
+    folder's name."""
     from pathlib import Path
 
     folder = Path(folder)
@@ -4145,26 +4199,17 @@ def install_recorded_saddle(folder, *, shared):
     if not isinstance(scans, list):
         raise RuntimeError("plan.json has no grids list")
     document = json.loads((folder / "candidates.json").read_text())
-    if shared:
-        scan = next((item for item in scans
-                     if item.get("answer") == 1 and item.get("pose") == 1), None)
-    else:
-        scan = next((item for item in scans if item.get("answer") == 2), None)
+    scan = next((item for item in scans if item.get("answer") == 2), None)
     if scan is None:
         raise RuntimeError("plan.json holds no grid this fixture records")
     name = exshared.scan_folder_name(scan)
     atoms = _heavy_pair_atoms(2.0)
     record = _route_saddle(folder, name, atoms, atoms)
-    if shared:
-        answer = 1
-        candidate = document["candidates"][0]
-    else:
-        record["answer"] = 2
-        (folder / "scans" / name / "saddle.json").write_text(json.dumps(record))
-        answer = 2
-        candidate = document["candidates"][1]
+    record["answer"] = 2
+    (folder / "scans" / name / "saddle.json").write_text(json.dumps(record))
+    candidate = document["candidates"][1]
     (folder / "scans" / name / "answer.json").write_text(json.dumps(
-        {"answer": answer, "atoms": scan["atoms"], "changes": scan["changes"],
+        {"answer": 2, "atoms": scan["atoms"], "changes": scan["changes"],
          "set": candidate["changes"]}, indent=1) + "\n")
     return name
 
@@ -4180,7 +4225,6 @@ def passive_mapped_folder(root, name):
         root, name, entries, source={"kind": "mapped"},
         partner_atoms=(_heavy_pair_atoms(2.0)[:5], _heavy_pair_atoms(2.0)[5:]))
     document = json.loads((folder / "candidates.json").read_text())
-    pair_dock_job(folder / "dock", 1, 1, [(-41.0, _heavy_pair_atoms(2.0))])
     (folder / "reference.json").write_text(json.dumps(
         {"schema": 1, "energy_eh": -40.0, "partners": []}))
     document["source"] = {"kind": "mapped"}
@@ -4188,28 +4232,6 @@ def passive_mapped_folder(root, name):
     document["solvent"] = "none"
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     return folder
-
-
-def install_mapped_nested_variant(folder, variant):
-    """Install a mapped Candidate's recorded Nested attempt and the screen
-    result `variant` names, after the tree's own `--plan` step."""
-    from pathlib import Path
-
-    folder = Path(folder)
-    try:
-        plan = json.loads((folder / "plan.json").read_text())
-    except (OSError, ValueError) as exc:
-        raise RuntimeError(f"plan.json is missing or unreadable: {exc}") from None
-    if not isinstance(plan, dict) or not isinstance(plan.get("grids"), list):
-        raise RuntimeError("plan.json has no scans list")
-    exrecords.write_nested(folder, [{
-        "kind": "nested", "pose": 1, "bonds": [[0, 5], [0, 1]],
-        "held": [0, 5], "scanned": [0, 1], "held_separation": 2.9,
-        "answer": 1, "atoms": [0, 1, 5, 6], "changes": [], "set": []}])
-    document = json.loads((folder / "candidates.json").read_text())
-    document["source"] = {"kind": "mapped"}
-    document["ceiling"] = None
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
 
 
 @contextlib.contextmanager

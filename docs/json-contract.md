@@ -104,13 +104,15 @@ holding the old scan's keys plus `held`, `scanned` and `held_separation`, and
 its `folder` once planned. `set.json` carries its own
 `schema`, currently 2: schema 2 removed the set's `reacting_pair` and stores
 energies and the ceiling in kJ/mol, with a schema-1 file refused by every
-reader. `candidates.json` carries its own `schema`, currently 4: schema 2 added
+reader. `candidates.json` carries its own `schema`, currently 5: schema 2 added
 the Candidates' `starts`; schema 3 added `consent` (`supplied`, `defaults`,
 `unknown` and `crest_ok`: which inputs were supplied, are known defaults or are
 unknown, and which partners' conformer search is accepted); schema 4 dropped
 the product screen's record (top-level `open_shell`, each partner's
-`energy_kj`, and each Candidate's `screen`), and schemas 2, 3 and 4 are still
-read, with a schema-3 file's screen keys ignored. `explore --plan` and a planning `--ts` print it as a `consent:`
+`energy_kj`, and each Candidate's `screen`); schema 5 dropped `poses` and
+`conformers` from the consent lists, since an exploration no longer docks; and
+schemas 2 to 5 are still read, with a schema-3 file's screen keys and an older
+file's two consent names ignored. `explore --plan` and a planning `--ts` print it as a `consent:`
 line and return it under `consent`, which is `null` for the invocation that
 read a schema-2 file. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
 donor's hydrogen sits on, else `null`) and its sorted `region_atoms`, the

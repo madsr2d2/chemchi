@@ -112,14 +112,11 @@ class SetIdentity:
 
 @dataclass(frozen=True)
 class ScanIdentity:
-    """A shared scan's identity: the scan's folder name and spec, and the
-    first Candidate in rank order the standing plan says planned it."""
+    """A grid's identity: its folder name, its start and the Candidate the
+    standing plan says it belongs to."""
     answer: int
     name: str = ""
-    pose: int = 0
-    bonds: tuple = ()
-    held: tuple = ()
-    scanned: tuple = ()
+    start: str = ""
 
 
 class Kept:
@@ -243,10 +240,6 @@ NESTED_SCHEMA = 1
 ROUTE_PID = "route.pid"
 
 ROUTE_STOPPED = "route.stopped"
-
-REQUEST_SCHEMA = 3
-
-REQUEST_KEYS = ("schema", "conformers", "poses", "partners")
 
 
 

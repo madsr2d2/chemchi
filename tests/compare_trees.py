@@ -91,12 +91,19 @@ from support.fixtures import (
     old_reaction_folder,
     passive_replan_folder,
     resume_cut_patterns,
+    route_xtb,
 )
 
 # One invocation may not take longer than this; a case that does is reported as
 # a difference, never waited on. Named so a test can lower it by copying the
 # tool with a smaller number.
 INVOCATION_TIMEOUT_S = 120.0
+
+# In a case's arguments, this stands for the fixture tree's path, which is
+# known only when the case runs: an `explore --plan` names the route stand-in
+# xtb the scenario's fixture holds beside its folders.
+FIXTURE_TOKEN = "@FIXTURE@"
+ROUTE_XTB_ARGS = ("--xtb", f"{FIXTURE_TOKEN}/route-scan-xtb")
 
 # The command line marker of the stand-in TUI process. A test scans the process
 # table for it to prove that no helper outlives a run.
@@ -473,22 +480,24 @@ def _resume_scenarios(selected: set[str] | None) -> list[Scenario]:
     return found
 
 
-def _replan_plan_steps(folder: str, high_rank: int, shared: bool) -> tuple[ScenarioStep, ...]:
+def _replan_plan_steps(folder: str, high_rank: int) -> tuple[ScenarioStep, ...]:
     """The ceiling-1500 plan and the recorded saddle plus the ceiling-250
     replan: the two steps that make a dropped Candidate's history visible."""
     plan = ScenarioStep(
         Case(f"explore[{folder}]:plan-1500", "explore",
-             ("explore", folder, "--plan", "--cores", "1"),
+             ("explore", folder, "--plan", "--cores", "1", *ROUTE_XTB_ARGS),
              writer=True, scenario=True),
         before=lambda fixture, folder=folder, high_rank=high_rank: (
+            route_xtb(Path(fixture)),
             passive_replan_folder(fixture, folder, high_rank=high_rank,
                                   ceiling=1500.0)))
     replan = ScenarioStep(
         Case(f"explore[{folder}]:replan-250", "explore",
-             ("explore", folder, "--plan", "--ceiling", "250", "--cores", "1"),
+             ("explore", folder, "--plan", "--ceiling", "250", "--cores", "1",
+              *ROUTE_XTB_ARGS),
              writer=True, scenario=True),
-        before=lambda fixture, folder=folder, shared=shared: (
-            install_recorded_saddle(Path(fixture) / folder, shared=shared)))
+        before=lambda fixture, folder=folder: (
+            install_recorded_saddle(Path(fixture) / folder)))
     return (plan, replan)
 
 
@@ -503,10 +512,10 @@ def _replan_status_steps(folder: str) -> tuple[ScenarioStep, ...]:
     )
 
 
-def _replanned_scenario(folder: str, high_rank: int, shared: bool) -> Scenario:
+def _replanned_scenario(folder: str, high_rank: int) -> Scenario:
     """Scenario 3: plan at 1500, record a saddle, replan at 250, then read the
     status that must still show what the dropped scan found."""
-    steps = [*_replan_plan_steps(folder, high_rank, shared)]
+    steps = [*_replan_plan_steps(folder, high_rank)]
     steps.extend(_replan_status_steps(folder))
     return Scenario("explore", f"replan:{folder}", tuple(steps))
 
@@ -520,10 +529,10 @@ def _mapped_scenario(variant: str) -> Scenario:
     return Scenario("explore", f"mapped:{variant}", (
         ScenarioStep(
             Case(f"explore[{folder}]:plan", "explore",
-                 ("explore", folder, "--plan", "--cores", "1"),
+                 ("explore", folder, "--plan", "--cores", "1", *ROUTE_XTB_ARGS),
                  writer=True, scenario=True),
-            before=lambda fixture, folder=folder: passive_mapped_folder(
-                fixture, folder)),
+            before=lambda fixture, folder=folder: (
+                route_xtb(Path(fixture)), passive_mapped_folder(fixture, folder))),
         ScenarioStep(
             Case(f"explore[{folder}]:status", "explore",
                  ("explore", folder, "--status", "--cores", "1"),
@@ -554,8 +563,7 @@ def _explore_scenarios(selected: set[str] | None) -> list[Scenario]:
     if selected is not None and "explore" not in selected:
         return []
     return [
-        _replanned_scenario("replan_shared", 1, True),
-        _replanned_scenario("replan_dropped", 2, False),
+        _replanned_scenario("replan_dropped", 2),
         *[_mapped_scenario(variant) for variant in MAPPED_VARIANTS],
         *[_old_folder_scenario()],
     ]
@@ -817,7 +825,8 @@ def _run_invocation(case: Case, tree: Path, fixture: Path, work: Path,  # noqa: 
         argv = [sys.executable, "-c", PARSER_HELPER, *(selected or [])]
     else:
         root = f"fakehost:{fixture}" if case.remote else str(fixture)
-        argv = [sys.executable, "-m", "chemchi", "--root", root, *case.args]
+        args = [arg.replace(FIXTURE_TOKEN, str(fixture)) for arg in case.args]
+        argv = [sys.executable, "-m", "chemchi", "--root", root, *args]
     if (case.command == "view" and not case.remote and not case.parser
             and helper_pid is not None):
         _write_view(work, fixture, helper_pid)

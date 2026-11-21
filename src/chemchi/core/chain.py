@@ -28,9 +28,7 @@ from typing import Callable, Iterable, Protocol
 
 from . import crestsearch, jobload, reads
 from .errors import UsageError
-from .geometry import read_xyz_frames
 from .job import Job
-from .pool import pair_union
 from .liveness import QUIET_AFTER_S, make_probe
 from .points import Address
 from .resolve import ResolveError
@@ -154,8 +152,6 @@ class Reader:
         return document["imaginary"]
 
 
-DEFAULT_CONFORMERS = 10   # the conformers docked per flexible partner
-
 # The xtb build an xtb docking needs, from the ticket that measured it: no
 # version is parsed, so `dock` writes it in each job's header and the plan's
 # note, and `run` names it for a docking killed by a signal.
@@ -266,33 +262,6 @@ class Stop(Step):
 
     def words(self) -> list:
         return ["stop", str(self.job), "--grace", f"{self.grace:g}"]
-
-
-@dataclass(frozen=True)
-class Dock(Step):
-    """`chemchi dock --labels A B`: the pair docking jobs of partners A and B.
-    `job` is A's upstream job and `partner_b` B's, the two operands the line
-    names in that order; `a_points` and `b_points` are the upstream conformers
-    docked against the other partner's lowest."""
-    job: str
-    partner_b: str
-    draft: str
-    a_points: tuple = ()
-    b_points: tuple = ()
-    solvent: str | None = None
-    poses: int | None = None
-    add: bool = False
-
-    def words(self) -> list:
-        return ["dock", str(self.job), str(self.partner_b), "--labels", "A", "B",
-                *(["--host-points", ",".join(str(p) for p in self.a_points)]
-                  if self.a_points else []),
-                *(["--guest-points", ",".join(str(p) for p in self.b_points)]
-                  if self.b_points else []),
-                *(["--solvent", str(self.solvent)] if self.solvent else []),
-                *(["--poses", str(self.poses)] if self.poses is not None else []),
-                *(["--add"] if self.add else []),
-                "--no-focus", "--draft", str(self.draft)]
 
 
 @dataclass(frozen=True)
@@ -442,18 +411,9 @@ def job_end(view: View | None, job: str) -> JobEnd:
     return JobEnd("absent", status)
 
 
-def _frame_energy(comment) -> float | None:
-    """The energy a conformer frame's comment states first, or None when it
-    states none -- as `explore`'s pools number the frames they keep."""
-    try:
-        return float(str(comment).split()[0])
-    except (ValueError, IndexError):
-        return None
-
-
 class Plan:
-    """One run's plan: its partners, the conformers to dock, the docking job
-    and the set's own paths. The lines a tier runs are built from it by the
+    """One run's plan: its partners, the folder a pose read looks in and the
+    set's own paths. The lines a tier runs are built from it by the
     command."""
 
     def __init__(self, run: dict, entry: dict, drafts: dict,  # noqa: PLR0913
@@ -461,7 +421,6 @@ class Plan:
                  timeout: Callable[[str], str] | None = None,
                  dock: str = "ec", set_path: str = "set.json",
                  jobs: dict | None = None,
-                 conformers: int = DEFAULT_CONFORMERS,
                  supplied: Iterable = ()):
         self.run = run
         self.entry = entry
@@ -484,68 +443,9 @@ class Plan:
         # run's remaining wall-clock seconds in a real run.
         self.timeout: Callable[[str], str] = timeout or (lambda name: str(name))
         self.tree = Path(view.tree) if view is not None else None
-        self.conformers = max(1, conformers)
-        # The Start pool poses a Candidate's scans start from, set by the
-        # tier that reads the pool (`set_numbers`).
-        self.numbers: list = []
         self.pal = pal_keyword(cores, 1)
         # The set's solvent, or None for TS-tools' gas phase.
         self.solvent = run.get("solvent")
-
-    def set_numbers(self, numbers: list) -> None:
-        """The pose numbers a Candidate's scans start from, as the tier that
-        reads the Start pool sets them."""
-        self.numbers = list(numbers)
-        self.pal = pal_keyword(self.cores, max(1, len(self.numbers)))
-
-
-    # -- what docks ------------------------------------------------------
-
-    def _conformers(self, name: str) -> int:
-        """How many conformers the partner has, from a finished CREST run or
-        the finished search copied in as its supplied pool; one before the
-        search or for a rigid partner."""
-        draft = self.drafts[name]
-        if draft.rigid:
-            return 1
-        if name in self.supplied:
-            return self._pool_conformers(name)
-        if self.view is not None and self.view.finished(f"crest/{name}"):
-            return len(self.view.scan(f"crest/{name}")) or 1
-        return 1
-
-    def _pool_conformers(self, name: str) -> int:
-        """The frames a supplied partner's `pool/<name>/conformers.xyz` holds
-        that state an energy, as the pool's own poses are numbered."""
-        if self.tree is None:
-            return 1
-        frames = read_xyz_frames(self.tree / "pool" / name / "conformers.xyz")
-        stated = sum(1 for comment, _atoms in frames
-                     if _frame_energy(comment) is not None)
-        return stated or 1
-
-    def chosen_points(self, name: str) -> list:
-        """The conformer numbers to dock for a partner: all of them when it
-        has `--conformers` or fewer, else an even spread through the
-        energy-sorted list from the first to the last."""
-        if self.drafts[name].rigid:
-            return []
-        count = self._conformers(name)
-        if count <= 1:
-            return []
-        if count <= self.conformers:
-            return list(range(1, count + 1))
-        if self.conformers == 1:
-            return [1]
-        return sorted({1 + round(index * (count - 1) / (self.conformers - 1))
-                       for index in range(self.conformers)})
-
-    def pairs(self) -> list:
-        """The `(a, b)` conformer pairs to dock: the two lowest, then each
-        chosen conformer of A against B's lowest and each chosen conformer of
-        B against A's lowest. It is the union of those, never their product,
-        and `(1, 1)` is in it once whichever partner has more conformers."""
-        return pair_union(self.chosen_points("A"), self.chosen_points("B"))
 
     # -- the values the tree gives ---------------------------------------
 
@@ -554,14 +454,6 @@ class Plan:
         the benchmark arm, the jobs `candidates.json` names for an
         exploration."""
         return self.jobs[name]
-
-    def dock_job(self, name: str) -> str:
-        """The job the partner is docked from: its supplied pool when it is
-        supplied, its CREST job when it is flexible, its own draft when it is
-        rigid (`explore.md`)."""
-        if self.drafts[name].rigid:
-            return self.job(name)
-        return f"pool/{name}" if name in self.supplied else f"crest/{name}"
 
 
 def gate(view: View, job: str, pairs: list) -> bool:

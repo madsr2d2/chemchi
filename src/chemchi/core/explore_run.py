@@ -106,7 +106,6 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
                            f"`explore {folder} --plan` again")
     replan = (options.starts is not None
               or options.ceiling is not None
-              or options.poses is not None or options.conformers is not None
               or options.refresh_crest is not None
               or options.crest_floor is not None
               or options.crest_ok is not None)

@@ -10,7 +10,7 @@ file's `changes`) and its product molecules.
 The document is versioned like the report and the set: a changed key set bumps
 `schema`, and the reader refuses a schema it does not know.
 
-    schema       4
+    schema       5
     partners     one or two entries, A then B, as the set file holds them
     bounds       max_form, max_break, max_changes
     region       the Search region's atoms as [label, index], or null
@@ -27,7 +27,10 @@ The document is versioned like the report and the set: a changed key set bumps
                  3 added it; a schema-2 file has none, and the reader still
                  accepts it. Schema 4 dropped `open_shell`, each candidate's
                  `screen` and each partner's `energy_kj`: a schema-3 file's
-                 recorded ones are read as absent.
+                 recorded ones are read as absent. Schema 5 dropped `poses`
+                 and `conformers` from the Consent block, since an
+                 exploration no longer docks: an older file's two names are
+                 read as absent.
 """
 from __future__ import annotations
 
@@ -38,8 +41,8 @@ from dataclasses import dataclass, field
 
 from .explore_document import MISSING, Document, Missing
 
-SCHEMA = 4
-READABLE_SCHEMAS = (2, 3, 4)
+SCHEMA = 5
+READABLE_SCHEMAS = (2, 3, 4, 5)
 
 TOP_KEYS = ("schema", "partners", "bounds", "region", "source", "solvent",
             "ceiling", "starts", "candidates", "consent")

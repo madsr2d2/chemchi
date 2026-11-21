@@ -2401,7 +2401,7 @@ def test_one_partner_refuses_mapped_and_product():
 
 
 def test_the_candidates_file_keys_are_stable():
-    print("\n#304: candidates.json's key sets and schema 4 are the contract")
+    print("\n#304: candidates.json's key sets and schema 5 are the contract")
     import json
     import tempfile
     from pathlib import Path
@@ -2418,19 +2418,18 @@ def test_the_candidates_file_keys_are_stable():
         check("the bounds' keys are exactly these",
               document is not None
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
-              and document["schema"] == 4
+              and document["schema"] == 5
               and document["source"] == {"kind": "enumerated"}
               and document["bounds"] == {"max_form": 2, "max_break": 3,
                                          "max_changes": 5},
               f"{document and (document['schema'], document['bounds'], document['source'])}")
         check("the Consent block's keys are exactly these, and a fresh "
-              "enumeration's lists partition the seven names",
+              "enumeration's lists partition the five names",
               document is not None
               and list(document["consent"]) == CANDIDATES_CONSENT_KEYS
               and document["consent"] == {
                   "supplied": [],
-                  "defaults": ["bounds", "region", "starts", "ceiling",
-                               "poses", "conformers"],
+                  "defaults": ["bounds", "region", "starts", "ceiling"],
                   "unknown": ["solvent"], "crest_ok": []},
               f"{document and document.get('consent')}")
         check("a Candidate's keys are exactly these",
@@ -2486,8 +2485,8 @@ def test_plan_json_keys_are_stable():
         check("the plan's top-level keys are exactly these",
               plan["schema"] == exshared.PLAN_SCHEMA
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
-                                 "pool", "poses", "grids", "conformers",
-                                 "crest"]
+                                 "pool", "poses", "aligned", "grids",
+                                 "conformers", "crest"]
               and "scans" not in plan and "nested_bound" not in plan,
               f"{list(plan)}")
         grid_keys = [list(grid) for grid in plan["grids"]]
@@ -2497,7 +2496,7 @@ def test_plan_json_keys_are_stable():
                       for grid in plan["grids"]]
         check("a grid's keys are exactly these",
               bool(plan["grids"])
-              and all(keys == ["name", "pose", "answer", "drivers",
+              and all(keys == ["name", "start", "answer", "drivers",
                                "axes", "atoms", "changes", "consequences",
                                "set"] for keys in grid_keys),
               f"{grid_keys}")
@@ -2531,7 +2530,7 @@ def test_refresh_crest_all_covers_every_flexible_partner():
         saved = os.environ.get("CREST_PREPARED")
         os.environ["CREST_PREPARED"] = str(root / "prepared")
         try:
-            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+            code, out, err = _crest_plan(root, folder,
                                          "--refresh-crest", "all",
                                          "--crest-ok", "all", crest=crest)
         finally:
@@ -3053,8 +3052,9 @@ def test_a_charged_candidate_is_planned_like_any_other():
             code, out, err = _route_ts(root, folder, standins, xtb)
         table = (folder / "explore.md").read_text()
         plan = json.loads((folder / "plan.json").read_text())
-        check("the charged Candidate shares the first rank's grid",
-              code == 0 and [grid["answer"] for grid in plan["grids"]] == [1]
+        check("the charged Candidate has its own grid, from its own start",
+              code == 0 and [grid["answer"] for grid in plan["grids"]] == [1, 2]
+              and len({grid["start"] for grid in plan["grids"]}) == 2
               and "charged_skipped" not in plan
               and "charged_concerted" not in plan,
               f"{code} {[(grid['name'], grid['answer']) for grid in plan['grids']]}")
@@ -3084,7 +3084,7 @@ def test_a_crash_in_one_guess_ends_only_it():
             f"#!{sys.executable}\n"
             "import os, sys\n"
             "here = os.path.basename(os.getcwd())\n"
-            "if not here.startswith('p'):\n"
+            "if not here.startswith('s'):\n"
             "    here = os.path.basename(os.path.dirname(os.getcwd()))\n"
             f"if here == {bad!r} and '--input' in sys.argv[1:]:\n"
             "    print('normal termination of xtb', flush=True)\n"
@@ -3394,7 +3394,7 @@ def test_push_is_gone():
 
 def test_a_mapped_reaction_runs_two_starts():
     print("\n#369: a mapped reaction and a given product store two starts, and "
-          "the route plans and scans only those two poses")
+          "the route plans no more than two starts for it")
     import json
     import tempfile
     from pathlib import Path
@@ -3417,16 +3417,19 @@ def test_a_mapped_reaction_runs_two_starts():
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
                                           "--cores", "1")
-            poses = {scan["pose"] for scan in plan["grids"]}
+            per_answer = {}
+            for entry in plan["aligned"]:
+                per_answer.setdefault(entry["answer"], []).append(entry["name"])
             folders = sorted(path.name for path in (root / "scans").iterdir())
             check(f"a {name} reaction stores two starts",
                   document["starts"] == 2, f"{document.get('starts')}")
-            check(f"the {name} plan scans the two closest poses",
-                  plan["starts"] == 2 and poses == {1, 2},
-                  f"{plan['starts']} {sorted(poses)}")
-            check(f"the {name} route starts no scan for the third pose",
-                  code == 0 and folders and not any(
-                      folder.startswith("p3-") for folder in folders),
+            check(f"the {name} plan builds at most two starts per Candidate",
+                  plan["starts"] == 2 and per_answer
+                  and all(len(names) <= 2 for names in per_answer.values()),
+                  f"{plan['starts']} {per_answer}")
+            check(f"the {name} route scans only grids of those starts",
+                  code == 0 and folders and set(folders) <= {
+                      exshared.scan_folder_name(scan) for scan in plan["grids"]},
                   f"{code} {folders} {(out + err)[:400]}")
 
 

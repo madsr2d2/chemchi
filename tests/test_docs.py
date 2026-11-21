@@ -74,8 +74,8 @@ _SKILL_EXCLUDED = {
         "metasyntax after substitution: …",
     "derive SRC --step S --cycle C --like TEMPLATE --qm-atoms SPEC "
     "--keywords ! … --draft DIR": "metasyntax after substitution: …",
-    "explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N] "
-    "[--conformers N] [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] "
+    "explore FOLDER --plan [--ceiling KJ] [--starts N] "
+    "[--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] "
     "[--crest-floor N] [--refresh-crest A|B|all]":
         "metasyntax after substitution: [...]",
     "explore FOLDER --ts [--no-irc]":
@@ -1800,8 +1800,7 @@ def _check_the_unattended_run(name, outputs):
     # conformer search, so none is accepted. A flexible molecule would end the
     # line `accepted for A`.
     line = ("consent: supplied region, solvent; defaults bounds, starts, "
-            "ceiling, poses, conformers; unknown none; conformer search "
-            "accepted for none")
+            "ceiling; unknown none; conformer search accepted for none")
     check(f"{name}: the Unattended plan step prints the exact consent line "
           "with its worst-case point count",
           any(found.startswith(line + "; worst-case points ")
@@ -2902,12 +2901,13 @@ def test_the_json_contract_states_both_schemas():
           f"`set.json` carries its own `schema`, currently {bondset.SCHEMA}"
           in flat and bondset.SCHEMA == 2,
           "the set's schema is missing or stale")
-    check("the manual gives the Candidates' schema, 4, and its history",
+    check("the manual gives the Candidates' schema, 5, and its history",
           f"`candidates.json` carries its own `schema`, currently "
-          f"{candidates.SCHEMA}" in flat and candidates.SCHEMA == 4
+          f"{candidates.SCHEMA}" in flat and candidates.SCHEMA == 5
           and "schema 3 added `consent`" in flat
-          and "schema 4 dropped the product screen" in flat,
-          "the Candidates' schema or its schema-4 history is missing or stale")
+          and "schema 4 dropped the product screen" in flat
+          and "schema 5 dropped `poses` and `conformers`" in flat,
+          "the Candidates' schema or its schema-5 history is missing or stale")
 
 
 def test_the_command_reference_help_matches_the_parser():
@@ -3301,8 +3301,7 @@ def test_the_skill_states_the_unattended_path():
     check("it names the fresh folder, each override and the consent line",
           "fresh folder" in flat
           and all(flag in flat for flag in (
-              "--starts", "--ceiling", "--poses", "--conformers",
-              "--refresh-crest")) and "`consent:` line" in flat, flat[:800])
+              "--starts", "--ceiling", "--refresh-crest")) and "`consent:` line" in flat, flat[:800])
     check("it names the plan's solvent and the fresh-folder rule",
           "--solvent NAME" in flat and "fresh folder" in flat, flat[:800])
     short = text.split("## The short path", 1)[1].split("\n## ", 1)[0]
@@ -3392,8 +3391,8 @@ def test_explore_is_registered_and_named_in_the_skill():
 
 
 def test_the_skill_consents_on_the_starts():
-    print("\n#369, #372: explore.md's plan consent names --starts and --poses "
-          "and their defaults")
+    print("\n#369, #372: explore.md's plan consent names --starts and its default, "
+          "and no docking flag")
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
@@ -3402,10 +3401,8 @@ def test_the_skill_consents_on_the_starts():
     flat = " ".join(text.split())
     check("the plan consent names --starts, default 2",
           "--starts N" in flat and "default 2" in flat, flat[:300])
-    check("the plan consent names --poses and points at docking.md for its default",
-          "--poses N" in flat
-          and "`--poses N` sets the docking's `--nfinal`, whose default and point "
-              "rules are in `docking.md`" in flat, flat[:600])
+    check("the plan consent names no docking flag",
+          "--poses" not in flat and "--conformers" not in flat, flat[:600])
 
 
 def test_the_skill_says_a_failed_irc_retries():
@@ -3839,7 +3836,7 @@ def test_the_docs_describe_the_coordinate_grid():
           all(term in words for term in ("Coordinate grid", "Driver", "barrier",
                                           "region_atoms")), words[:400])
     forbidden = ("--screen", "one-bond", "proton-transfer", "nested",
-                 "concerted", "--charged-concerted")
+                 "concerted scan", "--charged-concerted")
     found = sorted({term for path in skill.rglob("*") if path.is_file()
                     for term in forbidden if term.lower() in
                     path.read_text(errors="replace").lower()})
@@ -3898,8 +3895,8 @@ def test_the_docs_name_the_start_pool():
     root = Path(__file__).resolve().parents[1]
     skill = " ".join((root / "src" / "chemchi" / "skill" / "explore.md")
                      .read_text(encoding="utf-8").split())
-    check("explore.md describes the pool and a Candidate's poses",
-          "Start pool" in skill and "closest distinct poses" in skill,
+    check("explore.md describes the pool and a Candidate's Aligned ECs",
+          "Start pool" in skill and "Aligned ECs" in skill,
           skill[:400])
     check("explore.md gives --starts and its default",
           "--starts N" in skill and "default 2" in skill, skill[:400])

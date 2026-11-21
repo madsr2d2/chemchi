@@ -1,15 +1,15 @@
 """Which Candidates and scans a plan now keeps, for a derived record's reader:
 every Candidate the document names, the kept set built from them, and the
-identity a shared scan answers to."""
+identity a grid answers to."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from . import bondset, candidates, pool
+from . import candidates
 from .candidates import Candidates, as_candidates
-from .explore_pools import dock_pool, source_poses, supplied_pool
+from .explore_pools import source_poses, supplied_pool
 from .explore_records import (Plan, read_candidates, read_plan,
-                              read_provenance, read_set)
+                              read_provenance)
 from .explore_shared import Kept, ScanIdentity, scan_folder_name, set_signature
 
 
@@ -24,118 +24,20 @@ def one_consent(document: Candidates | dict) -> bool:
     return candidates.is_mapped(as_candidates(document))
 
 
-def scan_shared_with(tree: Path | str, scan: dict, candidate: dict,  # noqa: PLR0912, PLR0913
-                      sets: dict | None = None, poses: dict | None = None,
-                      cache: dict | None = None) -> bool:
-    """Whether a Candidate shares a grid: its own classified Drivers at the
-    grid's pose are the grid's."""
-    from . import explore_grid
-
-    drivers = {tuple(sorted(axis["atoms"])) for axis in scan.get("axes") or []}
-    if not drivers:
-        return False
-    rank = candidate["rank"]
-    if sets is not None:
-        setdoc = sets.get(rank)
-    else:
-        try:
-            setdoc = read_set(Path(tree) / f"c{rank}" / "set.json")
-        except (OSError, bondset.SetFileError):
-            setdoc = None
-    if setdoc is None or setdoc.changes != candidate.get("changes"):
-        return False
-    # The cache holds the Candidate's own Drivers at a pose, never the answer
-    # for one grid: a pose holds many grids, and each is compared afresh.
-    key = ("drivers", id(setdoc) if sets is not None else rank,
-           scan.get("pose"))
-    if cache is not None and key in cache:
-        return cache[key] == drivers
-    if poses is not None:
-        pose = poses.get(scan.get("pose"))
-    else:
-        pose = next((item for item in dock_pool(Path(tree) / "dock", pin=False)
-                     if item.index == scan.get("pose")), None)
-    if pose is None:
-        found: set[tuple] = set()
-    else:
-        resolved = pool.resolve(setdoc, pose.atoms)
-        if resolved is None:
-            found = set()
-        else:
-            pairs = [tuple(sorted(pair)) for pair in resolved.changes]
-            changes = [{"bond": list(pair), "kind": change["kind"]}
-                       for pair, change in zip(pairs, setdoc.changes)]
-            classes = explore_grid.classify(changes, pose.atoms)
-            found = {tuple(sorted(driver["bond"]))
-                     for driver in classes["drivers"]}
-    if cache is not None:
-        cache[key] = found
-    return found == drivers
-
-
-def _scan_spec(grid) -> tuple:
-    axes = tuple((tuple(sorted(axis["atoms"])), round(float(axis["end"]), 6))
-                 for axis in grid.get("axes") or [])
-    return ("grid", grid.get("pose"), axes, (), ())
-
-
-def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0913
-                   sets=None, poses=None):
-    """A function from a scan's folder to its identity: the scan's spec and
-    the first Candidate in rank order that planned it. The answer is read
-    from the plan that now stands, never from the sibling `answer.json`.
-    `sets` and `poses` are a render's one read of them, so a caller that
-    already has them passes them and reads nothing twice. Identities are
-    worked out on the first record that asks for one, not for every scan."""
-    from .explore_records import read_set
+def _scan_resolver(tree, document, plan, kept_candidates):
+    """A function from a grid's folder to its identity: the grid's start and
+    the Candidate it belongs to. A grid belongs to the Candidate its start
+    does, read from the plan that now stands, never from the sibling
+    `answer.json`."""
     scans = getattr(plan, "grids", None) or getattr(plan, "scans", None) or []
     rows = {scan_folder_name(scan): scan for scan in scans}
-    kept_ranks = {candidate["rank"] for candidate in kept_candidates}
-    ordered = sorted((candidate for candidate
-                      in getattr(document, "candidates", []) or []
-                      if candidate["rank"] in kept_ranks),
-                     key=lambda candidate: candidate["rank"])
-    tree = Path(tree)
-    memo: dict = {}
-    cache: dict = {}
 
     def resolve(name: str, answer) -> ScanIdentity:
-        if name in memo:
-            return memo[name]
         scan = rows.get(name)
         if scan is None:
-            found = ScanIdentity(answer=answer, name=name)
-        else:
-            nonlocal sets, poses
-            if sets is None:
-                sets = {}
-                for candidate in getattr(document, "candidates", []) or []:
-                    try:
-                        setdoc = read_set(
-                            tree / f"c{candidate['rank']}" / "set.json")
-                    except (OSError, bondset.SetFileError):
-                        continue
-                    if setdoc.changes == candidate.get("changes"):
-                        setdoc = next(
-                            (other for other in sets.values()
-                             if other.changes == setdoc.changes), setdoc)
-                        sets[candidate["rank"]] = setdoc
-            if poses is None:
-                source = ((getattr(plan, "pool", None) or {}).get("source")) \
-                    or "dock"
-                poses = {pose.index: pose
-                         for pose in source_poses(tree, source)}
-            first = scan.get("answer")
-            for candidate in ordered:
-                if scan_shared_with(tree, scan, candidate, sets=sets,
-                                     poses=poses, cache=cache):
-                    first = candidate["rank"]
-                    break
-            kind, pose, bonds, held, scanned = _scan_spec(scan)
-            found = ScanIdentity(answer=first, name=name, pose=pose,
-                                 bonds=bonds, held=held, scanned=scanned)
-        memo[name] = found
-        return found
+            return ScanIdentity(answer=answer, name=name)
+        return ScanIdentity(answer=scan.get("answer"), name=name,
+                            start=str(scan.get("start") or ""))
 
     return resolve
 
@@ -149,8 +51,7 @@ def kept_sets(document: Candidates | dict | None, *,
     and the scans the plan lists. The Energy ceiling judges a Candidate's
     guess, never whether it is planned, so no ceiling drops one."""
     kept = list(getattr(document, "candidates", []) or [])
-    scans = (_scan_resolver(tree, document, plan, kept, sets=sets,
-                            poses=poses)
+    scans = (_scan_resolver(tree, document, plan, kept)
              if plan is not None and tree is not None else None)
     signatures = {set_signature(candidate.get("changes")) for candidate in kept}
     ranks = {candidate["rank"] for candidate in kept}

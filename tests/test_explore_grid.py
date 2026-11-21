@@ -281,9 +281,9 @@ def _plan_json(root, folder, standins, xtb, *extra):
                      "--cores", "1", *extra])
 
 
-def test_plan_writes_grids_and_shares_one_by_its_drivers():
-    print("\nplan: one grid per (pose, Driver list), answered by the "
-          "higher-ranked Candidate, with the worst-case point count")
+def test_plan_writes_one_grid_per_start_with_the_worst_case_point_count():
+    print("\nplan: one grid per (start, Driver list), each its Candidate's own, "
+          "with the worst-case point count")
     import tempfile
     from pathlib import Path
 
@@ -293,27 +293,35 @@ def test_plan_writes_grids_and_shares_one_by_its_drivers():
             root,
             [{"rank": 1, "entry": _explore_entry(True),
               "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
-             {"rank": 2, "entry": _explore_entry(True),
+             {"rank": 2, "entry": _explore_entry(False),
               "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
+            poses=None)
         grid = plan["grids"][0]
-        check("two Candidates with the same Drivers from one pose share one grid",
-              len(plan["grids"]) == 1 and grid["answer"] == 1,
+        check("two Candidates with the same Drivers have a grid each, from "
+              "their own starts",
+              len(plan["grids"]) == 2
+              and [item["answer"] for item in plan["grids"]] == [1, 2]
+              and len({item["start"] for item in plan["grids"]}) == 2
+              and plan["grids"][0]["drivers"] == plan["grids"][1]["drivers"],
               f"{[(item['name'], item['answer']) for item in plan['grids']]}")
-        check("the grid names its Drivers and axes",
+        # The forming pair is placed at its covalent sum + 1.2 A and the axis
+        # ends 0.3 A past the covalent sum, both written here from the radii.
+        begin = _covalent("C", "C") + 1.2
+        end = _covalent("C", "C") + 0.3
+        check("the grid names its Drivers and axes, from the Aligned EC's "
+              "forming distance to the covalent sum + 0.3 A",
               grid["drivers"] == [[0, 5]] and grid["axes"][0]["kind"] == "approach"
-              and grid["axes"][0]["begin"] == 2.0,
-              f"{grid}")
-        check("the planned axis runs to the covalent sum + 0.3 A",
-              math.isclose(grid["axes"][0]["end"], 1.82, abs_tol=1e-9),
-              f"{grid['axes'][0]['end']}")
+              and math.isclose(grid["axes"][0]["begin"], begin, abs_tol=0.05)
+              and math.isclose(grid["axes"][0]["end"], end, abs_tol=1e-9)
+              and grid["axes"][0]["points"] == 7,
+              f"{grid['axes']}")
         check("there is no scans or nested_bound key",
               "scans" not in plan and "nested_bound" not in plan,
               f"{sorted(plan)}")
         code, doc, err = _plan_json(root, folder, standins, xtb)
         check("--plan --json carries grids, worst_case_points and no charged keys",
               code == 0 and doc is not None
-              and doc["grids"] and doc["worst_case_points"] == 2
+              and len(doc["grids"]) == 2 and doc["worst_case_points"] == 14
               and "scans" not in doc and "nested_bound" not in doc
               and "charged_skipped" not in doc,
               f"{code} {doc and sorted(doc)} {err[-300:]}")
@@ -322,7 +330,7 @@ def test_plan_writes_grids_and_shares_one_by_its_drivers():
             "--orca", str(standins["orca"]), "--xtb", str(xtb),
             "--crest", str(standins["crest"]), "--cores", "1")
         check("the text states the grid count and worst-case points",
-              code == 0 and "grids: 1 \u00b7 worst-case points 2" in out,
+              code == 0 and "grids: 2 \u00b7 worst-case points 14" in out,
               f"{code} {out[-400:]} {err[-200:]}")
 
 
@@ -376,8 +384,9 @@ def test_a_failed_ts_active_retries_once_from_the_next_path_point():
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
         modes = {name: "interior",
-                 **{f"{name}/row-{index}": "first" for index in range(19)}}
-        modes[f"{name}/row-9"] = "retry"
+                 **{f"{name}/row-{index}": "first"
+                    for index in range(grid["axes"][0]["points"])}}
+        modes[f"{name}/row-{grid['axes'][0]['points'] // 2}"] = "retry"
         prepared = _route_prepare(root, folder, plan, modes)
         bench_ts(prepared, f"scans/{name}/ts-active-retry", bench_pair_at(1.60),
                  imaginary=(-150.0,))
@@ -590,7 +599,7 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
               code == 0 and record["guess"] == [5, 1]
               and record["above_ceiling"] is False
               and [guess["point"] for guess in record["guesses"]]
-              == [[5, 1], [5, 3], [5, 15]],
+              == [[5, 1], [5, 3], [5, plan["grids"][0]["axes"][1]["points"] - 1]],
               f"{record.get('guess')} {record.get('guesses')} "
               f"{(out + err)[-300:]}")
         check("--status --json counts the attempts",
@@ -735,8 +744,9 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
         print("computed", record["computed"], "of", full, "points in the full grid")
         check("only the rows before the stopping row ran",
               rows == ["row-0", "row-1"], f"{rows}")
+        inner = grid["axes"][1]["points"]
         check("grid.json reports the computed and not-computed points",
-              record["computed"] == 4 and record["not_computed"] >= 2,
+              record["computed"] == 2 * inner and record["not_computed"] >= inner,
               f"{record['computed']} {record['not_computed']}")
         check("the early stop computed fewer points than the full grid",
               record["computed"] < full,
@@ -746,8 +756,8 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
              "explore", str(folder), "--status"])
         facts = (doc or {}).get("grids") or []
         check("--status reports the same counts",
-              code == 0 and facts and facts[0]["computed"] == 4
-              and facts[0]["not_computed"] >= 2,
+              code == 0 and facts and facts[0]["computed"] == 2 * inner
+              and facts[0]["not_computed"] >= inner,
               f"{code} {facts} {err[-200:]}")
 
 
@@ -794,8 +804,9 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
         rows_after = _row_folders(folder, name)
         new_rows = sorted(set(rows_after) - set(rows_before))
         check("raising the ceiling runs only the rows that were not computed",
-              code == 0 and set(new_rows) == {f"row-{index}"
-                                              for index in range(2, 19)}
+              code == 0 and set(new_rows) == {
+                  f"row-{index}"
+                  for index in range(2, grid["axes"][0]["points"])}
               and len(after) - len(before) == len(new_rows),
               f"{rows_before} -> {rows_after} {len(before)}->{len(after)} "
               f"{(out + err)[-400:]}")
@@ -1261,10 +1272,12 @@ def test_a_failed_retry_falls_back_to_the_guess():
             poses=[_heavy_pair_atoms(2.0)],
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
-        name = exshared.scan_folder_name(plan["grids"][0])
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
         modes = {name: "interior",
-                 **{f"{name}/row-{index}": "first" for index in range(19)}}
-        modes[f"{name}/row-9"] = "retry"
+                 **{f"{name}/row-{index}": "first"
+                    for index in range(grid["axes"][0]["points"])}}
+        modes[f"{name}/row-{grid['axes'][0]['points'] // 2}"] = "retry"
         prepared = _route_prepare(root, folder, plan, modes)
         bench_ts(prepared, f"scans/{name}/ts-active-retry",
                  bench_pair_at(1.60), imaginary=(-150.0,))
@@ -1298,6 +1311,19 @@ def test_a_failed_retry_falls_back_to_the_guess():
               f"{code} {(out + err)[-300:]}")
 
 
+def _two_start_folder(root):
+    """A planned folder whose first Candidate has two Aligned ECs, so two
+    grids. Returns the folder, the plan, the stand-ins, the xtb and the first
+    Candidate's two grids."""
+    from support.fixtures import _flexible_route_folder
+
+    folder, plan, standins, xtb = _flexible_route_folder(root, 2, 2)
+    own = [grid for grid in plan["grids"] if grid["answer"] == 1]
+    if len(own) != 2:
+        raise AssertionError(f"the first Candidate has {len(own)} grids")
+    return folder, plan, standins, xtb, own
+
+
 def test_a_died_grid_reads_job_failed_while_the_route_runs_on():
     print("\nstatus: one grid whose scan died reads job failed, and the "
           "route still runs the next grid")
@@ -1307,11 +1333,7 @@ def test_a_died_grid_reads_job_failed_while_the_route_runs_on():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.1)])
-        first, second = plan["grids"]
+        folder, plan, standins, xtb, (first, second) = _two_start_folder(root)
         first_name = exshared.scan_folder_name(first)
         second_name = exshared.scan_folder_name(second)
         failing = _failing_xtb(root, xtb, only=first_name)
@@ -1327,9 +1349,9 @@ def test_a_died_grid_reads_job_failed_while_the_route_runs_on():
         check("the died grid is failed and the other grid ran",
               code == 0 and first_record.get("failed") is True
               and second_record.get("failed") is False
-              and second_record.get("guess") is not None,
+              and second_record.get("computed", 0) > 0,
               f"{code} {first_record.get('failed')} "
-              f"{second_record.get('failed')} {second_record.get('guess')} "
+              f"{second_record.get('failed')} {second_record.get('computed')} "
               f"{(out + err)[-300:]}")
 
 
@@ -1357,24 +1379,24 @@ def test_a_failed_grid_starts_no_optts():
 
 
 def test_the_funnel_counts_distinct_ordered_driver_lists():
-    print("\nfunnel: two poses of one Candidate are one coordinate and two grids")
+    print("\nfunnel: two starts of one Candidate are one coordinate and two grids")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.1)])
+        folder, plan, standins, xtb, (first, second) = _two_start_folder(root)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         funnel = (status or {}).get("funnel") or {}
-        check("two poses give one coordinate and two grids",
-              code == 0 and len(plan["grids"]) == 2
-              and funnel.get("coordinates") == 1
-              and funnel.get("grids") == 2,
+        coordinates = {tuple(tuple(pair) for pair in grid["drivers"])
+                       for grid in plan["grids"]}
+        check("two starts give one coordinate and two grids",
+              code == 0 and first["drivers"] == second["drivers"]
+              and funnel.get("grids") == len(plan["grids"])
+              and funnel.get("coordinates") == len(coordinates)
+              and len(coordinates) < len(plan["grids"]),
               f"{code} {len(plan['grids'])} {funnel} {(err or '')[-200:]}")
 
 
@@ -1461,7 +1483,8 @@ def test_the_stopping_row_is_the_third_row():
               code == 0 and rows == ["row-0", "row-1", "row-2"],
               f"{code} {rows} {(out + err)[-300:]}")
         check("the counts report the stopped rows",
-              record["computed"] == 6 and record["not_computed"] > 0,
+              record["computed"] == 3 * plan["grids"][0]["axes"][1]["points"]
+              and record["not_computed"] > 0,
               f"{record['computed']} {record['not_computed']}")
 
 
@@ -1472,11 +1495,10 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.1)])
-        first, second = plan["grids"]
+        folder, plan, standins, xtb, (first, second) = _two_start_folder(root)
+        for other in plan["grids"]:
+            if other["answer"] != 1:
+                _finish_scan(folder, other)
         _finish_scan(folder, first)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -1495,7 +1517,7 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
               f"{code} {stage} {(err or '')[-200:]}")
 
 
-def test_a_shared_grid_answers_to_the_higher_ranked_candidate():
+def test_a_grids_answer_comes_from_the_plan_not_answer_json():
     print("\nrecords: a grid's answer comes from the plan, not answer.json")
     import tempfile
     from pathlib import Path
@@ -1503,11 +1525,11 @@ def test_a_shared_grid_answers_to_the_higher_ranked_candidate():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
+            root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
+            poses=None)
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
         exrecords.write_answer(folder / "scans" / name, exrecords.Answer(
@@ -1517,42 +1539,35 @@ def test_a_shared_grid_answers_to_the_higher_ranked_candidate():
         standing = exrecords.read_plan(folder)
         kept = exkept.kept_sets(document, plan=standing, tree=folder)
         identity = kept.scan_identity(name, 2)
-        check("the shared grid answers to the first Candidate in rank order",
-              plan["grids"][0]["answer"] == 1 and identity.answer == 1,
+        check("the grid answers to the Candidate its start belongs to, "
+              "whatever answer.json says",
+              plan["grids"][0]["answer"] == 1 and identity.answer == 1
+              and identity.start == grid["start"],
               f"{plan['grids'][0]['answer']} {identity.answer} {identity}")
 
 
-def test_a_candidate_sharing_the_second_grid_of_a_pose_reads_planned():
-    print("\nstatus: a shared grid is found behind another grid of the same pose")
-    import copy
+def test_a_candidate_reads_only_the_grids_of_its_own_starts():
+    print("\nstatus: two Candidates with the same Drivers read one grid each")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
+            root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
-        stored = json.loads((folder / "plan.json").read_text())
-        shared = stored["grids"][0]
-        # A grid of the same pose whose Drivers neither Candidate has, read
-        # first: it must not decide whether rank 2 shares the next grid.
-        decoy = copy.deepcopy(shared)
-        decoy["name"] = "decoy"
-        first, second = decoy["axes"][0]["atoms"]
-        decoy["axes"][0]["atoms"] = [first, second + 1]
-        decoy["drivers"] = [[first, second + 1]]
-        stored["grids"] = [decoy, shared]
-        (folder / "plan.json").write_text(json.dumps(stored, indent=1) + "\n")
+            poses=None)
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row
                 for row in exstatus.read_status(folder, document)["candidates"]}
-        check("rank 2 shares the pose's second grid and is planned",
-              rows[2]["stage"] != "not planned" and rows[2]["scans"] == 1,
-              f"{rows[2]}")
+        check("each Candidate reads exactly its own grid and is planned",
+              len(plan["grids"]) == 2
+              and rows[1]["scans"] == 1 and rows[2]["scans"] == 1
+              and rows[1]["stage"] != "not planned"
+              and rows[2]["stage"] != "not planned",
+              f"{rows}")
 
 
 def test_a_failed_grid_reads_job_failed_while_the_route_lives():
@@ -1595,8 +1610,10 @@ def test_two_one_d_grids_share_the_workers():
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _one_proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.1)])
+            poses=None)
         times = root / "xtb-times.jsonl"
         os.environ["ROUTE_XTB_TIMES"] = str(times)
         os.environ["ROUTE_SCAN_SLEEP"] = "0.5"
@@ -1651,6 +1668,13 @@ def _read_scan_input(path):
     return {"constraints": constraints, "mode": mode, "scans": scans}
 
 
+def _start_atoms(folder, grid):
+    """The relaxed geometry of the Aligned EC a grid starts from."""
+    from chemchi.core import explore_aligned
+
+    return explore_aligned.read_start_atoms(folder, grid["start"])
+
+
 def _run_ts_last(root, folder, plan, standins, xtb):
     name = exshared.scan_folder_name(plan["grids"][0])
     with _route_env(root, folder, root / "prepared", {name: "last"}):
@@ -1669,17 +1693,22 @@ def test_an_inner_hydrogen_axis_scans_both_bonds_concerted():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        pose = bench_pair_at(2.0)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[pose])
+            poses=None)
         grid = plan["grids"][0]
+        pose = _start_atoms(folder, grid)
         name, code, out, err = _run_ts_last(root, folder, plan, standins, xtb)
-        # H1 leaves C0 for C5; the expected ends are the pose's measured
-        # distances and the covalent radii.
-        h_acceptor = math.dist(pose[1][1:], pose[5][1:])
-        donor_start = math.dist(pose[0][1:], pose[1][1:])
+        # A methyl hydrogen leaves its carbon for the other partner's: the
+        # expected ends are the start's measured distances and the covalent
+        # radii. The axis names which hydrogen the Aligned EC fitted.
+        hydrogen = grid["axes"][1]
+        heavy = grid["axes"][0]
+        h_atoms, donor_atoms = hydrogen["atoms"], hydrogen["donor"]["atoms"]
+        h_acceptor = math.dist(pose[h_atoms[0]][1:], pose[h_atoms[1]][1:])
+        donor_start = math.dist(pose[donor_atoms[0]][1:],
+                                pose[donor_atoms[1]][1:])
         h_end = _covalent("H", "C")
         row = _read_scan_input(folder / "scans" / name / "row-0" / "scan.inp")
         points = grid["axes"][1]["points"]
@@ -1701,7 +1730,7 @@ def test_an_inner_hydrogen_axis_scans_both_bonds_concerted():
               and math.isclose(end, h_acceptor, abs_tol=1e-5)
               and count == points,
               f"{row['scans'][2]} against {donor_start} -> {h_acceptor}")
-        donor = {"atoms": [0, 1], "begin": donor_start, "end": h_acceptor}
+        donor = {"atoms": donor_atoms, "begin": donor_start, "end": h_acceptor}
         recorded = json.loads(
             (folder / "scans" / name / "grid.json").read_text())["axes"]
         planned = grid["axes"][1]["donor"]
@@ -1720,10 +1749,11 @@ def test_an_inner_hydrogen_axis_scans_both_bonds_concerted():
         check("the scanned pairs are constraints 1 and 2 and the outer pair "
               "is held after them",
               [(a, b) for a, b, _v in row["constraints"]]
-              == [(1, 5), (0, 1), (0, 5)]
+              == [tuple(h_atoms), tuple(donor_atoms), tuple(heavy["atoms"])]
               and row["constraints"][2][2] is not None
               and math.isclose(row["constraints"][2][2],
-                               math.dist(pose[0][1:], pose[5][1:]),
+                               math.dist(pose[heavy["atoms"][0]][1:],
+                                         pose[heavy["atoms"][1]][1:]),
                                abs_tol=1e-4),
               f"{row['constraints']}")
 
@@ -1736,16 +1766,17 @@ def test_an_outer_hydrogen_axis_is_concerted_and_rows_hold_both_distances():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        pose = bench_pair_at(2.0)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _two_proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[pose])
+            poses=None)
         grid = plan["grids"][0]
+        pose = _start_atoms(folder, grid)
         name, code, out, err = _run_ts_last(root, folder, plan, standins, xtb)
         scans = folder / "scans" / name
         outer = _read_scan_input(scans / "scan.inp")
-        h_acceptor = math.dist(pose[1][1:], pose[5][1:])
+        first = grid["axes"][0]["atoms"]
+        h_acceptor = math.dist(pose[first[0]][1:], pose[first[1]][1:])
         check("both Drivers are hydrogens, each axis with a donor",
               [axis["kind"] for axis in grid["axes"]] == ["hydrogen"] * 2
               and all(axis.get("donor") for axis in grid["axes"]),
@@ -1917,7 +1948,7 @@ def test_a_ts_active_that_never_converges_is_noted_once_per_grid():
             values = [-20.001] * inner["points"]
             if row == 5:
                 values = [-19.90] * inner["points"]
-                for column, energy in ((1, -19.99), (4, -19.98), (7, -19.97)):
+                for column, energy in ((1, -19.99), (3, -19.98), (5, -19.97)):
                     values[column] = energy
             energies[f"{name}/row-{row}"] = values
         modes = {name: "interior"}
@@ -1958,7 +1989,7 @@ def test_a_ts_active_that_never_converges_is_noted_once_per_grid():
 
 
 BLACK_BOX_TESTS = [
-    "test_plan_writes_grids_and_shares_one_by_its_drivers",
+    "test_plan_writes_one_grid_per_start_with_the_worst_case_point_count",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
     "test_a_failed_ts_active_retries_once_from_the_next_path_point",
     "test_early_stop_runs_no_row_after_the_stopping_row",
@@ -1993,7 +2024,7 @@ TESTS = [
     "test_bottleneck_with_no_product_region_gives_no_peak",
     "test_bottleneck_with_the_pose_as_the_highest_gives_no_peak",
     "test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling",
-    "test_plan_writes_grids_and_shares_one_by_its_drivers",
+    "test_plan_writes_one_grid_per_start_with_the_worst_case_point_count",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
     "test_a_failed_ts_active_retries_once_from_the_next_path_point",
     "test_a_failed_attempt_moves_aside_and_the_next_guess_runs",
@@ -2021,9 +2052,9 @@ TESTS = [
     "test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling",
     "test_the_stopping_row_is_the_third_row",
     "test_story_six_an_unfinished_second_grid_reads_waiting",
-    "test_a_shared_grid_answers_to_the_higher_ranked_candidate",
+    "test_a_grids_answer_comes_from_the_plan_not_answer_json",
     "test_a_failed_grid_reads_job_failed_while_the_route_lives",
-    "test_a_candidate_sharing_the_second_grid_of_a_pose_reads_planned",
+    "test_a_candidate_reads_only_the_grids_of_its_own_starts",
     "test_two_one_d_grids_share_the_workers",
     "test_a_dropped_hydrogen_driver_leaves_its_donor_bond_a_consequence",
     "test_an_inner_hydrogen_axis_scans_both_bonds_concerted",

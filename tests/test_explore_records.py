@@ -33,11 +33,9 @@ DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # The block the plan writes over the screened schema-2 fixture (literal, from
 # the per-name plan rule): the fixture's own `--screen --solvent none` named
 # the solvent; its recorded ceiling and finished docking mean the plan applied
-# no default of either; the fixture's request names no conformers cap, so the
-# plan applied the default 10.
-EXPECTED_CONSENT = {"supplied": ["solvent"], "defaults": ["ceiling",
-                                                         "conformers"],
-                    "unknown": ["bounds", "region", "starts", "poses"],
+# no default of either.
+EXPECTED_CONSENT = {"supplied": ["solvent"], "defaults": ["ceiling"],
+                    "unknown": ["bounds", "region", "starts"],
                     "crest_ok": []}
 
 
@@ -49,7 +47,7 @@ def _records():
 
 def test_each_document_record_round_trips_its_base_bytes():
     print("\n#466: every document record round-trips, and a base copy of an "
-          "older plan or request schema is refused")
+          "older plan schema is read only for its scans")
     import json
     import tempfile
     from pathlib import Path
@@ -75,7 +73,8 @@ def test_each_document_record_round_trips_its_base_bytes():
         current = {"schema": 8, "solvent": old_plan["solvent"],
                    "ceiling": old_plan["ceiling"], "starts": old_plan["starts"],
                    "pool": old_plan["pool"], "poses": old_plan["poses"],
-                   "grids": [], "conformers": old_plan["conformers"],
+                   "aligned": [], "grids": [],
+                   "conformers": old_plan["conformers"],
                    "crest": old_plan["crest"]}
         tree = tmp / "tree"
         tree.mkdir()
@@ -98,18 +97,6 @@ def test_each_document_record_round_trips_its_base_bytes():
               (tmp / "reference.json").read_bytes()
               == (base / "reference.json").read_bytes(),
               f"{(tmp / 'reference.json').read_text()[:200]}")
-        # The base request is schema 2; this version writes schema 3 without
-        # the removed `charged_concerted` key.
-        old_request = json.loads((base / "request.json").read_text())
-        check("the base request of the old schema reads as no request",
-              records.read_request(base) is None)
-        records.write_request(tmp, old_request["conformers"],
-                              old_request["poses"], old_request["partners"])
-        expected_request = {"schema": 3, "conformers": 10, "poses": 15,
-                            "partners": {"A": "crest/A", "B": "crest/B"}}
-        check("request.json writes the current schema and no removed key",
-              json.loads((tmp / "request.json").read_text()) == expected_request,
-              f"{(tmp / 'request.json').read_text()[:200]}")
         (tmp / "pool").mkdir()
         from chemchi.core import pool
 
@@ -155,7 +142,7 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
         written_candidates = json.loads((folder / "candidates.json").read_text())
         base_candidates = json.loads((base / "candidates.json").read_text())
         check("candidates.json carries the current schema and no screen keys",
-              written_candidates["schema"] == 4
+              written_candidates["schema"] == 5
               and "open_shell" not in written_candidates
               and all("screen" not in candidate
                       and "energy_kj" not in partner

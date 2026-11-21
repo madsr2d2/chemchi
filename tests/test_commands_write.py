@@ -27,7 +27,6 @@ from support.fixtures import (
     _OPT_FREQ,
     _RADIUS_C,
     _RADIUS_H,
-    _ROUTE_SCAN_XTB,
     _Remote,
     _Tree,
     _change_jobs,
@@ -39,9 +38,7 @@ from support.fixtures import (
     _derive_job,
     _dock_guest,
     _dock_host,
-    _dying_xtb,
     _explore_entry,
-    _fake_conformer_plan,
     _fake_orca,
     _fake_program,
     _geom_lines,
@@ -51,7 +48,6 @@ from support.fixtures import (
     _one_molecule_proposed_folder,
     _opt,
     _plan_folder,
-    _plan_job_names,
     _plan_slow_xtb,
     _plan_two_flexible,
     _prepare_crest,
@@ -61,12 +57,10 @@ from support.fixtures import (
     _push_lengths,
     _push_lines,
     _route_env,
-    _route_plan_run,
     _runs_tree,
     _same_x,
     _select_jobs,
     _settle,
-    _slow_plan,
     _smiles_run,
     _until,
     _water_formaldehyde_set,
@@ -85,7 +79,6 @@ from support.fixtures import (
     route_xtb,
     run_json,
     run_chemchi,
-    pair_request,
     xtb_dock_job,
 )
 import os
@@ -108,22 +101,6 @@ def _docker_input_without_a_result(root):
     (root / "guest.xyz").write_text("2\n0 1\nO 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
     return root
 
-
-
-def _slow_dying_xtb(root):
-    from pathlib import Path
-
-    script = Path(root) / "slow-dying-xtb"
-    script.write_text(
-        f"#!{sys.executable}\n"
-        "import os, signal, sys, time\n"
-        "if 'dock' in sys.argv[1:]:\n"
-        "    print('   * xtb-docking algorithm 6.7.1 (fake, slow)', flush=True)\n"
-        "    time.sleep(4)\n"
-        "    os.kill(os.getpid(), signal.SIGSEGV)\n"
-        + _ROUTE_SCAN_XTB)
-    script.chmod(0o755)
-    return script
 
 
 def _slow_plan_with_timeout(root, folder, standins, slow, timeout, *extra):
@@ -2275,7 +2252,7 @@ def test_refresh_crest_archives_and_derives_again():
         saved = os.environ.get("CREST_PREPARED")
         os.environ["CREST_PREPARED"] = str(root / "prepared")
         try:
-            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+            code, out, err = _crest_plan(root, folder,
                                          "--refresh-crest", "A",
                                          "--crest-ok", "A", crest=crest)
             archive = folder / "crest" / "A.1"
@@ -2288,7 +2265,7 @@ def test_refresh_crest_archives_and_derives_again():
                   "crest/A: archived as crest/A.1" in out
                   and "crest/A: ran · 2 conformers" in out,
                   out[-500:])
-            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+            code, out, err = _crest_plan(root, folder,
                                          "--refresh-crest", "A",
                                          "--crest-ok", "A", crest=crest)
             check("a second refresh moves it to crest/A.2",
@@ -2302,9 +2279,10 @@ def test_refresh_crest_archives_and_derives_again():
                 os.environ["CREST_PREPARED"] = saved
 
 
-def test_refreshed_search_docks_the_new_ensemble_not_the_archive():
-    print("\n#384: after a refresh the plan docks the new crest/A, never the "
-          "archived crest/A.1")
+def test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive():
+    print("\n#384: after a refresh the plan builds its Aligned ECs from the new "
+          "crest/A, never the archived crest/A.1")
+    import json
     import os
     import tempfile
     from pathlib import Path
@@ -2317,7 +2295,7 @@ def test_refreshed_search_docks_the_new_ensemble_not_the_archive():
         saved = os.environ.get("CREST_PREPARED")
         os.environ["CREST_PREPARED"] = str(root / "prepared")
         try:
-            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+            code, out, err = _crest_plan(root, folder,
                                          "--refresh-crest", "A",
                                          "--crest-ok", "A", crest=crest)
         finally:
@@ -2325,18 +2303,23 @@ def test_refreshed_search_docks_the_new_ensemble_not_the_archive():
                 os.environ.pop("CREST_PREPARED", None)
             else:
                 os.environ["CREST_PREPARED"] = saved
-        placed = sorted((folder / "dock").glob("a2-b1/a.xyz"))
         new_frames = _xyz_frames(
             (folder / "crest" / "A" / "crest_conformers.xyz").read_text())
         old_frames = _xyz_frames(
             (folder / "crest" / "A.1" / "crest_conformers.xyz").read_text())
-        used = _xyz_frames(placed[0].read_text()) if placed else []
-        check("the docking used a frame of the new crest/A",
+        plan = json.loads((folder / "plan.json").read_text())
+        inputs = [_xyz_frames(
+            (folder / "aligned" / entry["name"] / "fit-input.xyz").read_text())[0]
+            for entry in plan["aligned"]]
+        used = [frame[:len(new_frames[0])] for frame in inputs]
+        check("every start's partner A is a frame of the new crest/A, and one is "
+              "no frame of the archive",
               code == 0 and used
-              and any(_same_x(used[0], frame) for frame in new_frames)
-              and not any(_same_x(used[0], frame) for frame in old_frames),
-              f"{code} {[path for path in placed]} {used[:1]} "
-              f"{new_frames[:1]} {old_frames[:1]}")
+              and all(any(_same_x(part, frame) for frame in new_frames)
+                      for part in used)
+              and any(not any(_same_x(part, frame) for frame in old_frames)
+                      for part in used),
+              f"{code} {len(used)} {(out + err)[-300:]}")
 
 
 def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
@@ -2413,72 +2396,8 @@ def test_a_real_dock_log_reads_as_finished():
               wait_code == 0, f"{wait_code} {wait_err[-200:]} {wait_doc}")
 
 
-def test_a_fast_first_guest_leaves_the_others_docked():
-    print("\n#358: a guest that finishes inside the settle does not drop the "
-          "later guests from the plan")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _entries = _plan_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        atoms = bench_pair_at(2.0)
-        pair_request(folder / "dock")
-        for name in ("a1-b1", "a2-b1"):
-            job = folder / "dock" / name
-            job.mkdir(parents=True)
-            (job / "a.xyz").write_text(exroute.scan_xyz(atoms[:5], "0 1"))
-            (job / "b.xyz").write_text(exroute.scan_xyz(atoms[5:], "0 1"))
-            (job / "job.xtb").write_text(
-                "xtb dock a.xyz b.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
-        xtb = route_xtb(root)
-        standins = bench_arm_standins(root)
-        with _route_env(root, folder, root):
-            code, out, err = _route_plan_run(root, folder, standins, xtb)
-        check("both pairs are docked by one --plan",
-              code == 0
-              and (folder / "dock" / "a1-b1" / "job.out").is_file()
-              and (folder / "dock" / "a2-b1" / "job.out").is_file(),
-              f"{code} {(out + err)[:300]}")
-
-
-def test_a_docking_that_dies_after_the_settle_names_the_build():
-    print("\n#358: a docking that survives the settle and then dies by signal "
-          "names the build within seconds")
-    import time
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _entries = _plan_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        xtb = _slow_dying_xtb(root)
-        standins = bench_arm_standins(root)
-        start = time.time()
-        with _route_env(root, folder, root):
-            code, out, err = _route_plan_run(root, folder, standins, xtb)
-        took = time.time() - start
-        check("a docking that dies after the settle names the build, quickly",
-              code != 0 and "1089" in out + err and took < 30,
-              f"{code} {took:.1f}s {(out + err)[-300:]}")
-
-
-def test_default_docks_at_most_ten_per_partner():
-    print("\n#377: 30 conformers with no flag dock 10, first and last included")
-    plan = _fake_conformer_plan({"A": 30, "B": 1})
-    points = plan.chosen_points("A")
-    check("30 conformers dock at most 10, spread to the last",
-          len(points) == 10 and points[0] == 1 and points[-1] == 30,
-          f"{points}")
-
-
 def test_both_flexible_partners_dock():
-    print("\n#377: N+N docking jobs, the two-lowest pair once, and a rigid "
-          "partner adds none")
+    print("\n#377: `dock` with two flexible partners writes N+N jobs")
     with _Tree() as t:
         _dock_guest(t.root / "host")
         _dock_guest(t.root / "guest")
@@ -2496,9 +2415,6 @@ def test_both_flexible_partners_dock():
                   and (t.root / "dock" / name / "host.xyz").is_file()
                   and (t.root / "dock" / name / "guest.xyz").is_file(),
                   name)
-    rigid = _fake_conformer_plan({"A": 4, "B": 1})
-    check("a rigid partner adds no pair of its own: only A's conformers dock",
-          rigid.pairs() == [(1, 1), (2, 1), (3, 1), (4, 1)], f"{rigid.pairs()}")
 
 
 def test_labelled_docking_argument_grammar():
@@ -2665,32 +2581,6 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
               "PR #1089" not in text, f"{code} {text[-400:]}")
 
 
-def test_poses_over_an_unfinished_docking():
-    print("\n#379: --plan --poses N rewrites an unfinished docking's jobs at N")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _ = _plan_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = bench_arm_standins(root)
-        marker = root / "die"
-        marker.write_text("x")
-        dying = _dying_xtb(root, marker)
-        _route_plan_run(root, folder, standins, dying)
-        marker.unlink()
-        xtb = route_xtb(root)
-        with _route_env(root, folder, root):
-            code, out, err = _route_plan_run(root, folder, standins, xtb,
-                                             "--poses", "7")
-        line = (folder / "dock/a1-b1/job.xtb").read_text().splitlines()[-1]
-        check("--poses 7 is honoured over an unfinished docking",
-              code == 0 and "--nfinal 7" in line,
-              f"{code}; {line}; {(out + err)[:200]!r}")
-
-
 def test_a_timeout_leaves_a_docking_it_did_not_start():
     from pathlib import Path
     print("\n#380: a plan whose docking wait times out stops the job it "
@@ -2730,75 +2620,6 @@ def test_a_timeout_leaves_a_docking_it_did_not_start():
                 os.killpg(process.pid, signal.SIGKILL)
             except OSError:
                 pass
-
-
-def test_poses_over_a_running_docking():
-    from pathlib import Path
-    print("\n#380: --poses over a running docking exits non-zero and leaves "
-          "its job and folder alone")
-    import time
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _ = _plan_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = bench_arm_standins(root)
-        marker = root / "sleep"
-        marker.write_text("x")
-        slow = _plan_slow_xtb(root, marker)
-        first = _slow_plan(root, folder, standins, slow)
-        try:
-            deadline = time.time() + 60
-            while time.time() < deadline and not (root / "docking").exists():
-                time.sleep(0.2)
-            time.sleep(1)
-            job = folder / "dock" / "a1-b1" / "job.xtb"
-            before = job.read_bytes() if job.is_file() else b""
-            before_procs = sorted(pid for pid, _cwd, cmd in
-                                  _procs_under(folder / "dock" / "a1-b1")
-                                  if "slow-xtb" in cmd)
-            second = _slow_plan(root, folder, standins, slow, "--poses", "7")
-            second.communicate(timeout=40)
-            time.sleep(1)
-            after_procs = sorted(pid for pid, _cwd, cmd in
-                                 _procs_under(folder / "dock" / "a1-b1")
-                                 if "slow-xtb" in cmd)
-            check("the plan exits non-zero", second.returncode != 0,
-                  f"{second.returncode}")
-            check("the live job's folder and job file are unchanged",
-                  job.is_file() and job.read_bytes() == before,
-                  f"{sorted(path.name for path in (folder / 'dock').iterdir())}")
-            check("no second xtb was started", after_procs == before_procs,
-                  f"before {before_procs}, after {after_procs}")
-        finally:
-            _kill_under(folder)
-            for process in (first,):
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-
-
-def test_added_jobs_keep_the_dockings_poses():
-    from pathlib import Path
-    print("\n#380: jobs added to a later plan keep the docking's --poses")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _plan_two_flexible(root)
-        standins = bench_arm_standins(root)
-        xtb = route_xtb(root)
-        with _route_env(root, folder, root / "prepared"):
-            first = _route_plan_run(root, folder, standins, xtb,
-                                    "--conformers", "2", "--poses", "7")
-            second = _route_plan_run(root, folder, standins, xtb,
-                                     "--conformers", "4")
-        finals = {name: (folder / "dock" / name / "job.xtb").read_text()
-                  .splitlines()[-1] for name in _plan_job_names(folder)}
-        nfinal = {name: line.split("--nfinal")[1].split()[0]
-                  for name, line in finals.items()}
-        check("every added job keeps --nfinal 7", set(nfinal.values()) == {"7"},
-              f"{first[0]} {second[0]} {nfinal} {(second[1] + second[2])[-200:]}")
 
 
 def test_derive_refuses_a_bad_constraint():
@@ -3980,11 +3801,8 @@ BLACK_BOX_TESTS = [
     'test_derive_push_steps_the_aligned_stage',
     'test_derive_push_refuses_what_it_cannot_mean',
     'test_refresh_crest_archives_and_derives_again',
-    'test_refreshed_search_docks_the_new_ensemble_not_the_archive',
-    'test_a_docking_that_dies_after_the_settle_names_the_build',
+    'test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive',
     'test_a_dead_crest_does_not_blame_the_xtb_build',
-    'test_poses_over_an_unfinished_docking',
-    'test_added_jobs_keep_the_dockings_poses',
     'test_derive_writes_a_crest_job',
     'test_derive_crest_dynamics_level_and_bounded_search',
     'test_derive_crest_tautomerize_warns_on_a_charged_source',
@@ -4040,19 +3858,13 @@ TESTS = [
     "test_derive_push_steps_the_aligned_stage",
     "test_derive_push_refuses_what_it_cannot_mean",
     "test_refresh_crest_archives_and_derives_again",
-    "test_refreshed_search_docks_the_new_ensemble_not_the_archive",
+    "test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive",
     "test_a_real_dock_log_reads_as_finished",
-    "test_a_fast_first_guest_leaves_the_others_docked",
-    "test_a_docking_that_dies_after_the_settle_names_the_build",
     "test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule",
-    "test_default_docks_at_most_ten_per_partner",
     "test_both_flexible_partners_dock",
     "test_labelled_docking_argument_grammar",
     "test_a_dead_crest_does_not_blame_the_xtb_build",
-    "test_poses_over_an_unfinished_docking",
     "test_a_timeout_leaves_a_docking_it_did_not_start",
-    "test_poses_over_a_running_docking",
-    "test_added_jobs_keep_the_dockings_poses",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
     "test_build_replaces_only_across_a_single_bond",

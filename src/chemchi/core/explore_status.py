@@ -15,7 +15,7 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_records as exrecords
 from . import explore_ranked as exranked
-from .explore_kept import scan_shared_with, kept_sets, pool_record
+from .explore_kept import kept_sets, pool_record
 from .explore_pools import source_poses
 from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS, scan_folder_name
 from .candidates import Candidates, as_candidates
@@ -951,12 +951,8 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
     all_scans = plan.grids or plan.scans or []
     if ranks is None:
         ranks = answer_ranks(document, all_scans, answers)
-    scans = []
-    for scan in all_scans:
-        name = scan_folder_name(scan)
-        if ranks.get(name) == rank or scan_shared_with(
-                tree, scan, candidate, sets=sets, poses=poses, cache=bonds):
-            scans.append(scan)
+    scans = [scan for scan in all_scans
+             if ranks.get(scan_folder_name(scan)) == rank]
     guesses = [scan for scan in scans
                if (has_standard_attempt(Path(tree) / "scans"
                                         / scan_folder_name(scan))

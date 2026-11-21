@@ -33,8 +33,6 @@ class ExploreRequest:
     solvent: str | None
     ceiling: float | None
     starts: int | None
-    poses: int | None
-    conformers: int | None
     pool: list | None
     crest_ok: list | None
     crest_floor: int | None

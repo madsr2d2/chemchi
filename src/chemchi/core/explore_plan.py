@@ -1,36 +1,34 @@
 """The exploration's planning tier: the binaries it runs, the conformer
 searches it derives, resumes and verifies, the start pool it builds, the
-reference it makes and the scans it plans into `plan.json`.
+reference it makes and the grids it plans into `plan.json`.
 
-It starts no ORCA job; a one-molecule plan's pool is its conformers, a
-two-partner plan's is its xtb docking.
+It starts no ORCA job; a one-molecule plan's pool is its conformers, and a
+two-partner plan builds each Candidate's Aligned ECs from the partners'
+conformers and docks nothing.
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
 import json
-import os
-import shlex
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bondset, chain, crestsearch, cresttoml, liveness
+from . import bondset, chain, crestsearch, cresttoml
 from . import explore_planning as explanning
 from . import explore_records as exrecords
 from . import explore_route as exroute
 from . import explore_shared as exshared
 from . import explore_status as exstatus
 from . import explore_kept as exkept, explore_pools as expools
+from . import explore_aligned as explaligned
 from . import pool, runner
-from .chain import XTB_DOCK_BUILD
 from .explore_optimise import SPECIES_TIMEOUT_S, optimise, partner_forms
 from . import consent
 from .candidates import Candidates, as_candidates
-from .explore_document import Missing
 from .explore_records import (Plan, Reference, as_plan, read_set,
                               write_candidates)
 from .explore_session import (ExploreRequest, cores, environment,
@@ -107,12 +105,10 @@ def route_arm(options: ExploreRequest, binaries: dict):
 
 
 def _plan_crew(document: Candidates | dict, view, cores: int,
-               conformers: int = chain.DEFAULT_CONFORMERS,
                supplied=()) -> chain.Plan:
-    """A chain plan for the folder's partner steps, dock and CREST: the CREST
-    lines and the docking's host, guest and their chosen conformers need no
-    Candidate, only the partners and the run. `supplied` names the partners
-    whose Start pool is a finished search the folder holds."""
+    """A chain plan for the folder's partner steps, the CREST lines: they need
+    no Candidate, only the partners and the run. `supplied` names the
+    partners whose conformers are a finished search the folder holds."""
     document = as_candidates(document)
     candidate = (document.candidates[0] if document.candidates
                  else {"rank": 0, "changes": []})
@@ -122,21 +118,6 @@ def _plan_crew(document: Candidates | dict, view, cores: int,
         explanning.drafts_for(view.reader.arm, view.reader.tree, document),
         view, cores, timeout=exshared.plan_timeout,
         dock=explanning.docking_name(document, candidate), set_path="set.json",
-        jobs=explanning.partner_jobs(document),
-        conformers=conformers, supplied=supplied)
-
-
-def _named_crew(document: Candidates | dict, drafts: dict,
-                supplied) -> chain.Plan:
-    """A chain plan that only names the partners' jobs, from drafts already
-    read and no tree: the docking's upstream jobs, before anything is probed."""
-    document = as_candidates(document)
-    candidate = (document.candidates[0] if document.candidates
-                 else {"rank": 0, "changes": []})
-    return chain.Plan(
-        explanning.run_for(document, candidate),
-        explanning.entry_for(document, candidate), drafts, None, 1,
-        dock=explanning.docking_name(document, candidate),
         jobs=explanning.partner_jobs(document), supplied=supplied)
 
 
@@ -252,12 +233,6 @@ def _crest_flag_names(values, flag: str,
     return names
 
 
-def _requested(value: int | Missing | None) -> int | None:
-    """A request's recorded count, None when the file left the key out (its
-    `MISSING` sentinel) or the folder has no request."""
-    return value if isinstance(value, int) else None
-
-
 def _how_ceiling(options: ExploreRequest) -> str:
     """How the ceiling this plan applies came to be: supplied when `--ceiling`
     names it, else the implementation's default."""
@@ -277,7 +252,7 @@ def _accepted_searches(plan: chain.Plan | _OneCrestPlan, folder: Path) -> list[s
 def _record_consent(document: Candidates, how: dict,
                     accepted: list[str]) -> None:
     """Record what this plan knows of its inputs' provenance, `how` naming
-    each of ceiling, poses and conformers as SUPPLIED, DEFAULT or None for no
+    each of ceiling and solvent as SUPPLIED, DEFAULT or None for no
     new evidence, and `accepted` the partners whose conformer search is
     accepted. A document with no block is migrated either way."""
     consent.migrate(document)
@@ -417,89 +392,6 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
         reports.append(exstatus.crest_line(name, record))
 
 
-def _plan_dock_steps(plan: chain.Plan, poses: int | None = None) -> list:
-    """The xtb docking jobs: a dock line for the conformer pairs the folder
-    does not hold yet, then a run and a wait for each `a<N>-b<M>` job that has
-    not finished. A finished job docks nothing again, and a raised
-    `--conformers` adds only the new ones."""
-    folder = plan.tree
-    if folder is None:  # a tier's plan always has a view's tree
-        raise ExploreError("explore: the plan has no tree")
-    base = folder / plan.dock
-    lines: list = []
-    # The lowest pair always docks, even for rigid partners; the other chosen
-    # conformers of either partner join it.
-    pairs = plan.pairs()
-    missing = [name for name in (pool.pair_name(a, b) for a, b in pairs)
-               if not (base / name / "job.xtb").is_file()]
-    if missing:
-        lines.append(chain.Dock(
-            plan.dock_job("A"), plan.dock_job("B"), plan.dock,
-            a_points=tuple(a for a, b in pairs if b == 1 and a != 1),
-            b_points=tuple(b for a, b in pairs if a == 1 and b != 1),
-            solvent=plan.solvent, poses=poses, add=base.exists()))
-    for job in _dock_jobs(folder, plan.dock):
-        if _xtb_dock_finished(job):
-            continue
-        name = str(job.relative_to(folder))
-        lines.append(chain.Run(name))
-        lines.append(chain.Wait(name, plan.timeout('DOCK_TIMEOUT')))
-    return lines
-
-
-def _xtb_dock_finished(job: Path) -> bool:
-    try:
-        text = (job / "job.out").read_text(errors="replace")
-    except OSError:
-        return False
-    return any(line.strip() == "normal termination of xtb"
-               for line in text.splitlines())
-
-
-def _docked_nfinal(folder: Path, dock: str) -> int | None:
-    """The `--nfinal` a finished docking's own job line asks for, or None."""
-    for job in _dock_jobs(folder, dock):
-        if not _xtb_dock_finished(job):
-            continue
-        try:
-            argv = shlex.split((job / "job.xtb").read_text().strip()
-                               .splitlines()[-1])
-        except (OSError, IndexError, ValueError):
-            continue
-        if "--nfinal" in argv:
-            try:
-                return int(argv[argv.index("--nfinal") + 1])
-            except (IndexError, ValueError):
-                continue
-    return None
-
-
-def _dock_partners(plan: chain.Plan) -> dict:
-    """The two upstream jobs the docking's `a<N>-b<M>` jobs are made from, as
-    the request records them: each partner's dock job, relative to the
-    Reaction folder and normalised."""
-    return {name: os.path.normpath(plan.dock_job(name)) for name in ("A", "B")}
-
-
-def _verify_dock_partners(folder: Path, plan: chain.Plan,
-                          request: exrecords.Request | None) -> None:
-    """Refuse to reuse docking work the request does not record as made from
-    these two partners' jobs: a folder with `a<N>-b<M>` jobs and no recorded
-    partners, or other ones, is not adopted."""
-    if not _dock_jobs(folder, plan.dock):
-        return
-    recorded = request.partners if request else None
-    expected = _dock_partners(plan)
-    if recorded == expected:
-        return
-    held = ("records no partners" if not isinstance(recorded, dict)
-            else f"was made from {recorded}")
-    raise ExploreError(
-        f"explore --plan: {plan.dock}/request.json {held}, not from "
-        f"{expected}: its a<N>-b<M> jobs are not reused; rerun the plan in a "
-        "fresh folder")
-
-
 def _plan_pose_count(held: Plan | None, poses) -> int:
     return len(held.poses if held else poses)
 
@@ -511,28 +403,6 @@ def _ceiling_line(ceiling: float | None) -> str:
         return "ceiling: none (the mapped reaction has no filter)"
     return (f"ceiling: {ceiling:g} kJ/mol against reference.json "
             "(a TS guess's barrier)")
-
-
-def _dock_jobs(folder: Path, dock: str) -> list[Path]:
-    """Every written `a<N>-b<M>` docking job under `folder/dock`."""
-    base = folder / dock
-    return [job for job in sorted(base.glob("a*-b*"))
-            if job.is_dir() and pool.PAIR_JOB.fullmatch(job.name)
-            and (job / "job.xtb").is_file()]
-
-
-def _running_dock_jobs(folder: Path, jobs: list) -> list:
-    """The docking jobs a plan must not rewrite or start: those with a live
-    program in their own folder when it begins. The
-    process table answers, not a fresh output: a mode that cannot see
-    processes would call an abandoned job running."""
-    snapshot = liveness.ProcessProbe().snapshot()
-    running = []
-    for job in jobs:
-        entry = snapshot.get(job.resolve())
-        if entry is not None and entry.alive:
-            running.append(str(job.relative_to(folder)))
-    return running
 
 
 def _write_member_xyz(path: Path, atoms, comment: str) -> None:
@@ -795,8 +665,6 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         state.draft = draft
         return _plan_binaries(options, crest=not draft.rigid and not supplied)
 
-    # The request is the plan's first step, before any job.
-    exrecords.write_one_request(folder)
     with _plan_session(options, folder, core_count, document, prepare) as state:
         notes = state.notes
         draft = state.draft
@@ -850,14 +718,9 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
                     "energy_eh": lowest.energy_eh}]))
         state.reference = reference
         document.ceiling = ceiling
-        # `--poses` and `--conformers` are option provenance: a one-molecule
-        # plan applies neither, and no default is recorded for them.
         _record_consent(document, {
             "ceiling": how_ceiling,
-            "solvent": solvent_how,
-            "poses": (consent.SUPPLIED if options.poses is not None else None),
-            "conformers": (consent.SUPPLIED if options.conformers is not None
-                           else None)},
+            "solvent": solvent_how},
             _accepted_searches(_OneCrestPlan(draft, document.solvent, core_count),
                                folder) if pool_source == "crest/A" else [])
         write_candidates(path, document)
@@ -887,6 +750,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             "starts": starts,
             "pool": {"source": pool_source},
             "poses": exrecords.pose_entries(poses),
+            "aligned": [],
             "grids": merged,
             "conformers": len(poses),
             "crest": crest_records,
@@ -1146,14 +1010,12 @@ def run_plan(options: ExploreRequest, document: Candidates | dict, path: Path) -
 
 def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """The planning tier: CREST on the partners, the reference, the ceiling
-    re-marked with it, and the xtb docking, then each kept Candidate's scans.
-    It starts no ORCA job and writes `plan.json`.
+    re-marked with it, then each kept Candidate's Aligned ECs and the
+    Coordinate grids planned from them. It starts no ORCA job, runs no
+    docking and writes `plan.json`.
 
-    A stored `starts` is the plan's when no `--starts` is given, `--poses`
-    cannot differ from a finished docking, and a docking that does not finish
-    stops the plan with a non-zero exit and no `plan.json` (-22, 36 and 39). A
-    person's stop still exits as a stop and rewrites
-    `explore.md` from what finished."""
+    A stored `starts` is the plan's when no `--starts` is given. A person's
+    stop still exits as a stop and rewrites `explore.md` from what finished."""
     document = as_candidates(document)
     folder = path.parent
     if len(document.partners) == 1:
@@ -1177,39 +1039,9 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             raise ExploreError(
                 f"explore --plan: {flag} {', '.join(sorted(refuse))} names a "
                 "supplied pool, which runs no conformer search")
-    dock = (explanning.docking_name(document, document.candidates[0])
-            if document.candidates else "dock")
-    request = exrecords.read_request(folder / dock)
-    stored_conformers = (_requested(request.conformers if request else None)
-                         or (old_plan.conformers if old_plan else None))
-    conformers = (options.conformers if options.conformers is not None
-                  else stored_conformers or chain.DEFAULT_CONFORMERS)
-    dock_jobs = _dock_jobs(folder, dock)
-    any_dock_finished = any(_xtb_dock_finished(job) for job in dock_jobs)
-    docked = _docked_nfinal(folder, dock)
-    if options.poses is not None and docked is not None and docked != options.poses:
-        raise ExploreError(f"explore --plan: --poses {options.poses} differs from "
-                         f"the finished docking's --nfinal {docked}; the "
-                         "docking is not redone")
-    stored_poses = _requested(request.poses if request else None) or docked
-    dock_poses = (options.poses if options.poses is not None
-                  else stored_poses or 15)
-    lower_cap = (options.conformers is not None and stored_conformers is not None
-                 and options.conformers < stored_conformers)
-    if lower_cap and any_dock_finished:
-        # A lower cap rewrites only a docking where no job finished: anything
-        # partly or fully finished holds poses a plan may rest on.
-        raise ExploreError(
-            f"explore --plan: --conformers {options.conformers} is below the "
-            f"docking's --conformers {stored_conformers} and it has finished "
-            "jobs; the docking is not redone")
-    # Nothing finished is reused when --poses or a lower cap rewrites an
-    # unfinished docking: its jobs are made again at N.
-    rewrite_dock = ((options.poses is not None and docked is None)
-                    or (lower_cap and not any_dock_finished))
     merged: list = []
     fresh = 0
-    poses: list = []
+    built: list = []
     kept: list = []
     no_grid: list = []
     ceiling, reference = None, None
@@ -1240,11 +1072,6 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                        for name in sorted(named)}
         state.changed_pool = any(_pool_differs(folder, name, search)
                                  for name, search in state.pools.items())
-        # Before a binary is probed or anything is written: the plan reuses
-        # the folder's docking only if it was made from these partners.
-        if not (rewrite_dock or state.changed_pool):
-            _verify_dock_partners(folder, _named_crew(
-                document, drafts, supplied), request)
         return _plan_binaries(options, crest=bool(derived))
 
     with _plan_session(options, folder, core_count, document,
@@ -1254,17 +1081,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         notes = state.notes
         started = state.started
         changed_pool = state.changed_pool
-        rewrite_dock = rewrite_dock or changed_pool
-        if rewrite_dock:
-            running = _running_dock_jobs(
-                folder, _dock_jobs(folder, dock))
-            if running:
-                raise ExploreError(
-                    "explore --plan: the docking is running ("
-                    + ", ".join(running)
-                    + "); the docking is not redone")
         try:
-            plan = _plan_crew(document, view, core_count, conformers, supplied)
+            plan = _plan_crew(document, view, core_count, supplied)
         except exshared.ExploreError as exc:
             raise ExploreError(str(exc)) from None
         # Each partner's own pool: a supplied search the folder copied in, a
@@ -1279,24 +1097,17 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             raise ExploreError(
                 "explore --plan: --crest-floor names no conformer search: "
                 "every flexible partner's pool is supplied")
-        # The request is the plan's first step, before CREST:
-        # a plan stopped in the long search still resumes with
-        # the cap it was asked for.
         preexisting = exroute.preexisting_jobs(folder)
         (crest_steps, crest_reports, crest_records,
          crest_pending, crest_consents) = _plan_crest(
             options, plan, folder, view, preexisting, old_plan)
         # Every search is decided: only now does the plan
         # write or delete anything.
-        if rewrite_dock and (folder / dock).exists():
-            shutil.rmtree(folder / dock)
         for name, search in state.pools.items():
             _copy_supplied_pool(folder, name, search, plan.drafts[name])
         for name, identity_digest in crest_consents:
             crestsearch.write_consent(folder, name,
                                       identity_digest)
-        exrecords.write_request(folder / plan.dock, conformers,
-                              dock_poses, _dock_partners(plan))
         if crest_steps:
             failure = exroute.drive(arm, folder, job_env, view,
                                     crest_steps, preexisting,
@@ -1340,41 +1151,9 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         document.ceiling = ceiling
         _record_consent(document, {
             "ceiling": how_ceiling,
-            "solvent": solvent_how,
-            "poses": (consent.SUPPLIED if options.poses is not None
-                      else None if stored_poses else consent.DEFAULT),
-            "conformers": (consent.SUPPLIED if options.conformers is not None
-                           else None if stored_conformers
-                           else consent.DEFAULT)},
+            "solvent": solvent_how},
             _accepted_searches(plan, folder))
         write_candidates(path, document)
-        dock_failures = []
-        for _step in range(2):
-            lines = _plan_dock_steps(plan, dock_poses)
-            if not lines:
-                break
-            failure = exroute.drive(
-                arm, folder, job_env, view, lines, preexisting,
-                on_start=started.add)
-            if failure is not None:
-                dock_failures.append(failure)
-                notes.append(f"dock: {failure.reason}")
-                break
-        jobs = _dock_jobs(folder, plan.dock)
-        unfinished_jobs = [job for job in jobs
-                           if not _xtb_dock_finished(job)]
-        if not jobs or unfinished_jobs:
-            names = (", ".join(str(job.relative_to(folder))
-                               for job in unfinished_jobs)
-                     or plan.dock)
-            if any(failure.kind == "killed"
-                   for failure in dock_failures):
-                notes.append(f"the docking needs {XTB_DOCK_BUILD}")
-            detail = "; ".join(notes)
-            raise ExploreError(
-                f"explore --plan: the docking did not finish "
-                f"({names})" + (f": {detail}" if detail
-                                else ""))
         kept = state.kept = exkept.chosen(document)
         sets = {}
         for candidate in kept:
@@ -1390,9 +1169,11 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                     / "set.json")
             except (OSError, bondset.SetFileError) as exc:
                 notes.append(f"c{candidate['rank']}: {exc}")
-        poses = expools.dock_pool(folder / plan.dock)
-        grids, no_grid = explanning.plan_grids(
-            document, sets, poses, starts)
+        built, start_notes = _build_aligned(
+            document, plan, kept, sets, folder, state, core_count, starts,
+            supplied)
+        notes.extend(start_notes)
+        grids, no_grid = explanning.plan_start_grids(document, built)
         old = exrecords.read_plan(folder)
         merged, fresh = explanning.merged_grids(
             old.grids if old else [], grids)
@@ -1402,9 +1183,10 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             "ceiling": ceiling,
             "starts": starts,
             "pool": partner_pools,
-            "poses": exrecords.pose_entries(poses),
+            "poses": [],
+            "aligned": [start.entry() for start in built],
             "grids": merged,
-            "conformers": conformers,
+            "conformers": None,
             "crest": crest_records,
         })
         render_summary(arm, folder, document, core_count,
@@ -1414,29 +1196,32 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     if stopped is not None:
         merged = (kept_plan.grids if kept_plan else []) or merged
         fresh = 0
-        poses = (kept_plan.poses if kept_plan else []) or poses
+        built_entries = (kept_plan.aligned if kept_plan else [])
+    else:
+        built_entries = [start.entry() for start in built]
     records = {name: exkept.pool_record(folder, entry["source"], name=name)
                for name, entry in partner_pools.items()}
     worst = explanning.worst_case_points(merged)
     pool_lines = [explanning.pool_line(records[name], name)
                   for name in ("A", "B") if name in supplied]
     ceiling_line = _ceiling_line(ceiling)
+    strained = sum(1 for entry in built_entries if entry.get("strained"))
     lines = [*pool_lines, *crest_reports,
              consent.line(consent.report(document))
              + f"; worst-case points {worst}",
              *([ceiling_line] if ceiling_line else []),
+             f"aligned: {len(built_entries)} starts \u00b7 "
+             f"{strained} strained",
              f"grids: {len(merged)} \u00b7 worst-case points {worst}",
              f"plan: {len(merged)} grids \u00b7 "
-             f"{_plan_pose_count(kept_plan, poses)} poses "
+             f"{len(built_entries)} starts "
              f"\u00b7 {len(kept)} Candidates",
              f"new grids: {fresh}"]
-    for rank, pose_number in no_grid:
-        lines.append(f"c{rank} pose {pose_number}: no grid")
+    for rank, start_name in no_grid:
+        lines.append(f"c{rank} start {start_name}: no grid")
     lines += [f"note: {note}" for note in notes]
     extra = {"ceiling": ceiling, "starts": starts,
-             "poses": _plan_pose_count(kept_plan, poses),
-             "pose_labels": [entry.get("label") for entry in
-                             ((kept_plan.poses if kept_plan else []))],
+             "aligned": len(built_entries), "strained": strained,
              "grids": merged, "new_grids": fresh,
              "worst_case_points": worst,
              "notes": notes,
@@ -1446,6 +1231,50 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra
+
+
+def _build_aligned(document, plan: chain.Plan, kept: list, sets: dict,  # noqa: PLR0913
+                   folder: Path, state: _PlanState, core_count: int,
+                   starts: int, supplied: set) -> tuple[list, list]:
+    """Every kept Candidate's Aligned ECs: the conformers of each partner, the
+    pairs each Candidate takes, then every start built over the run's
+    workers. Returns the starts and one note for each Candidate or start that
+    gave none."""
+    notes: list = []
+    arm, _env, job_env, _view = _opened(state)
+    xtb = explaligned.Xtb(state.binaries["xtb"], document.solvent, job_env)
+    conformers = {}
+    for name in ("A", "B"):
+        conformers[name], found_notes = explaligned.partner_conformers(
+            name, plan.drafts[name], folder, xtb, name in supplied)
+        notes.extend(found_notes)
+    pairs = explaligned.choose_pairs(conformers["A"], conformers["B"], starts)
+    tasks = []
+    for candidate in kept:
+        if candidate["rank"] not in sets:
+            continue
+        if not explaligned.forming_pairs(candidate["changes"]):
+            notes.append(f"c{candidate['rank']}: the set forms no bond "
+                         "between the partners, so it has no Aligned EC")
+            continue
+        for first, second in pairs:
+            tasks.append(explaligned.Task(candidate["rank"],
+                                          candidate["changes"], first, second))
+    charge, mult = exroute.pair_charge_mult(arm, folder, document)
+    context = explaligned.BuildContext(
+        folder=folder, xtb=xtb.path, env=job_env,
+        solvent=document.solvent, charge=charge, mult=mult,
+        symmetry=explaligned.Symmetry(document),
+        atoms_a=len(document.partners[0]["elements"]),
+        started=state.started)
+    built, failures = explaligned.build_starts(
+        context, tasks, max(1, core_count // 2))
+    if tasks and not built:
+        detail = "; ".join(failures)
+        raise ExploreError("explore --plan: no Aligned EC could be built"
+                           + (f": {detail}" if detail else ""))
+    return built, [*notes, *failures]
+
 
 class _ReferenceNotReady(Exception):
     """The reference cannot be made now: an unfinished CREST job, an xtb

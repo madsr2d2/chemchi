@@ -48,17 +48,14 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/explore_plan.py` | `_pool_specs` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
 | `src/chemchi/core/explore_plan.py` | `_read_supplied_search` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
 | `src/chemchi/core/explore_plan.py` | `_record_consent` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `src/chemchi/core/explore_plan.py` | `_verify_dock_partners` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/explore_plan.py` | `module` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
 | `src/chemchi/core/explore_pools.py` | `conf_pool` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
 | `src/chemchi/core/explore_pools.py` | `dock_pool` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/explore_pools.py` | `module` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/core/explore_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
-| `src/chemchi/core/explore_records.py` | `Request` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/explore_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/explore_records.py` | `consent_shape_ok` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `src/chemchi/core/explore_records.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
-| `src/chemchi/core/explore_records.py` | `pose_entries` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/explore_route.py` | `_run_orca_job` | [0040](0040-the-scan-routes-waits.md) |
 | `src/chemchi/core/explore_optimise.py` | `partner_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/explore_session.py` | `environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
@@ -147,7 +144,6 @@ Each code site below cited an ADR before citations left the code.
 | `tests/test_core.py` | `test_the_covalent_bond_rule` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `tests/test_explore_consent.py` | `module` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `tests/test_explore_crest_consent.py` | `module` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `tests/test_explore_plan.py` | `test_labelled_docking_reuse_checks_partner_provenance` | [0051](0051-a-partners-supplied-pool-feeds-the-docking.md) |
 | `tests/test_explore_plan.py` | `test_the_env_file_also_resolves_the_binary` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md) |
 | `tests/test_explore_route.py` | `test_deleting_a_job_removes_its_row_live` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `tests/test_geometry.py` | `test_the_jobs_list_stays_linear_in_the_job_count` | [0050](0050-the-jobs-pane-stays-linear-in-the-tree.md) |

@@ -1,8 +1,8 @@
-"""A Candidate's Coordinate grid: its drivers, the axes a pose is driven
+"""A Candidate's Coordinate grid: its drivers, the axes a start is driven
 along, the product region and the bottleneck path that gives its TS guess.
 
-The grid is pure arithmetic over a Candidate's changed bonds and the pose it is
-mapped onto: no xtb runs here, and no geometry is changed.
+The grid is pure arithmetic over a Candidate's changed bonds and the start it
+is mapped onto: no xtb runs here, and no geometry is changed.
 """
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ def classify(changes: list, atoms: list) -> dict:
     Every formed heavy-heavy bond is a Driver. Every other
     change is a Consequence. With no formed bond at all, the broken
     heavy-atom bonds with the largest change are the Drivers. With more than
-    two Drivers, the two with the largest pose-to-target change are kept and
+    two Drivers, the two with the largest start-to-target change are kept and
     the rest become Consequences."""
     elements = [atom[0] for atom in atoms]
     formed = _formed_h(changes, atoms)
@@ -291,7 +291,7 @@ def _neighbours(point: tuple, rows: int, columns: int):
 
 
 def bottleneck(energies: list, product: set) -> list | None:
-    """The lowest-maximum path from the pose point to the product region over
+    """The lowest-maximum path from the start point to the product region over
     the grid's 4-neighbour graph, as its list of points, or None when no path
     reaches the region. None entries in `energies` are not computed points and
     count as above every energy."""
@@ -334,7 +334,7 @@ def _points_set(rows: int, columns: int) -> set:
 
 def guess(energies: list, product: set) -> dict | None:
     """A grid's TS guess: the path's highest point, or None when no path
-    reaches the product region or that highest point is the pose. Returns the
+    reaches the product region or that highest point is the start. Returns the
     point, its path and its energy."""
     path = bottleneck(energies, product)
     if path is None:
@@ -363,7 +363,7 @@ def guesses(energies: list, product: set, *,
     The first is the bottleneck path's highest point. Each later guess is the
     highest point of the path recomputed with every earlier guess and its
     4-neighbours blocked, so it crosses the ridge elsewhere. The list ends
-    when no path is left, when the highest point is the pose, or when a point
+    when no path is left, when the highest point is the start, or when a point
     repeats an earlier guess. `above` judges one guess's energy: a guess above
     it ends the list, since a blocked path's maximum is never lower."""
     found: list[dict] = []
@@ -390,9 +390,13 @@ def guesses(energies: list, product: set, *,
     return found
 
 
-def grid_name(pose: int, drivers: list) -> str:
-    """A grid's folder: its pose and the ordered drivers with their targets."""
-    spec = (pose, tuple((tuple(driver["bond"]), driver["kind"],
-                         round(driver["target"], 6)) for driver in drivers))
+def grid_name(start: str, signature: str, drivers: list) -> str:
+    """A grid's folder: its start's name, then a digest of the Candidate's set
+    signature and the ordered drivers with their targets. A start belongs to
+    one Candidate, so the name carries it; a one-molecule pool member can
+    start two Candidates' grids, and the signature keeps them apart."""
+    spec = (start, signature,
+            tuple((tuple(driver["bond"]), driver["kind"],
+                   round(driver["target"], 6)) for driver in drivers))
     digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
-    return f"p{pose}-g-{digest}"
+    return f"{start}-g-{digest}"

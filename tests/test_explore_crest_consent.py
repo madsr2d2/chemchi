@@ -28,7 +28,7 @@ from support.fixtures import (
     run_json,
 )
 
-PLAN_FLAGS = ("--conformers", "2")
+PLAN_FLAGS = ()
 
 
 def _accepted(folder):
@@ -215,19 +215,18 @@ def test_the_plan_and_ts_documents_carry_the_consent_block():
         with _with_prepared_crest(root, root / "prepared"):
             code, document, err = _json_plan(
                 root, folder, "--plan", "--crest-ok", "A", *PLAN_FLAGS, *tools)
-        keys = ["candidates", "ceiling", "consent", "crest", "folder",
-                "grids", "new_grids", "notes", "pool", "pose_labels",
-                "poses", "schema", "starts", "tier", "worst_case_points"]
+        keys = ["aligned", "candidates", "ceiling", "consent", "crest", "folder",
+                "grids", "new_grids", "notes", "pool", "schema", "starts",
+                "strained", "tier", "worst_case_points"]
         check("the --plan document's keys are exactly these, consent among them",
               code == 0 and document is not None
               and sorted(document) == keys,
               f"{code} {sorted(document or {})} {err[-200:]}")
         block = (document or {}).get("consent") or {}
         check("its consent block has the four nested keys and these values: "
-              "the fixture's region, the --conformers flag, and the one "
-              "search accepted",
-              block == {"supplied": ["region", "conformers"],
-                        "defaults": ["bounds", "starts", "ceiling", "poses"],
+              "the fixture's region and the one search accepted",
+              block == {"supplied": ["region"],
+                        "defaults": ["bounds", "starts", "ceiling"],
                         "unknown": ["solvent"], "crest_ok": ["A"]},
               f"{block}")
         with _with_prepared_crest(root, root / "prepared"):
@@ -236,8 +235,8 @@ def test_the_plan_and_ts_documents_carry_the_consent_block():
         check("a planning --ts document carries the block, the ceiling "
               "now supplied and the search still accepted",
               (ts_document or {}).get("consent") == {
-                  "supplied": ["region", "ceiling", "conformers"],
-                  "defaults": ["bounds", "starts", "poses"],
+                  "supplied": ["region", "ceiling"],
+                  "defaults": ["bounds", "starts"],
                   "unknown": ["solvent"], "crest_ok": ["A"]},
               f"{code} {(ts_document or {}).get('consent')} {err[-200:]}")
 
@@ -274,15 +273,13 @@ def _the_ts_planning_branches(root):
         first = _crest_plan(root, folder, "--crest-ok", "A", crest=crest)
     assert first[0] == 0, first
     implicit = ("consent: supplied region, solvent; defaults bounds, starts, "
-                "ceiling, poses, conformers; unknown none; conformer search "
-                "accepted for A")
+                "ceiling; unknown none; conformer search accepted for A")
     code, document, err = _ts(root, folder, "--crest-ok", "A")
     check("a --ts that replans returns the consent block under its JSON key",
           code == 0 and document is not None
           and document["consent"] == {
               "supplied": ["region", "solvent"],
-              "defaults": ["bounds", "starts", "ceiling", "poses",
-                           "conformers"],
+              "defaults": ["bounds", "starts", "ceiling"],
               "unknown": [], "crest_ok": ["A"]},
           f"{code} {(document or {}).get('consent')} {err[-200:]}")
     code, text, err = _ts_text(root, folder, "--crest-ok", "A")
@@ -297,8 +294,8 @@ def _the_ts_planning_branches(root):
     code, text, err = _ts_text(root, folder, "--crest-ok", "A",
                                "--ceiling", "200")
     override = ("consent: supplied region, solvent, ceiling; defaults "
-                "bounds, starts, poses, conformers; unknown none; conformer "
-                "search accepted for A")
+                "bounds, starts; unknown none; conformer search accepted "
+                "for A")
     check("--ts --ceiling 200 replans and prints the line with the ceiling "
           "supplied",
           code == 0 and any(line.startswith(override)
@@ -323,11 +320,9 @@ def _the_one_molecule_branch(root):
     folder = one_molecule_rigid_folder(root)
     code, text, err = one_molecule_plan(root, folder)
     line = ("consent: supplied bounds, region, solvent; defaults starts, "
-            "ceiling, poses, conformers; unknown none; conformer search "
-            "accepted for none")
-    check("a one-molecule plan prints the line: poses and conformers are "
-          "option provenance, defaults on a fresh enumeration whatever the "
-          "pool size",
+            "ceiling; unknown none; conformer search accepted for none")
+    check("a one-molecule plan prints the line, with no docking option "
+          "named",
           code == 0 and _plan_consent_line(text).startswith(line)
           and "; worst-case points " in _plan_consent_line(text),
           f"{code} {_plan_consent_line(text)} {err[-200:]}")
@@ -336,7 +331,7 @@ def _the_one_molecule_branch(root):
     check("and the --plan JSON carries the block",
           code == 0 and (document or {}).get("consent") == {
               "supplied": ["bounds", "region", "solvent"],
-              "defaults": ["starts", "ceiling", "poses", "conformers"],
+              "defaults": ["starts", "ceiling"],
               "unknown": [], "crest_ok": []},
           f"{code} {(document or {}).get('consent')}")
 

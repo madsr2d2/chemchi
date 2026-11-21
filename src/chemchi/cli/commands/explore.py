@@ -56,9 +56,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                            "something to report (--all for every row)")
     tier.add_argument("--plan", action="store_true",
                       help="run the conformer search, the reference and, for two "
-                           "partners, the docking, then plan the Coordinate grids; a "
-                           "one-molecule plan uses its conformers as the Start "
-                           "pool, or the search --pool names; starts no ORCA job")
+                           "partners, build each Candidate's Aligned ECs, then plan "
+                           "the Coordinate grids; a one-molecule plan uses its "
+                           "conformers as the Start pool, or the search --pool "
+                           "names; starts no ORCA job")
     tier.add_argument("--push", action="store_true", help=argparse.SUPPRESS)
     tier.add_argument("--ts", action="store_true",
                       help="run the planned work, both OptTS stages, the gate, "
@@ -74,17 +75,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="with --plan or --ts: the barrier in kJ/mol above which a "
                         "TS guess starts no OptTS (default: 150)")
     p.add_argument("--starts", type=int, metavar="N",
-                   help="how many of a Candidate's closest poses the plan grids and "
-                        "the TS search takes (default: 2, or 3 for one molecule), "
-                        "stored in candidates.json")
-    p.add_argument("--poses", type=int, metavar="N",
-                   help="with --plan for two partners: the docking's --nfinal, the "
-                        "poses each docked pair keeps (default: 15); a one-molecule plan "
-                        "has no docking")
-    p.add_argument("--conformers", type=int, metavar="N",
-                   help="with --plan or --ts for two partners: conformers docked "
-                        "per flexible partner, spread through its energy-sorted list "
-                        "(default: 10); a one-molecule plan reads its pool directly")
+                   help="how many starts the plan grids and the TS search take for "
+                        "each Candidate: Aligned ECs from that many conformer pairs "
+                        "of two partners, pool members of one molecule (default: 2, "
+                        "or 3 for one molecule), stored in candidates.json")
     p.add_argument("--pool", action="append", metavar="DIR|PARTNER=DIR",
                    help="with --plan: use a finished conformer search's conformers "
                         "as the Start pool instead of running one; a one-molecule "
@@ -134,7 +128,6 @@ def _read(args) -> ExploreRequest:
                              no_irc=args.no_irc,
                              solvent=args.solvent,
                              ceiling=args.ceiling, starts=args.starts,
-                             poses=args.poses, conformers=args.conformers,
                              pool=args.pool, crest_ok=args.crest_ok,
                              crest_floor=args.crest_floor,
                              refresh_crest=args.refresh_crest,
@@ -291,12 +284,6 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
         path = Path(flags.folder) / "candidates.json"
         if flags.starts is not None and not (flags.plan or flags.ts):
             raise UsageError("--starts needs --plan or --ts")
-        if flags.poses is not None and not (flags.plan or flags.ts):
-            raise UsageError("--poses needs --plan or --ts")
-        if flags.conformers is not None and not (flags.plan or flags.ts):
-            raise UsageError("--conformers needs --plan or --ts")
-        if flags.conformers is not None and flags.conformers < 1:
-            raise UsageError("--conformers takes at least 1")
         if flags.crest_floor is not None and flags.crest_floor < 1:
             raise UsageError("--crest-floor takes at least 1")
         if flags.refresh_crest is not None and not (flags.plan or flags.ts):
@@ -316,7 +303,6 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
                             else (exshared.PLAN_SCHEMA,))
             problem = exrecords.unsupported_tree(
                 flags.folder, plan_schemas=plan_schemas,
-                request_schemas=(exshared.REQUEST_SCHEMA, 2),
                 plan_older_ok=not flags.status)
             if problem is not None:
                 raise UsageError(f"explore --{tier}: {problem}: "

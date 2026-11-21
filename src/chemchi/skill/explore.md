@@ -78,9 +78,9 @@ between the partners or within either, or within the one molecule. The workflow 
 tiers, one command each, run from inside the Reaction folder:
 
 - `--plan` names the solvent, builds the Start pool (a conformer search where one is
-  needed, the docking for two partners), makes the reference and writes `plan.json`:
-  the poses, the Coordinate grids and their worst-case point count. It starts no ORCA
-  job;
+  needed; for two partners each Candidate's Aligned ECs instead), makes the reference
+  and writes `plan.json`: the starts, the Coordinate grids and their worst-case point
+  count. It starts no ORCA job;
 - `--ts` builds the planned grids, takes each guess from its bottleneck path, then runs
   both OptTS stages, the gate, the merge and one IRC per distinct saddle; it refuses a
   folder with no readable `plan.json`;
@@ -127,10 +127,9 @@ supplied pool's lowest conformer, so say which one.
 
 For two partners the flag names the search it replaces and repeats: `--pool B=DIR`
 (`--pool A=DIR` for the other); a bare `--pool DIR` is refused naming `PARTNER=DIR`. That
-partner's conformers go under `pool/<name>/` and are docked, its crest flags are refused,
-its line is `pool B: supplied · …` and `--status` prints one per supplied partner. The
-Start pool and the docking's lowest pose stay the docking's: the pool changes what
-docks, not where a Candidate starts, and it supplies that partner's `reference.json`
+partner's conformers go under `pool/<name>/` and are the conformers its Aligned ECs are
+built from, its crest flags are refused, its line is `pool B: supplied · …` and
+`--status` prints one per supplied partner. It supplies that partner's `reference.json`
 entry.
 
 ## Present the partners
@@ -233,13 +232,11 @@ The person's three approvals are:
    the search it came from and which partner it supplies, and ask for no approval. A
    one-molecule folder has one search, A: `--crest-ok B` and `--refresh-crest B` are
    usage errors naming A. Ask once per search, never again on a resume.
-3. **The plan's counts**, after `--plan`: how many poses and Coordinate grids the
-   run will make, the worst-case point count, and how many grids are new, which the
-   person approves before any ORCA job starts. `--starts N` (default 2, or 3
-   for one molecule) sets how many of a Candidate's closest distinct poses it scans;
-   `--poses N` sets the docking's `--nfinal`, whose default and point rules are in
-   `docking.md`, and `--conformers N` the conformers docked per flexible partner
-   (default 10). Both are two-partner settings; a one-molecule plan docks nothing.
+3. **The plan's counts**, after `--plan`: how many starts (and how many are strained)
+   and Coordinate grids the run will make, the worst-case point count, and how many
+   grids are new, which the person approves before any ORCA job starts. `--starts N`
+   (default 2, or 3 for one molecule) sets how many starts each Candidate gets: for two
+   partners Aligned ECs from N conformer pairs, for one molecule N of its conformers.
 
 Every Candidate the region admits is kept. The Energy ceiling judges a TS guess's
 barrier against `reference.json`: a guess above it starts no OptTS, reads `above the
@@ -263,8 +260,8 @@ chemchi explore FOLDER --status
 On this path the ask-user widget rule, the two-turn rule of `## Present the partners` and
 the three consent points, the approval after `--plan` included, do not apply. For two partners
 write each partner's `new` line and pass both to `propose`. A caller overrides a default
-with its flag: `--max-form`, `--max-break`, `--max-changes`, `--starts`, `--ceiling`,
-`--poses`, `--conformers` or `--refresh-crest`. A changed solvent or Search region needs a
+with its flag: `--max-form`, `--max-break`, `--max-changes`, `--starts`, `--ceiling`
+or `--refresh-crest`. A changed solvent or Search region needs a
 fresh folder: `--plan` refuses a changed solvent, and a new region is a new enumeration.
 A folder an older chemchi planned (`dock/g<N>`, or a record of another schema) is refused by
 `--plan`, `--ts` and `--status` with `rerun the plan in a fresh folder`.
@@ -273,39 +270,43 @@ default, and only verified saddles; when none verified, say so.
 
 ## The plan
 
-`chemchi explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N] [--conformers N]
+`chemchi explore FOLDER --plan [--ceiling KJ] [--starts N]
 [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] [--crest-floor N] [--refresh-crest A|B|all]`
 builds the Start pool, makes `reference.json`, re-marks the ceiling against it and
 writes `plan.json`. It starts no ORCA job.
 
 For two partners it runs CREST on each flexible partner that is not supplied, then
-docks both partners' chosen conformers with `xtb dock --gfn2` in the run's solvent
-under `dock/a<N>-b<M>/`, A's conformer N with B's conformer M, named by the upstream
-numbers. Each flexible partner's chosen conformers dock against the other partner's
-lowest: N from each side, with `a1-b1` run once. `--conformers N` caps the conformers
-per partner at 10 by default and spreads them evenly through the energy-sorted list,
-first to last. The docking gives the **Start pool**; each Candidate scans from its
-`--starts` closest distinct poses of that pool, taken from different docked pairs
-while another pair has one left. A pose reads `A7 · B1, structure 3`.
-A rigid partner has no search; a host without CREST can plan
-it. `plan.json` names each partner's own pool (`{"B": {"source": "supplied"}, "A":
-{"source": "derived"}}`).
+builds each Candidate's **Aligned ECs** under `aligned/<name>/`: partner B placed as a
+rigid body against A so that each bond the Candidate's set forms between them sits at its
+covalent sum + 1.2 A with no other contact closer than 2.8 A (2.0 A with H), then relaxed
+once in xtb with those distances held, in the run's solvent. The exploration does not
+dock. A rigid partner contributes its one xtb-optimised geometry, a supplied partner its
+conformers under `pool/<name>/`, a flexible partner its CREST conformers. `--starts N`
+(default 2) is the number of Aligned ECs per Candidate, over (A, B) conformer pairs: the
+first is the lowest summed-energy pair and each next the lowest pair whose conformers no
+earlier start has used. Fewer than N come back when no such pair is left, and the plan
+says the count. A start whose fit cost is above 2.0 is **strained**: it could not meet
+every forming distance, and still runs, marked on the plan and `--status`. A start belongs
+to one Candidate and is named by its set's signature, its conformer pair and a hash of its
+inputs, so a changed input builds a new one. A rigid partner has no search; a host without
+CREST can plan it. `plan.json` names each partner's own pool (`{"B": {"source":
+"supplied"}, "A": {"source": "derived"}}`).
 
-For one molecule there is no docking. A flexible molecule's Start pool is `crest/A`'s
+For one molecule there are no Aligned ECs. A flexible molecule's Start pool is `crest/A`'s
 conformers, read directly and not re-optimised; a rigid molecule's ETKDG members are
 optimised at GFN2 under `conf/`, and a member whose optimisation changes the bond graph is
 not in the pool. The plan prints one pool line (`pool: conf · 10 members · lowest … Eh`,
-`crest/A`'s reuse line, or the supplied line above) and no `dock` line, the reference is
+`crest/A`'s reuse line, or the supplied line above) and no `aligned` line, the reference is
 the pool's lowest conformer, and CREST is resolved only for a flexible molecule. `plan.json`'s `pool` key is `{"source": "conf"}`,
-`{"source": "crest/A"}` or `{"source": "supplied"}`; `--poses`, `--conformers` and the
-docking's request belong to two partners.
+`{"source": "crest/A"}` or `{"source": "supplied"}`.
 
-The plan shows the poses and each Candidate's Coordinate grids: its Drivers are
+The plan shows the starts and each Candidate's Coordinate grids: its Drivers are
 every formed heavy-atom bond and a transferred hydrogen's formed bond, and every other
 change is a Consequence that relaxes freely. Each grid drives one or two Drivers from
-the pose: an approach axis to the covalent sum + 0.3 A, and a transferred H's axis to
-its covalent sum, in 0.15 A steps. A pose and ordered Driver list is one grid, shared
-by every Candidate with those Drivers and answered by the first in rank order. A grid
+its start: an approach axis to the covalent sum + 0.3 A, and a transferred H's axis is concerted:
+both its bonds move in one xtb scan (H···acceptor to the H–Y covalent sum while donor–H
+lengthens to the start's H···acceptor distance), in 0.15 A steps. A start and ordered
+Driver list is one grid; grids are never shared between Candidates. A grid
 stops early once a whole row lies above the ceiling plus 50 kJ/mol; rows it did not run
 are recorded as not computed. A grid the stop cut before any guess reads `above the
 ceiling`; a full grid with no path to its Drivers' product region reads `no peak`.
@@ -346,9 +347,9 @@ contacts, or every inside distance for one molecule, per element pair.
 ## The Coordinate grid and the saddle
 
 `chemchi explore FOLDER --ts [--no-irc]` builds every planned Coordinate grid. Its
-**TS guess** is the highest point on the grid's bottleneck path, from the pose to the
+**TS guess** is the highest point on the grid's bottleneck path, from the start to the
 points where every Driver is formed; a grid with no such path, or whose highest point is
-the pose, gives no guess, and a Candidate whose grids all give none reads `no peak`,
+the start, gives no guess, and a Candidate whose grids all give none reads `no peak`,
 never barrierless. A grid gives up to three guesses, tried in turn until a saddle passes
 the gate: after a failed attempt the next guess blocks every earlier guess and its
 neighbours and crosses the ridge elsewhere. Each guess runs two OptTS stages, both
@@ -433,14 +434,13 @@ interpretation in the conversation.
 
 At most `max(1, cores // 2)` jobs run at once, each with two threads (a lone core gets
 one, and no ORCA `%pal`). Scans finish before any OptTS, gate results before any IRC.
-Docking, CREST and the reference use all cores, one at a time; `--cores N` caps the
+The Aligned ECs build over the run's workers; CREST and the reference use all cores, one at a time; `--cores N` caps the
 count.
 
 Every job is an ordinary folder the TUI shows. The Reaction folder holds `partners/`,
 `candidates.json`, `crest/A` and `crest/B`, `plan.json`, each Candidate's `c<N>/set.json`,
 `scans/<name>/` (the outer grid scan, one folder per row, both OptTS stages, one IRC and both ends), `reference.json`,
-`timings.jsonl` and `explore.md`; two partners add `dock/` (the `a<N>-b<M>` poses, `pool.json` and
-`request.json`, which names the two upstream jobs), and a supplied pool is `pool/` with a `provenance.json`
+`timings.jsonl` and `explore.md`; two partners add `aligned/` (one folder per start: the fit's input, the held relaxation and `start.json`), and a supplied pool is `pool/` with a `provenance.json`
 (`pool/conformers.xyz` for one molecule, `pool/<name>/` for a partner), not `crest`. A
 rigid one molecule's members are `conf/<N>/`.
 

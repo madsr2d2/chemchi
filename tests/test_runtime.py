@@ -38,6 +38,7 @@ from support.fixtures import (
     _explore_chain_env,
     _explore_entry,
     _explore_three_ec_folder,
+    _flexible_route_folder,
     _fake_orca,
     _fake_program,
     _freq_job,
@@ -241,7 +242,7 @@ def _hanging_xtb(root):
         f"#!{sys.executable}\n"
         "import os, sys, time\n"
         "here = os.path.basename(os.getcwd())\n"
-        "if not here.startswith('p'):\n"
+        "if os.path.basename(os.path.dirname(os.getcwd())) != 'scans':\n"
         "    here = os.path.basename(os.path.dirname(os.getcwd()))\n"
         "if os.environ.get('ROUTE_SCAN_HANG') == here "
         "and '--input' in sys.argv[1:]:\n"
@@ -257,11 +258,7 @@ def _route_stopped_folder(root):
     """A planned folder with one finished saddle, then a widened plan whose
     last new scan hangs in the stand-in. Returns what the stop tests need."""
 
-    poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
-    folder, plan, standins, xtb = _route_folder(
-        root, [{"rank": 1, "entry": _explore_entry(False),
-                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-        poses=poses)
+    folder, plan, standins, xtb = _flexible_route_folder(root, 3, 1)
     first = exshared.scan_folder_name(plan["grids"][0])
     modes = {exshared.scan_folder_name(scan): "last" for scan in plan["grids"]}
     modes[first] = "interior"
@@ -2346,8 +2343,9 @@ def test_sigterm_during_a_one_molecule_conf_build_stops_the_member():
                 pass
 
 
-def test_the_run_cores_reach_docking_and_crest():
-    print("\n#358: --cores sets OMP_NUM_THREADS for the docking and CREST")
+def test_the_run_cores_reach_the_starts_and_crest():
+    print("\n#358: --cores sets OMP_NUM_THREADS for CREST, and the starts' "
+          "xtb runs take the route's two threads each")
     import tempfile
     from pathlib import Path
 
@@ -2400,16 +2398,14 @@ def test_the_run_cores_reach_docking_and_crest():
             "if '--version' in args:\n"
             "    print('   * xtb version 6.7.1 (fake, route)')\n"
             "    sys.exit(0)\n"
-            "if 'dock' in args:\n"
+            "if '--opt' in args:\n"
             f"    open({str(env_log)!r}, 'a').write("
-            "'dock ' + str(os.environ.get(\"OMP_NUM_THREADS\")) + chr(10))\n"
-            "    print('   * xtb-docking algorithm 6.7.1 (fake, route)')\n"
-            "    where = args.index('dock') + 1\n"
-            "    host = open(args[where]).read().splitlines()\n"
-            "    guest = open(args[where + 1]).read().splitlines()\n"
-            "    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]\n"
-            "    open('final_structures.xyz', 'w').write(\n"
-            "        f\"{len(atoms)}\\n-41.0000000000\\n\" + \"\\n\".join(atoms) + \"\\n\")\n"
+            "'opt ' + str(os.environ.get(\"OMP_NUM_THREADS\")) + chr(10))\n"
+            "    lines = open(args[0]).read().splitlines()\n"
+            "    name = 'xtbopt.xyz' if 'hold.inp' in args else 'job.xtbopt.xyz'\n"
+            "    open(name, 'w').write(lines[0] + chr(10) + 'energy: -20.0' + chr(10)\n"
+            "        + chr(10).join(lines[2:2 + int(lines[0])]) + chr(10))\n"
+            "    print(':: TOTAL ENERGY  -20.0000000000 Eh')\n"
             "    print('normal termination of xtb', flush=True)\n"
             "    sys.exit(0)\n"
             "sys.exit(0)\n")
@@ -2433,8 +2429,9 @@ def test_the_run_cores_reach_docking_and_crest():
                 else:
                     os.environ[key] = value
         seen = env_log.read_text().splitlines() if env_log.is_file() else []
-        check("docking and CREST each run at the core count",
-              code == 0 and "dock 4" in seen and "crest 4" in seen,
+        check("CREST runs at the core count and a start's relaxation at the "
+              "route's two threads",
+              code == 0 and "opt 2" in seen and "crest 4" in seen,
               f"{code} {seen} {(out + err)[-300:]}")
 
 
@@ -3923,7 +3920,7 @@ BLACK_BOX_TESTS = [
     'test_a_one_molecule_run_refuses_a_job_that_states_no_charge',
     'test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge',
     'test_a_first_crest_search_without_consent_stops',
-    'test_the_run_cores_reach_docking_and_crest',
+    'test_the_run_cores_reach_the_starts_and_crest',
     'test_a_restarted_job_is_not_read_as_stopped',
     'test_check_reads_a_renamed_runs_job_file',
     'test_check_warns_about_crest_run_state',
@@ -3931,6 +3928,7 @@ BLACK_BOX_TESTS = [
 ]
 
 SLOW_TESTS = [
+    "test_a_stopped_run_resumes_without_repeating",
 ]
 
 TESTS = [
@@ -3983,7 +3981,7 @@ TESTS = [
     "test_a_first_crest_search_without_consent_stops",
     "test_a_crest_search_outliving_a_chunk_is_waited_on_again",
     "test_a_crest_search_that_dies_in_a_chunk_ends_the_wait",
-    "test_the_run_cores_reach_docking_and_crest",
+    "test_the_run_cores_reach_the_starts_and_crest",
     "test_a_candidate_whose_jobs_died_reads_job_failed",
     "test_sigterm_during_an_orca_job_stops_the_run",
     "test_a_stop_signals_only_the_runs_children",

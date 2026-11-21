@@ -1072,11 +1072,10 @@ options:
 ```
 usage: chemchi explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--status | --plan | --ts] [--all]
-                       [--solvent NAME] [--ceiling KJ] [--starts N] [--poses N]
-                       [--conformers N] [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all]
-                       [--crest-floor N] [--refresh-crest A|B|all] [--no-irc]
-                       [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
-                       [--max-lines N]
+                       [--solvent NAME] [--ceiling KJ] [--starts N]
+                       [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] [--crest-floor N]
+                       [--refresh-crest A|B|all] [--no-irc] [--orca PATH] [--xtb PATH]
+                       [--crest PATH] [--cores N] [--json] [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -1098,9 +1097,9 @@ options:
   --status              print where the folder stands: the Candidates with something to
                         report (--all for every row)
   --plan                run the conformer search, the reference and, for two partners,
-                        the docking, then plan the Coordinate grids; a one-molecule plan
-                        uses its conformers as the Start pool, or the search --pool
-                        names; starts no ORCA job
+                        build each Candidate's Aligned ECs, then plan the Coordinate
+                        grids; a one-molecule plan uses its conformers as the Start
+                        pool, or the search --pool names; starts no ORCA job
   --ts                  run the planned work, both OptTS stages, the gate, the merge and
                         one IRC per saddle
   --all                 with --status: print every Candidate's row, not only the
@@ -1109,15 +1108,10 @@ options:
                         plan must name it, and later plans read it from plan.json
   --ceiling KJ          with --plan or --ts: the barrier in kJ/mol above which a TS
                         guess starts no OptTS (default: 150)
-  --starts N            how many of a Candidate's closest poses the plan grids and the
-                        TS search takes (default: 2, or 3 for one molecule), stored in
-                        candidates.json
-  --poses N             with --plan for two partners: the docking's --nfinal, the poses
-                        each docked pair keeps (default: 15); a one-molecule plan has no
-                        docking
-  --conformers N        with --plan or --ts for two partners: conformers docked per
-                        flexible partner, spread through its energy-sorted list
-                        (default: 10); a one-molecule plan reads its pool directly
+  --starts N            how many starts the plan grids and the TS search take for each
+                        Candidate: Aligned ECs from that many conformer pairs of two
+                        partners, pool members of one molecule (default: 2, or 3 for one
+                        molecule), stored in candidates.json
   --pool DIR|PARTNER=DIR
                         with --plan: use a finished conformer search's conformers as the
                         Start pool instead of running one; a one-molecule plan takes

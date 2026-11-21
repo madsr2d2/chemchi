@@ -53,6 +53,7 @@ from support.fixtures import (
     _explore_binaries,
     _explore_chain_env,
     _explore_entry,
+    _flexible_route_folder,
     _explore_folder,
     _fake_orca,
     _fake_program,
@@ -403,6 +404,7 @@ if answer.get("converged", True):
     print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
 count = int(lines[0])
 open("xtbopt.xyz", "w").write(f"{count}\n\n" + "\n".join(lines[2:2 + count]) + "\n")
+print("normal termination of xtb", flush=True)
 sys.exit(0)
 '''
 
@@ -3604,17 +3606,11 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [bench_pair_at(2.0), bench_pair_at(2.05), bench_pair_at(2.10)]
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=poses)
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = _route_plan_run(root, folder, standins, xtb,
-                                             "--starts", "3")
+        folder, plan, standins, xtb = _flexible_route_folder(root, 3, 3)
         plan = json.loads((folder / "plan.json").read_text())
-        # Three poses give three grids, one guess each.
-        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
+        # Three starts give the first Candidate three grids, one guess each.
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]
+                 if scan["answer"] == 1]
         modes = {name: "interior" for name in names}
         first, second, third = names[0], names[1], names[2]
         prepared = _route_prepare(root, folder, plan, modes, full={
@@ -3650,8 +3646,10 @@ def test_a_refused_job_ends_only_its_guess():
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
+            poses=None)
         names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -3716,8 +3714,10 @@ sys.exit(0)
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
+            poses=None)
         names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -4086,15 +4086,14 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [bench_pair_at(2.0), bench_pair_at(2.5)]
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=poses)
+        folder, plan, standins, xtb = _flexible_route_folder(root, 2, 2)
+        firsts = {entry["name"] for entry in plan["aligned"]
+                  if entry["conformers"]["B"] == 1}
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--starts", "1")
-        planned = [item for item in plan["grids"] if item["pose"] == 1]
+        planned = [item for item in plan["grids"]
+                   if item["start"] in firsts and item["answer"] == 1]
         exrecords.write_plan(folder, {**plan, "grids": planned})
         first = exshared.scan_folder_name(planned[0])
         modes = {exshared.scan_folder_name(item): "last"
@@ -4104,7 +4103,8 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
         with _route_env(root, folder, prepared, modes):
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
         other = exshared.scan_folder_name(
-            next(item for item in plan["grids"] if item["pose"] == 2))
+            next(item for item in plan["grids"]
+                 if item["start"] not in firsts and item["answer"] == 1))
         modes[other] = "interior"
         prepared = _route_prepare(root, folder, plan, modes,
                                   full={other: (-75.0 - 0.1 / 2625.5, -461.0)})
@@ -4131,10 +4131,12 @@ def test_a_merged_ts_stays_readable_in_explore_md():
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
+            poses=None)
         names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
-        check("the plan holds two scans, one per pose", len(names) >= 2,
+        check("the plan holds two grids, one per Candidate", len(names) >= 2,
               f"{names}")
         if len(names) < 2:
             return
@@ -4175,16 +4177,10 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [bench_pair_at(2.0 + 0.05 * index) for index in range(4)]
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=poses)
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = _route_plan_run(root, folder, standins, xtb,
-                                             "--starts", "4")
+        folder, plan, standins, xtb = _flexible_route_folder(root, 4, 4)
         plan = json.loads((folder / "plan.json").read_text())
-        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]
+                 if scan["answer"] == 1]
         modes = {name: "interior" for name in names}
         # 0.25 kJ/mol apart: the merge keeps the first and fourth passes and
         # folds the second and third into the first, though each is also
@@ -4279,8 +4275,10 @@ def test_the_funnel_reads_the_route():
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
+            poses=None)
         names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         # Hand-made records: two grids, two guesses, one gate pass, two
         # saddles, one verified.
@@ -4298,16 +4296,16 @@ def test_the_funnel_reads_the_route():
         text = exstatus.render_route_table(document, plan,
                                           exrecords.read_saddles(folder, exkept.all_kept_for(folder)),
                                           tree=folder)
-        check("the counts are Candidates 1, one coordinate for the two poses, "
+        check("the counts are Candidates 2, one coordinate for the two grids, "
               "grids 2, guesses 2, under the ceiling 2, gate passed 1, "
               "saddles 2, verified 1",
-              funnel == {"candidates": 1, "coordinates": 1, "grids": 2,
-                         "under_ceiling": 2, "poses": 2, "scans": 2,
+              funnel == {"candidates": 2, "coordinates": 1, "grids": 2,
+                         "under_ceiling": 2, "poses": 0, "scans": 2,
                          "guesses": 2, "gate_passed": 1, "saddles": 2,
                          "verified": 1},
               f"{funnel}")
         check("the funnel's text is the route's",
-              "Candidates 1 \u2192 coordinates 1 \u2192 grids 2 "
+              "Candidates 2 \u2192 coordinates 1 \u2192 grids 2 "
               "\u2192 guesses under the ceiling 2 \u2192 OptTS 1 "
               "\u2192 IRC saddles 2 \u2192 verified 1" in text, text[:500])
 
@@ -4354,27 +4352,20 @@ def test_the_route_table_marks_a_symmetry_image():
 
 
 def test_the_route_adds_little_between_jobs():
-    print("\n#368: 40 stand-in scans at --cores 2 leave a median gap under 2 s")
+    print("\n#368: 40 or more stand-in scans at --cores 2 leave a median gap under 2 s")
     import statistics
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(40)]
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=poses)
-        # Every one of the 40 poses is a start: 40 one-dimensional grids,
-        # one xtb scan each, at --cores 2.
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(root, folder, "--plan", "--starts", "40",
-                                      "--orca", str(standins["orca"]),
-                                      "--xtb", str(xtb),
-                                      "--crest", str(standins["crest"]),
-                                      "--cores", "2")
+        # Six Aligned ECs of one Candidate are six grids, each a coordinate
+        # grid of several xtb scans, run at --cores 2.
+        folder, plan, standins, xtb = _flexible_route_folder(root, 6, 6)
         plan = json.loads((folder / "plan.json").read_text())
+        plan = {**plan, "grids": [item for item in plan["grids"]
+                                  if item["answer"] == 1]}
+        exrecords.write_plan(folder, plan)
         modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["grids"]}
         firsts = [exshared.scan_folder_name(scan) for scan in plan["grids"]][:3]
@@ -4408,7 +4399,7 @@ def test_the_route_adds_little_between_jobs():
                        (folder / "timings.jsonl").read_text().splitlines()),
                       key=lambda row: row["start"])
         scans = [row for row in rows if row["kind"] == "scan"]
-        check("forty scans ran", code == 0 and len(scans) == 40,
+        check("forty or more scans ran", code == 0 and len(scans) >= 40,
               f"{code} {len(scans)} {(out + err)[:300]}")
         # The gap is what chemchi adds before a job starts: from the latest
         # end of a job that finished before it to its own start, whatever
@@ -4529,8 +4520,10 @@ def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
+            poses=None)
         names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         one, two = names[0], names[1]
         modes = {one: "interior", two: "interior"}
@@ -4787,31 +4780,26 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
 
 
 def test_lowering_starts_keeps_a_found_ts():
-    print("\n#367: --starts 3 then --starts 1 keeps the third pose's saddle")
+    print("\n#367: --starts 3 then --starts 1 keeps the third start's saddle")
     import json
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=poses)
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = _route_plan_run(root, folder, standins, xtb,
-                                         "--starts", "3")
+        folder, plan, standins, xtb = _flexible_route_folder(root, 3, 3)
         widened = json.loads((folder / "plan.json").read_text())
+        thirds = {entry["name"] for entry in widened["aligned"]
+                  if entry["conformers"]["B"] == 3}
         third = next(exshared.scan_folder_name(scan) for scan in widened["grids"]
-                     if scan["pose"] == 3)
+                     if scan["start"] in thirds and scan["answer"] == 1)
         modes = {exshared.scan_folder_name(scan): "last"
                  for scan in widened["grids"]}
         modes[third] = "interior"
         prepared = _route_prepare(root, folder, widened, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        check("the third pose's saddle is found",
+        check("the third start's saddle is found",
               code == 0 and (folder / "scans" / third / "saddle.json").is_file(),
               f"{code} {(out + err)[-300:]}")
         with _route_env(root, folder, prepared, modes):
@@ -6221,6 +6209,9 @@ BLACK_BOX_TESTS = [
 SLOW_TESTS = [
     "test_the_route_adds_little_between_jobs",
     "test_explore_refuses_top",
+    "test_a_folded_ts_is_named_under_the_saddle_it_merged_into",
+    "test_two_guesses_reaching_one_saddle_get_one_irc",
+    "test_lowering_starts_keeps_a_found_ts",
 ]
 
 TESTS = [
