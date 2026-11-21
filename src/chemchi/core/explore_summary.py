@@ -3,15 +3,12 @@ holds, as the route's table or, before a plan, its Candidates count.
 """
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from . import candidates, chain, explore_records as exrecords
 from . import explore_ranked as exranked
-from . import explore_route as exroute
-from . import explore_species as exspecies
 from . import explore_status as exstatus
 from . import explore_kept as exkept
 
@@ -48,17 +45,6 @@ def write_route_table(folder: Path, document: candidates.Candidates | dict,
     document = candidates.as_candidates(document)
     kept = exkept.all_kept_for(folder)
     saddles = exrecords.read_saddles(folder, kept)
-    if len(document.partners) == 1:
-        # A one-molecule pool is not an xtb docking: there is no docking
-        # reaction to report.
-        docking = []
-    else:
-        try:
-            engine: chain.ArmLike = (arm if arm is not None
-                                     else exroute.Arm(None, dict(os.environ)))
-            docking = exspecies.docking_reactions(engine, folder, document)
-        except Exception:  # a pool that cannot be read is no reaction
-            docking = []
     # A saddle the view cannot place is a named error, raised only
     # after the table is written: the saddles that finished and the notes are
     # never lost to it, and their `ts` cells stay blank.
@@ -70,7 +56,7 @@ def write_route_table(folder: Path, document: candidates.Candidates | dict,
         index, failure = None, error
     (folder / "explore.md").write_text(
         exstatus.render_route_table(document, plan, saddles, notes=notes,
-                                   tree=folder, docking=docking, index=index))
+                                   tree=folder, index=index))
     if index is None:
         raise failure or exranked.RankError("the ranked view has no index")
     exranked.rebuild_view(folder, index)

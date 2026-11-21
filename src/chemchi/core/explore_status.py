@@ -6,14 +6,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import bondset, chain, crestsearch, liveness, runner
+from . import chain, crestsearch, liveness, runner
 from . import graph as cgr
 from .geometry import read_xyz_frames
 from .dispatch import new_parser
 from .parser import update_job
 from .units import EH_TO_KJ_PER_MOL
 
-from . import explore_records as exrecords
 from . import explore_ranked as exranked
 from .explore_kept import kept_sets, pool_record
 from .explore_pools import source_poses
@@ -26,19 +25,18 @@ from .explore_records import (Plan, Reference, as_plan, record_name, same_saddle
                               read_saddles, saddle_members)
 from .explore_route import (attempt_count, attempt_indices, comment_energy,
                             has_standard_attempt, route_owner)
-from .explore_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, docking_answer, reactant_species, same_species
+from .explore_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, reactant_species, same_species
 
 def _plain(record: dict | Document) -> dict:
     """A record as the plain mapping a table reads, or the mapping itself."""
     return record.as_dict() if isinstance(record, Document) else record
 
 
-def _kept(tree, document, plan, *, sets=None, poses=None):
+def _kept(tree, document, plan):
     """Every Candidate the document names and every scan the plan lists: the
     status, the funnel and the route table show what the base branch showed,
     so their readers are not filtered by a lower ceiling (see `kept_sets`)."""
-    return kept_sets(document, plan=as_plan(plan), tree=tree, sets=sets,
-                     poses=poses)
+    return kept_sets(document, plan=as_plan(plan), tree=tree)
 
 
 
@@ -316,8 +314,8 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         "coordinates": len(coordinates),
         "grids": len(grids),
         "under_ceiling": under,
-        "poses": len(plan.poses or []),
-        "scans": len(grids or plan.scans or []),
+        "aligned": len(plan.aligned or []),
+        "scans": len(grids),
         "guesses": guesses,
         "gate_passed": gates,
         "saddles": len(saddles),
@@ -358,8 +356,7 @@ def route_index(tree: Path | str, document: Candidates | dict,
     marks = {record.get("scan"): route_marks(tree, document, record, answers,
                                              set()) for record in plain}
     stored = as_plan(plan)
-    planned = ((stored.grids if stored else [])
-               or (stored.scans if stored else []) or [])
+    planned = stored.grids if stored else []
     return ranked_index(tree, document, plain, marks, (planned, answers))
 
 
@@ -470,7 +467,6 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
                        plan: Plan | dict | None, saddles: list,
                        notes: list | None = None,
                        tree: Path | str | None = None,
-                       docking: list | None = None,
                        index: dict | None = None) -> str:
     """`explore.md` for the route: the funnel, every reaction its saddles'
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
@@ -483,8 +479,7 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
     if len(document.partners or []) == 1:
         from ..build import enumeration
         images = enumeration.symmetry_images(document)
-    scans = ((stored.grids if stored else [])
-             or (stored.scans if stored else []) or [])
+    scans = stored.grids if stored else []
     names = {scan_folder_name(scan) for scan in scans}
     recorded = (_plain(record).get("scan") for record in saddles)
     names |= {name for name in recorded if isinstance(name, str)}
@@ -577,29 +572,17 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
         lines += _saddle_rows(groups["no_change"], images, ts)
         lines += _folded_lines(groups["no_change"], folded)
         lines.append("")
-    if docking:
-        lines += ["## Reactions seen while docking", "",
-                  "These poses reacted before a scan: each is reported once, "
-                  "as barrierless.", ""]
-        for entry in docking:
-            poses = ", ".join(str(number) for number in entry["poses"])
-            lines.append(f"- pose{'' if len(entry['poses']) == 1 else 's'} "
-                         f"{poses}: {_changes_words(entry['changes'])} "
-                         "(barrierless)")
-        lines.append("")
     if saddles:
         lines += ["## Seed set", "",
-                  "Each distinct saddle's pose, TS and minimised IRC ends.", ""]
+                  "Each distinct saddle's TS and minimised IRC ends.", ""]
         for record in saddles:
             scan = record.get("scan") or ""
-            pose = scan.split("-", 1)[0].removeprefix("p") or "?"
             ends = record.get("ends") or {}
             if ends.get("rc") and ends.get("pc"):
                 end_text = f"`{ends['rc']}.xyz`, `{ends['pc']}.xyz`"
             else:
                 end_text = "no IRC"
-            lines.append(f"- `{scan}`: pose {pose} \u00b7 "
-                         f"{_scan_kind(record)} \u00b7 TS "
+            lines.append(f"- `{scan}`: {_scan_kind(record)} \u00b7 TS "
                          f"`{record.get('job')}` \u00b7 ends {end_text}")
         lines.append("")
     lines += ["## Known limits", ""]
@@ -763,10 +746,12 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
         plan = read_plan(tree)
     if plan is None:
         return
-    planned = plan.grids or plan.scans or []
+    planned = plan.grids or []
     counts["plan"] = {
         "grids": len(planned),
-        "poses": len(plan.poses or []),
+        "aligned": len(plan.aligned or []),
+        "strained": sum(1 for start in plan.aligned or []
+                        if start.get("strained")),
         "starts": plan.starts,
         "ceiling": plan.ceiling,
         "solvent": plan.solvent,
@@ -783,36 +768,6 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["searched"] = len({
         grid["answer"] for grid in planned
         if (Path(tree) / "scans" / scan_folder_name(grid) / "ts-active").is_dir()})
-
-def route_reacted_candidate(tree: Path | str, document: Candidates | dict,
-                            candidate: dict,
-                            setdoc: bondset.BondSet | dict | None = None,
-                            poses: list | None = None):
-    """The reaction a pool pose already shows for this Candidate's set: the
-    route's only source of `barrierless`. A render passes the set and poses it
-    already read, and only a set whose `changes` match the
-    Candidate's is used, the guard `_candidate_bonds` applies, so a stale
-    rank-numbered set gives no answer."""
-    from types import SimpleNamespace
-    from typing import cast
-
-    if setdoc is None:
-        try:
-            setdoc = exrecords.read_set(
-                Path(tree) / f"c{candidate['rank']}/set.json")
-        except (OSError, bondset.SetFileError):
-            return None
-    setdoc = bondset.as_set(setdoc)
-    if setdoc.changes != candidate.get("changes"):
-        return None
-    plan = SimpleNamespace(
-        tree=Path(tree), set_path=f"c{candidate['rank']}/set.json",
-        dock="dock", view=SimpleNamespace(tree=str(tree)))
-    try:
-        # The stand-in carries only the plan fields a pool read touches.
-        return docking_answer(cast(chain.Plan, plan), document=setdoc, poses=poses)
-    except Exception:  # a pool that cannot be read is no answer
-        return None
 
 def _scan_ended(tree, name: str) -> bool:
     folder = Path(tree) / "scans" / name
@@ -931,24 +886,21 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                      members: dict,
                      ranks: dict | None = None,
                      marks: dict | None = None,
-                     sets: dict | None = None, poses: dict | None = None,
-                     bonds: dict | None = None, above: set | None = None) -> dict:
+                     above: set | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
-    `no peak` needs every one of its scans to have finished, including a scan
-    it shares. A Candidate with no scan yet reads `not planned`; one with a
+    `no peak` needs every one of its grids to have finished. A Candidate with no scan yet reads `not planned`; one with a
     scan still to run reads `scans waiting`; and `job failed` needs every one
     of its guesses' jobs dead -- a job still running reads `running`, and one
-    the run stopped reads `stopped` (40, 41, 42 and 52). `sets`, `poses` and `bonds` are one
-    render's read of each `set.json` and the pool."""
+    the run stopped reads `stopped` (40, 41, 42 and 52)."""
     document = as_candidates(document)
     stored = as_plan(plan)
     if stored is None:  # a route's row is read from its written plan
         raise StatusRecordError("plan.json could not be read")
     plan = stored
     rank = candidate["rank"]
-    all_scans = plan.grids or plan.scans or []
+    all_scans = plan.grids or []
     if ranks is None:
         ranks = answer_ranks(document, all_scans, answers)
     scans = [scan for scan in all_scans
@@ -960,17 +912,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                                       / scan_folder_name(scan)))]
     mine = [record for record in saddles
             if rank in (members.get(record.scan) or set())]
-    reacted = None
-    if sets is not None:
-        if sets.get(rank) is not None:
-            reacted = route_reacted_candidate(
-                tree, document, candidate, setdoc=sets.get(rank),
-                poses=(list(poses.values()) if poses is not None else None))
-    else:
-        reacted = route_reacted_candidate(tree, document, candidate)
-    if reacted is not None and not guesses:
-        stage = "barrierless, product reached"
-    elif not scans:
+    if not scans:
         stage = "not planned"
     elif not all(_scan_ended(tree, scan_folder_name(scan))
                  for scan in scans):
@@ -1060,7 +1002,7 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
     scans and the saddles are read here and passed to every row. The `pool`
     record is the plan's
     one source for a one-molecule folder and one record per partner for a
-    pair, whose poses still come from its docking.
+    pair.
     With `strict`, a record that exists but does not parse raises
     `StatusRecordError` naming it; a missing record is a normal absence.
     `arm`, `cores`, `records` and `reader` are accepted for callers
@@ -1075,37 +1017,17 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
     }
     reference = read_reference(tree, strict=strict)
     plan = read_plan(tree, strict=strict)
-    sets: dict = {}
-    pool_poses_list: list = []
-    poses: dict = {}
+    pool: dict = {}
+    source = ""
+    pool_members: list = []
     if plan is not None:
-        for candidate in document.candidates:
-            changes = candidate.get("changes") or []
-            if changes and "bond" in changes[0]:
-                continue
-            try:
-                setdoc = exrecords.read_set(
-                    tree / f"c{candidate['rank']}" / "set.json")
-            except (OSError, bondset.SetFileError):
-                setdoc = None
-            if setdoc is not None and setdoc.changes == changes:
-                # One object per distinct set: `_candidate_bonds` caches a
-                # resolved set by the object it read, so two Candidates with
-                # the same changes share the one resolution.
-                setdoc = next((other for other in sets.values()
-                               if other is not None
-                               and other.changes == setdoc.changes), setdoc)
-            sets[candidate["rank"]] = setdoc
         pool = plan.pool or {}
-        if pool and pool.get("source") is None:
-            # A two-partner plan names each partner's own pool; the scans
-            # still start from the docking's poses.
-            source = "dock"
-        else:
-            source = pool.get("source") or "dock"
-        pool_poses_list = source_poses(tree, source)
-        poses = {pose.index: pose for pose in pool_poses_list}
-    kept = _kept(tree, document, plan, sets=sets, poses=poses)
+        # A two-partner plan names each partner's own pool and reads no
+        # pose: its starts are in the plan.
+        if not (pool and pool.get("source") is None):
+            source = pool.get("source") or ""
+            pool_members = source_poses(tree, source)
+    kept = _kept(tree, document, plan)
     counts["notes"] = []
     answers = read_answers(tree, kept, strict=strict)
     saddles = read_saddles(tree, kept, strict=strict, answers=answers)
@@ -1116,10 +1038,9 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
              "guesses": 0, "saddles": 0, "ts": None, "imaginary_modes": None}
             for candidate in document.candidates]
         return counts
-    all_scans = plan.grids or plan.scans or []
+    all_scans = plan.grids or []
     above = above_ceiling(tree, all_scans, plan.ceiling, reference)
     ranks = answer_ranks(document, all_scans, answers)
-    bonds: dict = {}
     members = saddle_members(document, saddles, answers, passes)
     marks = {record.scan: route_marks(
                  tree, document, record, answers,
@@ -1136,13 +1057,12 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
                               name=name)
             for name, entry in pool.items() if isinstance(entry, dict)}
     else:
-        counts["pool"] = pool_record(tree, source, poses=pool_poses_list)
+        counts["pool"] = pool_record(tree, source, poses=pool_members)
     counts["saddles"] = [saddle.as_dict()
                          for saddle in counts.get("saddles") or []]
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
-                         members=members, sets=sets, poses=poses, bonds=bonds,
-                         above=above)
+                         members=members, above=above)
         for candidate in document.candidates]
     return counts

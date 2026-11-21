@@ -10,7 +10,6 @@ from pathlib import Path
 from . import chain, pool
 from .bondset import as_set
 from .candidates import Candidates, as_candidates
-from .explore_pools import dock_pool
 from .explore_records import read_set
 
 from . import explore_shared as shared
@@ -109,47 +108,6 @@ def drafts_for(arm: chain.ArmLike, tree: Path | str,
                                   bonds(atoms), rigid)
     return found
 
-def plan_for(arm: chain.ArmLike, tree: Path | str,  # noqa: PLR0913
-             document: Candidates | dict, candidate: dict, cores: int,
-             dock: str | None = None) -> chain.Plan:
-    """One Candidate's plan: its set, its run and the docking folder a pose
-    read looks in."""
-    view = chain.View(chain.Reader(arm, tree))
-    return chain.Plan(run_for(document, candidate), entry_for(document, candidate),
-                      drafts_for(arm, tree, document), view, cores,
-                      timeout=lambda name: str(shared.STEP_TIMEOUT_S),
-                      dock=dock or docking_name(document, candidate),
-                      set_path=f"c{candidate['rank']}/set.json",
-                      jobs=partner_jobs(document))
-
-
-
-# The pool's poses are read once per process and folder: every Candidate
-# scores its shortlist from the same poses, and a read costs one `geom` per
-# pose.
-_POOL_CACHE: dict = {}
-
-def _pool_key(plan) -> tuple:
-    base = Path(plan.view.tree) / plan.dock
-    stamps = []
-    names = [*(base.glob("job.docker*.xyz")),
-             *(base.glob("a*-b*/final_structures.xyz")),
-             *(base.glob("a*-b*/job.out")),
-             base / "final_structures.xyz", base / "job.out"]
-    for path in sorted(names):
-        try:
-            stat = path.stat()
-        except OSError:
-            continue
-        stamps.append((str(path), stat.st_mtime_ns, stat.st_size))
-    return (str(base), tuple(stamps))
-
-
-
-
-
-
-
 def _pool_energy(lowest) -> str:
     return (f"lowest {lowest:.5f} Eh"
             if isinstance(lowest, (int, float)) else "lowest — Eh")
@@ -177,34 +135,6 @@ def pool_line(record: dict, name: str | None = None) -> str:
                 f"{_pool_energy(record.get('lowest_eh'))} · from {origin_name} "
                 f"({runtype or 'identity unreadable'}, not this plan's search)")
     return f"{prefix}: " + str(source)
-
-def pool_poses(plan: chain.Plan) -> list:
-    """Every pose of the docking folder's Start pool, numbered and read as
-    the path reads them: `(point, atoms, Eopt)` per pose, the lowest energy
-    first. A folder with no finished docking job holds no pose."""
-    if plan.view is None or not plan.dock:
-        return []
-    key = _pool_key(plan)
-    if key in _POOL_CACHE:
-        return _POOL_CACHE[key]
-    base = Path(plan.view.tree) / plan.dock
-    if any(base.glob("a*-b*/final_structures.xyz")) \
-            or (base / "final_structures.xyz").is_file():
-        poses = dock_pool(base)
-        _POOL_CACHE[key] = poses
-        return poses
-    poses = []
-    for row in plan.view.scan(plan.dock):
-        point = row.get("point")
-        energy = row.get("energy_eh")
-        if point is None or energy is None:
-            continue
-        document = plan.view.reader.geom(plan.dock, point=point) or {}
-        atoms = tuple(tuple(atom) for atom in document.get("atoms") or [])
-        if atoms:
-            poses.append(pool.Pose(int(point), atoms, float(energy)))
-    _POOL_CACHE[key] = poses
-    return poses
 
 def _grid_key(grid: dict) -> tuple:
     return (grid["start"],
@@ -315,7 +245,7 @@ def worst_case_points(grids: list) -> int:
         for grid in grids)
 
 
-def merged_grids(old: list, new: list) -> tuple[list, int]:
+def replanned_grids(old: list, new: list) -> tuple[list, int]:
     """The re-planned grids: `old`'s that the new plan still wants, kept as
     they are, then the `new` ones it does not hold; and how many of `new` are
     new. A planned grid the new plan does not want leaves it, finished or

@@ -56,7 +56,7 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except `explore --status`: its document carries its own `schema`,
-currently 8. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 9. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy `explore` reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
@@ -69,7 +69,9 @@ and the top-level `stable`, `unstable`, `open_shell` and `screened`. Schema 8
 reports the route as `Candidates → coordinates → grids → guesses under the
 ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `computed`,
 `not_computed`, `guess`, `above_ceiling` and `attempts` under `grids`; the
-`scans` row key still names the grid folders under `scans/`. `explore --plan`
+`scans` row key still names the grid folders under `scans/`. Schema 9 renames the plan's and the funnel's `poses` to `aligned`, the number of
+Aligned ECs the plan holds (0 for one molecule, whose starts are its
+conformers), and adds the plan's `strained`. `explore --plan`
 and `--ts` also write
 `ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
 same projection (`schema`, `ranked`, `later_step`, `not_connected`,
@@ -77,21 +79,33 @@ same projection (`schema`, `ranked`, `later_step`, `not_connected`,
 table's `ts` column and each reaction heading's `ts/N` read it. The folder `ts/`
 is the view's own: one holding anything else is refused by name.
 `plan.json` is schema 8, with
-`schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `grids`,
-`conformers` and `crest`; schema 6 named a two-partner docking pose by the
-upstream conformers of its pair, so a `poses` row is `point`, `label`, `a`,
-`b`, `structure` and `energy_eh` (a one-molecule row keeps `side` and
-`guest`). Schema 7 replaces `scans` and `nested_bound` with `grids`: a grid
-row is `name`, `pose`, `answer`, `drivers`, `axes`, `atoms`, `changes`,
-`consequences` and `set`, and each axis is `atoms`, `kind`, `begin`, `end`,
+`schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `aligned`, `grids`,
+`conformers` and `crest`. A two-partner plan's `pool` names each partner's own
+pool, and its `poses` is empty and its `conformers` null: its starts are
+`aligned`, one entry per Aligned EC (`name`, `answer`, `signature`, `conformers`
+as `{"A": N, "B": M}`, `image`, `fit_cost`, `strained`, `forming`, `energy_eh`
+and `pairs`). `name` carries the set's signature, the conformer pair and a hash of
+the start's inputs; `answer` is the Candidate the start belongs to and
+`signature` its set's; `fit_cost` is the fit's cost, `strained` is true when it is
+above 2.0, `forming` lists each forming pair's `atoms`, `target` and relaxed
+`distance`, and `pairs` the set's changes as atom pairs in the start's
+numbering. A one-molecule plan holds `poses` (its Start pool, a row `point`,
+`label`, `structure`, `energy_eh`, with `side` and `guest` kept) and no
+starts. Schema 7 replaces `scans` and `nested_bound` with `grids`: a grid
+row is `name`, `start`, `answer`, `drivers`, `axes`, `atoms`, `changes`,
+`consequences` and `set`, `start` naming the Aligned EC in `aligned` (or, for one
+molecule, `p<N>` for pool member N) it scans from and `answer` its own Candidate, and each axis is `atoms`, `kind`, `begin`, `end`,
 `points` and `driver`. Schema 8 adds `donor` to a Transferred hydrogen's axis
 (`kind` `hydrogen`), as `atoms`, `begin` and `end`: the donor-H pair the axis
 lengthens while it shortens the H-acceptor `atoms`, from the start's donor-H
-distance to the start's H-acceptor distance. `grid.json`'s axes carry it too.
-The docking folder's `pool.json` is schema 2, its rows `point`, `a`, `b` and
-`structure`, and its `request.json` is schema 3, naming `conformers`, `poses`
-and `partners`, the two upstream jobs the folder's `a<N>-b<M>` jobs were made
-from. A grid folder holds `grid.json` (its schema, `name`, `pose`, `drivers`,
+distance to the start's H-acceptor distance, and replaces a grid's `pose` and
+the two-partner `poses` rows with `start` and `aligned`. `grid.json`'s axes carry
+`donor` too. Each start's folder `aligned/<name>/` holds `start.json` (its
+`schema`, `name`, `signature`, `input_hash`, `conformers`, `image`, `fit_cost`,
+`strained`, `forming`, `energy_eh` and `pairs`), the fit's input and the held
+relaxation. The docking folder's `pool.json` (written by `chemchi dock`) is
+schema 2, its rows `point`, `a`, `b` and `structure`.
+A grid folder holds `grid.json` (its schema, `name`, `start`, `drivers`,
 `axes`, `e_stop`, `rows`, `computed`, `not_computed`, `guess`, `guess_energy`,
 `above_ceiling`, `guesses`, `failed` and `failure`), the outer scan, and one
 `row-<N>` folder per row. `guesses` lists each guess the grid could make, as
@@ -125,11 +139,13 @@ else `null`.
 
 `explore --plan`, `--ts` and `--status` refuse a folder an older version
 planned, before they write or start anything: a `dock/g<N>` or `dock/h<N>`
-entry, or a `pool.json`, `plan.json` or `request.json` of another schema or
+entry, or a `pool.json` or `plan.json` of another schema or
 one that is malformed or unreadable, is named and the message ends `rerun the
 plan in a fresh folder`. A `plan.json` of an older schema is the one
 exception for `--plan`, which replaces it with grids, and for `--ts`, which
-exits 2 and names `explore FOLDER --plan`; `--ts` never replans by itself. A Candidate row whose TS job runs also carries `imaginary_modes`,
+exits 2 and names `explore FOLDER --plan`; `--ts` never replans by itself.
+`--status` reads no older plan: it exits 2 naming the plan's schema and ends
+`rerun the plan in a fresh folder`. A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under

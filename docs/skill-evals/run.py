@@ -3694,8 +3694,8 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
         axes = ", ".join(
             f"{axis['atoms'][0]}-{axis['atoms'][1]} {axis['begin']:.3f}"
             f"->{axis['end']:.3f}" for axis in grid["axes"])
-        print(f"grid {explore_shared.scan_folder_name(grid)}: pose "
-              f"{grid['pose']} axes {axes}")
+        print(f"grid {explore_shared.scan_folder_name(grid)}: start "
+              f"{grid['start']} axes {axes}")
     return 0
 
 

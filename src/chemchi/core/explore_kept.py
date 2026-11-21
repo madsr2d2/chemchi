@@ -44,8 +44,7 @@ def _scan_resolver(tree, document, plan, kept_candidates):
 
 def kept_sets(document: Candidates | dict | None, *,
               plan: Plan | dict | None = None,
-              tree: Path | str | None = None, sets: dict | None = None,
-              poses: dict | None = None) -> Kept:
+              tree: Path | str | None = None) -> Kept:
     """The kept set of the plan that now stands, for a derived record's
     reader: the signatures and ranks of every Candidate the document names,
     and the scans the plan lists. The Energy ceiling judges a Candidate's
@@ -80,7 +79,7 @@ def pool_record(tree: Path | str, source: str, poses: list | None = None,
     A two-partner plan's pool is per partner, and `name` reads that partner's
     own: a supplied one from `pool/<name>/`, while a partner whose conformers
     the plan derived or whose draft is its pose reads nothing."""
-    if source not in ("dock", "conf", "crest/A", "supplied"):
+    if source not in ("conf", "crest/A", "supplied"):
         return {"source": source}
     directory = Path(tree) / "pool" / name if name else Path(tree) / "pool"
     if poses is None:

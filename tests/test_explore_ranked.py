@@ -200,7 +200,7 @@ def test_ts_one_is_the_lowest_first_step():
         check("--status carries the same ranked rows, and still the ts count "
               "and each Candidate's ts path",
               code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and status["schema"] == 8 and status["ts"] == 9
+              and status["schema"] == 9 and status["ts"] == 9
               and [row["ts"] for row in status["candidates"]]
               == ["scans/p7-0-5/full"],
               f"{code} {status and status.get('ranked')} {err[-200:]}")

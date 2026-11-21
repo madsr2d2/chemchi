@@ -3262,7 +3262,7 @@ def test_the_known_limits_name_linear_interpolation():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        plan = _route_plan(scans=1, poses=1)
+        plan = _route_plan(scans=1, starts=1)
         _finish_scan(folder, plan["grids"][0])
         # The route report reads a plan-start marker from the grid's own
         # `scan/job.out`; write it so this reads the started route.
@@ -3277,7 +3277,7 @@ def test_the_known_limits_name_linear_interpolation():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        plan = _route_plan(scans=1, poses=1)
+        plan = _route_plan(scans=1, starts=1)
         _finish_scan(folder, plan["grids"][0])
         started = (folder / "scans"
                    / exshared.scan_folder_name(plan["grids"][0]) / "scan")
@@ -4300,7 +4300,7 @@ def test_the_funnel_reads_the_route():
               "grids 2, guesses 2, under the ceiling 2, gate passed 1, "
               "saddles 2, verified 1",
               funnel == {"candidates": 2, "coordinates": 1, "grids": 2,
-                         "under_ceiling": 2, "poses": 0, "scans": 2,
+                         "under_ceiling": 2, "aligned": 2, "scans": 2,
                          "guesses": 2, "gate_passed": 1, "saddles": 2,
                          "verified": 1},
               f"{funnel}")
@@ -4324,10 +4324,10 @@ def test_the_route_table_marks_a_symmetry_image():
         plan = {"schema": 8, "solvent": None, "ceiling": 250.0, "starts": 2,
                 "poses": [{"point": 1}, {"point": 2}],
                 "grids": [
-                    {"name": "p1-0-5", "pose": 1, "answer": 2,
+                    {"name": "p1-0-5", "start": "p1", "answer": 2,
                      "drivers": [[0, 5]], "axes": [], "atoms": [0, 5],
                      "changes": [], "consequences": [], "set": []},
-                    {"name": "p2-0-5", "pose": 2, "answer": 1,
+                    {"name": "p2-0-5", "start": "p2", "answer": 1,
                      "drivers": [[0, 5]], "axes": [], "atoms": [0, 5],
                      "changes": [], "consequences": [], "set": []}]}
         saddles = []
@@ -4461,6 +4461,163 @@ def test_status_is_quick_on_a_large_route():
               f"{code} {len(status.get('saddles') or [])} {err[-300:]}")
         check("it starts no more than five processes itself",
               len(started) <= 5, f"{len(started)} {started[:8]}")
+
+
+def test_status_returns_each_of_many_grids_under_its_own_candidate():
+    print("\n#558: --status on 210 starts puts each grid under its own "
+          "Candidate, and opens each start's record at most once")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        base = document["candidates"][0]
+        document["candidates"] = [
+            {**json.loads(json.dumps(base)), "rank": rank,
+             "changes": [{"kind": "formed", "atoms": [["A", 0], ["B", rank]]}]}
+            for rank in range(1, 21)]
+        (folder / "candidates.json").write_text(json.dumps(document))
+        # Candidate k holds k starts and k grids: 210 in all, so a grid placed
+        # under any other Candidate changes that Candidate's count.
+        aligned, grids = [], []
+        for rank in range(1, 21):
+            for number in range(rank):
+                start = f"s{rank:02d}-a{number + 1}b1-{rank * 100 + number:08x}"
+                directory = folder / "aligned" / start
+                directory.mkdir(parents=True)
+                (directory / "start.json").write_text(json.dumps({
+                    "schema": 1, "name": start}))
+                aligned.append({"name": start, "answer": rank,
+                                "strained": False})
+                grids.append({
+                    "name": f"{start}-g-{number:08x}", "start": start,
+                    "answer": rank, "drivers": [[0, rank]],
+                    "axes": [{"atoms": [0, rank], "kind": "approach",
+                              "begin": 2.0, "end": 1.82, "points": 2,
+                              "driver": 0}],
+                    "atoms": [0, rank], "changes": [], "consequences": [],
+                    "set": document["candidates"][rank - 1]["changes"]})
+        plan = {"schema": exshared.PLAN_SCHEMA, "solvent": None,
+                "ceiling": 250.0, "starts": 2, "pool": {}, "poses": [],
+                "aligned": aligned, "grids": grids, "conformers": None,
+                "crest": {}}
+        exrecords.write_plan(folder, plan)
+        opened: dict = {}
+        real_read_text = Path.read_text
+        real_read_bytes = Path.read_bytes
+
+        def counted_text(self, *args, **kwargs):
+            if "aligned" in self.parts:
+                opened[str(self)] = opened.get(str(self), 0) + 1
+            return real_read_text(self, *args, **kwargs)
+
+        def counted_bytes(self, *args, **kwargs):
+            if "aligned" in self.parts:
+                opened[str(self)] = opened.get(str(self), 0) + 1
+            return real_read_bytes(self, *args, **kwargs)
+
+        Path.read_text, Path.read_bytes = counted_text, counted_bytes
+        started = time.time()
+        try:
+            code, status, err = run_json([
+                "--root", str(root), "--liveness", "mtime", "--no-cache",
+                "explore", str(folder), "--status", "--all"])
+        finally:
+            Path.read_text, Path.read_bytes = real_read_text, real_read_bytes
+        took = time.time() - started
+        print(f"  --status on 210 starts: {took:.2f} s")
+        rows = {row["rank"]: row for row in (status or {}).get("candidates") or []}
+        check("each Candidate's row counts exactly its own grids",
+              code == 0 and len(rows) == 20
+              and all(rows[rank]["scans"] == rank for rank in rows),
+              f"{code} {[(r, rows[r]['scans']) for r in sorted(rows)]} "
+              f"{err[-200:]}")
+        check("status counts 210 starts and 210 grids",
+              (status or {}).get("plan", {}).get("aligned") == 210
+              and (status or {}).get("funnel", {}).get("aligned") == 210
+              and (status or {}).get("plan", {}).get("grids") == 210,
+              f"{(status or {}).get('plan')} {(status or {}).get('funnel')}")
+        check("status opens each start's record at most once",
+              all(count <= 1 for count in opened.values()),
+              f"{[(path, count) for path, count in opened.items() if count > 1][:3]}")
+
+
+def test_a_grid_named_p7_is_not_read_as_pose_7():
+    print("\n#558: nothing parses a pose number from a grid's folder name")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        name = "p7-g-0000000a"
+        plan = {**_route_plan(scans=1, starts=1),
+                "grids": [{**_route_plan(scans=1)["grids"][0],
+                           "name": name, "start": "s-fixture-1"}]}
+        exrecords.write_plan(folder, plan)
+        _route_saddle(folder, name, bench_pair_atoms(2.10),
+                      bench_pair_atoms(1.40), energy=-75.0)
+        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        text = exstatus.render_route_table(document, plan, saddles, tree=folder)
+        seed = next((line for line in text.splitlines()
+                     if line.startswith(f"- `{name}`")), "")
+        check("the seed-set line names the grid and no pose",
+              bool(seed) and "pose" not in seed and "7" not in seed.split("`")[2],
+              f"{seed!r}")
+
+
+def test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate():
+    print("\n#558: a grid's records filter by the plan that now stands: a "
+          "Candidate the document no longer names has no start or grid in the "
+          "plan, status or --ts, though its folders remain")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _flexible_route_folder(root, 3, 2)
+        owners = sorted({grid["answer"] for grid in plan["grids"]})
+        check("the first plan holds grids of several Candidates",
+              len(owners) >= 2, f"{owners}")
+        kept = owners[0]
+        old_names = {entry["name"] for entry in plan["aligned"]
+                     if entry["answer"] != kept}
+        document = json.loads((folder / "candidates.json").read_text())
+        document["candidates"] = [candidate for candidate in
+                                  document["candidates"]
+                                  if candidate["rank"] == kept]
+        (folder / "candidates.json").write_text(json.dumps(document))
+        code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                         "--starts", "2")
+        narrowed = json.loads((folder / "plan.json").read_text())
+        check("the narrower plan holds only the kept Candidate's starts and "
+              "grids",
+              code == 0 and narrowed["aligned"]
+              and {entry["answer"] for entry in narrowed["aligned"]} == {kept}
+              and {grid["answer"] for grid in narrowed["grids"]} == {kept},
+              f"{code} {sorted({e['answer'] for e in narrowed['aligned']})} "
+              f"{(out + err)[-300:]}")
+        check("the gone Candidate's start folders remain on disk",
+              all((folder / "aligned" / name).is_dir() for name in old_names),
+              f"{sorted(old_names)[:3]}")
+        code, status, err = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        listed = {grid["name"] for grid in (status or {}).get("grids") or []}
+        check("--status lists only the kept Candidate's grids",
+              code == 0 and listed == {exshared.scan_folder_name(grid)
+                                       for grid in narrowed["grids"]},
+              f"{code} {sorted(listed)[:4]} {err[-200:]}")
+        modes = {exshared.scan_folder_name(grid): "last"
+                 for grid in narrowed["grids"]}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        ran = {path.name for path in (folder / "scans").iterdir()}
+        check("--ts runs only the kept Candidate's grids",
+              code == 0 and ran == set(modes), f"{code} {sorted(ran)[:4]} "
+              f"{(out + err)[-200:]}")
 
 
 def test_status_starts_no_process_with_crest_searches():
@@ -6299,6 +6456,9 @@ TESTS = [
     "test_the_route_table_marks_a_symmetry_image",
     "test_the_route_adds_little_between_jobs",
     "test_status_is_quick_on_a_large_route",
+    "test_status_returns_each_of_many_grids_under_its_own_candidate",
+    "test_a_grid_named_p7_is_not_read_as_pose_7",
+    "test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate",
     "test_status_starts_no_process_with_crest_searches",
     "test_lowering_starts_keeps_a_found_ts",
     "test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed",

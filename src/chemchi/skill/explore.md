@@ -422,7 +422,7 @@ IRC-local barrier and its state instead, and its saddles leave the height blank,
 the partners. Every saddle lists its Candidate, `scan` kind, height, IRC-local barrier, end energies, imaginary modes,
 verification, reaction and `ts/N`: verified First-step saddles are numbered by stored height, `ts/1` the lowest, as
 `ts/<N>` links beside `ts/index.json` and `--status --json`'s `ranked`. `Unverified saddles (--no-irc)`, `H atom lost`
-and `No change of bonds` name their sections; a pose that reacted before a scan is listed once as `barrierless`. `##
+and `No change of bonds` name their sections. `##
 Known limits` closes the file.
 
 Every height and IRC-local barrier is a starting point, not a result: name

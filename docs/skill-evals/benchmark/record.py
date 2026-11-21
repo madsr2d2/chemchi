@@ -244,7 +244,7 @@ def funnel_agent(document: dict, outcomes: list) -> dict:
 
 
 EXPLORATION_FUNNEL = ("Candidates", "coordinates", "grids",
-                      "under the ceiling", "poses", "TS guesses",
+                      "under the ceiling", "aligned", "TS guesses",
                       "gate passed", "distinct saddles", "verified",
                       "grid points computed", "grid points stopped",
                       "reference reached")

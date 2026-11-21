@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    dock_poses,
     skill_body,
     BENCH_MAPPED_ETHANE_354,
     BRIDGE,
@@ -74,6 +75,7 @@ from support.fixtures import (
     _route_plan,
     _route_plan_run,
     _route_prepare,
+    _bridged_h_atoms,
     _route_saddle,
     _route_table_folder,
     _route_ts,
@@ -139,9 +141,9 @@ import json
 import os
 import sys
 import tempfile
-from chemchi.core import explore_records as exrecords, explore_shared as exshared, explore_species as exspecies, explore_status as exstatus
+from chemchi.core import explore_records as exrecords, explore_shared as exshared, explore_status as exstatus
 from chemchi.core import explore_records
-from chemchi.core import explore_kept as exkept, explore_pools as expools
+from chemchi.core import explore_kept as exkept
 
 _JOBS_LIST_MODULES = ("chemchi.tui.jobslist", "chemchi.tui.jobtree")
 
@@ -242,7 +244,7 @@ def _status_findings_folder(root):
         "schema": exshared.PLAN_SCHEMA, "solvent": None, "ceiling": 250.0,
         "starts": 2, "poses": [{"point": 1}],
         "grids": [{
-            "name": "p1-g-test", "pose": 1, "answer": 2,
+            "name": "p1-g-test", "start": "p1", "answer": 2,
             "drivers": [[0, 5]],
             "axes": [{"atoms": [0, 5], "kind": "approach", "begin": 2.0,
                       "end": 1.82, "points": 2, "driver": 0}],
@@ -273,7 +275,7 @@ def test_the_xtb_pool_numbers_poses_by_energy():
                                 (-40.99, _xtb_pool_atoms(2.0))])
         xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0)),
                                 (-40.5, _xtb_pool_atoms(4.0))])
-        poses = expools.dock_pool(dock)
+        poses = dock_poses(dock)
         check("the four poses are one list by ascending energy",
               [(pose.index, pose.label) for pose in poses] == [
                   (1, "guest 2 · structure 1"), (2, "guest 1 · structure 1"),
@@ -296,12 +298,9 @@ def test_the_xtb_pool_numbers_poses_by_energy():
 
 
 def test_a_reacted_xtb_pose_is_never_a_start():
-    print("\n#358: a reacted xtb pose is no start and is reported once per "
-          "reaction")
-    import json
+    print("\n#358: a reacted xtb pose is no start")
     import tempfile
     from pathlib import Path
-    from types import SimpleNamespace
     from chemchi.core import pool
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -316,18 +315,11 @@ def test_a_reacted_xtb_pose_is_never_a_start():
         pair_dock_job(dock, 1, 1, [(-41.0, bench_pair_atoms(1.20)),
                                 (-40.9, bench_pair_atoms(1.20)),
                                 (-40.8, bench_pair_at(2.0))])
-        document = json.loads((tree / "candidates.json").read_text())
         setdoc = explore_records.read_set(tree / "c1" / "set.json")
-        poses = expools.dock_pool(dock)
+        poses = dock_poses(dock)
         starts = pool.shortlist(setdoc, poses)
         check("the reacted poses are not a start",
               [pose.index for pose in starts] == [3], f"{[p.index for p in starts]}")
-        plan = SimpleNamespace(tree=tree, dock="dock",
-                               view=SimpleNamespace(tree=str(tree)))
-        reactions = exspecies.docking_reactions(None, tree, document, plan=plan)
-        check("the other reaction is reported once, naming both its poses",
-              len(reactions) == 1 and reactions[0]["poses"] == [1, 2],
-              f"{reactions}")
 
 
 def test_a_path_is_listed_and_drawn():
@@ -3001,32 +2993,13 @@ def test_the_seed_set_is_in_the_table():
         text = exstatus.render_route_table(document, _route_plan(),
                                           [record], tree=folder)
         seed = text.split("## Seed set", 1)[-1].split("## Known limits", 1)[0]
-        check("the Seed set names the pose, TS and minimised ends",
-              "## Seed set" in text and "pose 1" in seed
+        check("the Seed set names the grid, TS and minimised ends",
+              "## Seed set" in text and "`p1-0-5`" in seed
+              and "pose" not in seed
               and record["job"] in seed
               and record["ends"]["rc"] + ".xyz" in seed
               and record["ends"]["pc"] + ".xyz" in seed,
               seed[:500])
-
-
-def test_a_reacted_pose_with_a_candidates_product_is_in_the_table():
-    print("\n#358: a posed that reacted while docking is in the table even "
-          "when its product is a Candidate's")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_atoms(1.52)])
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = _route_ts(root, folder, standins, xtb)
-        table = (folder / "explore.md").read_text()
-        check("explore.md reports the reacted pose",
-              code == 0 and "barrierless" in table,
-              f"{code} {table[:300]} {(out + err)[-200:]}")
 
 
 def test_a_charged_candidate_is_planned_like_any_other():
@@ -3273,7 +3246,8 @@ def test_crest_runs_gfnff_dynamics_and_gfn2_optimisation():
 
 
 def test_a_merged_candidates_set_can_be_the_hit():
-    print("\n#379: the IRC is c1's reaction on c2's scan, and it is a hit for c1")
+    print("\n#379: the IRC is c1's reaction on c2's scan: it is a hit for c1 and "
+          "is credited to c2, and a Later step is credited to neither")
     import json
     import tempfile
     from pathlib import Path
@@ -3308,6 +3282,20 @@ def test_a_merged_candidates_set_can_be_the_hit():
               f"of {one},{two}")
         check("c1 reads a hit from its merged guess",
               rows[1]["stage"] == "hit", f"{rows[1]}")
+        check("c2, whose own guess reached the same saddle, is credited with it "
+              "too",
+              rows[2]["saddles"] == 1 and rows[2]["stage"] == "hit",
+              f"{rows[2]}")
+        # A saddle whose IRC ends are both past the partners is a Later step:
+        # it is no hit for any Candidate its guess belongs to.
+        _route_saddle(folder, "p3-0-5", bench_pair_atoms(1.40),
+                      _bridged_h_atoms(), energy=-75.0004)
+        later = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        record = next(item for item in later if item.scan == "p3-0-5")
+        marks = exstatus.route_marks(folder, document, record, None, {1, 2})
+        check("a Later step is no hit for either Candidate",
+              marks["hit"] is False and marks["first_step"] is False,
+              f"{marks}")
 
 
 def test_host_point_writes_only_guest_jobs():
@@ -4124,7 +4112,6 @@ BLACK_BOX_TESTS = [
     'test_a_thin_reused_search_is_refused_by_the_floor',
     'test_a_partner_of_unknown_charge_is_a_one_line_refusal',
     'test_a_refused_or_missing_partner_is_a_usage_error',
-    'test_a_reacted_pose_with_a_candidates_product_is_in_the_table',
     'test_a_charged_candidate_is_planned_like_any_other',
     'test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search',
     'test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair',
@@ -4207,7 +4194,6 @@ TESTS = [
     "test_a_refused_or_missing_partner_is_a_usage_error",
     "test_hit_is_the_answering_candidates_set",
     "test_the_seed_set_is_in_the_table",
-    "test_a_reacted_pose_with_a_candidates_product_is_in_the_table",
     "test_a_charged_candidate_is_planned_like_any_other",
     "test_a_crash_in_one_guess_ends_only_it",
     "test_timings_hold_only_jobs_started",

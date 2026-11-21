@@ -741,7 +741,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         grids, no_grid = explanning.plan_grids(
             document, sets, poses, starts, tree=folder)
         old = exrecords.read_plan(folder)
-        merged, fresh = explanning.merged_grids(
+        merged, fresh = explanning.replanned_grids(
             old.grids if old else [], grids)
         exrecords.write_plan(folder, {
             "schema": exshared.PLAN_SCHEMA,
@@ -1175,7 +1175,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         notes.extend(start_notes)
         grids, no_grid = explanning.plan_start_grids(document, built)
         old = exrecords.read_plan(folder)
-        merged, fresh = explanning.merged_grids(
+        merged, fresh = explanning.replanned_grids(
             old.grids if old else [], grids)
         exrecords.write_plan(folder, {
             "schema": exshared.PLAN_SCHEMA,

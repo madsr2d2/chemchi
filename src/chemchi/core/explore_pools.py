@@ -1,37 +1,12 @@
-"""The Start pool a plan's source holds: the poses of an xTB docking, of a
-rigid molecule's conformers, of a finished conformer search or of a supplied
-pool, read from the folder."""
+"""The Start pool a plan's source holds: the conformers of a rigid molecule,
+of a finished conformer search or of a supplied pool, read from the folder."""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from . import paths, pool
+from . import pool
 from .geometry import read_xyz, read_xyz_frames
-
-
-def dock_pool(directory: Path, pin: bool = True) -> list:
-    """The Start pool an xTB docking folder holds: one `Pose` per final
-    structure of every finished `a<N>-b<M>` pair job at its pinned number, so
-    `A<N> · B<M>, structure S` names each. A job that has not finished, or
-    failed, holds no pose. A folder of an unlabelled standalone docking's
-    `g<N>` and `h<N>` jobs reads as `guest N · structure M` and `host N ·
-    structure M`.
-
-    With `pin`, a pair pose's number is recorded in `dock/pool.json` the first
-    time the docking is read: a pair that finishes later takes the next
-    numbers, and a rerun never changes the pose an existing start refers to.
-    A read passes `pin=False`, so only `--plan` pins."""
-    found = paths.pinned_dock_poses(directory, pin=pin)
-    poses = []
-    for point, who, structure, energy, atoms, _source in found:
-        if who[0] == "pair":
-            poses.append(pool.Pose(point, atoms, energy, structure=structure,
-                                   a=who[1], b=who[2]))
-        else:
-            poses.append(pool.Pose(point, atoms, energy, guest=who[1],
-                                   structure=structure, side=who[0]))
-    return poses
 
 
 def text_energy(text: str) -> float | None:
@@ -132,9 +107,9 @@ def supplied_pool(directory: Path) -> list:
 
 
 def source_poses(tree: Path | str, source: str) -> list:
-    """The Start pool a plan's `pool.source` names: `dock` for two partners,
-    `conf` for a rigid one molecule, `crest/A` for a flexible one and
-    `supplied` for conformers copied from a finished search."""
+    """The Start pool a plan's `pool.source` names: `conf` for a rigid one
+    molecule, `crest/A` for a flexible one and `supplied` for conformers
+    copied from a finished search; any other source holds none."""
     tree = Path(tree)
     if source == "conf":
         return conf_pool(tree / "conf")
@@ -142,4 +117,4 @@ def source_poses(tree: Path | str, source: str) -> list:
         return crest_pool(tree / "crest" / "A")
     if source == "supplied":
         return supplied_pool(tree / "pool")
-    return dock_pool(tree / "dock", pin=False)
+    return []

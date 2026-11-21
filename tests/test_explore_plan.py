@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    dock_poses,
     BENCH_CREST_LOG,
     DONE,
     SET_TOP_KEYS,
@@ -97,9 +98,9 @@ import signal
 import subprocess
 import sys
 import tempfile
-from chemchi.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
 from chemchi.core import explore_records
-from chemchi.core import explore_kept as exkept, explore_pools as expools
+from chemchi.core import explore_kept as exkept
 
 def _cumulative_docker_job(root):
     """An ORCA-DOCKER job with two guests docked cumulatively: each section's
@@ -2141,8 +2142,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         code3, text, err3 = explore_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
-        check("--status --json's pool is additive, under STATUS_SCHEMA 8",
-              code2 == 0 and status is not None and status["schema"] == 8
+        check("--status --json's pool is additive, under STATUS_SCHEMA 9",
+              code2 == 0 and status is not None and status["schema"] == 9
               and status["pool"] == {"source": "conf", "members": len(members),
                                      "lowest_eh": lowest},
               f"{code2} {status and status.get('pool')} "
@@ -2745,8 +2746,8 @@ def test_status_without_a_plan_prints_only_the_count():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
-        check("--json without --all keeps every row under STATUS_SCHEMA 8",
-              code == 0 and status.get("schema") == 8
+        check("--json without --all keeps every row under STATUS_SCHEMA 9",
+              code == 0 and status.get("schema") == 9
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -2801,8 +2802,8 @@ def test_explore_status_names_the_plan_and_saddles():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the status is schema 8",
-              code == 0 and status.get("schema") == 8,
+        check("the status is schema 9",
+              code == 0 and status.get("schema") == 9,
               f"{code} {status and status.get('schema')} {err[-200:]}")
         check("it names the plan's grids, their facts and the saddle",
               status.get("plan", {}).get("grids") == 1
@@ -2850,12 +2851,12 @@ def test_a_rerun_with_more_conformers_keeps_existing_poses():
             _finish_dock_job(root / "dock" / f"a1-b{number}",
                              -41.0 - number / 100)
         first = [(pose.index, pose.label)
-                 for pose in expools.dock_pool(root / "dock")]
+                 for pose in dock_poses(root / "dock")]
         code2, out2, err2 = dock("--guest-points", "1,2,3,4", "--add")
         check("the rerun adds the fourth job", code2 == 0, f"{out2}{err2}")
         _finish_dock_job(root / "dock" / "a1-b4", -42.0)
         second = [(pose.index, pose.label)
-                  for pose in expools.dock_pool(root / "dock")]
+                  for pose in dock_poses(root / "dock")]
         check("the rerun adds the fourth job and keeps the first three",
               code == 0 and code2 == 0
               and sorted(path.name for path in (root / "dock").iterdir()
@@ -2908,7 +2909,6 @@ def test_pair_pool_readers_preserve_pins_and_freshness():
           "names poses by their pair, and a change on either axis is seen")
     import tempfile
     from pathlib import Path
-    from types import SimpleNamespace
     from chemchi.core import pool
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2916,7 +2916,7 @@ def test_pair_pool_readers_preserve_pins_and_freshness():
         dock = root / "reaction" / "dock"
         pair_dock_job(dock, 1, 1, [(-41.0, bench_pair_at(2.0))])
         pair_dock_job(dock, 2, 1, [(-41.5, bench_pair_at(2.3))])
-        first = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
+        first = [(pose.index, pose.label) for pose in dock_poses(dock)]
         check("the first read numbers the poses by energy and names their pair",
               first == [(1, "A2 \u00b7 B1, structure 1"),
                         (2, "A1 \u00b7 B1, structure 1")], f"{first}")
@@ -2927,23 +2927,12 @@ def test_pair_pool_readers_preserve_pins_and_freshness():
                   {"point": 2, "a": 1, "b": 1, "structure": 1}]}, f"{pinned}")
         # A later arrival with the lowest energy of all appends; no pose moves.
         pair_dock_job(dock, 1, 2, [(-42.0, bench_pair_at(2.6))])
-        second = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
+        second = [(pose.index, pose.label) for pose in dock_poses(dock)]
         check("a late lower-energy pair takes the next point and renumbers none",
               second == [*first, (3, "A1 \u00b7 B2, structure 1")], f"{second}")
         check("it is pinned as a row of its own",
               json.loads((dock / "pool.json").read_text())["poses"][2]
               == {"point": 3, "a": 1, "b": 2, "structure": 1}, f"{pinned}")
-
-        # The cache of a plan's pool reads sees a job added on either axis.
-        plan = SimpleNamespace(dock="dock",
-                               view=SimpleNamespace(tree=str(dock.parent)))
-        seen = [len(explanning.pool_poses(plan))]
-        pair_dock_job(dock, 3, 1, [(-40.0, bench_pair_at(2.9))])
-        seen.append(len(explanning.pool_poses(plan)))
-        pair_dock_job(dock, 1, 3, [(-39.0, bench_pair_at(3.2))])
-        seen.append(len(explanning.pool_poses(plan)))
-        check("a new A conformer and then a new B conformer each change the "
-              "cached read", seen == [3, 4, 5], f"{seen}")
 
         # Reads write nothing: geom, energies and status leave pool.json as it is.
         bytes_before = (dock / "pool.json").read_bytes()

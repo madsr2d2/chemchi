@@ -1917,6 +1917,25 @@ def bench_arm_entry():
                         forming=[[1, 6]])
 
 
+def dock_poses(directory, pin=True):
+    """The poses a docking folder holds, one `Pose` per final structure of
+    every finished pair job at its pinned number (or of an unlabelled
+    docking's `g<N>` and `h<N>` jobs), as `geom --point` and `energies` number
+    them: the reader a test of those commands compares against."""
+    from chemchi.core import paths, pool
+
+    poses = []
+    for point, who, structure, energy, atoms, _source in (
+            paths.pinned_dock_poses(directory, pin=pin)):
+        if who[0] == "pair":
+            poses.append(pool.Pose(point, atoms, energy, structure=structure,
+                                   a=who[1], b=who[2]))
+        else:
+            poses.append(pool.Pose(point, atoms, energy, guest=who[1],
+                                   structure=structure, side=who[0]))
+    return poses
+
+
 def bench_arm_prepare(root, entry_id="S2", entry=None):
     """The route's prepared outputs for an exploration tree: the partner jobs,
     a filled candidates.json, a finished xtb pool, a reference, and the ORCA
@@ -1939,7 +1958,7 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
         "schema": 1, "energy_eh": -150.0, "partners": []}))
     pair_dock_job(tree / "dock", 1, 1, [(-41.0, bench_pair_atoms(2.00))])
     setdoc = explore_records.read_set(tree / "c1" / "set.json")
-    poses = expools.dock_pool(tree / "dock")
+    poses = dock_poses(tree / "dock")
     grids, _no_grid = explanning.plan_grids(document, {1: setdoc}, poses, 3)
     modes = {exshared.scan_folder_name(grid): "last" for grid in grids}
     chosen = next((grid for grid in grids
@@ -2066,7 +2085,7 @@ import textwrap
 from support.runner import HERE
 from chemchi.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_species as exspecies
 from chemchi.core import explore_records
-from chemchi.core import explore_pools as expools, explore_shared as exshared
+from chemchi.core import explore_shared as exshared
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
               "numpy", "PIL", "psutil")
@@ -3564,7 +3583,7 @@ def _finish_scan(tree, scan):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "grid.json").write_text(json.dumps({
         "schema": 1, "name": exshared.scan_folder_name(scan),
-        "pose": scan.get("pose", 1), "drivers": scan.get("drivers") or [],
+        "start": scan.get("start", ""), "drivers": scan.get("drivers") or [],
         "axes": scan.get("axes") or [], "e_stop": None, "rows": [],
         "computed": 0, "not_computed": 0, "guess": None,
         "guess_energy": None, "above_ceiling": False}) + "\n")
@@ -3808,17 +3827,19 @@ def _hh_pair_atoms(second_pair=False):
     return atoms
 
 
-def _route_plan(scans=3, poses=2):
-    """A written plan with `scans` grid rows and `poses` pose rows, for the
+def _route_plan(scans=3, starts=2):
+    """A written plan with `scans` grid rows and `starts` Aligned ECs, for the
     status and table readers."""
-    grids = [{"name": f"p1-{number}-{number + 5}", "pose": 1,
+    grids = [{"name": f"p1-{number}-{number + 5}", "start": "s-fixture-1",
               "answer": 1, "drivers": [[number, number + 5]],
               "axes": [{"atoms": [number, number + 5], "kind": "approach",
                         "begin": 2.0, "end": 1.82, "points": 3, "driver": 0}],
               "atoms": [0, 5], "changes": [], "consequences": [], "set": []}
              for number in range(scans)]
     return {"schema": 8, "solvent": None, "ceiling": 250.0, "starts": 2,
-            "poses": [{"point": index + 1} for index in range(poses)],
+            "poses": [],
+            "aligned": [{"name": f"s-fixture-{index + 1}", "answer": 1,
+                         "strained": False} for index in range(starts)],
             "grids": grids, "conformers": 10, "crest": {}}
 
 
@@ -4018,8 +4039,8 @@ def _prepare_two_dock_jobs(root, folder):
 
 
 def _status_cost_folder(root, candidates=27, scans=300):
-    """A planned folder with `candidates` sets on disk and a 45-job pool,
-    for the status cost tests (#380, finding 4)."""
+    """A planned folder with `candidates` sets on disk and `scans` grids over
+    45 starts, for the status cost tests (#380, finding 4)."""
 
     folder, plan, _standins, _xtb = _route_folder(
         root, [{"rank": 1, "entry": _explore_entry(False),
@@ -4034,13 +4055,9 @@ def _status_cost_folder(root, candidates=27, scans=300):
     for number in range(candidates):
         (folder / f"c{number + 1}").mkdir(exist_ok=True)
         (folder / f"c{number + 1}" / "set.json").write_text(set_text)
-    for number in range(44):
-        pair_dock_job(folder / "dock", 1, number + 2,
-                      [(-41.0 - 0.01 * number,
-                        bench_pair_at(2.0 + 0.01 * number))])
     (folder / "candidates.json").write_text(json.dumps(document))
-    grids = [{**plan["grids"][0], "name": f"p{1 + number % 45}-g-{number:08x}",
-              "pose": 1 + number % 45, "answer": 1,
+    grids = [{**plan["grids"][0], "name": f"s{number % 45}-g-{number:08x}",
+              "start": f"s{number % 45}", "answer": 1,
               "drivers": [[number, number + 1]]}
              for number in range(scans)]
     exrecords.write_plan(folder, {**plan, "grids": grids})

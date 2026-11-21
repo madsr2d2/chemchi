@@ -457,7 +457,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             "coordinates": funnel.get("coordinates", 0),
             "grids": funnel.get("grids", 0),
             "under the ceiling": funnel.get("under_ceiling", 0),
-            "poses": funnel.get("poses", 0),
+            "aligned": funnel.get("aligned", 0),
             "TS guesses": funnel.get("guesses", 0),
             "gate passed": funnel.get("gate_passed", 0),
             "distinct saddles": funnel.get("saddles", 0),

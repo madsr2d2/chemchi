@@ -50,7 +50,6 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/explore_plan.py` | `_record_consent` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `src/chemchi/core/explore_plan.py` | `module` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
 | `src/chemchi/core/explore_pools.py` | `conf_pool` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
-| `src/chemchi/core/explore_pools.py` | `dock_pool` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/explore_pools.py` | `module` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/core/explore_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/explore_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |

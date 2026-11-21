@@ -43,8 +43,9 @@ EXAMPLE = "chemchi explore reaction --plan --solvent water"
 # command carries: 2 added `candidates`, one row per Candidate; 3 reads every
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
 # scans, saddles, funnel and reactions, and pins the route row keys; 5 adds
-# `notes`, the scans whose held frame fell back to the pose.
-STATUS_SCHEMA = 8
+# `notes`, the scans whose held frame fell back to the pose; 9 renames the
+# plan's and the funnel's `poses` to `aligned` and adds the plan's `strained`.
+STATUS_SCHEMA = 9
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -191,7 +192,9 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
 
     if counts.get("plan"):
         plan = counts["plan"]
-        lines.append(f"plan: {plan['grids']} grids \u00b7 {plan['poses']} poses "
+        built = (f" \u00b7 {plan['aligned']} Aligned ECs "
+                 f"({plan['strained']} strained)" if plan["aligned"] else "")
+        lines.append(f"plan: {plan['grids']} grids{built} "
                      f"\u00b7 {plan['starts']} starts")
         pool = counts.get("pool") or {}
         if pool.get("source") in ("conf", "supplied"):
@@ -267,7 +270,7 @@ def _render(answer: ExploreAnswer) -> Result:
                   kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED)
 
 
-def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912, PLR0915
+def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
     """Run the tier the request asks for: the plan, the TS search, or a
     report of where the folder stands."""
     chain.reset_children()
@@ -299,11 +302,8 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
         if flags.plan or flags.ts or flags.status:
             # Before anything is stored, written or started: a folder an older
             # version made is read by no tier of this one.
-            plan_schemas = ((exshared.PLAN_SCHEMA, 6) if flags.status
-                            else (exshared.PLAN_SCHEMA,))
             problem = exrecords.unsupported_tree(
-                flags.folder, plan_schemas=plan_schemas,
-                plan_older_ok=not flags.status)
+                flags.folder, plan_older_ok=not flags.status)
             if problem is not None:
                 raise UsageError(f"explore --{tier}: {problem}: "
                                  f"{exrecords.FRESH_FOLDER}")

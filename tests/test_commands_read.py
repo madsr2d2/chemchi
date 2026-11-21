@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    dock_poses,
     ACETATE_XYZ,
     CREST_DONE_LOG,
     CREST_HEAD,
@@ -58,7 +59,6 @@ from support.fixtures import (
     _molecule_pool_document,
     _multilayer_mode_job,
     _normal_modes,
-    _one_candidate,
     _one_molecule_image_document,
     _one_partner_draft,
     _opt,
@@ -107,8 +107,7 @@ import json
 import os
 import tempfile
 from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
-from chemchi.core import explore_records
-from chemchi.core import explore_kept as exkept, explore_pools as expools
+from chemchi.core import explore_kept as exkept
 
 _ITERATION_LIMIT_BOX = (
     "       The optimization did not converge but reached the maximum number of\n"
@@ -2290,7 +2289,7 @@ def test_status_cost_on_a_large_document():
                         "above_ceiling": False, "open_shell": False}}
             for number in range(800)]
         grids = [{
-            "name": f"p1-g-{number:08x}", "pose": 1, "answer": number + 1,
+            "name": f"s1-g-{number:08x}", "start": "s1", "answer": number + 1,
             "drivers": [[number, number + 1]],
             "axes": [{"atoms": [number, number + 1], "kind": "approach",
                       "begin": 2.0, "end": 1.82, "points": 2, "driver": 0}],
@@ -2392,15 +2391,15 @@ def test_no_irc_reads_unverified():
               record["verified"] is False and record["no_irc"] is True
               and "## Unverified saddles (--no-irc)" in text,
               f"{record} {text[:500]}")
-        check("--status --json marks it unverified and uses schema 8",
-              code_status == 0 and status.get("schema") == 8
+        check("--status --json marks it unverified and uses schema 9",
+              code_status == 0 and status.get("schema") == 9
               and status["candidates"][0]["stage"] == "unverified",
               f"{code_status} {status} {err_status[-200:]}")
 
 
 def test_no_peak_is_never_barrierless():
-    print("\n#358: a Candidate with no guess reads no peak; barrierless comes "
-          "only from a reacted pool pose")
+    print("\n#558: a grid whose highest point is its start gives no guess, and "
+          "its Candidate reads no peak, never barrierless")
     import tempfile
     from pathlib import Path
 
@@ -2424,26 +2423,13 @@ def test_no_peak_is_never_barrierless():
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         text = (folder / "explore.md").read_text()
-        check("the Candidate reads no peak, never barrierless",
+        check("the Candidate reads no peak, never barrierless, and the table has "
+              "no docking section",
               code == 0 and code_status == 0
               and status["candidates"][0]["stage"] == "no peak"
-              and "barrierless" not in text,
+              and "barrierless" not in text
+              and "Reactions seen while docking" not in text,
               f"{code} {status} {err_status[-200:]}")
-        # A pose whose bond graph is the product is the route's barrierless.
-        reacted = folder / "dock" / "a1-b1"
-        (reacted / "job.out").write_text("normal termination of xtb\n")
-        atoms = list(bench_pair_atoms(1.30))
-        (reacted / "final_structures.xyz").write_text(
-            f"{len(atoms)}\n-41.0000000000\n"
-            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
-                      for element, x, y, z in atoms))
-        code2, status2, err2 = run_json([
-            "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
-        check("a reacted pose answers the Candidate as barrierless",
-              code2 == 0 and status2["candidates"][0]["stage"]
-              == "barrierless, product reached",
-              f"{code2} {status2} {err2[-300:]}")
 
 
 def test_the_report_states_the_known_limits():
@@ -2492,8 +2478,8 @@ def test_status_marks_a_symmetry_image():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
-        check("the status row key set is unchanged, and STATUS_SCHEMA is 8",
-              code == 0 and status.get("schema") == 8
+        check("the status row key set is unchanged, and STATUS_SCHEMA is 9",
+              code == 0 and status.get("schema") == 9
               and list(row) == ["rank", "stage", "scans", "guesses", "saddles",
                                 "ts", "imaginary_modes"],
               f"{code} {status and status.get('schema')} {row}")
@@ -2510,14 +2496,14 @@ def test_status_filters_the_rows_read_status_built():
 
     quiet = ("no plan", "not planned", "no peak")
     findings = ("job failed", "stopped", "running", "grids waiting",
-                "gate failed", "barrierless, product reached", "hit",
+                "gate failed", "hit",
                 "another reaction", "unverified", "H atom lost", "no change")
     rows = [{"rank": number + 1, "stage": stage, "scans": 0, "guesses": 0,
              "saddles": 0, "ts": None, "imaginary_modes": None}
             for number, stage in enumerate(quiet + findings)]
     rows.append({"rank": 99, "stage": "no peak", "scans": 1, "guesses": 0,
                  "saddles": 1, "ts": "scans/x/full", "imaginary_modes": None})
-    counts = {"candidates": rows, "plan": {"grids": 1, "poses": 1, "starts": 2},
+    counts = {"candidates": rows, "plan": {"grids": 1, "aligned": 1, "strained": 0, "starts": 2},
               "saddles": [], "reactions": 0}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2719,7 +2705,7 @@ def test_pool_labels_name_the_partner():
         dock = root / "dock"
         xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))], side="g")
         xtb_dock_job(dock, 2, [(-40.0, _xtb_pool_atoms(3.0))], side="h")
-        poses = expools.dock_pool(dock)
+        poses = dock_poses(dock)
         labels = [pose.label for pose in poses]
         check("the pool names the guest and host conformers",
               labels == ["guest 1 · structure 1", "host 2 · structure 1"],
@@ -2767,7 +2753,7 @@ def test_the_plan_json_counts_starts_strained_and_grids():
 
 
 def test_point_reads_the_pinned_numbers():
-    print("\n#379: geom --point reads the numbers dock_pool pinned")
+    print("\n#379: geom --point reads the numbers the docking pinned")
     import math
     import tempfile
     from pathlib import Path
@@ -2779,11 +2765,11 @@ def test_point_reads_the_pinned_numbers():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        expools.dock_pool(folder / "dock")
+        dock_poses(folder / "dock")
         pair_dock_job(folder / "dock", 1, 2,
                       [(-45.0, bench_pair_at(3.3))])
         pool = {pose.index: gap(pose.atoms)
-                for pose in expools.dock_pool(folder / "dock")}
+                for pose in dock_poses(folder / "dock")}
         code, doc, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "geom", str(folder / "dock"), "--point", "1", "--json"])
@@ -2791,44 +2777,6 @@ def test_point_reads_the_pinned_numbers():
               code == 0 and doc is not None and gap(doc["atoms"]) == pool[1],
               f"pool pose 1 C-C {pool[1]}, geom --point 1 "
               f"{None if doc is None else gap(doc['atoms'])} {err}")
-
-
-def test_status_reads_each_file_once():
-    from pathlib import Path
-    print("\n#380: --status reads each set.json once and the docking pool "
-          "once")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _status_cost_folder(root, 5, 10)
-        real_read = explore_records.read_set
-        real_pool = expools.dock_pool
-        reads = {}
-        pool_calls = []
-
-        def counted_read(path):
-            reads[str(path)] = reads.get(str(path), 0) + 1
-            return real_read(path)
-
-        def counted_pool(directory, *args, **kwargs):
-            pool_calls.append(str(directory))
-            return real_pool(directory, *args, **kwargs)
-
-        explore_records.read_set = counted_read
-        expools.dock_pool = counted_pool
-        try:
-            exstatus.read_status(folder, document)
-        finally:
-            explore_records.read_set = real_read
-            expools.dock_pool = real_pool
-        # Only the set files are named; a private sees the reads, since a
-        # public command would only show that --status finished (#380).
-        check("every set.json is read once",
-              reads and all(count == 1 for count in reads.values())
-              and len(reads) == len(document["candidates"]),
-              f"{reads}")
-        check("the docking pool is read once", len(pool_calls) == 1,
-              f"{pool_calls}")
 
 
 def test_status_time_with_real_sets():
@@ -2881,41 +2829,6 @@ def test_read_commands_write_nothing():
         check("the reads wrote no pool.json",
               not (root / "dock" / "pool.json").exists(),
               f"{sorted(path.name for path in (root / 'dock').iterdir())}")
-
-
-def test_a_stale_rank_set_is_not_barrierless():
-    from pathlib import Path
-    print("\n#381: a stale rank-numbered set does not make its Candidate "
-          "barrierless")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _plan, _standins, _xtb = _one_candidate(root)
-        document = json.loads((folder / "candidates.json").read_text())
-        base = document["candidates"][0]
-        new = {**json.loads(json.dumps(base)), "rank": 2,
-               "changes": [{"kind": "formed", "atoms": [["A", 9], ["B", 9]]}]}
-        new["screen"] = {**(new.get("screen") or {}), "above_ceiling": True}
-        document["candidates"].append(new)
-        (folder / "c2").mkdir(exist_ok=True)
-        (folder / "c2" / "set.json").write_text(
-            (folder / "c1" / "set.json").read_text())
-        (folder / "candidates.json").write_text(json.dumps(document))
-        reacted = folder / "dock" / "a1-b1"
-        (reacted / "job.out").write_text("normal termination of xtb\n")
-        atoms = list(bench_pair_atoms(1.30))
-        (reacted / "final_structures.xyz").write_text(
-            f"{len(atoms)}\n-41.0000000000\n"
-            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
-                      for element, x, y, z in atoms))
-        rows = {row["rank"]: row for row in
-                exstatus.read_status(folder, document)["candidates"]}
-        check("c1 reads barrierless from its own set (control)",
-              rows[1]["stage"] == "barrierless, product reached",
-              rows[1]["stage"])
-        check("a stale set does not make c2 barrierless",
-              rows[2]["stage"] != "barrierless, product reached",
-              f"c2 stage {rows[2]['stage']}")
 
 
 def test_show_raises_opt_not_converged_after_a_neb_banner():
@@ -4295,11 +4208,9 @@ TESTS = [
     "test_pool_labels_name_the_partner",
     "test_the_plan_json_counts_starts_strained_and_grids",
     "test_point_reads_the_pinned_numbers",
-    "test_status_reads_each_file_once",
     "test_status_time_with_real_sets",
     "test_a_read_only_pool_is_readable",
     "test_read_commands_write_nothing",
-    "test_a_stale_rank_set_is_not_barrierless",
     "test_show_raises_opt_not_converged_after_a_neb_banner",
     "test_show_names_a_lost_image_without_a_crash_marker",
     "test_an_xtb_optimisation_has_geometries",

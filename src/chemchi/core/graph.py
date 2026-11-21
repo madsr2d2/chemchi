@@ -67,13 +67,6 @@ def cgr(labels: list, before: list | set, after: list | set) -> Graph:
                  + [(i, j, BROKEN) for i, j in old - new])
 
 
-def product(labels: list, bonds: list | set) -> Graph:
-    """The product alone: the same graph with every edge unlabelled, so it
-    compares with another product by its atoms and bonds alone."""
-    return graph(labels, [(i, j, "") for i, j in
-                          {tuple(sorted(pair)) for pair in bonds}])
-
-
 def _refine(one: Graph, other: Graph) -> tuple[list, list]:
     """Colour the nodes of two graphs so that isomorphic nodes get equal
     colours: a node's colour becomes its element and the multiset of (bond

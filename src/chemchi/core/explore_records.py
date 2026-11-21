@@ -204,9 +204,6 @@ class Plan(Document):
     grids: list
     conformers: int | None
     crest: dict
-    # A plan written before the grids, read only so an old folder's readers
-    # can list its finished scans; never written by this version.
-    scans: list = field(default_factory=list, metadata={"derived": True})
 
 
 def plan_path(tree: Path | str):
@@ -220,8 +217,7 @@ def _plan_from(document: dict) -> Plan:
                 aligned=document.get("aligned") or [],
                 grids=document.get("grids") or [],
                 conformers=document.get("conformers"),
-                crest=document.get("crest") or {},
-                scans=document.get("scans") or [])
+                crest=document.get("crest") or {})
 
 
 def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
@@ -271,7 +267,7 @@ def _record_problem(path: Path, name: str, schemas: tuple,
     return None
 
 
-def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
+def unsupported_tree(tree: Path | str, *,
                      plan_older_ok: bool = False) -> str | None:
     """What makes a Reaction folder unreadable by this version, or None: a
     direct `dock/g<N>` or `dock/h<N>` entry of whatever kind (a link is not
@@ -281,9 +277,8 @@ def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
     `FRESH_FOLDER` to it.
 
     `plan_older_ok` admits a plan older than this version, which `--plan`
-    replaces and `--ts` names `--plan` for; a newer, wrong or malformed plan
-    is still refused by every tier. `--status` admits the schema-6 plan an
-    old folder holds."""
+    replaces and `--ts` and `--status` name `--plan` for; a newer, wrong or
+    malformed plan is still refused by every tier."""
     tree = Path(tree)
     dock = tree / "dock"
     try:
@@ -295,12 +290,9 @@ def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
     if old:
         return (f"dock/{old[0]} is an entry of the old docking tree, which "
                 "names jobs by guest and host and not by their pair")
-    records: list[tuple] = []
-    if plan_schemas:
-        records.append((plan_path(tree), plan_schemas, PLAN_SCHEMA,
-                        plan_older_ok))
-    records.extend([
-        (dock / POOL_FILE, (POOL_SCHEMA,), POOL_SCHEMA, False)])
+    records: list[tuple] = [
+        (plan_path(tree), (PLAN_SCHEMA,), PLAN_SCHEMA, plan_older_ok),
+        (dock / POOL_FILE, (POOL_SCHEMA,), POOL_SCHEMA, False)]
     for path, schemas, current, older_ok in records:
         problem = _record_problem(path, str(path.relative_to(tree)), schemas,
                                   current, older_ok)
@@ -594,9 +586,9 @@ def _record_set(tree, folder_name: str, strict: bool, answers):
 
 
 def _record_identity(kept, folder_name: str, answer, scan_set):
-    """A shared scan's record is identified by its scan's spec, its folder
-    and the first Candidate the standing plan says planned it; a Nested
-    record answers to its own Candidate's set signature."""
+    """A grid's record is identified by its folder and the Candidate the
+    standing plan's row for it names; a Nested record answers to its own
+    Candidate's set signature."""
     if scan_set is not MISSING:
         return SetIdentity(set_signature(scan_set))
     return kept.scan_identity(folder_name, answer)

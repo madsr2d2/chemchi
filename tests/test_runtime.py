@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    dock_poses,
     skill_body,
     ACETATE_XYZ,
     BENCH_CREST_LOG,
@@ -117,7 +118,6 @@ import subprocess
 import sys
 import tempfile
 from chemchi.core import explore_route as exroute, explore_shared as exshared, explore_status as exstatus
-from chemchi.core import explore_pools as expools
 
 def _start_route(root, folder, standins, xtb, env):
     return subprocess.Popen(
@@ -606,8 +606,8 @@ def test_a_rerun_leaves_existing_pose_numbers():
         dock = root / "dock"
         pair_dock_job(dock, 1, 1, [(-41.0, _xtb_pool_atoms(1.0))])
         pair_dock_job(dock, 2, 1, [(-41.5, _xtb_pool_atoms(3.0))])
-        first = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
-        second = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
+        first = [(pose.index, pose.label) for pose in dock_poses(dock)]
+        second = [(pose.index, pose.label) for pose in dock_poses(dock)]
         check("a second read gives every pose the same number and label",
               first == second, f"{first} {second}")
 

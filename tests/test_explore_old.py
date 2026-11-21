@@ -1,6 +1,6 @@
-"""A Reaction folder an older version planned stays readable: its finished
-scans and saddles show through `--status`, `ts/` and `explore.md`, while
-`--ts` refuses it and `--plan` replaces its plan with grids."""
+"""A Reaction folder an older version planned: `--status` and `--ts` refuse
+its plan and name the plan to rerun, and `--plan` replaces it with grids and
+keeps the finished saddles, which `--status`, `ts/` and `explore.md` then show."""
 import json
 import os
 import sys
@@ -22,27 +22,28 @@ def _old_status(root, folder):
                      "explore", str(folder), "--status"])
 
 
-def test_old_status_lists_the_saddle_its_candidate_and_its_scan():
-    print("\nold folder: --status reads a schema-6 plan's finished scan")
+def test_old_status_refuses_a_schema_six_plan_and_names_the_plan():
+    print("\nold folder: --status reads no schema-6 plan: it exits 2 and names "
+          "the plan to rerun")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = old_reaction_folder(root)
-        code, document, err = _old_status(root, folder)
-        ranked = (document or {}).get("ranked") or []
-        saddles = (document or {}).get("saddles") or []
-        check("--status exits 0 and lists the old saddle",
-              code == 0 and saddles and saddles[0]["scan"] == "p0-3-7",
-              f"{code} {saddles} {err[-300:]}")
-        check("the saddle answers to its Candidate and names its scan",
-              ranked and ranked[0]["scan"] == "p0-3-7"
-              and ranked[0]["candidate"] == 1,
-              f"{ranked}")
+        before = {path: path.read_bytes()
+                  for path in folder.rglob("*") if path.is_file()}
         code, out, err = explore_route(root, folder, "--status")
-        check("the text status names the old saddle too",
-              code == 0 and "p0-3-7" in out, f"{code} {out[-300:]} {err[-200:]}")
+        text = (out + err).strip()
+        after = {path: path.read_bytes()
+                 for path in folder.rglob("*") if path.is_file()}
+        check("--status refuses the schema-6 plan, naming its schema and the "
+              "plan to rerun",
+              code == 2 and "schema 6, not 8" in text
+              and "rerun the plan" in text,
+              f"{code} {text[-300:]}")
+        check("nothing in the folder changed", before == after,
+              f"{sorted(set(after) - set(before))}")
 
 
 def test_old_ts_refuses_and_names_plan_without_changing_the_tree():
@@ -106,37 +107,10 @@ def test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent():
               f"{code} {(document or {}).get('saddles')} {err[-300:]}")
 
 
-def test_an_old_scan_that_died_reads_job_failed():
-    print("\nold folder: a schema-6 scan whose xtb died reads job failed")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = old_reaction_folder(root)
-        # The plan's one-bond scan of pose 1 and bond 0-5 was named
-        # `p1-0-5`; it died, and no other scan holds a saddle.
-        shutil.rmtree(folder / "scans" / "p0-3-7")
-        scan = folder / "scans" / "p1-0-5"
-        (scan / "scan").mkdir(parents=True)
-        # xtb's failed end, as a died scan's output carries it.
-        (scan / "scan" / "job.out").write_text(
-            "  userdata_scan: Constraint '1' is not defined\n"
-            "abnormal termination of xtb\n")
-        code, document, err = _old_status(root, folder)
-        stages = [row.get("stage") for row in
-                  (document or {}).get("candidates") or []]
-        check("the old Candidate whose scan died reads job failed, not no peak",
-              code == 0 and stages == ["job failed"],
-              f"{code} {stages} {err[-300:]}")
-
-
 BLACK_BOX_TESTS = [
-    "test_old_status_lists_the_saddle_its_candidate_and_its_scan",
+    "test_old_status_refuses_a_schema_six_plan_and_names_the_plan",
     "test_old_ts_refuses_and_names_plan_without_changing_the_tree",
     "test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent",
-    "test_an_old_scan_that_died_reads_job_failed",
 ]
 
 SLOW_TESTS = []

@@ -4,7 +4,6 @@ planning and the route need.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from typing import Callable, Iterable
@@ -123,9 +122,9 @@ class Kept:
     """The kept set of the plan that now stands: the set signatures and the
     ranks of the Candidates it keeps, and the scans it holds. A derived
     record belongs to it when its own set signature is one of them, or --
-    for a record that names only a rank -- when that rank is kept. A shared
-    scan's record belongs to the plan that still holds its scan; a scan the
-    plan no longer lists is unattributable and stays, answering to none."""
+    for a record that names only a rank -- when that rank is kept. A grid's
+    record is held while its folder exists; one the plan no longer lists is
+    unattributable and stays, answering to the rank its own record names."""
 
     def __init__(self, signatures: Iterable = (), ranks: Iterable = (),
                  known_signatures: Iterable = (), known_ranks: Iterable = (),
@@ -135,16 +134,15 @@ class Kept:
         self.ranks = frozenset(ranks)
         self.known_signatures = frozenset(known_signatures)
         self.known_ranks = frozenset(known_ranks)
-        # None when the caller built the set without a plan: a shared
+        # None when the caller built the set without a plan: a grid
         # record's identity then falls back to the rank it names. Otherwise
         # a callable that works one out on demand.
         self.scans = scans
 
     def holds(self, identity: object) -> bool:
         if isinstance(identity, ScanIdentity) and self.scans is not None:
-            # The plan holds every scan it lists; one it no longer lists is
-            # unattributable and stays. A lower ceiling can drop the
-            # Candidate a scan first answered to without dropping the scan.
+            # A grid record is shown while its folder exists; which Candidate
+            # it answers to is `answer_ranks`' question.
             return True
         if isinstance(identity, SetIdentity) and identity.signature is not None:
             if identity.signature in self.signatures:
@@ -165,9 +163,8 @@ class Kept:
         return rank not in self.known_ranks
 
     def scan_identity(self, name: str, answer: int) -> ScanIdentity:
-        """The identity of the shared scan in folder `name`: its standing
-        plan row's spec and the first Candidate in rank order that planned
-        it, else the rank the record itself names."""
+        """The identity of the grid in folder `name`: its standing plan row's
+        start and Candidate, else the rank the record itself names."""
         if self.scans is not None:
             return self.scans(name, answer)
         return ScanIdentity(answer=answer, name=name)
@@ -199,39 +196,8 @@ def set_signature(changes: list) -> str:
 
 
 def scan_folder_name(scan: dict) -> str:
-    """A grid's folder, or an old folder's scan name. A grid names itself; an
-    old scan is named by its pose and atoms, never by a rank: one changed
-    bond is `p<pose>-<i>-<j>` (0-based, lower first), all of them
-    `p<pose>-all-<first 8 hex of the sha1 of the sorted bond list>`, a
-    proton transfer `p<pose>-proton-<digest>` and a Nested attempt
-    `p<pose>-nested-<digest>`, the digest over the full spec."""
-    if scan.get("name"):
-        return scan["name"]
-    if scan["kind"] == "one-bond":
-        first, second = sorted(scan["bonds"][0])
-        return f"p{scan['pose']}-{first}-{second}"
-    if scan["kind"] in ("proton-transfer", "nested"):
-        scanned = scan.get("proton") if scan["kind"] == "proton-transfer" \
-            else scan.get("scanned")
-        spec: tuple = (scan["pose"], tuple(sorted(scan["held"])),
-                tuple(sorted(scanned or ())),
-                round(float(scan.get("held_separation") or 0.0), 6))
-        if scan["kind"] == "nested":
-            spec += (set_signature(scan.get("set") or []),)
-        digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
-        word = "proton" if scan["kind"] == "proton-transfer" else "nested"
-        return f"p{scan['pose']}-{word}-{digest}"
-    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
-    digest = hashlib.sha1(repr(bonds).encode("utf-8")).hexdigest()[:8]
-    return f"p{scan['pose']}-all-{digest}"
-
-
-SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
-
-PROTON_SCAN_KEYS = SCAN_KEYS + ("held", "proton", "held_separation")
-
-NESTED_SCHEMA = 1
-
+    """A grid's folder: a grid names itself."""
+    return scan["name"]
 
 
 # The route's own pid record beside `plan.json`, and the marker a stopped
