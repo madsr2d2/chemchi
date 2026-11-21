@@ -1630,11 +1630,28 @@ BENCH_ARM_STANDIN = '''#!/usr/bin/env python3
 """The procedure arm's stand-in ORCA: it renames itself, answers --version,
 records its own path and XTBEXE, and either sleeps, fails one job, or copies
 the outputs the test prepared for the job it is in."""
-import ctypes, os, shutil, sys, time
+import ctypes, json, os, shutil, sys, time
 ctypes.CDLL(None).prctl(15, b"orca", 0, 0, 0)
 if "--version" in sys.argv[1:]:
     print("Program Version 6.1.1 (fake)", flush=True)
     sys.exit(0)
+def drivers_alias(relative):
+    """A grid's folder name hashes its start, which a test cannot know before
+    the plan: a job in `scans/<name>/...` is also known as
+    `scans/@drivers-<first>-<second>[,...]/...`, by the grid's Drivers."""
+    parts = relative.split("/")
+    if len(parts) < 2 or parts[0] != "scans":
+        return relative
+    try:
+        grids = json.load(open(os.path.join(
+            os.environ["CHEMCHI_TEST_TREE"], "plan.json")))["grids"]
+    except (KeyError, OSError, ValueError):
+        return relative
+    for grid in grids:
+        if grid["name"] == parts[1]:
+            parts[1] = "@drivers-" + ",".join(
+                f"{first}-{second}" for first, second in grid["drivers"])
+    return "/".join(parts)
 log = os.environ.get("CHEMCHI_TEST_CALLS")
 if log:
     with open(log, "a") as handle:
@@ -1654,7 +1671,7 @@ prepared = os.environ.get("CHEMCHI_TEST_PREPARED")
 relative = os.path.relpath(os.getcwd(), tree) if tree else ""
 sleep_in = os.environ.get("CHEMCHI_TEST_SLEEP_IN")
 sleep_when = os.environ.get("CHEMCHI_TEST_SLEEP_WHEN")
-if (sleep_in and relative == sleep_in
+if (sleep_in and sleep_in in (relative, drivers_alias(relative))
         and (not sleep_when or os.path.isdir(sleep_when))):
     marker = os.environ.get("CHEMCHI_TEST_SLEEP_MARKER")
     if marker:
@@ -1713,6 +1730,8 @@ if fail_if and os.path.isfile("job.inp") and fail_if in open("job.inp").read():
         handle.write(fail_output())
     sys.exit(1)
 source = os.path.join(prepared, relative) if prepared else ""
+if source and not os.path.isdir(source):
+    source = os.path.join(prepared, drivers_alias(relative))
 if source and os.path.isdir(source):
     for name in os.listdir(source):
         path = os.path.join(source, name)
@@ -1774,7 +1793,21 @@ if "--input" in args:
     modes = {}
     if os.environ.get("BENCH_SCAN_PEAKS"):
         modes = json.load(open(os.environ["BENCH_SCAN_PEAKS"]))
-    mode = modes.get(here, "last")
+    mode = modes.get(here)
+    if mode is None:
+        # A test that cannot know a grid's hashed name keys its mode by the
+        # grid's Drivers: `drivers:<first>-<second>[,...]`.
+        mode = "last"
+        try:
+            grids = json.load(open(os.path.join(
+                os.environ["CHEMCHI_TEST_TREE"], "plan.json")))["grids"]
+        except (KeyError, OSError, ValueError):
+            grids = []
+        for grid in grids:
+            if grid["name"] == here:
+                key = "drivers:" + ",".join(
+                    f"{first}-{second}" for first, second in grid["drivers"])
+                mode = modes.get(key, "last")
     lines = open("pose.xyz").read().splitlines()
     count = int(lines[0])
     atoms = [line.split() for line in lines[2:2 + count]]
@@ -1949,22 +1982,18 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
     tree = Path(root) / "scratch" / "chemchi-scenarios" / "benchmark" / "runs" / "run-1"
     tree.mkdir(parents=True, exist_ok=True)
     entry = entry or bench_arm_entry()
-    document = bench_candidates_document(tree, entry)
+    bench_candidates_document(tree, entry)
     halves = bench_pair_atoms(2.00)
     for name, atoms in (("A", halves[:5]), ("B", halves[5:])):
         bench_opt(tree, f"partners/{name}", atoms)
         (tree / "partners" / name / "job.xyz").write_text(bench_xyz(atoms))
     (tree / "reference.json").write_text(json.dumps({
         "schema": 1, "energy_eh": -150.0, "partners": []}))
-    pair_dock_job(tree / "dock", 1, 1, [(-41.0, bench_pair_atoms(2.00))])
-    setdoc = explore_records.read_set(tree / "c1" / "set.json")
-    poses = dock_poses(tree / "dock")
-    grids, _no_grid = explanning.plan_grids(document, {1: setdoc}, poses, 3)
-    modes = {exshared.scan_folder_name(grid): "last" for grid in grids}
-    chosen = next((grid for grid in grids
-                   if sorted(grid["drivers"][0]) == [0, 5]), grids[0])
-    name = exshared.scan_folder_name(chosen)
-    modes[name] = "interior"
+    # The grid's folder name hashes its start, which is not known before the
+    # run plans: its outputs are filed under its Drivers, and the one interior
+    # scan is the grid driving the carbons' bond.
+    name = "@drivers-0-5"
+    modes = {"drivers:0-5": "interior"}
     prepared = Path(root) / "prepared"
     prepared.mkdir(parents=True, exist_ok=True)
     bench_ts(prepared, f"scans/{name}/ts-active", bench_pair_at(1.60),
@@ -2083,8 +2112,7 @@ import subprocess
 import tempfile
 import textwrap
 from support.runner import HERE
-from chemchi.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_species as exspecies
-from chemchi.core import explore_records
+from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_species as exspecies
 from chemchi.core import explore_shared as exshared
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",

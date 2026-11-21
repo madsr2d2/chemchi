@@ -339,9 +339,13 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,  # noqa: C
                                                      else True),
                               target=target_match)
             if rank("another reaction") > rank(best["stage"]):
+                # The product alone: every edge unlabelled, so it compares
+                # with the reference product by its atoms and bonds.
+                pc_graph = cgr.graph(pc_elements, [
+                    (i, j, "") for i, j in
+                    {tuple(sorted(pair)) for pair in pc_bonds}])
                 matches = (None if reference_product is None else
-                           cgr.mapping(cgr.product(pc_elements, pc_bonds),
-                                       reference_product) is not None)
+                           cgr.mapping(pc_graph, reference_product) is not None)
                 best = answer("another reaction", reacting_pair=reacting,
                               ts=ts_job, product_graph_matches=matches,
                               sibling=_sibling(tree, siblings), target=target_match,

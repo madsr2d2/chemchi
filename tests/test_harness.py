@@ -4753,6 +4753,22 @@ def test_the_benchmark_resumes_by_pair_and_cgr_class():
 
 
 
+def _bench_grid_driving(tree, driven):
+    """The folder name of the planned grid whose Drivers read `driven` (as
+    `0-5`), or None before the run has planned one."""
+    import json
+    from pathlib import Path
+
+    try:
+        grids = json.loads((Path(tree) / "plan.json").read_text())["grids"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return next((grid["name"] for grid in grids
+                 if ",".join(f"{first}-{second}"
+                             for first, second in grid["drivers"]) == driven),
+                None)
+
+
 def test_the_benchmark_cleans_up_after_sigterm():
     print("\n#257, #269: a benchmark stopped with SIGTERM and no --keep leaves "
           "nothing under its root, and no chemchi wait outlives it")
@@ -4768,7 +4784,8 @@ def test_the_benchmark_cleans_up_after_sigterm():
         'if os.environ.get("CHEMCHI_TEST_SLEEP"):',
         'tree0 = os.environ.get("CHEMCHI_TEST_TREE")\n'
         'if os.environ.get("CHEMCHI_TEST_SLEEP_IN") and tree0 and '
-        'os.path.relpath(os.getcwd(), tree0) == os.environ["CHEMCHI_TEST_SLEEP_IN"]:')
+        'os.environ["CHEMCHI_TEST_SLEEP_IN"] in (os.path.relpath(os.getcwd(), tree0), '
+        'drivers_alias(os.path.relpath(os.getcwd(), tree0))):')
     assert standin != BENCH_ARM_STANDIN
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -4783,7 +4800,8 @@ def test_the_benchmark_cleans_up_after_sigterm():
         import json as run_json
         peaks = run_json.loads((base / "scan-peaks.json").read_text())
         sleeping = next(name for name, mode in peaks.items() if mode == "interior")
-        env["CHEMCHI_TEST_SLEEP_IN"] = f"scans/{sleeping}/ts-active"
+        driven = sleeping.removeprefix("drivers:")
+        env["CHEMCHI_TEST_SLEEP_IN"] = f"scans/@drivers-{driven}/ts-active"
         env["TMPDIR"] = str(scratch)
         process = subprocess.Popen(
             [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
@@ -4796,8 +4814,9 @@ def test_the_benchmark_cleans_up_after_sigterm():
         deadline = time.time() + 120
         waited = False
         while time.time() < deadline and not waited:
-            if (tree / "scans" / sleeping / "ts-active" / "job.inp").is_file():
-                waited = any(f" wait scans/{sleeping}/ts-active " in line
+            real = _bench_grid_driving(tree, driven)
+            if real and (tree / "scans" / real / "ts-active" / "job.inp").is_file():
+                waited = any(f" wait scans/{real}/ts-active " in line
                              for _pid, line in _bench_processes_naming(scratch))
             if not waited:
                 time.sleep(0.2)
