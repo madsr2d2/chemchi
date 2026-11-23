@@ -404,6 +404,122 @@ def test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start():
               f"{record.read_text() if record.is_file() else 'absent'}")
 
 
+def _unconverged_full_out(geometries):
+    """An ORCA full OptTS that ran out of cycles: one cycle per (atoms, RMS
+    gradient), cycle 1's table without its Energy change row, and no
+    convergence line."""
+    out = []
+    for cycle, (atoms, rms) in enumerate(geometries, 1):
+        out.append(f"         *                GEOMETRY OPTIMIZATION CYCLE  {cycle:>2}"
+                   "            *\nCARTESIAN COORDINATES (ANGSTROEM)\n"
+                   "---------------------------------\n"
+                   + "\n".join(f"  {el:<2}  {x:12.6f}  {y:12.6f}  {z:12.6f}"
+                               for el, x, y, z in atoms) + "\n")
+        out.append(f"FINAL SINGLE POINT ENERGY     {-75.0 + cycle * 1e-4:.9f}")
+        if cycle > 1:
+            out.append("          Energy change      -0.0000100000   0.0000050000      NO")
+        out.append(f"          RMS gradient        {rms:.10f}   0.0001000000      NO")
+        out.append("          MAX gradient        0.0090000000   0.0003000000      NO")
+        out.append("          RMS step            0.0100000000   0.0020000000      NO")
+        out.append("          MAX step            0.0500000000   0.0040000000      NO")
+    out.append("The optimization has not yet converged - more geometry cycles are needed")
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    return "\n".join(out) + "\n"
+
+
+def _retry_run(root, unconverged_exists=False):
+    """A one-grid route whose first full OptTS runs out of cycles over three
+    cycles, the second with the lowest RMS gradient; its retry converges."""
+    folder, plan, standins, xtb = _route_folder(
+        root, [{"rank": 1, "entry": _explore_entry(False),
+                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+        poses=[bench_pair_at(2.0)])
+    grid = plan["grids"][0]
+    name = exshared.scan_folder_name(grid)
+    modes = {name: "interior"}
+    prepared = _route_prepare(root, folder, plan, modes)
+    cycles = [(bench_pair_at(1.70), 0.003), (bench_pair_at(1.60), 0.001),
+              (bench_pair_at(1.50), 0.002)]
+    (prepared / "scans" / name / "full" / "unconverged.out").write_text(
+        _unconverged_full_out(cycles))
+    if unconverged_exists:
+        (folder / "scans" / name / "full-unconverged").mkdir(parents=True)
+    with _route_env(root, folder, prepared, modes):
+        code, out, err = explore_route(
+            root, folder, "--ts", "--orca", str(standins["orca"]),
+            "--xtb", str(xtb), "--crest", str(standins["crest"]),
+            "--cores", "1")
+    return folder / "scans" / name, code, out + err
+
+
+def test_an_unconverged_full_optts_retries_once_from_its_lowest_gradient_geometry():
+    print("\nts: a full OptTS that runs out of cycles runs once more from the "
+          "cycle with the lowest RMS gradient, recomputing its Hessian every 20")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base, code, text = _retry_run(Path(tmp))
+        first = base / "full-unconverged" / "job.inp"
+        retry = base / "full" / "job.inp"
+        check("the first full OptTS recomputes its Hessian every 40 cycles and "
+              "steps aside as full-unconverged",
+              code == 0 and first.is_file() and "Recalc_Hess 40" in first.read_text(),
+              f"{code} {text[-400:]}")
+        check("the retry recomputes it every 20 cycles",
+              retry.is_file() and "Recalc_Hess 20" in retry.read_text(),
+              retry.read_text() if retry.is_file() else "absent")
+        guess = (base / "full" / "guess.xyz").read_text().splitlines()
+        wanted = bench_pair_at(1.60)
+        rows = [line.split() for line in guess[2:2 + len(wanted)]]
+        check("the retry starts from cycle 2's geometry, the lowest gradient, "
+              "not the last",
+              len(rows) == len(wanted)
+              and all(math.isclose(float(row[1]), atom[1], abs_tol=1e-5)
+                      for row, atom in zip(rows, wanted)), f"{guess[:4]}")
+        check("the converged retry passes the gate",
+              (base / "pass.json").is_file(), text[-300:])
+
+
+def test_a_spent_retry_is_not_run_again():
+    print("\nts: a grid whose full-unconverged folder already stands runs no "
+          "second retry")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base, code, text = _retry_run(Path(tmp), unconverged_exists=True)
+        full = base / "full" / "job.inp"
+        check("full/ holds the first run, unconverged, and no pass",
+              full.is_file() and "Recalc_Hess 40" in full.read_text()
+              and not (base / "pass.json").is_file(), f"{code} {text[-300:]}")
+        check("the standing full-unconverged folder holds nothing new",
+              not any((base / "full-unconverged").iterdir()),
+              f"{list((base / 'full-unconverged').iterdir())}")
+
+
+def test_the_lowest_gradient_geometry_reads_every_cycle():
+    print("\nts: the lowest-gradient geometry is read from every cycle, cycle "
+          "1's included, and none from an output without cycles")
+    # Internal: the restart frame's choice is one function the route calls;
+    # the route test above shows it reaches the retry.
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "job.out"
+        out.write_text(_unconverged_full_out(
+            [(bench_pair_at(1.70), 0.0005), (bench_pair_at(1.60), 0.001)]))
+        found = exroute.lowest_gradient_geometry(out)
+        check("cycle 1, whose table has no Energy change row, is the lowest",
+              found and math.isclose(found[0][1], bench_pair_at(1.70)[0][1])
+              and math.isclose(found[-1][1], bench_pair_at(1.70)[-1][1]),
+              f"{found[:2]}")
+        out.write_text("****ORCA TERMINATED NORMALLY****\n")
+        check("an output with no cycle gives none",
+              exroute.lowest_gradient_geometry(out) == [], "")
+
+
 def test_a_failed_ts_active_retries_once_from_the_next_path_point():
     print("\nts: a failed TS-active retries once from the next point on the "
           "product side and records start retry")
@@ -2141,6 +2257,9 @@ TESTS = [
     "test_the_donor_pair_is_never_a_driver",
     "test_a_hydrogen_axis_input_names_both_distances_and_the_held_pair",
     "test_a_ts_active_that_never_converges_is_noted_once_per_grid",
+    "test_an_unconverged_full_optts_retries_once_from_its_lowest_gradient_geometry",
+    "test_a_spent_retry_is_not_run_again",
+    "test_the_lowest_gradient_geometry_reads_every_cycle",
 ]
 
 

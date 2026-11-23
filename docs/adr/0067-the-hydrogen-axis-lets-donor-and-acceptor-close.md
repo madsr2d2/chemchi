@@ -1,12 +1,13 @@
-# The hydrogen axis lets donor and acceptor close
+# The hydrogen axis lets donor and acceptor close, and a full OptTS that wanders is retried
 
 ## Status
 
 Accepted. Amends ADR 0065: a Transferred hydrogen's donor–H distance ends at
-its broken target, not at the start's H···acceptor distance. The full OptTS
-stage's non-convergence, measured below, is left open: recomputing its
-Hessian every 5 cycles was taken and then withdrawn, because it charges every
-OptTS for the minority that does not converge, at a cost not yet measured.
+its broken target, not at the start's H···acceptor distance. The full OptTS recomputes
+its exact Hessian every 40 cycles, and one that does not converge runs once
+more from its lowest-gradient cycle. Recomputing every 5 cycles was taken
+first and withdrawn: it charged every OptTS for the minority that does not
+converge.
 
 ## Context
 
@@ -44,9 +45,15 @@ threshold, on Hessian updates alone.
   saddle, so its end stays the start's H···acceptor distance. With the broken
   target (0.99 Å) the H₂ + SiH₂ insertion's guess rose from 44 to 161 kJ/mol
   and its grid lost the H atom.
-- **No Hessian recomputation yet.** The full OptTS keeps its update-only
-  Hessian until the interval and a retry-only scheme are measured on jobs that
-  converge as well as on those that do not.
+- **Recalc_Hess 40.** The full OptTS recomputes its exact Hessian every 40
+  cycles. Most full OptTS jobs that converge do so before the first
+  recompute, so the setting reaches mainly the ones that wander.
+- **One retry.** A full OptTS that does not converge steps aside as
+  `full-unconverged/` and runs once more in `full/` from the cycle where its
+  RMS gradient was lowest, recomputing every 20 cycles. A search that wandered
+  a flat surface often passed nearer the saddle than where it stopped. The
+  folder's presence spends the retry, so a resumed run does not retry twice;
+  a further guess's attempt gets its own.
 
 ## Consequences
 
@@ -64,8 +71,24 @@ Measured from the same starts and guesses:
   at three times their run time (423 s against 1,294 s). Locking the followed
   mode on the driven bond (`TS_Mode {B i j}`) converged 7, and both together
   16. The converged jobs that fail the gate ended at a minimum or on another
-  mode, which is the guess's fault, not the optimiser's. Its cost on the 80%
-  that converge without it was not measured, so it is not adopted.
+  mode, which is the guess's fault, not the optimiser's. It cost 2.6 times
+  the run time of 24 jobs that converge without it, so it was withdrawn.
+- **The scheme**, measured on 100 full OptTS jobs that never converged (28
+  model system, 72 TS-tools) and 100 that do (30 and 70), each from its own
+  guess, all three arms on ORCA's bundled xtb:
+
+  | arm | never converged: pass the gate | wall | converge: pass | wall |
+  |---|---|---|---|---|
+  | update-only Hessian | 19 | 1,369 s | 90 | 423 s |
+  | Recalc_Hess 20, retry | 49 | 2,682 s | 97 | 481 s |
+  | Recalc_Hess 40, retry | 53 (44 first, 9 on the retry) | 2,425 s | 96 | 462 s |
+
+  At 24 jobs per arm, intervals of 10 and 20 cost nothing on converging jobs
+  and 5 cost 2.6 times; the retry from the lowest-gradient cycle with
+  recomputation passed more gates (12 of 24) than from the last cycle (9).
+  The route runs xtb through `XTBEXE` (a different 6.7.1 build), under which
+  only some of these jobs failed to converge to begin with, so the absolute
+  rates shift there; the comparison between arms holds.
 - The skill's multilevel advice not to use `Recalc_Hess` stands: it concerns a
   floppy host's noisy Hessian block under QM/MM, not a GFN2 OptTS of a small
   system.

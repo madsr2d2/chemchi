@@ -135,7 +135,17 @@ def route_scan_paths(tree: Path | str, grid: dict) -> Path:
 
 # The folders one attempt writes, moved together under `attempt-<n>/` when
 # that attempt fails and a later guess runs.
-ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full")
+ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged")
+
+# The full OptTS recomputes its exact Hessian every FULL_RECALC_HESS cycles,
+# and a full OptTS that does not converge is run once more from its own
+# lowest-gradient geometry, recomputing every RETRY_RECALC_HESS cycles; the
+# first run steps aside as UNCONVERGED (ADR 0067). On 100 jobs that never
+# converged this passed 53 gates against 19, at +77% of their run time, and
+# cost +9% on 100 that converge: most converge before the first recompute.
+FULL_RECALC_HESS = 40
+RETRY_RECALC_HESS = 20
+UNCONVERGED = "full-unconverged"
 
 
 def attempt_indices(folder: Path | str) -> list[int]:
@@ -234,12 +244,14 @@ def _route_keywords(run_type: str, solvent: str | None) -> str:
     return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
 
 def ts_input(atoms: list, active: set | None, solvent: str | None,  # noqa: PLR0913
-             charge: int, mult: int, guess: str, threads: int) -> str:
+             charge: int, mult: int, guess: str, threads: int,
+             recalc: int | None = None) -> str:
     """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
     Freq` and `Calc_Hess true`; for TS-active, the answering Candidate's
     atoms, 0-based, with the Hessian taken over those atoms alone and
     `MaxIter 100`. The full stage passes no `active`, so it takes the exact
     Hessian of every atom and `MaxIter 300`; that is the stage the gate reads.
+    `recalc` recomputes the exact Hessian every that many cycles.
     The first stage is a guess, so a search still running at 100
     cycles is a failed one, and the route falls back to the scan's top frame."""
     lines = []
@@ -252,6 +264,8 @@ def ts_input(atoms: list, active: set | None, solvent: str | None,  # noqa: PLR0
         lines.append("  TS_Active_Atoms { "
                      + " ".join(str(atom) for atom in active) + " } end")
     lines.append(f"  MaxIter {100 if active is not None else 300}")
+    if recalc:
+        lines.append(f"  Recalc_Hess {recalc}")
     lines.append("end")
     if active is not None:
         # The first stage's curvature is the set's own: the host's soft modes
@@ -321,6 +335,29 @@ def read_end(path: Path | str) -> dict | None:
     return {"energy_eh": energy, "atoms": atoms,
             "elements": [atom[0] for atom in atoms],
             "bonds": bonds(atoms)}
+
+def lowest_gradient_geometry(out: Path) -> list:
+    """The geometry of the optimisation cycle with the lowest RMS gradient in
+    an ORCA output, as (element, x, y, z) rows, read by the one ORCA parser;
+    [] when no cycle has both a gradient and coordinates."""
+    from .parser import JobState, Parser
+
+    try:
+        text = Path(out).read_text(errors="replace")
+    except OSError:
+        return []
+    parser = Parser(state=JobState(path=Path(out).parent, stem=Path(out).stem))
+    parser.feed_text(text if text.endswith("\n") else text + "\n")
+    gradients = {step.cycle: step.rms_grad
+                 for step in parser.state.convergence_history
+                 if step.rms_grad is not None}
+    geometries = {point.cycle: point.atoms for point in parser.state.points
+                  if point.atoms}
+    cycles = [cycle for cycle in gradients if cycle in geometries]
+    if not cycles:
+        return []
+    return list(geometries[min(cycles, key=lambda cycle: gradients[cycle])])
+
 
 def _job_converged(view, job: str) -> bool:
     """Whether an ORCA optimisation converged, from `show --json`'s own
@@ -910,21 +947,18 @@ class RouteRun:
         full = folder / "full"
         full.mkdir(parents=True, exist_ok=True)
         atoms = final.get("atoms") or []
-        (full / "guess.xyz").write_text(
-            scan_xyz(atoms, "the TS-active final geometry") if atoms
-            else scan_xyz(guess, "the grid's guess"))
+        if not (folder / UNCONVERGED).is_dir():
+            # Once the retry stands in `full/`, its own restart geometry stays.
+            (full / "guess.xyz").write_text(
+                scan_xyz(atoms, "the TS-active final geometry") if atoms
+                else scan_xyz(guess, "the grid's guess"))
         if not (full / "job.inp").is_file():
             (full / "job.inp").write_text(ts_input(
                 grid["atoms"], None, solvent, self.charge, self.mult,
-                "guess.xyz", self.threads))
-        start = time.time()
-        failure, started = _run_orca_job(
-            self.arm, self.tree, self.run_env, full.relative_to(self.tree),
-            on_start=self.remember)
-        if started:
-            self.timing("full", name, start, time.time(),
-                        _job_span(self.arm, self.tree,
-                                  full.relative_to(self.tree)))
+                "guess.xyz", self.threads, FULL_RECALC_HESS))
+        failure = self._run_full(name, full)
+        if not failure and not self.stop.is_set():
+            failure = self._retry_unconverged(name, grid, folder, view)
         if failure:
             if failure != "stopped":
                 self.notes.append(f"{name} full: {failure}")
@@ -946,6 +980,44 @@ class RouteRun:
             self.notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
             return None, False
         return (energy, stiff, imaginary, pairs), False
+
+    def _run_full(self, name: str, full: Path) -> str | None:
+        """Run one full OptTS job and time it; its failure, or None."""
+        start = time.time()
+        failure, started = _run_orca_job(
+            self.arm, self.tree, self.run_env, full.relative_to(self.tree),
+            on_start=self.remember)
+        if started:
+            self.timing("full", name, start, time.time(),
+                        _job_span(self.arm, self.tree,
+                                  full.relative_to(self.tree)))
+        return failure
+
+    def _retry_unconverged(self, name: str, grid: dict, folder: Path,
+                           view) -> str | None:
+        """Run a full OptTS that did not converge once more, from the
+        geometry where its gradient was lowest: a search that wandered a
+        flat surface often passed nearer the saddle than where it stopped.
+        The first run steps aside as `full-unconverged/`, so the retry
+        stands in `full/` for every reader, and its presence spends the one
+        retry. Returns the retry's failure, or None."""
+        full = folder / "full"
+        if (folder / UNCONVERGED).is_dir() or _job_converged(
+                view, str(full.relative_to(self.tree))):
+            return None
+        restart = lowest_gradient_geometry(full / "job.out")
+        if not restart:
+            return None
+        shutil.move(str(full), str(folder / UNCONVERGED))
+        full.mkdir(parents=True)
+        (full / "guess.xyz").write_text(scan_xyz(
+            restart, "the unconverged full OptTS's lowest-gradient geometry"))
+        (full / "job.inp").write_text(ts_input(
+            grid["atoms"], None, self.plan.solvent or None, self.charge,
+            self.mult, "guess.xyz", self.threads, RETRY_RECALC_HESS))
+        self.notes.append(f"{name}: the full OptTS did not converge, so it "
+                          "runs once more from its lowest-gradient geometry")
+        return self._run_full(name, full)
 
     def _pass_record(self, name: str, grid: dict, passed,
                      start: str = "guess", attempt: int = 1) -> Pass:

@@ -372,8 +372,10 @@ from the next point along the bottleneck path on the product side.
   skipped on that modified surface: the stage is a **guess**, never a saddle. It stops
   at 100 cycles.
 - **full OptTS** starts from the TS-active final geometry with no active-atom limit and
-  takes the exact Hessian of every atom, so its saddle is the whole molecule's. The gate
-  and IRC read this stage.
+  takes the exact Hessian of every atom, so its saddle is the whole molecule's,
+  recomputing it every 40 cycles. The gate and IRC read this stage. One that does not
+  converge runs once more from its lowest-gradient cycle, recomputing every 20 cycles;
+  the first run stays as `full-unconverged/`.
 
 A TS-active stage that ran out of cycles is no guess: its last geometry can be the
 product, so the full stage starts from the grid's guess instead and the run's notes say

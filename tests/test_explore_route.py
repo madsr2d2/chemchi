@@ -3929,6 +3929,7 @@ def test_the_orca_inputs_are_the_measured_ones():
             "%geom\n"
             "  Calc_Hess true\n"
             "  MaxIter 300\n"
+            "  Recalc_Hess 40\n"
             "end\n"
             "* xyzfile 0 1 guess.xyz\n")
         expected_irc = (

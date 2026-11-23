@@ -3,7 +3,7 @@
 ## Status
 
 Accepted. Amended by ADR 0067: the donor–H distance ends at its broken
-target. Supersedes in part ADR 0023 for two partners: the docking's poses
+target, and a full OptTS recomputes its Hessian and retries once. Supersedes in part ADR 0023 for two partners: the docking's poses
 are no longer the Start pool, and no shortlist maps a set onto a pose. Amends
 ADR 0064: a grid belongs to one Candidate's start and is not shared, and a
 Transferred hydrogen's axis moves both of its bonds. One-molecule runs keep
