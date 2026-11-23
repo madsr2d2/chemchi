@@ -29,10 +29,16 @@ agree on. `_resolve_cells` settles it: the atom that owns most of a cell's
 inked dots keeps the cell and the other atoms' dots in it are left out, so
 a nearer atom never repaints the circle of the atom behind it in its own
 colour. The cell's colour is the mean of the ink it keeps, snapped to its
-owner's ladder of three diffuse steps and a specular highlight, so a
-rim blends its ring and its fill; a cell inked only by bond sticks, or
-holding a see-through ghost's dot, keeps its unsnapped mean. The price is
-that the loser's ring has a gap where the two shared a cell.
+owner's ladder of three diffuse steps and a specular highlight with 2x2
+cell-space Bayer dithering across transition bands, so a rim blends its ring
+and its fill; a cell inked only by bond sticks, or holding a see-through
+ghost's dot, keeps its unsnapped mean. The price is that the loser's ring has
+a gap where the two shared a cell. Keeping single-owner foreground-only cells
+is required by the 25,600-byte full-repaint wire budget (ADR 0047): colouring
+contested overlap cells with a 256-colour loser background (`48;5;N`) was
+measured on the 133-atom 100x40 pane at 28,053 bytes in CPK and 30,311 bytes
+in vdW, compared with 25,389 bytes in CPK and 23,799 bytes in vdW for
+single-owner foreground-only cells.
 
 Pure Python plus Rich: no numpy. The bond search bins atoms into a grid of
 cells sized by the longest bond the geometry's elements can make, so it is
