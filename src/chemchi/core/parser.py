@@ -855,7 +855,12 @@ class Parser:
                 if m:
                     value, tol, conv = float(m.group(1)), float(m.group(2)), m.group(3) == "YES"
                     self._pending_step[label] = (value, tol, conv)
-                    if len(self._pending_step) == len(_CONV_ITEMS):
+                    # A table ends with its MAX step row. Cycle 1's has no
+                    # Energy change row, so waiting for all five rows filed
+                    # each table under the next cycle with the cycle before's
+                    # gradients.
+                    if (label == "max_step"
+                            or len(self._pending_step) == len(_CONV_ITEMS)):
                         self._finish_step()
 
         self._feed_blocks(line, line.strip())

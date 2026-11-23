@@ -2570,6 +2570,26 @@ BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
 
+def test_each_convergence_table_is_filed_under_its_own_cycle():
+    print("\nan optimisation's convergence table is filed under the cycle that "
+          "printed it, cycle 1's included")
+    # ORCA's cycle 1 table has no Energy change row; every later one has all
+    # five. Each cycle's RMS gradient is its cycle number in thousandths.
+    state = JobState(path=Path("/nonexistent"))
+    for cycle in (1, 2, 3):
+        job_cycle(state, cycle)
+        rows = [] if cycle == 1 else [
+            f"          Energy change      -0.000{cycle}00000   0.0000050000      NO"]
+        rows += [f"          RMS gradient        0.00{cycle}0000000   0.0001000000      NO",
+                 "          MAX gradient        0.0090000000   0.0003000000      NO",
+                 "          RMS step            0.0100000000   0.0020000000      NO",
+                 "          MAX step            0.0500000000   0.0040000000      NO"]
+        feed_state(state, "\n".join(rows))
+    steps = [(step.cycle, step.rms_grad) for step in state.convergence_history]
+    check("three steps, cycles 1-3, each with its own RMS gradient",
+          steps == [(1, 0.001), (2, 0.002), (3, 0.003)], f"{steps}")
+
+
 TESTS = [
     "test_a_multilayer_energy_is_the_total",
     "test_the_parser_reads_thermochemistry_per_temperature",
@@ -2635,6 +2655,7 @@ TESTS = [
     "test_an_xtb_and_a_crest_report",
     "test_scans_read_less",
     "test_a_ring_shape_is_read",
+    "test_each_convergence_table_is_filed_under_its_own_cycle",
 ]
 
 

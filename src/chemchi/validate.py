@@ -143,7 +143,10 @@ MARKER_CASES = [
     ("          RMS step            0.0020825435            0.0020000000      NO",
      lambda s, p: p._pending_step.get("rms_step") == (0.0020825435, 0.002, False)),
     ("          MAX step            0.0192646101            0.0040000000      YES",
-     lambda s, p: p._pending_step.get("max_step") == (0.0192646101, 0.004, True)),
+     # A table's MAX step row closes its step into the history.
+     lambda s, p: bool(s.convergence_history)
+     and (s.convergence_history[-1].max_step, s.convergence_history[-1].max_step_tol,
+          s.convergence_history[-1].max_step_conv) == (0.0192646101, 0.004, True)),
     ("NORMAL MODES", lambda s, p: p._in_modes_block),
     ("                           ORCA NUMERICAL FREQUENCIES",
      lambda s, p: s.orca.hessian_done == 0 and s.orca.hessian_total is None),
