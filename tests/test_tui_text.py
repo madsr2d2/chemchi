@@ -1344,6 +1344,64 @@ def test_a_covered_text_pane_keeps_turning_where_it_shows():
 
     asyncio.run(drive())
 
+
+def test_text_geometry_double_buffer_protects_pick_map():
+    print("\nTextGeometry double-buffers Frame slots so _pick_map is never mutated "
+          "by the next render")
+    import asyncio
+    import tempfile
+
+    from chemchi.shared import geometry_text
+    from chemchi.tui.app import TextGeometry
+
+    async def drive():
+        atoms = geometry_fixture()
+        pane = TextGeometry()
+        pane._atoms = atoms
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.2)
+            seen_frames = []
+            for step in range(4):
+                prev_atoms, prev_view, prev_frame = pane._pick_map
+                snap_ink = list(prev_frame.ink)
+                snap_depth = list(prev_frame.depth)
+                snap_bits = list(prev_frame.cell_bits)
+                snap_plain = prev_frame.to_text().plain
+                seen_frames.append(prev_frame)
+
+                pane.azim = (pane.azim + 10.0) % 360
+                pane._input.request()
+                await pilot.pause(0.2)
+
+                check(f"step {step}: previous _pick_map frame was not mutated during render",
+                      prev_frame.ink == snap_ink and prev_frame.depth == snap_depth
+                      and prev_frame.cell_bits == snap_bits
+                      and prev_frame.to_text().plain == snap_plain)
+                _cur_atoms, cur_view, cur_frame = pane._pick_map
+                check(f"step {step}: new _pick_map uses the spare buffer slot",
+                      cur_frame is not prev_frame)
+
+                fresh = geometry_text.render_dots(
+                    atoms, cur_frame.width, cur_frame.height,
+                    pane.view(), pane.session.qm_region(pane.session.job),
+                    pane._bonds_for(atoms), dot_aspect=pane._dot_aspect())
+                cells = (cur_frame.width, cur_frame.height)
+                bad = [
+                    (c, r) for r in range(cur_frame.height)
+                    for c in range(cur_frame.width)
+                    if geometry_text.atom_at(cur_frame, (c, r), cells)
+                    != geometry_text.atom_at(fresh, (c, r), cells)]
+                check(f"step {step}: atom_at matches fresh render everywhere",
+                      not bad, f"{bad[:3]}")
+
+            check("frames are recycled across the 2-slot double buffer",
+                  seen_frames[2] is seen_frames[0] and seen_frames[3] is seen_frames[1])
+
+    with tempfile.TemporaryDirectory():
+        asyncio.run(drive())
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -1367,6 +1425,7 @@ TESTS = [
     "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
     "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
     "test_a_backlogged_wire_slows_the_text_pane",
+    "test_text_geometry_double_buffer_protects_pick_map",
 ]
 
 

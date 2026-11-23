@@ -1137,6 +1137,158 @@ def test_front_to_back_eliminates_occluded_overwrites():
         geometry_text._refresh_cell = real_refresh
 
 
+def _assert_frame_parity(got, want, label):
+    from chemchi.shared import geometry_text
+
+    check(f"{label}: cells() identical", got.cells() == want.cells())
+    check(f"{label}: to_text().plain identical",
+          got.to_text().plain == want.to_text().plain)
+    check(f"{label}: cell_bits identical", got.cell_bits == want.cell_bits)
+    check(f"{label}: cell_colour identical", got.cell_colour == want.cell_colour)
+    cells = (got.width, got.height)
+    pick_mismatches = [
+        (c, r) for r in range(got.height) for c in range(got.width)
+        if geometry_text.atom_at(got, (c, r), cells)
+        != geometry_text.atom_at(want, (c, r), cells)]
+    check(f"{label}: atom_at identical everywhere", not pick_mismatches,
+          f"{pick_mismatches[:3]}")
+
+
+def test_reuse_frame_parity_and_buffer_identity():
+    print("\nreuse=frame matches fresh render_dots bit-for-bit across modes, "
+          "see_through, group, labels, picks and shrinks")
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
+
+    atoms = geometry_fixture()
+    qm = set(range(40))
+    width, height = 60, 30
+    cases = [
+        ("cpk initial", View(elev=20, azim=-60, zoom=1.2, representation="cpk"), None),
+        ("vdw rotated", View(elev=35, azim=45, zoom=1.0, representation="vdw",
+                             show_labels=False), None),
+        ("wireframe labels+dist", View(elev=10, azim=120, representation="wireframe",
+                                       show_labels=True, show_distances=True), None),
+        ("see_through + group + pick",
+         View(elev=20, azim=-30, representation="cpk", see_through=True,
+              group=frozenset({2, 3, 4}), selected=(5,), show_labels=True), qm),
+        ("see_through shrunk",
+         View(elev=60, azim=90, zoom=0.3, representation="cpk", see_through=True,
+              show_labels=False), qm),
+        ("shrunk small cpk",
+         View(elev=0, azim=0, zoom=0.25, representation="cpk", show_labels=False), None),
+    ]
+    reused = None
+    for label, view, subset in cases:
+        want = geometry_text.render_dots(atoms, width, height, view, subset)
+        reused = geometry_text.render_dots(atoms, width, height, view, subset,
+                                           reuse=reused)
+        _assert_frame_parity(reused, want, label)
+
+    # Dimension mismatch allocates a fresh Frame.
+    bigger = geometry_text.render_dots(
+        atoms, width + 4, height + 2, cases[0][1], reuse=reused)
+    check("dimension mismatch allocates a new Frame",
+          bigger is not reused and bigger.width == width + 4)
+
+    # Repeated see_through=True into the same reuse Frame keeps exact list identities.
+    st_view_a = View(elev=15, azim=10, see_through=True, show_labels=False)
+    st_view_b = View(elev=25, azim=70, see_through=True, show_labels=False)
+    st_frame = geometry_text.render_dots(atoms, width, height, st_view_a, qm)
+    ids_before = (
+        id(st_frame), id(st_frame.depth), id(st_frame.ink),
+        id(st_frame.cell_bits), id(st_frame.cell_colour),
+        id(st_frame._qm_dots.depth), id(st_frame._env_dots.depth),
+    )
+    st_frame2 = geometry_text.render_dots(atoms, width, height, st_view_b, qm,
+                                          reuse=st_frame)
+    ids_after = (
+        id(st_frame2), id(st_frame2.depth), id(st_frame2.ink),
+        id(st_frame2.cell_bits), id(st_frame2.cell_colour),
+        id(st_frame2._qm_dots.depth), id(st_frame2._env_dots.depth),
+    )
+    check("repeated see_through=True reuses frame, dot, cell and scratch list objects",
+          ids_before == ids_after, f"{ids_before} vs {ids_after}")
+
+
+def test_standalone_frames_are_independent():
+    print("\nconsecutive render_dots calls without reuse return independent frames")
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
+
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)]
+    f1 = geometry_text.render_dots(atoms, 30, 15, View(azim=0, show_labels=False))
+    f2 = geometry_text.render_dots(atoms, 30, 15, View(azim=45, show_labels=False))
+    check("frames and arrays are distinct objects",
+          f1 is not f2 and f1.depth is not f2.depth and f1.ink is not f2.ink
+          and f1.cell_bits is not f2.cell_bits and f1.cell_colour is not f2.cell_colour)
+    snapshot = list(f2.ink)
+    f1.ink[0] = 0xFF
+    f1.cell_bits[0] = 0xFF
+    check("mutating one frame leaves the other untouched", f2.ink == snapshot)
+
+
+def test_active_rows_skips_blank_margins_and_updates_on_shrink_and_overlays():
+    print("\nFrame.active_rows tightly bounds non-empty rows, narrows on shrink, "
+          "and widens for glyphs, pick rings and see_through")
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
+
+    atoms = [("C", 0.0, -0.6, 0.0), ("O", 0.0, 0.6, 0.0)]
+    width, height = 40, 30
+    frame = geometry_text.render_dots(
+        atoms, width, height, View(elev=0, azim=0, zoom=0.35, show_labels=False))
+    r0, r1 = frame.active_rows
+    check("(a) active_rows is strictly narrower than (0, height - 1)",
+          r0 > 0 and r1 < height - 1, f"{frame.active_rows} vs (0, {height - 1})")
+    rows = frame.cells()
+    non_blank = [r for r, row in enumerate(rows) if any(ch != " " for ch, _ in row)]
+    check("(a) active_rows tightly bounds non-empty rows",
+          non_blank and min(non_blank) == r0 and max(non_blank) == r1,
+          f"active={frame.active_rows}, non_blank={(min(non_blank), max(non_blank))}")
+    plain_lines = frame.to_text().plain.split("\n")
+    check("(b) margin rows outside active_rows are blank in cells() and to_text()",
+          all(all(ch == " " for ch, _ in rows[r]) and plain_lines[r] == " " * width
+              for r in range(height) if r < r0 or r > r1))
+
+    shrunk = geometry_text.render_dots(
+        atoms, width, height, View(elev=0, azim=0, zoom=0.12, show_labels=False),
+        reuse=frame)
+    sr0, sr1 = shrunk.active_rows
+    shrunk_rows = shrunk.cells()
+    shrunk_non_blank = [r for r, row in enumerate(shrunk_rows)
+                        if any(ch != " " for ch, _ in row)]
+    check("(c) zooming out into reused Frame clears outer rows and narrows active_rows",
+          (sr0 > r0 or sr1 < r1) and sr0 >= r0 and sr1 <= r1
+          and min(shrunk_non_blank) == sr0 and max(shrunk_non_blank) == sr1,
+          f"old={(r0, r1)}, new={shrunk.active_rows}, "
+          f"non_blank={(min(shrunk_non_blank), max(shrunk_non_blank))}")
+
+    # (d) Pick ring / glyph extending past atom dots and see_through widen active_rows.
+    tiny = [("C", 0.0, 0.0, 0.0)]
+    bare = geometry_text.render_dots(
+        tiny, width, height, View(elev=0, azim=0, zoom=0.1, show_labels=False))
+    picked = geometry_text.render_dots(
+        tiny, width, height, View(elev=0, azim=0, zoom=0.1, show_labels=False,
+                                  selected=(0,)))
+    check("(d) pick ring + label widen active_rows so nothing is clipped",
+          picked.active_rows[0] <= bare.active_rows[0]
+          and picked.active_rows[1] >= bare.active_rows[1]
+          and "0" in picked.to_text().plain,
+          f"bare={bare.active_rows}, picked={picked.active_rows}")
+
+    st_atoms = [("C", -2.0, 0.0, 0.0), ("O", 2.0, -3.0, 0.0), ("O", 2.0, 3.0, 0.0)]
+    st_frame = geometry_text.render_dots(
+        st_atoms, width, height,
+        View(elev=0, azim=0, zoom=0.5, see_through=True, show_labels=False), {0})
+    st_rows = st_frame.cells()
+    st_non_blank = [r for r, row in enumerate(st_rows)
+                    if any(ch != " " for ch, _ in row)]
+    check("(d) see_through=True active_rows bounds all composited rows",
+          st_frame.active_rows == (min(st_non_blank), max(st_non_blank)),
+          f"{st_frame.active_rows} vs {(min(st_non_blank), max(st_non_blank))}")
+
+
 def test_a_click_picks_the_atom_under_it():
     print("\na click picks the atom its projection is nearest, and toggles it")
     from chemchi.core.geometry import (
@@ -3599,6 +3751,9 @@ TESTS = [
     "test_the_text_owner_map_picks_the_atom_it_drew",
     "test_front_to_back_and_atom_before_bond_occlusion",
     "test_front_to_back_eliminates_occluded_overwrites",
+    "test_reuse_frame_parity_and_buffer_identity",
+    "test_standalone_frames_are_independent",
+    "test_active_rows_skips_blank_margins_and_updates_on_shrink_and_overlays",
     "test_bond_orders_draw_the_lines_the_reading_names",
     "test_bond_orders_come_from_the_core",
     "test_a_dot_aspect_keeps_a_rings_shape",

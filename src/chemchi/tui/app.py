@@ -1925,6 +1925,10 @@ class TextGeometry(RotatableGeometryImage):
         self._rows: list | None = None
         self._frame_size: tuple[int, int] | None = None
         self._pending: tuple | None = None
+        # Two-slot double buffer so `_pick_map`'s Frame stays untouched while
+        # the next frame builds into the spare slot.
+        self._frame_slots: list[geometry_text.Frame | None] = [None, None]
+        self._frame_slot = 0
         # Whether the last paced or Textual pass found something painted over
         # the pane. Frames drawn while covered may never reach the
         # terminal, so the first frame after the cover repaints whole.
@@ -2101,11 +2105,18 @@ class TextGeometry(RotatableGeometryImage):
         # they become. Textual's compositing and the terminal write are not
         # timed; the budget fraction leaves them their share.
         started = time.monotonic()
+        next_slot = 1 - self._frame_slot
+        spare = self._frame_slots[next_slot]
+        if self._pick_map is not None and spare is self._pick_map[2]:
+            next_slot = self._frame_slot
+            spare = self._frame_slots[next_slot]
         frame = geometry_text.render_dots(
             atoms, size.width, size.height, view,
             self.session.qm_region(self.session.job), self._bonds_for(atoms),
-            orders, dot_aspect=self._dot_aspect())
+            orders, dot_aspect=self._dot_aspect(), reuse=spare)
         if frame is not None:
+            self._frame_slots[next_slot] = frame
+            self._frame_slot = next_slot
             rows = frame.cells()
             # The pane hands Textual a renderable that is not a Text: a Text
             # would become Content, whose RGB colours turn every 256-colour

@@ -181,18 +181,24 @@ def _step(nx: float, ny: float, nz: float) -> int:
     return min(range(3), key=lambda step: abs(_DIFFUSE_STEPS[step] - diffuse))
 
 
-def _tint_group(dots: "_Dots", group) -> None:
+def _tint_group(dots: "_Dots", group, dots_w: int) -> None:
     """Mix every dot a group atom owns `GROUP_TINT` toward `GROUP_RGB`, once.
 
     It runs after the see-through composite and before the picks: the tint is
     one affine mix of the colour that was actually drawn, not a tint per layer
     before they were composited."""
-    for k, owner in enumerate(dots.owner):
-        colour = dots.colour[k]
-        if colour is not None and owner in group:
-            tinted = _mix(colour, GROUP_RGB, GROUP_TINT)
-            dots.colour[k] = tinted
-            dots.under[k] = tinted
+    if dots.min_row is None or dots.max_row is None:
+        return
+    start = dots.min_row * 4 * dots_w
+    end = (dots.max_row + 1) * 4 * dots_w
+    for k in range(start, end):
+        owner = dots.owner[k]
+        if owner in group:
+            colour = dots.colour[k]
+            if colour is not None:
+                tinted = _mix(colour, GROUP_RGB, GROUP_TINT)
+                dots.colour[k] = tinted
+                dots.under[k] = tinted
 
 
 @functools.lru_cache(maxsize=512)
@@ -274,7 +280,7 @@ class _Dots:
     rule must see that."""
 
     __slots__ = ("depth", "ink", "colour", "owner", "ink_depth", "under", "cells",
-                 "kind", "drawn_by", "tally")
+                 "kind", "drawn_by", "tally", "min_row", "max_row")
 
     def __init__(self, size: int, cells=None):
         self.depth = [-math.inf] * size
@@ -289,6 +295,45 @@ class _Dots:
         # Each inked dot's packed tally, so an overwritten or cleared dot
         # leaves its cell's ink sum without the colour being packed again.
         self.tally = [0] * size
+        self.min_row: int | None = None
+        self.max_row: int | None = None
+
+    def touch_row(self, row: int) -> None:
+        """Expand the dirty cell-row span to include `row`."""
+        if self.min_row is None or self.max_row is None:
+            self.min_row = self.max_row = row
+        elif row < self.min_row:
+            self.min_row = row
+        elif row > self.max_row:
+            self.max_row = row
+
+    def clear(self, dots_w: int, width: int) -> None:
+        """Reset only the cell rows touched on the previous draw."""
+        if self.min_row is None or self.max_row is None:
+            return
+        r0, r1 = self.min_row, self.max_row
+        d0 = r0 * 4 * dots_w
+        d1 = (r1 + 1) * 4 * dots_w
+        d_count = d1 - d0
+        self.depth[d0:d1] = [-math.inf] * d_count
+        self.ink[d0:d1] = [0] * d_count
+        self.colour[d0:d1] = [None] * d_count
+        self.owner[d0:d1] = [None] * d_count
+        self.ink_depth[d0:d1] = [-math.inf] * d_count
+        self.under[d0:d1] = [None] * d_count
+        self.kind[d0:d1] = [0] * d_count
+        self.drawn_by[d0:d1] = [None] * d_count
+        self.tally[d0:d1] = [0] * d_count
+        if self.cells is not None:
+            c0 = r0 * width
+            c1 = (r1 + 1) * width
+            c_count = c1 - c0
+            bits, ink_depth, cell_colour, ink_sums = self.cells
+            bits[c0:c1] = [0] * c_count
+            ink_depth[c0:c1] = [-math.inf] * c_count
+            cell_colour[c0:c1] = [None] * c_count
+            ink_sums[c0:c1] = [0] * c_count
+        self.min_row = self.max_row = None
 
     def plot(self, dots_w: int, dots_h: int, dx: int, dy: int, depth: float,  # noqa: PLR0913
              colour, owner, ink: bool = True, under=None, owns: bool = True,
@@ -302,6 +347,7 @@ class _Dots:
         k = dy * dots_w + dx
         if depth <= self.depth[k]:
             return
+        self.touch_row(dy >> 2)
         if owns:
             self.depth[k] = depth
             self.owner[k] = owner
@@ -347,7 +393,7 @@ class _Dots:
 
 
 
-def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int,  # noqa: C901, PLR0912, PLR0915
+def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912, PLR0915
                    ladders=None) -> None:
     """One owner per cell, and the cell's colour from the mean of its ink.
 
@@ -378,8 +424,10 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int,  # noqa: C
     -- but lose their depth: nothing is drawn there any more, so they no
     longer occlude and the picker no longer names them.
     """
+    if dots.min_row is None or dots.max_row is None:
+        return
     bits, ink_depth, cell_colour, ink_sums = dots.cells
-    for row in range(height):
+    for row in range(dots.min_row, dots.max_row + 1):
         row_base = row * width
         for col in range(width):
             cell = row_base + col
@@ -538,15 +586,22 @@ def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col
     ink_depth[cell], cell_colour[cell] = best, colour
 
 
-def _build_cells(dots: _Dots, dots_w: int, height: int, width: int):
-    """`(bits, nearest ink depth, nearest dot's colour, ink sum)` per cell from
-    a composed layer, in one pass over its dots, and each dot's packed tally
-    stored on the dot. The colour is provisional: `_resolve_cells` settles the
-    mean and the owner from the sum."""
-    size = width * height
-    cells = ([0] * size, [-math.inf] * size, [None] * size, [0] * size)
+def _build_cells(dots: _Dots, dots_w: int, width: int) -> None:
+    """Populate `dots.cells` in place over the active dot rows, storing each
+    dot's packed tally on the dot. The colour is provisional: `_resolve_cells`
+    settles the mean and the owner from the sum."""
+    cells = dots.cells
+    if cells is None or dots.min_row is None or dots.max_row is None:
+        return
+    r0, r1 = dots.min_row, dots.max_row
     bits, ink_depth, colour, ink_sums = cells
-    for dy in range(height * 4):
+    c0, c1 = r0 * width, (r1 + 1) * width
+    c_count = c1 - c0
+    bits[c0:c1] = [0] * c_count
+    ink_depth[c0:c1] = [-math.inf] * c_count
+    colour[c0:c1] = [None] * c_count
+    ink_sums[c0:c1] = [0] * c_count
+    for dy in range(r0 * 4, (r1 + 1) * 4):
         base = dy * dots_w
         cell_row = (dy >> 2) * width
         for dx in range(dots_w):
@@ -562,7 +617,6 @@ def _build_cells(dots: _Dots, dots_w: int, height: int, width: int):
             ink_sums[cell] += tally
             if dots.ink_depth[k] >= ink_depth[cell]:
                 ink_depth[cell], colour[cell] = dots.ink_depth[k], dots.colour[k]
-    return cells
 
 
 
@@ -609,7 +663,7 @@ class Frame:
 
     __slots__ = ("width", "height", "dots_w", "dots_h", "scale", "projected",
                  "dots", "cell_bits", "cell_depth", "cell_colour", "cell_ink",
-                 "glyphs", "background")
+                 "glyphs", "background", "active_rows", "_qm_dots", "_env_dots")
 
     def __init__(self, width, height, dots_w, dots_h, scale, projected):  # noqa: PLR0913
         self.width, self.height = width, height
@@ -625,6 +679,41 @@ class Frame:
         (self.cell_bits, self.cell_depth, self.cell_colour,
          self.cell_ink) = cells
         self.glyphs: dict[int, tuple[str, Style, float]] = {}
+        self.active_rows: tuple[int, int] | None = None
+        self._qm_dots: _Dots | None = None
+        self._env_dots: _Dots | None = None
+
+    def _touch_row(self, row: int) -> None:
+        if self.active_rows is None:
+            self.active_rows = (row, row)
+        else:
+            r0, r1 = self.active_rows
+            if row < r0:
+                self.active_rows = (row, r1)
+            elif row > r1:
+                self.active_rows = (r0, row)
+
+    def reset(self, scale: float, projected, background) -> None:
+        """Clear previously touched buffers in place for the next frame."""
+        self.scale = scale
+        self.projected = projected
+        self.background = background
+        self.dots.clear(self.dots_w, self.width)
+        self.glyphs.clear()
+        self.active_rows = None
+
+    def _see_through_layers(self) -> tuple[_Dots, _Dots]:
+        """Lazily retain and recycle the two off-screen see-through layers."""
+        size = self.dots_w * self.dots_h
+        if self._qm_dots is None:
+            self._qm_dots = _Dots(size)
+        else:
+            self._qm_dots.clear(self.dots_w, self.width)
+        if self._env_dots is None:
+            self._env_dots = _Dots(size)
+        else:
+            self._env_dots.clear(self.dots_w, self.width)
+        return self._qm_dots, self._env_dots
 
     # The dot arrays, under the names the tests and the picker use.
     @property
@@ -659,40 +748,62 @@ class Frame:
         c = row * self.width + col
         return (self.cell_bits[c], self.cell_colour[c], self.cell_depth[c])
 
+    def _row_cells(self, row: int) -> list[tuple[str, Style | None]]:
+        line = []
+        row_base = row * self.width
+        for col in range(self.width):
+            cell = row_base + col
+            glyph = self.glyphs.get(cell)
+            if glyph is not None and (not self.cell_bits[cell]
+                                      or glyph[2] >= self.cell_depth[cell]):
+                line.append((glyph[0], glyph[1]))
+            elif self.cell_bits[cell]:
+                line.append((chr(0x2800 + self.cell_bits[cell]),
+                             _style(self.cell_colour[cell], self.background)))
+            else:
+                line.append((" ", None))
+        return line
+
     def cells(self) -> list[list[tuple[str, Style | None]]]:
         """Each cell's `(character, style)`, row by row: exactly what
         `to_text` draws, so the pane can diff a new frame against the last
         one it painted."""
+        blank = [(" ", None)] * self.width
+        if self.active_rows is None:
+            return [blank[:] for _ in range(self.height)]
+        r0, r1 = self.active_rows
         rows = []
         for row in range(self.height):
-            line = []
-            for col in range(self.width):
-                cell = row * self.width + col
-                glyph = self.glyphs.get(cell)
-                if glyph is not None and (not self.cell_bits[cell]
-                                          or glyph[2] >= self.cell_depth[cell]):
-                    line.append((glyph[0], glyph[1]))
-                elif self.cell_bits[cell]:
-                    line.append((chr(0x2800 + self.cell_bits[cell]),
-                                 _style(self.cell_colour[cell], self.background)))
-                else:
-                    line.append((" ", None))
-            rows.append(line)
+            if r0 <= row <= r1:
+                rows.append(self._row_cells(row))
+            else:
+                rows.append(blank[:])
         return rows
 
     def to_text(self) -> Text:
         text = Text(no_wrap=True, overflow="crop")
-        for row, cells in enumerate(self.cells()):
-            run_chars: list[str] = []
-            run_style: Style | None = None
-            for ch, style in cells:
-                if style is not run_style and run_chars:
+        blank = " " * self.width
+        if self.active_rows is None:
+            for row in range(self.height):
+                text.append(blank)
+                if row != self.height - 1:
+                    text.append("\n")
+            return text
+        r0, r1 = self.active_rows
+        for row in range(self.height):
+            if not (r0 <= row <= r1):
+                text.append(blank)
+            else:
+                run_chars: list[str] = []
+                run_style: Style | None = None
+                for ch, style in self._row_cells(row):
+                    if style is not run_style and run_chars:
+                        text.append("".join(run_chars), run_style)
+                        run_chars = []
+                    run_style = style
+                    run_chars.append(ch)
+                if run_chars:
                     text.append("".join(run_chars), run_style)
-                    run_chars = []
-                run_style = style
-                run_chars.append(ch)
-            if run_chars:
-                text.append("".join(run_chars), run_style)
             if row != self.height - 1:
                 text.append("\n")
         return text
@@ -742,44 +853,52 @@ def atom_at(frame: Frame | None, cell: tuple[int, int],  # noqa: C901
     return min(votes, key=lambda i: (-votes[i], i))
 
 
-def _compose(dots_w: int, dots_h: int, qm: _Dots, env: _Dots,
-             background) -> _Dots:
+def _compose(dots_w: int, out: _Dots, qm: _Dots, env: _Dots,
+             background) -> None:
     """The see-through composite, dot by dot: where an environment dot is
     in front, it is mixed toward the QM dot behind it -- its ring's colour, or
     the atom's own colour for a hidden inside -- or the background when no QM
     dot is behind; and the QM atom behind owns the dot, so a QM atom under a
     host stick can still be picked and labelled."""
-    out = _Dots(dots_w * dots_h)
-    size = dots_w * dots_h
-    for k in range(size):
-        qm_depth, env_depth = qm.depth[k], env.depth[k]
-        if qm_depth == -math.inf and env_depth == -math.inf:
-            continue
-        if env_depth > qm_depth:
-            colour = env.colour[k]
-            if colour is not None:
-                behind = qm.colour[k] or qm.under[k] or background
-                colour = _mix(colour, behind, 1.0 - SEE_THROUGH_ALPHA)
-            out.depth[k] = env_depth
-            out.owner[k] = qm.owner[k] if qm_depth != -math.inf else env.owner[k]
-            out.ink[k] = env.ink[k]
-            out.colour[k] = colour
-            out.ink_depth[k] = env_depth if env.ink[k] else -math.inf
-            out.under[k] = colour
-            # The dot is the environment atom's stick even when the QM atom
-            # behind owns it, which is what keeps the ghost visible.
-            out.kind[k] = env.kind[k]
-            out.drawn_by[k] = env.drawn_by[k]
-        else:
-            out.depth[k] = qm_depth
-            out.owner[k] = qm.owner[k]
-            out.ink[k] = qm.ink[k]
-            out.colour[k] = qm.colour[k]
-            out.ink_depth[k] = qm.ink_depth[k]
-            out.under[k] = qm.under[k]
-            out.kind[k] = qm.kind[k]
-            out.drawn_by[k] = qm.drawn_by[k]
-    return out
+    if qm.min_row is None and env.min_row is None:
+        return
+    r0 = min(r for r in (qm.min_row, env.min_row) if r is not None)
+    r1 = max(r for r in (qm.max_row, env.max_row) if r is not None)
+    for dy in range(r0 * 4, (r1 + 1) * 4):
+        base = dy * dots_w
+        row_inked = False
+        for dx in range(dots_w):
+            k = base + dx
+            qm_depth, env_depth = qm.depth[k], env.depth[k]
+            if qm_depth == -math.inf and env_depth == -math.inf:
+                continue
+            row_inked = True
+            if env_depth > qm_depth:
+                colour = env.colour[k]
+                if colour is not None:
+                    behind = qm.colour[k] or qm.under[k] or background
+                    colour = _mix(colour, behind, 1.0 - SEE_THROUGH_ALPHA)
+                out.depth[k] = env_depth
+                out.owner[k] = qm.owner[k] if qm_depth != -math.inf else env.owner[k]
+                out.ink[k] = env.ink[k]
+                out.colour[k] = colour
+                out.ink_depth[k] = env_depth if env.ink[k] else -math.inf
+                out.under[k] = colour
+                # The dot is the environment atom's stick even when the QM atom
+                # behind owns it, which is what keeps the ghost visible.
+                out.kind[k] = env.kind[k]
+                out.drawn_by[k] = env.drawn_by[k]
+            else:
+                out.depth[k] = qm_depth
+                out.owner[k] = qm.owner[k]
+                out.ink[k] = qm.ink[k]
+                out.colour[k] = qm.colour[k]
+                out.ink_depth[k] = qm.ink_depth[k]
+                out.under[k] = qm.under[k]
+                out.kind[k] = qm.kind[k]
+                out.drawn_by[k] = qm.drawn_by[k]
+        if row_inked:
+            out.touch_row(dy >> 2)
 
 
 def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
@@ -791,6 +910,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     bond_list: list[tuple[int, int]] | None = None,
     bond_orders=None,
     dot_aspect: float = 1.0,
+    reuse: Frame | None = None,
 ) -> Frame | None:
     """The braille dot buffer `render` turns into cells, or None when there
     is nothing to draw.
@@ -846,8 +966,13 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         depth = dot(rel, forward)
         projected.append((ox + sx * scale, oy - sy * scale * dot_aspect, depth))
 
-    frame = Frame(width, height, dots_w, dots_h, scale, projected)
-    frame.background = background
+    if (reuse is not None and reuse.width == width and reuse.height == height
+            and reuse.dots_w == dots_w and reuse.dots_h == dots_h):
+        frame = reuse
+        frame.reset(scale, projected, background)
+    else:
+        frame = Frame(width, height, dots_w, dots_h, scale, projected)
+        frame.background = background
 
     # Fog circles the framing sphere: an atom's fade changes when its depth
     # changes, never when the view turns.
@@ -866,8 +991,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     see_through = bool(view.see_through and multilayer)
     if see_through:
-        qm_dots = _Dots(dots_w * dots_h)
-        env_dots = _Dots(dots_w * dots_h)
+        qm_dots, env_dots = frame._see_through_layers()
     else:
         qm_dots = env_dots = frame.dots
 
@@ -923,15 +1047,18 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             for dy, inside, ring in rows:
                 yy = cyi + dy
                 base = yy * dots_w + cxi
-                cell_row = (yy >> 2) * width
+                cell_row_idx = yy >> 2
+                cell_row = cell_row_idx * width
                 row_y = yy & 3
                 row_bits = (_BRAILLE_BITS[row_y], _BRAILLE_BITS[4 | row_y])
+                row_inked = False
                 for dx, factor, tone_step in inside:
                     # Inlined: vdW's discs are mostly inside dots, and this is
                     # the loop the byte-and-time budget is measured on.
                     k = base + dx
                     z = atom_depth + r * factor
                     if z > depth_buf[k]:
+                        row_inked = True
                         depth_buf[k] = z
                         owner_buf[k] = i
                         drawn_by_buf[k] = i
@@ -949,7 +1076,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                             # dot it no longer draws.
                             if previous >= cell_depth[cell]:
                                 _refresh_cell(frame.dots, dots_w, width, cell,
-                                              yy >> 2, xx >> 1)
+                                              cell_row_idx, xx >> 1)
                         tone = ladder[tone_step]
                         tally = tone_tally[tone_step]
                         # The bit of the dot's place on screen, not of its
@@ -966,6 +1093,8 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                         if z >= cell_depth[cell]:
                             cell_depth[cell] = z
                             frame.cell_colour[cell] = tone
+                if row_inked:
+                    qm_dots.touch_row(cell_row_idx)
                 for dx in ring:
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
                                  kind=_RING, tally=tone_tally[2])
@@ -1015,16 +1144,13 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                   drawing)
 
     if see_through:
-        frame.dots = _compose(dots_w, dots_h, qm_dots, env_dots, background)
+        _compose(dots_w, frame.dots, qm_dots, env_dots, background)
     if group:
         # One tint per group-owned dot, after the see-through composite
         # and before the picks, which draw over the frame untinted.
-        _tint_group(frame.dots, group)
+        _tint_group(frame.dots, group, dots_w)
     if see_through or group:
-        cells = _build_cells(frame.dots, dots_w, height, width)
-        (frame.cell_bits, frame.cell_depth, frame.cell_colour,
-         frame.cell_ink) = cells
-        frame.dots.cells = cells
+        _build_cells(frame.dots, dots_w, width)
     # The snap reads the tinted ladder for a group atom, exactly as
     # `_tint_group` tints the dots it owns.
     if group:
@@ -1041,13 +1167,20 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     # character and carries one colour, so where two atoms' dots share it the
     # loser loses those dots rather than having them repainted in the winner's
     # colour.
-    _resolve_cells(frame.dots, dots_w, width, height, cell_ladders)
+    _resolve_cells(frame.dots, dots_w, width, cell_ladders)
+    if frame.dots.min_row is not None and frame.dots.max_row is not None:
+        frame.active_rows = (frame.dots.min_row, frame.dots.max_row)
 
     # The atoms with a dot of their own left on screen after `_resolve_cells`:
     # an atom with none is hidden behind a nearer one. The labels and the
     # distances both ask this, so it is made once.
-    drawn = {owner for k, owner in enumerate(frame.owner)
-             if owner is not None and frame.ink[k]}
+    if frame.active_rows is not None:
+        r0, r1 = frame.active_rows
+        start, end = r0 * 4 * dots_w, (r1 + 1) * 4 * dots_w
+        drawn = {frame.owner[k] for k in range(start, end)
+                 if frame.owner[k] is not None and frame.ink[k]}
+    else:
+        drawn = set()
 
     # The number an atom shows: its own job's number from the view's map, or
     # the index in this atom list when there is no map, which is what every
@@ -1125,6 +1258,9 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                    _style(LABEL_RGB, background), math.inf)
     if pick_cells:
         _resolve_picks(frame.dots, dots_w, width, pick_cells, pick_dots)
+        if frame.dots.min_row is not None and frame.dots.max_row is not None:
+            frame._touch_row(frame.dots.min_row)
+            frame._touch_row(frame.dots.max_row)
 
     return frame
 
@@ -1138,12 +1274,16 @@ def _put_glyph(frame: Frame, width: int, height: int, row: int, col: int, chars:
     row's cells -- the rule master's cell-by-cell writer had."""
     if not 0 <= row < height:
         return
+    placed = False
     for offset, ch in enumerate(chars):
         if not 0 <= col + offset < width:
             continue
+        placed = True
         cell = row * width + col + offset
         if cell not in frame.glyphs or depth >= frame.glyphs[cell][2]:
             frame.glyphs[cell] = (ch, style, depth)
+    if placed:
+        frame._touch_row(row)
 
 
 def render(  # noqa: PLR0913
