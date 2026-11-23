@@ -1062,10 +1062,9 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         # makes no dot product and no `pow`.
         ladder = _ladder(rgb)
         ladders[i] = ladder
-        # Each tone's tally, built once per atom: a fill dot is not a stick
-        # and is drawn by its own atom, so a tone's tally is its colour pack
-        # plus the non-stick flag. A ring is drawn in the atom's top
-        # tone and is not a stick either, so it carries that tone's tally.
+        # Each tone's tally, built once per atom: a fill or ring dot is not a
+        # stick and is drawn by its own atom, so its tally is its colour pack
+        # plus the non-stick flag (`tone_tally[ring_step]` for each ring dot).
         tone_tally = tuple(_tally(tone, _FILL, i, i) for tone in ladder)
         _radius, reach, rows = _disc(int(round(R * 10.0)), dot_aspect)
         reach_y = int(math.ceil(_radius * dot_aspect))
