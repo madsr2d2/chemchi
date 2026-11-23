@@ -75,6 +75,7 @@ PICK_RING_MIN_DOTS = 2.5  # a pick's ring never shrinks below this
 # Braille: each cell is a 2x4 dot grid, indexed by ((dx & 1) << 2) | (dy & 3).
 _BRAILLE_BITS = (0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80)
 _STYLES: dict[tuple[str, str], Style] = {}
+_STYLE_BY_RGB: dict[tuple, Style] = {}
 
 
 def _style(colour, background) -> Style:
@@ -86,20 +87,26 @@ def _style(colour, background) -> Style:
     colour would vanish into the pane, so it keeps its truecolour. Every dot,
     label and pick ring style goes through here, which is why this is the
     module's only `Style` construction site."""
+    rgb_key = (colour, background)
+    style = _STYLE_BY_RGB.get(rgb_key)
+    if style is not None:
+        return style
     background_key = _hex(background)
     key = (_hex(colour), background_key)
     style = _STYLES.get(key)
-    if style is not None:
-        return style
-    rgb = tuple(max(0, min(255, int(round(c)))) for c in colour)
-    index = EIGHT_BIT_PALETTE.match(rgb)
-    if index == EIGHT_BIT_PALETTE.match(
-            tuple(max(0, min(255, int(round(c)))) for c in background)):
-        colour_value = key[0]
-    else:
-        colour_value = Color(name=f"color({index})", type=ColorType.EIGHT_BIT,
-                             number=index, triplet=EIGHT_BIT_PALETTE[index])
-    style = _STYLES[key] = Style(color=colour_value)
+    if style is None:
+        rgb = tuple(max(0, min(255, int(round(c)))) for c in colour)
+        index = EIGHT_BIT_PALETTE.match(rgb)
+        if index == EIGHT_BIT_PALETTE.match(
+                tuple(max(0, min(255, int(round(c)))) for c in background)):
+            colour_value = key[0]
+        else:
+            colour_value = Color(name=f"color({index})", type=ColorType.EIGHT_BIT,
+                                 number=index, triplet=EIGHT_BIT_PALETTE[index])
+        style = _STYLES[key] = Style(color=colour_value)
+    if len(_STYLE_BY_RGB) >= 4096:
+        _STYLE_BY_RGB.clear()
+    _STYLE_BY_RGB[rgb_key] = style
     return style
 
 
@@ -469,32 +476,45 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
     if dots.min_row is None or dots.max_row is None:
         return
     bits, ink_depth, cell_colour, ink_sums = dots.cells
+    dots_ink = dots.ink
+    dots_owner = dots.owner
+    dots_kind = dots.kind
+    dots_ink_depth = dots.ink_depth
+    dots_depth = dots.depth
+    dots_colour = dots.colour
+    dots_drawn_by = dots.drawn_by
+    dots_tally = dots.tally
     for row in range(dots.min_row, dots.max_row + 1):
         row_base = row * width
+        y0_base = row * 4 * dots_w
         for col in range(width):
             cell = row_base + col
-            if not bits[cell]:
+            cell_bits = bits[cell]
+            if not cell_bits:
                 continue
-            x0, y0 = col * 2, row * 4
+            base0 = y0_base + col * 2
             # One pass for the common cell, whose eight dots all belong to one
             # atom: that atom owns it and the cell's sum is already the sum of
             # the dots' tallies. Only a contested cell pays for the vote.
             winner = None
             contested = False
             for dy in range(4):
-                base = (y0 + dy) * dots_w + x0
-                for dx in range(2):
-                    k = base + dx
-                    if not dots.ink[k]:
-                        continue
-                    owner = dots.owner[k]
+                k = base0 + dy * dots_w
+                if dots_ink[k]:
+                    owner = dots_owner[k]
                     if winner is None:
                         winner = owner
                     elif owner != winner:
                         contested = True
                         break
-                if contested:
-                    break
+                k1 = k + 1
+                if dots_ink[k1]:
+                    owner = dots_owner[k1]
+                    if winner is None:
+                        winner = owner
+                    elif owner != winner:
+                        contested = True
+                        break
             if winner is None:
                 continue
             if contested:
@@ -502,12 +522,12 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
                 counts = {}
                 nearest = {}
                 for dy in range(4):
-                    base = (y0 + dy) * dots_w + x0
-                    for dx in range(2):
+                    base = base0 + dy * dots_w
+                    for dx in (0, 1):
                         k = base + dx
-                        if not dots.ink[k]:
+                        if not dots_ink[k]:
                             continue
-                        owner = dots.owner[k]
+                        owner = dots_owner[k]
                         inked.append(k)
                         # The fill rides along with its atom's ring and stick
                         # dots but does not vote: the one-owner rule still
@@ -515,8 +535,8 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
                         # existed, so a filled atom cannot win a cell from a
                         # nearer bond just by having more interior ink.
                         counts[owner] = counts.get(owner, 0) + (
-                            0 if dots.kind[k] == _FILL else 1)
-                        depth = dots.ink_depth[k]
+                            0 if dots_kind[k] == _FILL else 1)
+                        depth = dots_ink_depth[k]
                         if depth > nearest.get(owner, -math.inf):
                             nearest[owner] = depth
                 if not inked:
@@ -525,23 +545,24 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
                 keep_bits = 0
                 keep_depth = -math.inf
                 for k in inked:
-                    if dots.owner[k] == winner:
-                        keep_bits |= dots.ink[k]
-                        if dots.ink_depth[k] > keep_depth:
-                            keep_depth = dots.ink_depth[k]
+                    if dots_owner[k] == winner:
+                        keep_bits |= dots_ink[k]
+                        if dots_ink_depth[k] > keep_depth:
+                            keep_depth = dots_ink_depth[k]
                     else:
                         # The dot takes its tally out of the cell's sum.
-                        ink_sums[cell] -= dots.tally[k]
-                        dots.ink[k] = 0
-                        dots.colour[k] = None
-                        dots.ink_depth[k] = -math.inf
-                        dots.depth[k] = -math.inf
-                        dots.kind[k] = 0
-                        dots.drawn_by[k] = None
-                        dots.tally[k] = 0
+                        ink_sums[cell] -= dots_tally[k]
+                        dots_ink[k] = 0
+                        dots_colour[k] = None
+                        dots_ink_depth[k] = -math.inf
+                        dots_depth[k] = -math.inf
+                        dots_kind[k] = 0
+                        dots_drawn_by[k] = None
+                        dots_tally[k] = 0
+                cell_bits = keep_bits
                 bits[cell] = keep_bits
                 ink_depth[cell] = keep_depth
-            dots_kept = bits[cell].bit_count()
+            dots_kept = cell_bits.bit_count()
             if not dots_kept:
                 cell_colour[cell] = None
                 continue
@@ -785,19 +806,42 @@ class Frame:
         return (self.cell_bits[c], self.cell_colour[c], self.cell_depth[c])
 
     def _row_cells(self, row: int) -> list[tuple[str, Style | None]]:
-        line = []
+        line: list[tuple[str, Style | None]] = []
+        append = line.append
         row_base = row * self.width
-        for col in range(self.width):
-            cell = row_base + col
-            glyph = self.glyphs.get(cell)
-            if glyph is not None and (not self.cell_bits[cell]
-                                      or glyph[2] >= self.cell_depth[cell]):
-                line.append((glyph[0], glyph[1]))
-            elif self.cell_bits[cell]:
-                line.append((chr(0x2800 + self.cell_bits[cell]),
-                             _style(self.cell_colour[cell], self.background)))
+        end = row_base + self.width
+        cell_bits = self.cell_bits
+        cell_colour = self.cell_colour
+        background = self.background
+        style_get = _STYLE_BY_RGB.get
+        glyphs = self.glyphs
+        if not glyphs:
+            for cell in range(row_base, end):
+                bits = cell_bits[cell]
+                if bits:
+                    colour = cell_colour[cell]
+                    style = style_get((colour, background))
+                    if style is None:
+                        style = _style(colour, background)
+                    append((chr(0x2800 + bits), style))
+                else:
+                    append((" ", None))
+            return line
+        cell_depth = self.cell_depth
+        glyph_get = glyphs.get
+        for cell in range(row_base, end):
+            bits = cell_bits[cell]
+            glyph = glyph_get(cell)
+            if glyph is not None and (not bits or glyph[2] >= cell_depth[cell]):
+                append((glyph[0], glyph[1]))
+            elif bits:
+                colour = cell_colour[cell]
+                style = style_get((colour, background))
+                if style is None:
+                    style = _style(colour, background)
+                append((chr(0x2800 + bits), style))
             else:
-                line.append((" ", None))
+                append((" ", None))
         return line
 
     def cells(self) -> list[list[tuple[str, Style | None]]]:
@@ -1209,13 +1253,15 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         frame.active_rows = (frame.dots.min_row, frame.dots.max_row)
 
     # The atoms with a dot of their own left on screen after `_resolve_cells`:
-    # an atom with none is hidden behind a nearer one. The labels and the
-    # distances both ask this, so it is made once.
-    if frame.active_rows is not None:
+    # an atom with none is hidden behind a nearer one. Only labels and
+    # distances ask this, so skip the dot scan when both are off.
+    if (view.show_labels or view.show_distances) and frame.active_rows is not None:
         r0, r1 = frame.active_rows
         start, end = r0 * 4 * dots_w, (r1 + 1) * 4 * dots_w
-        drawn = {frame.owner[k] for k in range(start, end)
-                 if frame.owner[k] is not None and frame.ink[k]}
+        dot_owner = frame.dots.owner
+        dot_ink = frame.dots.ink
+        drawn = {dot_owner[k] for k in range(start, end)
+                 if dot_ink[k] and dot_owner[k] is not None}
     else:
         drawn = set()
 

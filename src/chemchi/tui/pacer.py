@@ -12,31 +12,28 @@ from collections import deque
 class FramePacer:
     """The interval the text pane waits between animation frames."""
 
-    # 24 frames a second. At a 120x45 pane a 256-colour frame is about 12 KB
-    # (30 atoms) to 27 KB (600), so 24 fps is roughly 0.3-0.7 MB/s while
-    # turning -- what a good ssh link carries, and the point where braille
-    # motion reads as continuous rather than as steps.
-    CEILING_FPS = 24
+    # 60 frames a second: divides 60 Hz and 120 Hz displays evenly (avoiding
+    # 3:2 pulldown judder) and stays faster than typical ~30 Hz OS key repeat
+    # (avoiding double-step coalescing lurches) on local terminals. Over a
+    # slower link, `backlog` still backs the pane off down to `WIRE_MAX_S`.
+    CEILING_FPS = 60
     # 10 frames a second: the text pane's fixed rate before this pacer, and the
     # slowest it may ever run, so the change can only help.
     FLOOR_FPS = 10
     # Building a frame may take half the interval; the other half is left for
-    # Textual's compositing and the terminal write, which are not timed.
+    # the event loop and the terminal write, which are not timed.
     BUDGET_FRACTION = 0.5
     # Eight recent frames. A median over this window ignores one slow frame and
-    # follows a sustained change within eight frames -- a third of a second at
-    # the ceiling.
+    # follows a sustained change within eight frames.
     WINDOW = 8
     # A depth of two means the wire is behind: the frame before last has still
     # not reached the terminal. A depth of one is the frame the writer thread
     # is sending, which every frame shows for a moment, so it is not congestion
     # and must not slow the pane.
     WIRE_DEPTH = 2
-    # Eight queued frames take the interval to the cap, and every drained frame
-    # halves it, so a wire that fell behind for a moment is back at the ceiling
-    # in three drained frames. The old 1.5 / 0.75 pair took twelve, which held
-    # the pane in a sawtooth: a second of near-still rotation, then a slow
-    # recovery, over and over.
+    # Slow growth and quick recovery: every drained frame halves the wire
+    # interval, so a link that fell behind for a moment returns to the ceiling
+    # within four drained frames without oscillating in a sawtooth.
     WIRE_GROW = 1.25
     WIRE_SHRINK = 0.5
     # The slowest the wire may make the pane: four frames a second still reads

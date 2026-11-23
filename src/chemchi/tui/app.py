@@ -1795,11 +1795,6 @@ def _pane_cell_pixels() -> tuple[int, int] | None:
     return _cell_pixels(fd)
 
 
-def _rgb_hex(rgb) -> str:
-    """`(r, g, b)` as a Rich style colour string."""
-    return "#%02x%02x%02x" % tuple(rgb)
-
-
 def _fg_escape(style: Style) -> str:
     """The terminal escape that sets `style`'s foreground.
 
@@ -1878,7 +1873,7 @@ class TextGeometry(RotatableGeometryImage):
     pacer's answer, drives the rocking and the mode together. Both read their
     phase from elapsed time, so the rate never changes an animation's speed.
     Before each paced frame it also hands the pacer the terminal writer
-    queue's depth, so a link that cannot carry 24 frames a second
+    queue's depth, so a link that cannot carry the ceiling rate
     settles at the rate it can instead of filling the queue and stalling the
     UI thread; the depth comes through the replaceable `backlog_depth`
     callable, as the cell size comes through `cell_pixels`.
@@ -1917,6 +1912,7 @@ class TextGeometry(RotatableGeometryImage):
         # way), but both are driven by this one tick, so running both draws one
         # frame per interval rather than one per animation.
         self._anim_timer = None
+        self._next_tick: float | None = None
         # The last frame's cells handed to Textual, `(width, height)` it was
         # built for, and the frame a paced paint built and is waiting for
         # Textual to render. A repaint the cache cannot describe --
@@ -1925,6 +1921,7 @@ class TextGeometry(RotatableGeometryImage):
         self._rows: list | None = None
         self._frame_size: tuple[int, int] | None = None
         self._pending: tuple | None = None
+        self._held_visual: tuple | None = None
         # Two-slot double buffer so `_pick_map`'s Frame stays untouched while
         # the next frame builds into the spare slot.
         self._frame_slots: list[geometry_text.Frame | None] = [None, None]
@@ -1941,26 +1938,36 @@ class TextGeometry(RotatableGeometryImage):
                                 steady=True)
 
     def _schedule_tick(self, delay: float | None = None) -> None:
-        """Wait one pacer interval, then draw the next frame.
+        """Wait until the next animation deadline, then draw the next frame.
 
-        `delay` is the rest of the interval after a frame's build, which the
-        timer cannot count because it starts only when the frame returns. A
-        zero delay is floored at a millisecond: Textual's timer skips a
-        zero-interval tick forever instead of firing it, which ends the
-        animation on the one frame that overruns its interval."""
-        self._anim_timer = self.set_timer(
-            self.pacer.interval() if delay is None else max(0.001, delay),
-            self._anim_tick)
+        Uses the asyncio loop's lightweight `call_later` handle when a loop is
+        running (avoiding per-frame Task creation and wakeup jitter), falling
+        back to Textual's `set_timer` otherwise. A zero delay is floored at a
+        millisecond so an overrun frame yields back to input handling before
+        drawing again."""
+        wait = self.pacer.interval() if delay is None else max(0.001, delay)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._anim_timer = self.set_timer(wait, self._anim_tick)
+            return
+        self._anim_timer = loop.call_later(wait, self._anim_tick)
 
     def _stop_tick(self) -> None:
         if self._anim_timer is not None:
-            self._anim_timer.stop()
+            cancel = getattr(self._anim_timer, "cancel", None)
+            if cancel is not None:
+                cancel()
+            else:
+                self._anim_timer.stop()
             self._anim_timer = None
+        self._next_tick = None
 
     def _anim_tick(self) -> None:
         """One frame for whichever animation runs."""
         self._anim_timer = None
         if self._rock_timer is None and self._mode_timer is None:
+            self._next_tick = None
             return
         started = time.monotonic()
         now = started
@@ -1971,11 +1978,17 @@ class TextGeometry(RotatableGeometryImage):
             self._mode_s = vibrations.phase_sine(now - self._mode_t0)
         self._pace()
         self._paced_paint()
-        # Scheduled after the frame, for what is left of the interval it
-        # answered: Textual's timer starts counting only when this callback
-        # returns, so waiting a whole interval here would add every build to
-        # the wait and cost the pane its 24 frames a second.
-        self._schedule_tick(self.pacer.interval() - (time.monotonic() - started))
+        # Phase-lock the next tick to the cadence so small timer or build
+        # variations do not accumulate into uneven presentation intervals.
+        interval = self.pacer.interval()
+        finished = time.monotonic()
+        if self._next_tick is None:
+            self._next_tick = started + interval
+        else:
+            self._next_tick += interval
+        if self._next_tick < finished + 0.001:
+            self._next_tick = finished + 0.001
+        self._schedule_tick(self._next_tick - finished)
 
     def action_toggle_rock(self) -> None:
         if self._rock_timer is not None:
@@ -2088,6 +2101,7 @@ class TextGeometry(RotatableGeometryImage):
         self._rows = None
         self._frame_size = None
         self._pending = None
+        self._held_visual = None
 
     def _draw_frame(self, size):
         """Build one frame and the cells `render` will draw for it.
@@ -2183,29 +2197,37 @@ class TextGeometry(RotatableGeometryImage):
             self.refresh()
 
     def _hold_as_painted(self) -> None:
-        """Render the pending frame into Textual's own caches as well as
-        `_rows`, without asking Textual to paint anything.
+        """Consume the pending frame into `_rows` and mark Textual's caches
+        stale without scheduling a repaint or rebuilding strips eagerly.
 
-        The spans reach the terminal past Textual, so its render cache and its
-        per-line styles cache would otherwise keep the frame before them; a
-        repaint Textual then makes from those caches -- a screen refresh, a
-        pop-up closing -- re-sends that older frame over the spans, and the
-        diff goes on from a picture the terminal no longer shows.
-        `_render_content` calls `render`, which consumes `_pending` as the
-        frame's one render, once the visual Textual keeps in its layout cache
-        is dropped, as `refresh` drops it."""
+        The spans reach the terminal past Textual, so its render cache and
+        per-line styles cache would otherwise keep an older frame; marking
+        `_dirty_regions` after clearing `_layout_cache` and `_styles_cache`
+        means a later compositor repaint (a screen refresh, another widget on
+        the same rows updating, or a pop-up closing) lazily calls
+        `_render_content` once on demand. `_held_visual` retains the already-
+        built renderable so that lazy pass reuses it without re-running
+        `render_dots` when the geometry and view have not changed."""
+        pending = self._pending
+        self.render()
+        if pending is not None:
+            size, text, _rows = pending
+            self._held_visual = (size, self._atoms, self.mode_index,
+                                 self._mode_s, self.view(), text)
         self._layout_cache.clear()
-        self._render_content()
         self._styles_cache.clear()
+        self._dirty_regions.add(Region(0, 0, self.size.width, self.size.height))
 
     def _write_spans(self, rows, spans) -> bool:
         """Write one span per changed run straight to the terminal.
 
-        Each run is the pane's background once, then a cursor move, the
-        changed characters and one foreground escape per run of one colour;
-        at most one more restores the cursor. The background is written
-        because the full paint ends on a reset and a span's cells would
-        otherwise land on the terminal's default background.
+        Each run is wrapped in DEC synchronized output (mode 2026) when the
+        terminal supports it so multi-span updates present atomically without
+        tearing, followed by the pane's background once, then a cursor move,
+        the changed characters and one foreground escape per run of one
+        colour; at most one more restores the cursor. The background is
+        written because the full paint ends on a reset and a span's cells
+        would otherwise land on the terminal's default background.
 
         Direct writing bypasses the compositor, so it happens only while the
         pane is the uncovered current screen (`_uncovered`). Returns False
@@ -2216,9 +2238,10 @@ class TextGeometry(RotatableGeometryImage):
         if driver is None or not self._uncovered():
             return False
         origin = self.content_region
-        default = _fg_escape(Style(
-            color=_rgb_hex(Color.parse(self.app.theme_variables["foreground"]).rgb)))
-        pieces = [_bg_escape(tuple(self.background_colors[1].rgb))]
+        default = "\x1b[39m"
+        sync = bool(getattr(self.app, "_sync_available", False))
+        pieces = ["\x1b[?2026h"] if sync else []
+        pieces.append(_bg_escape(tuple(self.background_colors[1].rgb)))
         # The terminal's foreground at the start of a write is whatever the
         # last write left, so the first cell always emits its own escape.
         colour = object()
@@ -2231,6 +2254,8 @@ class TextGeometry(RotatableGeometryImage):
                 pieces.append(ch)
         cursor = self.app._previous_cursor_position or (0, 0)
         pieces.append(f"\x1b[{int(cursor[1]) + 1};{int(cursor[0]) + 1}H")
+        if sync:
+            pieces.append("\x1b[?2026l")
         driver.write("".join(pieces))
         return True
 
@@ -2293,9 +2318,17 @@ class TextGeometry(RotatableGeometryImage):
             # spans; Textual is rendering exactly that picture now.
             _size, text, rows = self._pending
             self._pending = None
+            self._held_visual = None
             self._rows = rows
             self._frame_size = (size.width, size.height)
             return text
+        if self._held_visual is not None:
+            held_size, held_atoms, held_mode, held_s, held_view, held_text = self._held_visual
+            self._held_visual = None
+            if (held_size == size and held_atoms is self._atoms
+                    and held_mode == self.mode_index and held_s == self._mode_s
+                    and held_view == self.view()):
+                return held_text
         # A repaint Textual asked for on its own -- a theme, a focus restyle,
         # a pop-up closing over the pane. Its dirty regions may be only part
         # of the pane, so anything the new frame changes outside them is

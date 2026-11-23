@@ -481,16 +481,16 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
 
 
 def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
-    print("\nthe text pane rocks and animates at up to 24 frames a second, "
+    print("\nthe text pane rocks and animates at up to the pacer's ceiling, "
           "slower when a frame costs more (#167)")
     import asyncio
     import tempfile
     import time as _time
     from pathlib import Path
 
-
     from chemchi.shared import geometry_text
     from chemchi.tui.app import MonitorApp
+    from chemchi.tui.pacer import FramePacer
 
     def rate(frames, since, seconds):
         return (len(frames) - since) / seconds
@@ -549,7 +549,7 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
                   recovered >= 15, f"{recovered:.1f}")
             cheap = pane.pacer.interval()
             check("and the pacer is back at the ceiling's interval",
-                  cheap <= 1 / 24 + 1e-9, f"{cheap:.3f}")
+                  cheap <= 1.0 / FramePacer.CEILING_FPS + 1e-9, f"{cheap:.4f}")
 
             await pilot.press("o")
             drawn = await quiet(pilot, frames)
@@ -562,8 +562,9 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
             since = len(frames)
             await pilot.pause(2.0)
             both = rate(frames, since, 2.0)
-            check("a mode and the rock together draw no more than 30 a second "
-                  "(one tick, not one per animation)", both <= 30, f"{both:.1f}")
+            check("a mode and the rock together draw no more than one tick per "
+                  "ceiling interval (not one per animation)",
+                  both <= FramePacer.CEILING_FPS * 1.15, f"{both:.1f}")
             await pilot.press("escape")
             drawn = await quiet(pilot, frames)
             check("escape stops the mode and the rock and draws nothing after",
@@ -1402,6 +1403,65 @@ def test_text_geometry_double_buffer_protects_pick_map():
         asyncio.run(drive())
 
 
+def test_paced_span_writes_use_synchronized_output_when_supported():
+    print("\npaced span writes bracket frames with DEC mode 2026 only when "
+          "the terminal advertises synchronized output")
+    import asyncio
+    import tempfile
+
+    from chemchi.tui.app import TextGeometry
+
+    async def drive():
+        pane = TextGeometry()
+        pane._atoms = geometry_fixture()
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.2)
+            driver = app._driver
+
+            app._sync_available = False
+            driver.data.clear()
+            pane.azim = (pane.azim + 5.0) % 360
+            pane._input.request()
+            await pilot.pause(0.1)
+            unsynced = "".join(driver.data)
+            check("without sync support, spans emit no mode 2026 brackets",
+                  unsynced and "\x1b[?2026h" not in unsynced and "\x1b[?2026l" not in unsynced,
+                  f"{len(unsynced)} bytes")
+
+            app._sync_available = True
+            driver.data.clear()
+            pane.azim = (pane.azim + 5.0) % 360
+            pane._input.request()
+            await pilot.pause(0.1)
+            synced = "".join(driver.data)
+            check("with sync support, spans start with ?2026h and end with ?2026l",
+                  synced.startswith("\x1b[?2026h") and synced.endswith("\x1b[?2026l"),
+                  f"start={synced[:16]!r} end={synced[-16:]!r}")
+
+            from chemchi.shared import geometry_text
+
+            calls = 0
+            real_render_dots = geometry_text.render_dots
+
+            def count_dots(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                return real_render_dots(*args, **kwargs)
+
+            geometry_text.render_dots = count_dots
+            try:
+                app.screen.refresh()
+                await pilot.pause(0.1)
+            finally:
+                geometry_text.render_dots = real_render_dots
+            check("a lazy compositor repaint after a paced span reuses the held visual "
+                  "without re-running render_dots", calls == 0, f"{calls}")
+
+    with tempfile.TemporaryDirectory():
+        asyncio.run(drive())
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -1426,6 +1486,7 @@ TESTS = [
     "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
     "test_a_backlogged_wire_slows_the_text_pane",
     "test_text_geometry_double_buffer_protects_pick_map",
+    "test_paced_span_writes_use_synchronized_output_when_supported",
 ]
 
 

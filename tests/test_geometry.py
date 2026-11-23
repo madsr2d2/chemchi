@@ -3641,7 +3641,7 @@ def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
     print("\nthe text pane's frame pacer answers the interval a frame cost calls for (#167)")
     from chemchi.tui.pacer import FramePacer
 
-    ceiling = 1.0 / 24
+    ceiling = 1.0 / FramePacer.CEILING_FPS
 
     def paced(count, seconds, before=()):
         """A fresh pacer fed `before`, then `count` frames of `seconds`."""
@@ -3657,8 +3657,8 @@ def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
           f"{FramePacer().interval()}")
     check("eight 5 ms frames still get the ceiling",
           abs(paced(8, 0.005) - ceiling) < 1e-9, f"{paced(8, 0.005)}")
-    check("eight 20 ms frames still get the ceiling",
-          abs(paced(8, 0.020) - ceiling) < 1e-9, f"{paced(8, 0.020)}")
+    check("eight 20 ms frames get twice their build time, 40 ms",
+          abs(paced(8, 0.020) - 0.040) < 0.001, f"{paced(8, 0.020)}")
     check("eight 30 ms frames get twice their build time, 60 ms",
           abs(paced(8, 0.030) - 0.060) < 0.001, f"{paced(8, 0.030)}")
     check("eight 200 ms frames stop at the floor, 100 ms",
@@ -3676,7 +3676,7 @@ def test_the_frame_pacer_paces_by_the_wire_backlog():
           "and comes back at once")
     from chemchi.tui.pacer import FramePacer
 
-    ceiling = 1.0 / 24
+    ceiling = 1.0 / FramePacer.CEILING_FPS
     cap = FramePacer.WIRE_MAX_S
 
     def paced(count, seconds, backlog):
@@ -3710,8 +3710,8 @@ def test_the_frame_pacer_paces_by_the_wire_backlog():
     while abs(drained.interval() - ceiling) > 1e-9 and frames < 6:
         drained.backlog(0)
         frames += 1
-    check("(c) from the cap, three drained frames bring back 1/24 s",
-          frames <= 3 and abs(drained.interval() - ceiling) < 1e-9,
+    check("(c) from the cap, four drained frames bring back the ceiling",
+          frames <= 4 and abs(drained.interval() - ceiling) < 1e-9,
           f"{frames} {drained.interval()}")
 
     in_flight = FramePacer()

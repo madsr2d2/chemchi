@@ -33,5 +33,7 @@ while the link was behind does not leave its long interval for the next
 burst's first press to wait out.
 
 Rejected: pacing by the wire alone (a local terminal then waits for a link it
-does not have); a fixed 24 frames a second (a slow link queues and blocks);
-ratcheting down fast and up slowly (the measured freeze above).
+does not have); a fixed 60 frames a second without wire pacing (a slow link
+queues and blocks); a 24 frames a second ceiling (causes 3:2 pulldown judder
+on 60 Hz displays and beat aliasing with ~30 Hz OS key repeat); ratcheting
+down fast and up slowly (the measured freeze above).
