@@ -66,11 +66,8 @@ from ..core.geometry import (
 
 PICK_RING_MIN_DOTS = 2.5  # a pick's ring never shrinks below this
 
-# Braille: each cell is a 2x4 dot grid, dot (x, y) -> bit.
-_BRAILLE_BIT = {
-    (0, 0): 0x01, (0, 1): 0x02, (0, 2): 0x04, (1, 0): 0x08,
-    (1, 1): 0x10, (1, 2): 0x20, (0, 3): 0x40, (1, 3): 0x80,
-}
+# Braille: each cell is a 2x4 dot grid, indexed by ((dx & 1) << 2) | (dy & 3).
+_BRAILLE_BITS = (0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80)
 _STYLES: dict[tuple[str, str], Style] = {}
 
 
@@ -308,7 +305,7 @@ class _Dots:
         if owns:
             self.depth[k] = depth
             self.owner[k] = owner
-        bit = _BRAILLE_BIT[(dx & 1, dy & 3)]
+        bit = _BRAILLE_BITS[((dx & 1) << 2) | (dy & 3)]
         if ink:
             actual = owner if drawn_by is None else drawn_by
             if tally is None:
@@ -884,39 +881,9 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     # are drawn from it and the cells are snapped to it.
     ladders: list = [None] * n
 
-    if representation != "vdw":
-        for i, j in pairs:
-            if not (visible[i] and visible[j]):
-                continue
-            qm_bond = is_qm[i] and is_qm[j]
-            if qm_bond and representation == "cpk":
-                colours = (BALL_BOND_RGB, BALL_BOND_RGB)
-            elif qm_bond:
-                colours = (element_rgb(atoms[i][0]), element_rgb(atoms[j][0]))
-            else:
-                colours = (_desaturate(element_rgb(atoms[i][0])),
-                           _desaturate(element_rgb(atoms[j][0])))
-            target = qm_dots if qm_bond else env_dots
-            drawing = order_lines(order_value(bond_orders, i, j))
-            _bond(target, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
-                  int(projected[j][0]), int(projected[j][1]), projected[i][2],
-                  projected[j][2], colours[0], colours[1], i, j, qm_bond, fogged,
-                  drawing)
-    else:
-        # vdW draws no QM bond sticks; the environment layer's thin
-        # desaturated sticks are still drawn under host fog.
-        for i, j in pairs:
-            if not (visible[i] and visible[j]) or (is_qm[i] and is_qm[j]):
-                continue
-            colours = (_desaturate(element_rgb(atoms[i][0])),
-                       _desaturate(element_rgb(atoms[j][0])))
-            drawing = order_lines(order_value(bond_orders, i, j))
-            _bond(env_dots, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
-                  int(projected[j][0]), int(projected[j][1]), projected[i][2],
-                  projected[j][2], colours[0], colours[1], i, j, False, fogged,
-                  drawing)
-
-    for i in sorted(range(n), key=lambda k: projected[k][2]):
+    # Draw atoms front-to-back before bonds so occluded spheres and buried
+    # stick dots fail the depth check immediately without cell refreshes.
+    for i in sorted(range(n), key=lambda k: -projected[k][2]):
         if not visible[i] or not is_qm[i]:
             # The environment is thin desaturated bonds and
             # nothing else -- no ring, no dot, and no inside to occlude with.
@@ -954,7 +921,11 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             cell_bits, cell_depth = frame.cell_bits, frame.cell_depth
             cell_ink = frame.cell_ink
             for dy, inside, ring in rows:
-                base = (cyi + dy) * dots_w + cxi
+                yy = cyi + dy
+                base = yy * dots_w + cxi
+                cell_row = (yy >> 2) * width
+                row_y = yy & 3
+                row_bits = (_BRAILLE_BITS[row_y], _BRAILLE_BITS[4 | row_y])
                 for dx, factor, tone_step in inside:
                     # Inlined: vdW's discs are mostly inside dots, and this is
                     # the loop the byte-and-time budget is measured on.
@@ -964,7 +935,8 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                         depth_buf[k] = z
                         owner_buf[k] = i
                         drawn_by_buf[k] = i
-                        cell = ((cyi + dy) >> 2) * width + ((cxi + dx) >> 1)
+                        xx = cxi + dx
+                        cell = cell_row + (xx >> 1)
                         if ink_depth[k] != -math.inf:
                             cell_bits[cell] &= ~ink_buf[k]
                             previous = ink_depth[k]
@@ -977,12 +949,12 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                             # dot it no longer draws.
                             if previous >= cell_depth[cell]:
                                 _refresh_cell(frame.dots, dots_w, width, cell,
-                                              (cyi + dy) >> 2, (cxi + dx) >> 1)
+                                              yy >> 2, xx >> 1)
                         tone = ladder[tone_step]
                         tally = tone_tally[tone_step]
                         # The bit of the dot's place on screen, not of its
                         # offset from the atom's centre.
-                        bit = _BRAILLE_BIT[((cxi + dx) & 1, (cyi + dy) & 3)]
+                        bit = row_bits[xx & 1]
                         ink_buf[k] = bit
                         ink_depth[k] = z
                         colour_buf[k] = tone
@@ -995,7 +967,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                             cell_depth[cell] = z
                             frame.cell_colour[cell] = tone
                 for dx in ring:
-                    qm_dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, atom_depth, rgb, i,
+                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
                                  kind=_RING, tally=tone_tally[2])
         else:
             for dy, inside, ring in rows:
@@ -1009,6 +981,38 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 for dx in ring:
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
                                  kind=_RING, tally=tone_tally[2])
+
+    if representation != "vdw":
+        for i, j in pairs:
+            if not (visible[i] and visible[j]):
+                continue
+            qm_bond = is_qm[i] and is_qm[j]
+            if qm_bond and representation == "cpk":
+                colours = (BALL_BOND_RGB, BALL_BOND_RGB)
+            elif qm_bond:
+                colours = (element_rgb(atoms[i][0]), element_rgb(atoms[j][0]))
+            else:
+                colours = (_desaturate(element_rgb(atoms[i][0])),
+                           _desaturate(element_rgb(atoms[j][0])))
+            target = qm_dots if qm_bond else env_dots
+            drawing = order_lines(order_value(bond_orders, i, j))
+            _bond(target, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
+                  int(projected[j][0]), int(projected[j][1]), projected[i][2],
+                  projected[j][2], colours[0], colours[1], i, j, qm_bond, fogged,
+                  drawing)
+    else:
+        # vdW draws no QM bond sticks; the environment layer's thin
+        # desaturated sticks are still drawn under host fog.
+        for i, j in pairs:
+            if not (visible[i] and visible[j]) or (is_qm[i] and is_qm[j]):
+                continue
+            colours = (_desaturate(element_rgb(atoms[i][0])),
+                       _desaturate(element_rgb(atoms[j][0])))
+            drawing = order_lines(order_value(bond_orders, i, j))
+            _bond(env_dots, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
+                  int(projected[j][0]), int(projected[j][1]), projected[i][2],
+                  projected[j][2], colours[0], colours[1], i, j, False, fogged,
+                  drawing)
 
     if see_through:
         frame.dots = _compose(dots_w, dots_h, qm_dots, env_dots, background)

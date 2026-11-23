@@ -998,6 +998,145 @@ def test_the_text_owner_map_picks_the_atom_it_drew():
           and geometry_text.atom_at(None, (1, 1), (20, 10)) is None)
 
 
+def _braille_layout_mismatches(frame):
+    """Return any dot or cell whose braille bits deviate from Unicode layout."""
+    braille_bits = (0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80)
+    bad = []
+    for row in range(frame.height):
+        for col in range(frame.width):
+            cell_mask = 0
+            for dy in range(row * 4, row * 4 + 4):
+                for dx in range(col * 2, col * 2 + 2):
+                    k = dy * frame.dots_w + dx
+                    if frame.ink[k]:
+                        want_bit = braille_bits[((dx & 1) << 2) | (dy & 3)]
+                        if frame.ink[k] != want_bit:
+                            bad.append((dx, dy, frame.ink[k], want_bit))
+                        cell_mask |= frame.ink[k]
+            if cell_mask != frame.cell_bits[row * frame.width + col]:
+                bad.append((col, row, cell_mask,
+                            frame.cell_bits[row * frame.width + col]))
+    return bad
+
+
+def _check_occlusion_pair(atoms, near, view, qm):
+    from chemchi.shared import geometry_text
+
+    rep = view.representation
+    st = view.see_through
+    grp = bool(view.group)
+    frame = geometry_text.render_dots(atoms, 40, 20, view, qm)
+    cx = int(round(frame.projected[near][0]))
+    cy = int(round(frame.projected[near][1]))
+    _d, ink, _col, owner = frame.dot_at(cx, cy)
+    check(f"{rep} near={near} st={st} grp={grp}: nearer sphere owns centre dot",
+          ink != 0 and owner == near, f"{frame.dot_at(cx, cy)}")
+    picked = geometry_text.atom_at(frame, (cx // 2, cy // 4), (40, 20))
+    check(f"{rep} near={near} st={st}: atom_at picks nearer atom",
+          picked == near, f"{picked}")
+    bad_bits = _braille_layout_mismatches(frame)
+    check(f"{rep} near={near} st={st}: standard braille bits",
+          not bad_bits, f"{bad_bits[:3]}")
+
+
+def test_front_to_back_and_atom_before_bond_occlusion():
+    print("\nfront-to-back atoms and atom-before-bond drawing preserve occlusion, "
+          "picking, bond orders and braille bits")
+    from chemchi.core.bondorders import BondOrders
+    from chemchi.core.geometry import View, atom_radius
+    from chemchi.shared import geometry_text
+
+    for rep in ("cpk", "vdw"):
+        for atoms, near in (([("C", 1.5, 0.0, 0.0), ("O", -1.5, 0.3, 0.0)], 0),
+                            ([("O", -1.5, 0.3, 0.0), ("C", 1.5, 0.0, 0.0)], 1)):
+            for see_through, qm, grp in (
+                    (False, None, frozenset()),
+                    (False, {0, 1}, frozenset({near})),
+                    (True, {0, 1}, frozenset({near}))):
+                view = View(elev=0, azim=0, show_labels=False, fog=False,
+                            representation=rep, see_through=see_through, group=grp)
+                _check_occlusion_pair(atoms, near, view, qm)
+
+    pair = [("C", 0.0, -0.75, 0.0), ("C", 0.0, 0.75, 0.0)]
+    orders = BondOrders("Mayer", {(0, 1): 2.0}, frozenset({0, 1}))
+    for view, label in (
+            (View(elev=0, azim=0, show_labels=False, fog=False, representation="cpk"),
+             "cpk"),
+            (View(elev=0, azim=0, show_labels=False, fog=False, representation="cpk",
+                  group=frozenset({0})), "cpk group")):
+        frame = geometry_text.render_dots(pair, 40, 20, view, bond_orders=orders)
+        r = atom_radius("C", "cpk", True) * frame.scale
+        buried_sticks = []
+        for idx in (0, 1):
+            cxi = int(round(frame.projected[idx][0]))
+            cyi = int(round(frame.projected[idx][1]))
+            for k in range(len(frame.ink)):
+                if not frame.ink[k]:
+                    continue
+                d = math.hypot(k % frame.dots_w - cxi, k // frame.dots_w - cyi)
+                if d <= r and frame.dots.kind[k] == geometry_text._STICK:
+                    buried_sticks.append((idx, k % frame.dots_w, k // frame.dots_w, d))
+        check(f"{label}: no buried stick dots inside endpoint spheres",
+              not buried_sticks, f"{buried_sticks[:5]}")
+        mx = int((frame.projected[0][0] + frame.projected[1][0]) / 2)
+        my = int((frame.projected[0][1] + frame.projected[1][1]) / 2)
+        check(f"{label}: double-bond sticks still draw outside spheres",
+              frame.dot_at(mx, my)[1] != 0 and frame.dot_at(mx, my + 2)[1] != 0,
+              f"{frame.dot_at(mx, my)} {frame.dot_at(mx, my + 2)}")
+
+    wire_frame = geometry_text.render_dots(
+        pair, 40, 20,
+        View(elev=0, azim=0, show_labels=False, fog=False, representation="wireframe"),
+        bond_orders=orders)
+    mx = int((wire_frame.projected[0][0] + wire_frame.projected[1][0]) / 2)
+    my = int((wire_frame.projected[0][1] + wire_frame.projected[1][1]) / 2)
+    check("wireframe: double-bond lines draw across the bond",
+          wire_frame.dot_at(mx, my)[1] != 0 and wire_frame.dot_at(mx, my + 2)[1] != 0,
+          f"{wire_frame.dot_at(mx, my)} {wire_frame.dot_at(mx, my + 2)}")
+
+
+def test_front_to_back_eliminates_occluded_overwrites():
+    print("\nfront-to-back atom order and atom-before-bond drawing avoid _refresh_cell "
+          "on concentric spheres and coplanar bonds")
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
+
+    concentric = [("C", -4.0, 0.0, 0.0), ("C", -2.0, 0.0, 0.0),
+                  ("C", 0.0, 0.0, 0.0), ("C", 2.0, 0.0, 0.0),
+                  ("C", 4.0, 0.0, 0.0)]
+    bonded_pair = [("C", 0.0, -0.75, 0.0), ("C", 0.0, 0.75, 0.0)]
+
+    real_refresh = geometry_text._refresh_cell
+    calls = []
+
+    def counting_refresh(*args, **kwargs):
+        calls.append(args)
+        return real_refresh(*args, **kwargs)
+
+    geometry_text._refresh_cell = counting_refresh
+    try:
+        for rep in ("cpk", "vdw"):
+            calls.clear()
+            frame = geometry_text.render_dots(
+                concentric, 40, 20,
+                View(elev=0, azim=0, show_labels=False, fog=False, representation=rep))
+            check(f"{rep} concentric spheres trigger 0 _refresh_cell calls",
+                  len(calls) == 0 and frame is not None, f"{len(calls)} calls")
+            cx = int(round(frame.projected[4][0]))
+            cy = int(round(frame.projected[4][1]))
+            check(f"{rep} concentric front atom 4 owns the centre",
+                  frame.dot_at(cx, cy)[3] == 4, f"{frame.dot_at(cx, cy)}")
+
+        calls.clear()
+        geometry_text.render_dots(
+            bonded_pair, 40, 20,
+            View(elev=0, azim=0, show_labels=False, fog=False, representation="cpk"))
+        check("cpk bonded pair triggers 0 _refresh_cell calls when atoms draw before bonds",
+              len(calls) == 0, f"{len(calls)} calls")
+    finally:
+        geometry_text._refresh_cell = real_refresh
+
+
 def test_a_click_picks_the_atom_under_it():
     print("\na click picks the atom its projection is nearest, and toggles it")
     from chemchi.core.geometry import (
@@ -3458,6 +3597,8 @@ TESTS = [
     "test_the_frame_pacer_paces_by_the_wire_backlog",
     "test_text_draws_the_environment_as_thin_desaturated_bonds",
     "test_the_text_owner_map_picks_the_atom_it_drew",
+    "test_front_to_back_and_atom_before_bond_occlusion",
+    "test_front_to_back_eliminates_occluded_overwrites",
     "test_bond_orders_draw_the_lines_the_reading_names",
     "test_bond_orders_come_from_the_core",
     "test_a_dot_aspect_keeps_a_rings_shape",

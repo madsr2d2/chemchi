@@ -2000,6 +2000,7 @@ def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():  # noqa
     def wrong_cells(frame):
         """Cells whose braille bits are not exactly their inked dots' bits,
         and dots whose bit is not the one their position on screen has."""
+        braille_bits = (0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80)
         bad_cells, bad_dots = [], []
         for row in range(frame.height):
             for col in range(frame.width):
@@ -2008,7 +2009,7 @@ def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():  # noqa
                     for dx in range(col * 2, col * 2 + 2):
                         k = dy * frame.dots_w + dx
                         if frame.ink[k]:
-                            if frame.ink[k] != geometry_text._BRAILLE_BIT[(dx & 1, dy & 3)]:
+                            if frame.ink[k] != braille_bits[((dx & 1) << 2) | (dy & 3)]:
                                 bad_dots.append((dx, dy))
                             bits |= frame.ink[k]
                 if bits != frame.cell_bits[row * frame.width + col]:
