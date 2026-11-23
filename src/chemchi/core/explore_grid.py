@@ -67,6 +67,19 @@ def _target(bond, kind: str, elements: list, hydrogen: bool) -> float:
     return length if hydrogen else length + APPROACH_EXTRA
 
 
+def _donor_end(pair, elements: list, h_acceptor: float) -> float:
+    """Where a Transferred hydrogen's donor-H distance ends: at its broken
+    target, and never past the start's H...acceptor distance (ADR 0067).
+    Running it to the start's H...acceptor distance held donor-H plus
+    H...acceptor fixed, which kept donor and acceptor apart; a proton
+    transfer passes them close. An H-H donor (H2 adding across a centre) is
+    driven by both of its hydrogens and stretches far at the saddle, so it
+    keeps the start's H...acceptor distance."""
+    if all(_is_hydrogen(elements[atom]) for atom in pair):
+        return h_acceptor
+    return min(h_acceptor, _target(pair, cgr.BROKEN, elements, False))
+
+
 def _formed_h(changes: list, atoms: list) -> dict[int, int]:
     """Each hydrogen a set forms a bond from, mapped to its acceptor."""
     found = {}
@@ -151,7 +164,7 @@ def classify(changes: list, atoms: list) -> dict:
             pair = driver["donor"]
             driver["donor"] = {
                 "atoms": pair, "begin": round(_distance(atoms, pair), 9),
-                "end": driver["begin"]}
+                "end": round(_donor_end(pair, elements, driver["begin"]), 9)}
     drivers.sort(key=lambda driver: (-driver["change"],
                                      tuple(driver["bond"])))
     kept = drivers[:2]

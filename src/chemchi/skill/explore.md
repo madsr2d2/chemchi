@@ -309,7 +309,7 @@ every formed heavy-atom bond and a transferred hydrogen's formed bond, and every
 change is a Consequence that relaxes freely. Each grid drives one or two Drivers from
 its start: an approach axis to the covalent sum + 0.3 A, and a transferred H's axis is concerted:
 both its bonds move in one xtb scan (H···acceptor to the H–Y covalent sum while donor–H
-lengthens to the start's H···acceptor distance), in 0.15 A steps. A start and ordered
+lengthens to 1.6 x its covalent sum, so donor and acceptor can close), in 0.15 A steps. A start and ordered
 Driver list is one grid, and a grid belongs to its start's Candidate. A grid
 stops early once a whole row lies above the ceiling plus 150 kJ/mol; rows it did not run
 are recorded as not computed. A grid the stop cut before any guess reads `above the

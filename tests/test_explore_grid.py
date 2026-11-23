@@ -48,6 +48,42 @@ from chemchi.core.geometry import COVALENT_RADII
 def _covalent(first, second):
     return COVALENT_RADII[first] + COVALENT_RADII[second]
 
+def test_a_donor_never_ends_past_the_start_h_acceptor_distance():
+    print("\nclassification: a donor whose broken target lies past the start's "
+          "H...acceptor distance ends at that distance")
+    # O-H 0.97 A, H...O 1.40 A: the O-H broken target, 1.6 x (0.66 + 0.31)
+    # = 1.552 A, is past 1.40 A, so the donor ends at 1.40 A.
+    atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.97, 0.0, 0.0),
+             ("O", 2.37, 0.0, 0.0)]
+    changes = [{"bond": [0, 1], "kind": "broken"},
+               {"bond": [1, 2], "kind": "formed"}]
+    hydrogen = explore_grid.classify(changes, atoms)["drivers"][0]
+    check("the donor ends at the start's H...O, 1.40 A",
+          hydrogen["hydrogen"] and math.isclose(hydrogen["donor"]["end"], 1.40),
+          f"{hydrogen}")
+
+
+def test_an_h_h_donor_keeps_the_start_h_acceptor_end():
+    print("\nclassification: H2 adding across a centre keeps each H's donor "
+          "end at the start's H...acceptor distance")
+    # Si with H2 2.62 A away: both H form a bond to Si and the H-H breaks, so
+    # each H is a Transferred hydrogen whose donor is the other H. Its broken
+    # target, 1.6 x (0.31 + 0.31) = 0.992 A, would stop the H-H stretching
+    # where the insertion needs it long.
+    atoms = [("Si", 0.0, 0.0, 0.0), ("H", 2.62, 0.37, 0.0),
+             ("H", 2.62, -0.37, 0.0)]
+    changes = [{"bond": [0, 1], "kind": "formed"},
+               {"bond": [0, 2], "kind": "formed"},
+               {"bond": [1, 2], "kind": "broken"}]
+    drivers = explore_grid.classify(changes, atoms)["drivers"]
+    ends = [(driver["donor"]["end"], math.dist(atoms[driver["bond"][0]][1:],
+                                               atoms[driver["bond"][1]][1:]))
+            for driver in drivers if driver.get("donor")]
+    check("every H Driver's donor ends at its start's H...Si distance",
+          ends and all(math.isclose(end, start) for end, start in ends),
+          f"{drivers}")
+
+
 
 # --------------------------------------------------------------------------
 # Classification: one form per test, expected Drivers written by hand.
@@ -68,11 +104,12 @@ def test_classification_h_transfer_has_the_heavy_and_h_formed_bonds():
     check("the broken C-H is the H Driver's donor, so it is no Consequence",
           found["consequences"] == [], f"{found['consequences']}")
     hydrogen = found["drivers"][1]
-    check("the donor pair runs from the start's C-H to its H...O distance",
+    # The C-H's broken target, from the Cordero radii: 1.6 x (0.76 + 0.31)
+    # = 1.712 A, inside the start's H...O of 1.91 A.
+    check("the donor pair runs from the start's C-H to its broken target",
           hydrogen["donor"]["atoms"] == [0, 1]
           and math.isclose(hydrogen["donor"]["begin"], 1.09)
-          and math.isclose(hydrogen["donor"]["end"],
-                           math.dist(atoms[1][1:], atoms[2][1:])),
+          and math.isclose(hydrogen["donor"]["end"], 1.712),
           f"{hydrogen['donor']}")
     check("the heavy Driver has no donor",
           "donor" not in found["drivers"][0], f"{found['drivers'][0]}")
@@ -361,6 +398,12 @@ def test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start():
               and "TS_Active_Atoms { 0 5 } end"
               in (folder_path / "ts-active" / "job.inp").read_text(),
               f"{code} {guess.splitlines()[:2]} {(out + err)[-400:]}")
+        full_input = (folder_path / "full" / "job.inp").read_text()
+        active_input = (folder_path / "ts-active" / "job.inp").read_text()
+        check("the full OptTS recomputes its Hessian every 5 cycles, and "
+              "TS-active does not",
+              "Recalc_Hess 5" in full_input
+              and "Recalc_Hess" not in active_input, full_input)
         check("a converging guess records start guess in pass.json",
               record.is_file()
               and json.loads(record.read_text()).get("start") == "guess",
@@ -1725,12 +1768,15 @@ def test_an_inner_hydrogen_axis_scans_both_bonds_concerted():
               and math.isclose(end, h_end, abs_tol=1e-5) and count == points,
               f"{row['scans'][1]} against {h_acceptor} -> {h_end}")
         begin, end, count = row["scans"][2]
-        check("donor-H runs from the start's value to the start's H...acceptor",
+        donor_end = min(h_acceptor, 1.6 * _covalent(
+            pose[donor_atoms[0]][0], pose[donor_atoms[1]][0]))
+        check("donor-H runs from the start's value to its broken target, "
+              "never past the start's H...acceptor",
               math.isclose(begin, donor_start, abs_tol=1e-5)
-              and math.isclose(end, h_acceptor, abs_tol=1e-5)
+              and math.isclose(end, donor_end, abs_tol=1e-5)
               and count == points,
-              f"{row['scans'][2]} against {donor_start} -> {h_acceptor}")
-        donor = {"atoms": donor_atoms, "begin": donor_start, "end": h_acceptor}
+              f"{row['scans'][2]} against {donor_start} -> {donor_end}")
+        donor = {"atoms": donor_atoms, "begin": donor_start, "end": donor_end}
         recorded = json.loads(
             (folder / "scans" / name / "grid.json").read_text())["axes"]
         planned = grid["axes"][1]["donor"]
@@ -1781,12 +1827,15 @@ def test_an_outer_hydrogen_axis_is_concerted_and_rows_hold_both_distances():
               [axis["kind"] for axis in grid["axes"]] == ["hydrogen"] * 2
               and all(axis.get("donor") for axis in grid["axes"]),
               f"{grid['axes']}")
+        # The donor is a C-H: it ends at its broken target, 1.6 x the C-H
+        # covalent sum, unless the start's H...acceptor is shorter.
+        donor_end = min(h_acceptor, 1.6 * _covalent("C", "H"))
         check("the outer scan is concerted over both distances, ending at the "
-              "H-C covalent sum and at the start's H...acceptor distance",
+              "H-C covalent sum and at the donor's broken target",
               code == 0 and outer["mode"] == "concerted"
               and math.isclose(outer["scans"][1][1], _covalent("H", "C"),
                                abs_tol=1e-5)
-              and math.isclose(outer["scans"][2][1], h_acceptor, abs_tol=1e-5),
+              and math.isclose(outer["scans"][2][1], donor_end, abs_tol=1e-5),
               f"{code} {outer} {(out + err)[-300:]}")
         frames = exroute.read_scan_profile(scans / "xtbscan.log")
         axis = grid["axes"][0]
@@ -1831,14 +1880,18 @@ def test_a_one_molecule_grid_writes_the_same_concerted_axis():
                 "--xtb", str(route_xtb(root)), "--cores", "1")
         written = _read_scan_input(folder / "scans" / name / "scan.inp")
         axis = grid["axes"][0]
+        # The shifted H leaves a carbon: its donor ends at the C-H broken
+        # target, 1.6 x the C-H covalent sum, unless the start's
+        # H...acceptor is shorter.
+        donor_end = min(axis["begin"], 1.6 * _covalent("C", "H"))
         check("the outer scan is concerted: H...acceptor to the covalent sum, "
-              "donor-H to the start's H...acceptor distance",
+              "donor-H to its broken target",
               written["mode"] == "concerted"
               and math.isclose(written["scans"][1][1],
                                _covalent("H", "O"), abs_tol=1e-5)
               and math.isclose(written["scans"][2][0], axis["donor"]["begin"],
                                abs_tol=1e-5)
-              and math.isclose(written["scans"][2][1], axis["begin"],
+              and math.isclose(written["scans"][2][1], donor_end,
                                abs_tol=1e-5),
               f"{written} {axis}")
 
@@ -2039,6 +2092,8 @@ SLOW_TESTS = []
 
 TESTS = [
     "test_classification_h_transfer_has_the_heavy_and_h_formed_bonds",
+    "test_a_donor_never_ends_past_the_start_h_acceptor_distance",
+    "test_an_h_h_donor_keeps_the_start_h_acceptor_end",
     "test_classification_an_h_h_bond_formed_by_two_transferred_hydrogens_is_one_driver",
     "test_classification_two_formed_heavy_bonds_are_both_drivers",
     "test_classification_one_formed_bond_is_the_only_driver",

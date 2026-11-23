@@ -470,7 +470,9 @@ The relaxed xtb surface over a Candidate's one or two Drivers from one start
 an approach axis from the start's distance to the covalent sum + 0.3 Å, and a
 Transferred hydrogen's axis that moves the H···acceptor distance from the
 start's to the H–Y covalent sum while the donor–H distance moves from the
-start's to the start's H···acceptor distance, in steps of about 0.15 Å. It is
+start's to its broken target, 1.6 × its covalent sum (never past the start's
+H···acceptor distance; an H–H donor keeps that distance), in steps of about
+0.15 Å. It is
 built from a scan of the outer axis and one scan of the inner axis per row.
 For two partners a grid belongs to its Aligned EC's Candidate and is shared
 with none. It stops early once a whole row lies above the Energy ceiling plus
