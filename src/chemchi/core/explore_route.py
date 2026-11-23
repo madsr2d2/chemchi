@@ -233,21 +233,13 @@ def scan_barrier_kj(profile_energy: float | None,
 def _route_keywords(run_type: str, solvent: str | None) -> str:
     return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
 
-# The full OptTS recomputes its exact Hessian every this many cycles (ADR
-# 0067). On updates alone it wandered a flat surface to MaxIter: 20% of the
-# TS-tools full stages and 43% of the model system's never converged, and
-# from the same guesses this setting converged 18 of 24 of them.
-FULL_RECALC_HESS = 5
-
-
 def ts_input(atoms: list, active: set | None, solvent: str | None,  # noqa: PLR0913
              charge: int, mult: int, guess: str, threads: int) -> str:
     """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
     Freq` and `Calc_Hess true`; for TS-active, the answering Candidate's
     atoms, 0-based, with the Hessian taken over those atoms alone and
     `MaxIter 100`. The full stage passes no `active`, so it takes the exact
-    Hessian of every atom, recomputes it every `FULL_RECALC_HESS` cycles and
-    runs to `MaxIter 300`; that is the stage the gate reads.
+    Hessian of every atom and `MaxIter 300`; that is the stage the gate reads.
     The first stage is a guess, so a search still running at 100
     cycles is a failed one, and the route falls back to the scan's top frame."""
     lines = []
@@ -260,8 +252,6 @@ def ts_input(atoms: list, active: set | None, solvent: str | None,  # noqa: PLR0
         lines.append("  TS_Active_Atoms { "
                      + " ".join(str(atom) for atom in active) + " } end")
     lines.append(f"  MaxIter {100 if active is not None else 300}")
-    if active is None:
-        lines.append(f"  Recalc_Hess {FULL_RECALC_HESS}")
     lines.append("end")
     if active is not None:
         # The first stage's curvature is the set's own: the host's soft modes

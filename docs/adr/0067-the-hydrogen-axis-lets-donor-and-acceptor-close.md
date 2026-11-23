@@ -1,10 +1,12 @@
-# The hydrogen axis lets donor and acceptor close, and the full OptTS recomputes its Hessian
+# The hydrogen axis lets donor and acceptor close
 
 ## Status
 
 Accepted. Amends ADR 0065: a Transferred hydrogen's donor–H distance ends at
 its broken target, not at the start's H···acceptor distance. The full OptTS
-stage recomputes its exact Hessian every 5 cycles.
+stage's non-convergence, measured below, is left open: recomputing its
+Hessian every 5 cycles was taken and then withdrawn, because it charges every
+OptTS for the minority that does not converge, at a cost not yet measured.
 
 ## Context
 
@@ -42,8 +44,9 @@ threshold, on Hessian updates alone.
   saddle, so its end stays the start's H···acceptor distance. With the broken
   target (0.99 Å) the H₂ + SiH₂ insertion's guess rose from 44 to 161 kJ/mol
   and its grid lost the H atom.
-- **Recalc_Hess 5.** The full OptTS stage recomputes its exact Hessian every
-  5 cycles. The TS-active stage is unchanged.
+- **No Hessian recomputation yet.** The full OptTS keeps its update-only
+  Hessian until the interval and a retry-only scheme are measured on jobs that
+  converge as well as on those that do not.
 
 ## Consequences
 
@@ -56,11 +59,13 @@ Measured from the same starts and guesses:
 - **TS-tools**, the 15 entries whose own grid failed: 5 (R42, R48, R49, R60,
   R64) are now found by their own grid; the others drive no Transferred
   hydrogen and are unchanged.
-- **Recalc_Hess 5** on 24 non-converged full OptTS jobs (12 model system, 12
-  TS-tools): 18 converged and 10 passed the gate, where none had. Locking the
-  followed mode on the driven bond (`TS_Mode {B i j}`) converged 7, and both
-  together 16. The converged jobs that fail the gate ended at a minimum or on
-  another mode, which is the guess's fault, not the optimiser's.
+- **Recalc_Hess 5**, tried on 24 non-converged full OptTS jobs (12 model
+  system, 12 TS-tools): 18 converged and 10 passed the gate, where none had,
+  at three times their run time (423 s against 1,294 s). Locking the followed
+  mode on the driven bond (`TS_Mode {B i j}`) converged 7, and both together
+  16. The converged jobs that fail the gate ended at a minimum or on another
+  mode, which is the guess's fault, not the optimiser's. Its cost on the 80%
+  that converge without it was not measured, so it is not adopted.
 - The skill's multilevel advice not to use `Recalc_Hess` stands: it concerns a
   floppy host's noisy Hessian block under QM/MM, not a GFN2 OptTS of a small
   system.

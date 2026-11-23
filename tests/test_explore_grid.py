@@ -398,12 +398,6 @@ def test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start():
               and "TS_Active_Atoms { 0 5 } end"
               in (folder_path / "ts-active" / "job.inp").read_text(),
               f"{code} {guess.splitlines()[:2]} {(out + err)[-400:]}")
-        full_input = (folder_path / "full" / "job.inp").read_text()
-        active_input = (folder_path / "ts-active" / "job.inp").read_text()
-        check("the full OptTS recomputes its Hessian every 5 cycles, and "
-              "TS-active does not",
-              "Recalc_Hess 5" in full_input
-              and "Recalc_Hess" not in active_input, full_input)
         check("a converging guess records start guess in pass.json",
               record.is_file()
               and json.loads(record.read_text()).get("start") == "guess",
