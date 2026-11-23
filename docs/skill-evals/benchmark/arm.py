@@ -218,19 +218,20 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
     if given == "set":
         propose = (f"chemchi propose {partners} --enumerate --mapped "
                    f"{shlex.quote(run['mapped'])} --out candidates.json")
-        plan = f"chemchi explore {tree} --plan --solvent {solvent} {flags}"
+        plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
+                f"--crest-ok all {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     elif given == "product":
         propose = (f"chemchi propose {partners} --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
         plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
-                f"--ceiling 1000 {flags}")
+                f"--ceiling 1000 --crest-ok all {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     else:
         propose = (f"chemchi propose {partners} --enumerate "
                    "--out candidates.json")
         plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
-                f"--ceiling 1000 {flags}")
+                f"--ceiling 1000 --crest-ok all {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     return [
         propose,
@@ -390,6 +391,10 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                     run.get("solvent") or "none"]
             if given != "set":
                 plan += ["--ceiling", "1000"]
+            # The arm measures the route, so it consents to the conformer
+            # search a partner needs: without it a flexible partner's plan
+            # is refused and its entries score as misses with no work done.
+            plan += ["--crest-ok", "all"]
             plan += ["--cores", str(cores), *binary_flags]
             ts = ["explore", str(tree), "--ts", "--cores", str(cores),
                   *binary_flags]

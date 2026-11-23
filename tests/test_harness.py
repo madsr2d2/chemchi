@@ -3215,6 +3215,11 @@ def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
           "--plan --solvent" in done.stdout
           and "--ceiling 1000" in done.stdout
           and "--ts --cores" in done.stdout, done.stdout[-600:])
+    plan = next((line for line in done.stdout.splitlines()
+                 if "--plan --solvent" in line), "")
+    check("the plan consents to every partner's conformer search, so a "
+          "flexible partner is not refused",
+          "--crest-ok all" in plan, plan)
 
 
 def test_the_benchmark_mapped_arms_leave_r33_not_applicable():
