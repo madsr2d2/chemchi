@@ -136,9 +136,16 @@ def _orders_mode_job(root, name="orders_mode"):
 
 
 def _text_dot_colour(frame, atom):
-    """The colour the text renderer drew an atom's own dots in."""
-    return next(frame.colour[k] for k in range(len(frame.owner))
-                if frame.owner[k] == atom and frame.ink[k])
+    """The brightest ring colour the text renderer drew an atom in."""
+    from chemchi.shared import geometry_text
+
+    colours = [frame.colour[k] for k in range(len(frame.owner))
+               if frame.owner[k] == atom and frame.ink[k]
+               and frame.dots.kind[k] == geometry_text._RING]
+    if not colours:
+        colours = [frame.colour[k] for k in range(len(frame.owner))
+                   if frame.owner[k] == atom and frame.ink[k]]
+    return max(colours, key=sum)
 
 
 def _multilayer_cycles(root):

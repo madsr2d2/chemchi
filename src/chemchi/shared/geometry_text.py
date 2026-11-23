@@ -155,6 +155,35 @@ def _pack(colour) -> int:
 # per frame.
 _DIFFUSE_STEPS = (AMBIENT, AMBIENT + DIFFUSE / 2.0, AMBIENT + DIFFUSE)
 _SPECULAR_AT = SPECULAR * 2.0 / 3.0
+_LIGHT_XY = math.hypot(LIGHT[0], LIGHT[1])
+_BAYER_2X2 = ((-0.375, 0.125), (0.375, -0.125))
+_DITHER_BAND = 0.5
+
+
+def _snap_ladder(mean, ladder, col: int, row: int):
+    """Snap `mean` to `ladder` using deterministic 2x2 cell-space Bayer
+    dithering across transition zones between adjacent ladder tones."""
+    best_i, best_gap = 0, None
+    second_i, second_gap = 0, None
+    for idx, tone in enumerate(ladder):
+        gap = ((mean[0] - tone[0]) ** 2 + (mean[1] - tone[1]) ** 2
+               + (mean[2] - tone[2]) ** 2)
+        if best_gap is None or gap < best_gap:
+            second_i, second_gap = best_i, best_gap
+            best_i, best_gap = idx, gap
+        elif second_gap is None or gap < second_gap:
+            second_i, second_gap = idx, gap
+    lo_i, hi_i = (best_i, second_i) if best_i < second_i else (second_i, best_i)
+    lo, hi = ladder[lo_i], ladder[hi_i]
+    dx, dy, dz = hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]
+    seg2 = dx * dx + dy * dy + dz * dz
+    if seg2 <= 1e-9:
+        return ladder[best_i]
+    t = ((mean[0] - lo[0]) * dx + (mean[1] - lo[1]) * dy
+         + (mean[2] - lo[2]) * dz) / seg2
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    biased = t + _BAYER_2X2[row & 1][col & 1] * _DITHER_BAND
+    return hi if biased >= 0.5 else lo
 
 
 def _ladder(rgb):
@@ -204,13 +233,14 @@ def _tint_group(dots: "_Dots", group, dots_w: int) -> None:
 @functools.lru_cache(maxsize=512)
 def _disc(tenths: int, aspect: float = 1.0):
     """The dots of a filled disc of radius `tenths / 10` dots, one row at a
-    time: `(dy, ((dx, surface factor, tone step), ...), (dx, ...))`. The first
-    tuple of a row is the inside, inked at the sphere's surface depth and in
-    one of the atom's four tones; the second the one-dot ring. Cached
-    per tenth of a dot and per dot aspect, because a rocking frame redraws the
-    same radii every time and the trigonometry -- and the tone step, which
-    needs a `pow` -- is what vdW's big discs would otherwise repeat dot by
-    dot.
+    time: `(dy, ((dx, surface factor, tone step), ...), ((dx, ring step), ...))`.
+    The first tuple of a row is the inside, inked at the sphere's surface depth
+    and in one of the atom's four tones; the second the one-dot ring, shaded by
+    projected 2D light alignment onto steps 0..2 for filled spheres (`radius >= 1.0`)
+    and step 2 for sub-1-dot specks. Cached per tenth of a dot and per dot aspect,
+    because a rocking frame redraws the same radii every time and the trigonometry
+    -- and the tone step, which needs a `pow` -- is what vdW's big discs would
+    otherwise repeat dot by dot.
 
     `aspect` is the dot width / dot height, so the circle stays round
     on screen: `R` dots across and `R * aspect` dots down, with the inside's
@@ -232,7 +262,13 @@ def _disc(tenths: int, aspect: float = 1.0):
             if d > radius:
                 continue
             if d >= radius - 1.0:
-                ring.append(dx)
+                if radius < 1.0 or not _LIGHT_XY:
+                    ring_step = 2
+                else:
+                    rim_dot = ((dx / radius) * LIGHT[0]
+                               + (-logical / radius) * LIGHT[1]) / _LIGHT_XY
+                    ring_step = 2 if rim_dot >= 0.0 else (1 if rim_dot >= -0.5 else 0)
+                ring.append((dx, ring_step))
             else:
                 factor = math.sqrt(1.0 - (d / radius) ** 2)
                 inside.append((dx, factor,
@@ -515,13 +551,7 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
             if ladder is None or not nonstick or foreign:
                 cell_colour[cell] = mean
             else:
-                best, best_gap = ladder[0], None
-                for tone in ladder:
-                    gap = ((mean[0] - tone[0]) ** 2 + (mean[1] - tone[1]) ** 2
-                           + (mean[2] - tone[2]) ** 2)
-                    if best_gap is None or gap < best_gap:
-                        best, best_gap = tone, gap
-                cell_colour[cell] = best
+                cell_colour[cell] = _snap_ladder(mean, ladder, col, row)
 
 
 
@@ -1095,9 +1125,10 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                             frame.cell_colour[cell] = tone
                 if row_inked:
                     qm_dots.touch_row(cell_row_idx)
-                for dx in ring:
-                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
-                                 kind=_RING, tally=tone_tally[2])
+                for dx, ring_step in ring:
+                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth,
+                                 ladder[ring_step], i, kind=_RING,
+                                 tally=tone_tally[ring_step])
         else:
             for dy, inside, ring in rows:
                 yy = cyi + dy
@@ -1107,9 +1138,10 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth + r * factor,
                                  ladder[tone_step], i, under=rgb, kind=_FILL,
                                  tally=tone_tally[tone_step])
-                for dx in ring:
-                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
-                                 kind=_RING, tally=tone_tally[2])
+                for dx, ring_step in ring:
+                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth,
+                                 ladder[ring_step], i, kind=_RING,
+                                 tally=tone_tally[ring_step])
 
     if representation != "vdw":
         for i, j in pairs:
@@ -1246,7 +1278,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         _radius, reach, rows = _disc(int(round(r * 10.0)), dot_aspect)
         cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
         for dy, _inside, ring in rows:
-            for dx in ring:
+            for dx, _step in ring:
                 x, y = cxi + dx, cyi + dy
                 frame.dots.plot(dots_w, dots_h, x, y, math.inf,
                                 SELECTION_RGB, i, owns=False)

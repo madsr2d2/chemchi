@@ -654,20 +654,22 @@ def test_the_text_palette_is_one_shared_contrast_rule():
     cells = (40, 20)
     frame = geometry_text.render_dots(atoms, cells[0], cells[1], view)
     for i, element in enumerate(elements):
-        # Shaded in four tones (#187): the ring draws the atom's own colour,
-        # the ladder's top diffuse step.
+        own = element_color(element, (240, 240, 240))
+        tones = tone_ramp(own)
         colours = {frame.colour[k]
                    for k in _fill_dots(frame, i, geometry_text._RING)}
-        check(f"{element} on a light surface: one ring colour", len(colours) == 1,
-              f"{colours}")
-        own = next(iter(colours))
-        off = [_tone(frame.colour[k], tone_ramp(own))
+        ring_steps = {_tone(c, tones) for c in colours}
+        check(f"{element} on a light surface: ring dots sit on diffuse steps 0..2",
+              bool(colours) and ring_steps.issubset({0, 1, 2}),
+              f"{colours} steps={ring_steps}")
+        brightest = max(colours, key=lambda c: sum(c))
+        off = [_tone(frame.colour[k], tones)
                for k in _fill_dots(frame, i, geometry_text._FILL)]
         check(f"{element} on a light surface: its fill shares the four-step ladder",
               None not in off, f"{sorted(step for step in off if step is not None)}")
-        check(f"{element} on a light surface: drawn in its adjusted colour",
-              max(abs(a - b) for a, b in zip(own, element_color(element, (240, 240, 240)))) <= 1,
-              f"{own} vs {element_color(element, (240, 240, 240))}")
+        check(f"{element} on a light surface: brightest ring dot is its adjusted colour",
+              max(abs(a - b) for a, b in zip(brightest, own)) <= 1,
+              f"{brightest} vs {own}")
 
     # The public styles the text pane had are no longer its own.
     check("geometry_text no longer carries a palette of its own",
