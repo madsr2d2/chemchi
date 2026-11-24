@@ -22,13 +22,17 @@ charges put it in one class. Across the 839 basins of the cf03ff7 gold trees:
 
 | class | basins | first-step under 150 kJ/mol | TS-tools references |
 |---|---|---|---|
-| neutral | 537 | 41 | 32 |
-| ylide (opposite charges on bonded atoms) | 140 | 28 | 4 |
-| zwitterion (separated charges in one molecule) | 85 | 12 | 0 |
+| neutral | 537 | 29 | 32 |
+| ylide (opposite charges on bonded atoms) | 140 | 6 | 4 |
+| zwitterion (separated charges in one molecule) | 85 | 7 | 0 |
 | ion pair (fragments with opposite net charge) | 7 with a solvent, 32 saddles in gas phase | 2 | 0 |
-| unperceived (no valid bond orders) | 43 | 3 | 0 |
+| unperceived (no valid bond orders) | 43 | 0 | 0 |
 
-Three of the four ylide references are BH₂NH₂, whose dative B–N bond is
+A first step's barrier is read from the partners' side of its IRC. (An
+earlier count read every barrier from the IRC's forward end, which for a step
+whose partners sit at the backward end is the reverse barrier; it gave 86
+first steps under 150 kJ/mol where there are 44.) Three of the four ylide
+references are BH₂NH₂, whose dative B–N bond is
 formally charged. The model system runs in ALPB water, where a zwitterion
 such as the 1,3-dioxolan-2-ylium alkoxide on its lowest reaction's stepwise
 path is real chemistry. The TS-tools trees run with no solvent. An H bonded
@@ -55,7 +59,8 @@ transfer", occurs in 2 basins.
 ## Consequences
 
 - The replay drops the 32 gas-phase ion-pair saddles: the gold standard holds
-  812 basins (86 first-step under 150 kJ/mol), and the 36 matched references
+  812 basins (44 first-step under 150 kJ/mol: 28 on the TS-tools trees, 16 on
+  the model system), and the 36 matched references
   are unchanged. The gold trees take the route's step-asides at the next
   rerun the scan work needs, not in a dedicated one.
 - The route reads two IRC ends with RDKit for each verified saddle of a
