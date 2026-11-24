@@ -1739,6 +1739,12 @@ if source and first_try and os.path.isfile(os.path.join(source, "unconverged.out
     # recomputes its Hessian every 20 cycles, gets the prepared converged run.
     shutil.copy2(os.path.join(source, "unconverged.out"), "job.out")
     sys.exit(0)
+first = source + "-first" if source else ""
+if first and os.path.isdir(first) and not os.path.exists(first + ".served"):
+    # A job prepared twice: its first run gets the `-first` outputs, every
+    # later run the standard ones.
+    open(first + ".served", "w").close()
+    source = first
 if source and os.path.isdir(source):
     for name in os.listdir(source):
         path = os.path.join(source, name)

@@ -483,8 +483,9 @@ _Avoid_: 2D scan, PES scan, nested scan
 The highest point on a Coordinate grid's lowest path, from its start to the
 points where every Driver is formed (the bottleneck path): the geometry an
 OptTS attempt starts from. A grid gives up to three guesses, tried in turn
-until a saddle passes the gate: after a failed attempt the next guess is the
-highest point of the path with every earlier guess and its neighbours
+until a saddle passes the gate and its IRC ends differ in a bond: a saddle
+with no change does not end the grid. After a failed attempt the next guess is
+the highest point of the path with every earlier guess and its neighbours
 blocked. A grid with no such path, or whose highest point is its start, gives
 no guess. A TS-active stage that fails retries once from the next point along
 that path on the product side.

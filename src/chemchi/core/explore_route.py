@@ -134,8 +134,9 @@ def route_scan_paths(tree: Path | str, grid: dict) -> Path:
     return Path(tree) / "scans" / (grid.get("folder") or grid["name"])
 
 # The folders one attempt writes, moved together under `attempt-<n>/` when
-# that attempt fails and a later guess runs.
-ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged")
+# that attempt fails, or its saddle shows no change, and a later guess runs.
+ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged",
+                 "irc")
 
 # The full OptTS recomputes its exact Hessian every FULL_RECALC_HESS cycles,
 # and a full OptTS that does not converge is run once more from its own
@@ -470,6 +471,7 @@ class RouteRun:
         self.reference: Reference | None = None
         self.notes: list = []
         self.unconverged: set = set()
+        self.merged_into: dict = {}
 
     def kept_set(self):
         """Every Candidate the document names and every scan the plan lists:
@@ -491,6 +493,7 @@ class RouteRun:
                     self._record_unverified()
                     return self.result()
                 self._run_irc_phase()
+                self._run_unchanged_rounds()
                 return self.result()
             finally:
                 self._finish()
@@ -534,6 +537,55 @@ class RouteRun:
     def _run_irc_phase(self) -> None:
         with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
             list(workers.map(self.run_irc, self.kept))
+
+    def _run_unchanged_rounds(self) -> None:
+        """A saddle whose IRC ends are one bond graph is no reaction, so the
+        grids that reached it step that attempt aside and try their next
+        guess; the merge and the IRC then run over what those attempts pass,
+        until no grid with a guess left stands on such a saddle. A grid with
+        no guess left keeps its no-change saddle."""
+        while not self.stop.is_set():
+            names = self._unchanged_grids()
+            if not names:
+                return
+            for record in self.passes:
+                if record.scan in names:
+                    self._move_attempt(route_scan_paths(
+                        self.tree, self._entry(record.scan)), record.attempt)
+                    self.notes.append(
+                        f"{record.scan}: the saddle of attempt {record.attempt} "
+                        "shows no change, so the grid tries its next guess")
+            self.passes = [record for record in self.passes
+                           if record.scan not in names]
+            with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
+                list(workers.map(self.run_stages, sorted(names)))
+            self._fold_passes()
+            self._run_irc_phase()
+
+    def _unchanged_grids(self) -> set:
+        """The grids whose pass, or the saddle it merged into, shows no
+        change and which still have a guess under the ceiling to try."""
+        found = set()
+        for record in self.passes:
+            name = record.scan
+            if name is None:
+                continue
+            runnable = [guess for guess in self.guesses.get(name) or []
+                        if not guess.get("above_ceiling")]
+            target = self.merged_into.get(name, name)
+            if record.attempt < len(runnable) and self._no_change(target):
+                found.add(name)
+        return found
+
+    def _no_change(self, name: str) -> bool:
+        path = self.tree / "scans" / name / "saddle.json"
+        try:
+            held = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return False
+        reaction = held.get("reaction")
+        return (bool(held.get("verified")) and isinstance(reaction, dict)
+                and not reaction.get("formed") and not reaction.get("broken"))
 
     # -- one grid and one guess -------------------------------------------
     def _run_axis(self, folder: Path, axis: dict, atoms: list, points: int,  # noqa: PLR0913
@@ -855,7 +907,7 @@ class RouteRun:
         """Move a failed attempt's folders under `attempt-<n>/`."""
         target = folder / f"attempt-{attempt}"
         target.mkdir(parents=True, exist_ok=True)
-        for part in (*ATTEMPT_PARTS, "pass.json"):
+        for part in (*ATTEMPT_PARTS, "pass.json", "saddle.json"):
             source = folder / part
             if source.exists():
                 shutil.move(str(source), str(target / part))
@@ -1053,6 +1105,8 @@ class RouteRun:
                 continue
             kept.append(candidate)
         self._record_merges(merged_into)
+        self._clear_merges(kept)
+        self.merged_into = merged_into
         self.kept = kept
         self.reference = self.reference or read_reference(self.tree)
 
@@ -1071,6 +1125,18 @@ class RouteRun:
                 continue
             record["merged_into"] = into
             write_pass(path.parent, record)
+
+    def _clear_merges(self, kept: list) -> None:
+        # A pass kept now whose saddle stepped aside since an earlier merge
+        # no longer names it.
+        for record in kept:
+            path = route_scan_paths(self.tree, self._entry(record.scan)) / "pass.json"
+            try:
+                held = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if "merged_into" in held:
+                write_pass(path.parent, record)
 
     def _record_unverified(self) -> None:
         for pass_record in self.kept:

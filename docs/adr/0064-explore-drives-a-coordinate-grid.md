@@ -1,6 +1,6 @@
 # Exploration drives a Coordinate grid, not a product screen or named scans
 
-_Amended by ADR 0065: a grid belongs to one start, and a Transferred hydrogen's axis moves both its bonds._
+_Amended by ADR 0065: a grid belongs to one start, and a Transferred hydrogen's axis moves both its bonds. Amended by ADR 0068: a saddle whose IRC shows no change does not end its grid._
 
 ## Status
 

@@ -18,6 +18,7 @@ from support.runner import (
 from support.fixtures import (
     _explore_entry,
     _finish_scan,
+    _flexible_route_folder,
     _heavy_pair_atoms,
     _route_env,
     _route_folder,
@@ -27,6 +28,7 @@ from support.fixtures import (
     _two_heavy_entry,
     _two_proton_entry,
     bench_arm_standins,
+    bench_irc10,
     bench_pair_at,
     bench_ts,
     explore_route,
@@ -702,6 +704,121 @@ def test_an_attempt_that_passes_runs_no_second_attempt():
               code == 0 and saved_pass.get("attempt") == 1
               and not (grid_folder / "attempt-1").exists(),
               f"{saved_pass.get('attempt')} {(out + err)[-400:]}")
+
+
+def _two_door_route(root, unchanged_irc):
+    """The two-door grid run through `--ts`. The first IRC's ends are one
+    bond graph (the pair stays 2.10 Å apart at both); a later IRC is the
+    standard one, whose ends differ by the carbons' bond, unless
+    `unchanged_irc` is "always"."""
+    atoms = _heavy_pair_atoms(4.0)
+    folder, plan, standins, xtb = _route_folder(
+        root, [{"rank": 1, "entry": _two_heavy_entry(),
+                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+        poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+    name, energies = _two_door_energies(plan["grids"][0])
+    modes = {name: "interior"}
+    prepared = _route_prepare(root, folder, plan, modes)
+    still = (2.10,) * 7
+    bench_irc10(prepared, f"scans/{name}/irc-first", still)
+    if unchanged_irc == "always":
+        bench_irc10(prepared, f"scans/{name}/irc", still)
+    for stage in ("irc-first", "irc"):
+        with (prepared / "scans" / name / stage / "job.out").open("a") as handle:
+            handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
+                         "0 seconds 0 msec\n")
+    with _scan_energies(root, energies):
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+    return folder / "scans" / name, code, out + err
+
+
+def test_a_saddle_with_no_change_steps_aside_and_the_next_guess_runs():
+    print("\nattempts: a saddle whose IRC shows no change tries the next guess")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        grid_folder, code, output = _two_door_route(Path(tmp), "once")
+        moved = grid_folder / "attempt-1"
+        first = (json.loads((moved / "saddle.json").read_text())
+                 if (moved / "saddle.json").is_file() else {})
+        saddle = grid_folder / "saddle.json"
+        second = json.loads(saddle.read_text()) if saddle.is_file() else {}
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        check("attempt 1 steps aside with its pass, IRC and no-change saddle",
+              code == 0 and (moved / "full").is_dir()
+              and (moved / "irc").is_dir() and (moved / "pass.json").is_file()
+              and first.get("reaction") == {"formed": [], "broken": []},
+              f"{code} {first} {output[-400:]}")
+        check("attempt 2's saddle stands, and it changes the carbons' bond",
+              saved_pass.get("attempt") == 2
+              and (second.get("reaction") or {}).get("broken") == [["C", "C"]],
+              f"{saved_pass} {second.get('reaction')} {output[-400:]}")
+        check("the run says why the grid tried its next guess",
+              "no change" in output, output[-600:])
+
+
+def test_the_last_guesss_no_change_saddle_stands():
+    print("\nattempts: a no-change saddle with no guess left stands")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        grid_folder, code, output = _two_door_route(Path(tmp), "always")
+        saddle = grid_folder / "saddle.json"
+        standing = json.loads(saddle.read_text()) if saddle.is_file() else {}
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        check("attempt 2's no-change saddle stands, and no attempt 3 runs",
+              code == 0 and saved_pass.get("attempt") == 2
+              and standing.get("reaction") == {"formed": [], "broken": []}
+              and (grid_folder / "attempt-1").is_dir()
+              and not (grid_folder / "attempt-2").exists(),
+              f"{code} {saved_pass} {standing} {output[-400:]}")
+
+
+def test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess():
+    print("\nattempts: a pass merged into a no-change saddle tries its next guess")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _flexible_route_folder(root, 2, 2)
+        grids = [grid for grid in plan["grids"] if grid["answer"] == 1][:2]
+        energies, modes = {}, {}
+        for grid in grids:
+            name, doors = _two_door_energies(grid)
+            energies.update(doors)
+            modes[name] = "interior"
+        first, second = (exshared.scan_folder_name(grid) for grid in grids)
+        # 0.0001 Eh and 3 cm-1 apart: one saddle, which the lower keeps.
+        prepared = _route_prepare(root, folder, plan, modes, full={
+            first: (-75.0, -460.0), second: (-75.0001, -463.0)})
+        bench_irc10(prepared, f"scans/{second}/irc-first", (2.10,) * 7)
+        with (prepared / "scans" / second / "irc-first" / "job.out").open(
+                "a") as handle:
+            handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
+                         "0 seconds 0 msec\n")
+        with _scan_energies(root, energies):
+            with _route_env(root, folder, prepared, modes):
+                code, out, err = explore_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        moved = folder / "scans" / first / "attempt-1" / "pass.json"
+        held = json.loads(moved.read_text()) if moved.is_file() else {}
+        record = folder / "scans" / first / "pass.json"
+        standing = json.loads(record.read_text()) if record.is_file() else {}
+        check("the merged grid steps its attempt aside and runs its next guess",
+              code == 0 and held.get("merged_into") == second
+              and standing.get("attempt") == 2,
+              f"{code} {held} {standing} {(out + err)[-400:]}")
 
 
 def test_grid_json_records_every_guess_and_status_counts_attempts():
@@ -2198,7 +2315,9 @@ BLACK_BOX_TESTS = [
     "test_story_six_an_unfinished_second_grid_reads_waiting",
 ]
 
-SLOW_TESTS = []
+SLOW_TESTS = [
+    "test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess",
+]
 
 TESTS = [
     "test_classification_h_transfer_has_the_heavy_and_h_formed_bonds",
@@ -2222,6 +2341,9 @@ TESTS = [
     "test_a_failed_ts_active_retries_once_from_the_next_path_point",
     "test_a_failed_attempt_moves_aside_and_the_next_guess_runs",
     "test_an_attempt_that_passes_runs_no_second_attempt",
+    "test_a_saddle_with_no_change_steps_aside_and_the_next_guess_runs",
+    "test_the_last_guesss_no_change_saddle_stands",
+    "test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess",
     "test_grid_json_records_every_guess_and_status_counts_attempts",
     "test_a_rerun_continues_the_attempt_it_stopped_in",
     "test_early_stop_runs_no_row_after_the_stopping_row",
