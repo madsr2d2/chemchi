@@ -778,7 +778,8 @@ def test_the_last_guesss_no_change_saddle_stands():
               code == 0 and saved_pass.get("attempt") == 2
               and standing.get("reaction") == {"formed": [], "broken": []}
               and (grid_folder / "attempt-1").is_dir()
-              and not (grid_folder / "attempt-2").exists(),
+              and not (grid_folder / "attempt-2").exists()
+              and not (grid_folder / "long-donor").exists(),
               f"{code} {saved_pass} {standing} {output[-400:]}")
 
 
@@ -819,6 +820,131 @@ def test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess():
               code == 0 and held.get("merged_into") == second
               and standing.get("attempt") == 2,
               f"{code} {held} {standing} {(out + err)[-400:]}")
+
+
+def _one_proton_route(root, irc_first, fail_full=False):
+    """A one-axis Transferred-hydrogen grid run through `--ts`, one guess on
+    each scan. With `irc_first` the first IRC's ends are one bond graph
+    (the carbons stay 2.10 A apart); every later IRC is the standard one.
+    With `fail_full` the first full OptTS fails."""
+    folder, plan, standins, xtb = _route_folder(
+        root, [{"rank": 1, "entry": _one_proton_entry(),
+                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+        poses=[bench_pair_at(2.0)])
+    grid = plan["grids"][0]
+    name = exshared.scan_folder_name(grid)
+    modes = {name: "interior", f"{name}/long-donor": "interior"}
+    prepared = _route_prepare(root, folder, plan, {name: "interior"})
+    if irc_first:
+        bench_irc10(prepared, f"scans/{name}/irc-first", (2.10,) * 7)
+        with (prepared / "scans" / name / "irc-first" / "job.out").open(
+                "a") as handle:
+            handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
+                         "0 seconds 0 msec\n")
+
+    def run():
+        keys = ("CHEMCHI_TEST_FAIL_ONCE", "CHEMCHI_TEST_FAIL_ONCE_MARKER")
+        saved = {key: os.environ.get(key) for key in keys}
+        if fail_full:
+            os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"scans/{name}/full"
+            os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(root / "failed")
+        try:
+            with _route_env(root, folder, prepared, modes):
+                return explore_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+    code, out, err = run()
+    return grid, folder / "scans" / name, code, out + err, run
+
+
+def test_a_hydrogen_grid_with_no_change_rescans_on_the_long_donor_end():
+    print("\nlong donor: a hydrogen grid with no change rescans on the old "
+          "donor end and tries its guess")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        grid, grid_folder, code, output, run = _one_proton_route(
+            Path(tmp), irc_first=True)
+        axis = grid["axes"][0]
+        wide = grid_folder / "long-donor" / "grid.json"
+        record = json.loads(wide.read_text()) if wide.is_file() else {}
+        wide_axis = (record.get("axes") or [{}])[0]
+        check("the plan's donor end is short of the start's H...acceptor",
+              axis["donor"]["end"] < axis["begin"] - 0.1, f"{axis}")
+        check("the rescan's donor end is the start's H...acceptor distance",
+              code == 0 and (wide_axis.get("donor") or {}).get("end")
+              == axis["begin"] and record.get("guesses"),
+              f"{code} {wide_axis} {output[-400:]}")
+        saddle = grid_folder / "saddle.json"
+        standing = json.loads(saddle.read_text()) if saddle.is_file() else {}
+        held = grid_folder / "pass.json"
+        saved_pass = json.loads(held.read_text()) if held.is_file() else {}
+        check("the rescan's guess is attempt 2, and its saddle changes a bond",
+              saved_pass.get("attempt") == 2
+              and (grid_folder / "attempt-1" / "saddle.json").is_file()
+              and ((standing.get("reaction") or {}).get("broken")
+                   or (standing.get("reaction") or {}).get("formed")),
+              f"{saved_pass} {standing.get('reaction')} {output[-400:]}")
+        check("the run says why it rescanned", "long-donor" in output,
+              output[-600:])
+        from chemchi.core.geometry import read_xyz
+        frames = exroute.read_scan_profile(
+            grid_folder / "long-donor" / "xtbscan.log")
+        column = record["guesses"][0]["point"][1] if record.get("guesses") else 0
+        started = read_xyz(grid_folder / "ts-active" / "guess.xyz")
+        check("attempt 2 starts from the long-donor scan's guess frame",
+              bool(frames) and _same_atoms(started, frames[column][1]),
+              f"{started[:2]} {frames[column][1][:2] if frames else None}")
+        code, out, err = run()
+        again = json.loads(held.read_text()) if held.is_file() else {}
+        check("a second run keeps attempt 2 and steps nothing aside",
+              code == 0 and again.get("attempt") == 2
+              and not (grid_folder / "attempt-2").exists(),
+              f"{code} {again} {(out + err)[-400:]}")
+
+
+def test_a_hydrogen_grid_whose_own_attempt_fails_rescans():
+    print("\nlong donor: a hydrogen grid whose own attempt passes no gate "
+          "rescans")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        _grid, grid_folder, code, output, _run = _one_proton_route(
+            Path(tmp), irc_first=False, fail_full=True)
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        check("attempt 1 steps aside unpassed and the long-donor guess passes",
+              code == 0 and (grid_folder / "long-donor").is_dir()
+              and (grid_folder / "attempt-1" / "full").is_dir()
+              and not (grid_folder / "attempt-1" / "pass.json").exists()
+              and saved_pass.get("attempt") == 2,
+              f"{code} {saved_pass} {output[-400:]}")
+
+
+def test_a_hydrogen_grid_whose_saddle_changes_bonds_runs_no_rescan():
+    print("\nlong donor: a hydrogen grid with a bond-changing saddle runs no "
+          "rescan")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        _grid, grid_folder, code, output, _run = _one_proton_route(
+            Path(tmp), irc_first=False)
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        check("attempt 1 stands and no long-donor scan ran",
+              code == 0 and saved_pass.get("attempt") == 1
+              and not (grid_folder / "long-donor").exists(),
+              f"{code} {saved_pass} {output[-400:]}")
 
 
 def test_grid_json_records_every_guess_and_status_counts_attempts():
@@ -2316,6 +2442,7 @@ BLACK_BOX_TESTS = [
 ]
 
 SLOW_TESTS = [
+    "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
     "test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess",
 ]
 
@@ -2344,6 +2471,9 @@ TESTS = [
     "test_a_saddle_with_no_change_steps_aside_and_the_next_guess_runs",
     "test_the_last_guesss_no_change_saddle_stands",
     "test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess",
+    "test_a_hydrogen_grid_with_no_change_rescans_on_the_long_donor_end",
+    "test_a_hydrogen_grid_whose_own_attempt_fails_rescans",
+    "test_a_hydrogen_grid_whose_saddle_changes_bonds_runs_no_rescan",
     "test_grid_json_records_every_guess_and_status_counts_attempts",
     "test_a_rerun_continues_the_attempt_it_stopped_in",
     "test_early_stop_runs_no_row_after_the_stopping_row",

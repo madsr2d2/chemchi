@@ -472,8 +472,10 @@ Transferred hydrogen's axis that moves the H···acceptor distance from the
 start's to the H–Y covalent sum while the donor–H distance moves from the
 start's to its broken target, 1.6 × its covalent sum (never past the start's
 H···acceptor distance; an H–H donor keeps that distance), in steps of about
-0.15 Å. It is
-built from a scan of the outer axis and one scan of the inner axis per row.
+0.15 Å. It is built from a scan of the outer axis and one scan of the inner
+axis per row. A grid with a Transferred hydrogen that ends with no saddle that
+changes a bond is scanned once more with each donor end at the start's
+H···acceptor distance, and its guesses run after the grid's own.
 For two partners a grid belongs to its Aligned EC's Candidate and is shared
 with none. It stops early once a whole row lies above the Energy ceiling plus
 the guess margin plus a further margin.

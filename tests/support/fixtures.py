@@ -1082,7 +1082,12 @@ if "--input" in args:
     if pause:
         time.sleep(pause)
     here = os.path.basename(os.getcwd())
-    if here.startswith("row-"):
+    parts = os.getcwd().split(os.sep)
+    if "long-donor" in parts:
+        # A grid's long-donor rescan: `<grid>/long-donor[/row-N]`.
+        at = parts.index("long-donor")
+        here = "/".join(parts[at - 1:])
+    elif here.startswith("row-"):
         here = os.path.basename(os.path.dirname(os.getcwd())) + "/" + here
     elif os.path.basename(os.path.dirname(os.getcwd())) != "scans":
         here = os.path.basename(os.path.dirname(os.getcwd()))

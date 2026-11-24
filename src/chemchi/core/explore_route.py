@@ -148,6 +148,10 @@ FULL_RECALC_HESS = 40
 RETRY_RECALC_HESS = 20
 UNCONVERGED = "full-unconverged"
 
+# A hydrogen grid that ends with no saddle that changes a bond is scanned once
+# more here, its donor-H end at the start's H...acceptor distance (ADR 0069).
+LONG_DONOR = "long-donor"
+
 
 def attempt_indices(folder: Path | str) -> list[int]:
     """The attempt folders a grid has already moved, in order."""
@@ -494,6 +498,7 @@ class RouteRun:
                     return self.result()
                 self._run_irc_phase()
                 self._run_unchanged_rounds()
+                self._run_long_donor_phase()
                 return self.result()
             finally:
                 self._finish()
@@ -576,6 +581,105 @@ class RouteRun:
             if record.attempt < len(runnable) and self._no_change(target):
                 found.add(name)
         return found
+
+    def _run_long_donor_phase(self) -> None:
+        """The donor end that lets donor and acceptor close (ADR 0067) moves
+        some guesses past the saddle, where OptTS falls to a minimum. A
+        hydrogen grid that had a guess to try and ends with no saddle that
+        changes a bond is scanned once more with ADR 0065's donor end, and
+        its guesses run as the grid's next attempts."""
+        if self.stop.is_set():
+            return
+        names = [name for name in sorted(self.guesses)
+                 if self._wants_long_donor(name)]
+        if not names:
+            return
+        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
+            found = list(workers.map(self._long_donor_scan, names))
+        names = [name for name, ready in zip(names, found) if ready]
+        for name in names:
+            self._step_aside_scanned(name)
+        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
+            list(workers.map(self.run_stages, names))
+        self._fold_passes()
+        self._run_irc_phase()
+        self._run_unchanged_rounds()
+
+    def _long_donor_axes(self, grid: dict) -> list | None:
+        """The grid's axes with each donor end at the start's H...acceptor
+        distance, or None when no donor end differs from it."""
+        axes, changed = [], False
+        for axis in grid["axes"]:
+            donor = axis.get("donor")
+            if donor and not math.isclose(donor["end"], axis["begin"],
+                                          abs_tol=1e-6):
+                axis = {**axis, "donor": {**donor, "end": axis["begin"]}}
+                changed = True
+            axes.append(axis)
+        return axes if changed else None
+
+    def _wants_long_donor(self, name: str) -> bool:
+        grid = self._entry(name)
+        if self._long_donor_axes(grid) is None:
+            return False
+        if (route_scan_paths(self.tree, grid) / LONG_DONOR).is_dir():
+            return True  # a rescan an earlier run started resumes
+        guesses = self.guesses.get(name) or []
+        if (not guesses or guesses[0].get("barrier") is None
+                or guesses[0].get("above_ceiling")):
+            return False  # its own guesses started no OptTS
+        record = next((item for item in self.passes if item.scan == name), None)
+        if record is None:
+            return True
+        return not self._changes_bonds(self.merged_into.get(name, name))
+
+    def _long_donor_scan(self, name: str) -> bool:
+        """Scan the long-donor grid, or read the one an earlier run left, and
+        add its guesses after the grid's own. True when one can run."""
+        grid = self._entry(name)
+        pose = self.starts.get(grid["start"])
+        axes = self._long_donor_axes(grid)
+        if pose is None or axes is None:
+            return False
+        folder = route_scan_paths(self.tree, grid) / LONG_DONOR
+        if not folder.is_dir():
+            self.notes.append(
+                f"{name}: no saddle changes a bond, so the grid scans again in "
+                f"{LONG_DONOR}/ with each donor end at the start's "
+                "H...acceptor distance")
+        folder.mkdir(parents=True, exist_ok=True)
+        scanned = self._scan_grid(grid, folder, axes, pose)
+        if scanned is None:
+            return False
+        recorded, _document = scanned
+        self.guesses[name] = [*self.guesses.get(name, []), *recorded]
+        return any(not guess.get("above_ceiling") for guess in recorded)
+
+    def _step_aside_scanned(self, name: str) -> None:
+        """Move the grid's own last attempt aside, so the long-donor guesses
+        run as its next attempts; a long-donor attempt already standing
+        stays."""
+        folder = route_scan_paths(self.tree, self._entry(name))
+        own = [guess for guess in self.guesses[name]
+               if guess.get("base") != folder / LONG_DONOR
+               and not guess.get("above_ceiling")]
+        if not has_standard_attempt(folder):
+            return
+        attempt = self._current_attempt(folder)
+        if attempt <= len(own):
+            self._move_attempt(folder, attempt)
+            self.passes = [record for record in self.passes
+                           if record.scan != name]
+
+    def _changes_bonds(self, name: str) -> bool:
+        path = self.tree / "scans" / name / "saddle.json"
+        try:
+            held = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return False
+        reaction = held.get("reaction")
+        return isinstance(reaction, dict) and bool(
+            reaction.get("formed") or reaction.get("broken"))
 
     def _no_change(self, name: str) -> bool:
         path = self.tree / "scans" / name / "saddle.json"
@@ -660,6 +764,25 @@ class RouteRun:
         axes = grid["axes"]
         if not axes:
             return
+        scanned = self._scan_grid(grid, folder, axes, pose)
+        if scanned is None:
+            return
+        recorded, document = scanned
+        first = recorded[0] if recorded else None
+        self.grid_data[name] = {
+            "computed": document["computed"],
+            "not_computed": document["not_computed"],
+            "e_stop": document["e_stop"], "guesses": recorded,
+            "guess": None if first is None else first["point"],
+            "path": [] if first is None else first["path"],
+            "above_ceiling": bool(first is not None and first["above_ceiling"]),
+        }
+
+    def _scan_grid(self, grid: dict, folder: Path, axes: list, pose):
+        """Scan one grid's axes from `pose` in `folder`, find its guesses and
+        write its `grid.json`. Returns the guesses and that record, or None
+        when the route was stopped."""
+        name = grid["folder"]
         elements = [atom[0] for atom in pose.atoms]
         cutoff = (None if self.plan.ceiling is None
                   else self.plan.ceiling + explore_grid.GUESS_MARGIN)
@@ -700,7 +823,7 @@ class RouteRun:
             # A stopped grid writes no record, so it reads as not ended and
             # the next `--ts` resumes it rather than reading an interrupted
             # scan as a failure.
-            return
+            return None
         computed, not_computed = self._count_points(matrix)
         product = (set() if failure is not None else
                    set(explore_grid.product_region(axes, geometries, elements)))
@@ -724,16 +847,10 @@ class RouteRun:
                 "barrier": barrier,
                 "above_ceiling": bool(cutoff is not None and barrier is not None
                                       and barrier > cutoff),
+                "base": folder,
             })
         first = recorded[0] if recorded else None
-        self.grid_data[name] = {
-            "computed": computed, "not_computed": not_computed,
-            "e_stop": e_stop, "guesses": recorded,
-            "guess": None if first is None else first["point"],
-            "path": [] if first is None else first["path"],
-            "above_ceiling": bool(first is not None and first["above_ceiling"]),
-        }
-        (folder / "grid.json").write_text(json.dumps({
+        document = {
             "schema": 1, "name": name, "start": grid["start"],
             "drivers": grid["drivers"],
             "axes": [explore_grid.axis_record(axis) for axis in axes],
@@ -749,7 +866,9 @@ class RouteRun:
                         for guess in recorded],
             "failed": failure is not None,
             "failure": failure,
-        }, indent=1) + "\n")
+        }
+        (folder / "grid.json").write_text(json.dumps(document, indent=1) + "\n")
+        return recorded, document
 
     def _run_rows(self, folder: Path, pose, outer: dict, inner: dict,  # noqa: PLR0913
                   outer_profile: list, outer_energies: list,
@@ -925,16 +1044,16 @@ class RouteRun:
             return None
         next_point = path_points[position + 1]
         # The frame is the one the grid's guess reader kept: read it again
-        # from the row (or the 1-D outer) profile.
-        atoms = self._frame_at(name, next_point)
+        # from the row (or the 1-D outer) profile of the scan it came from.
+        atoms = self._frame_at(name, next_point, guess.get("base"))
         if atoms is None:
             return None
         return self._active_job(name, grid, folder / "ts-active-retry", atoms,
                                 "the next point on the bottleneck path")
 
-    def _frame_at(self, name: str, point: tuple):
+    def _frame_at(self, name: str, point: tuple, base: Path | None = None):
         grid = self._entry(name)
-        folder = route_scan_paths(self.tree, grid)
+        folder = base or route_scan_paths(self.tree, grid)
         axes = grid["axes"]
         if len(axes) == 1:
             profile = read_scan_profile(folder / "xtbscan.log")

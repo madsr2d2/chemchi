@@ -360,7 +360,10 @@ its neighbours and crosses the ridge elsewhere. Each guess runs two OptTS stages
 `OptTS Freq` and `Calc_Hess true`; each follows the lowest eigenvector of a numerical Hessian at its own
 starting geometry, so where a stage starts decides which saddle it reaches. The first
 stage's `MaxIter` is 100 and the second's 300. A TS-active stage that fails retries once
-from the next point along the bottleneck path on the product side.
+from the next point along the bottleneck path on the product side. A grid with a
+transferred H that ends with no saddle that changes a bond scans once more in
+`long-donor/`, donor–H ending at the start's H···acceptor distance, and its guesses run
+as the grid's next attempts.
 
 - **TS-active OptTS** starts from the guess and passes `TS_Active_Atoms` over the
   answering Candidate's changed atoms. ORCA widens its bond detection for those atoms

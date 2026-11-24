@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. Amends ADR 0065: a Transferred hydrogen's donor–H distance ends at
+Accepted. Amended by ADR 0069: a hydrogen grid that ends with no saddle that
+changes a bond is scanned once more with ADR 0065's donor end. Amends ADR 0065: a Transferred hydrogen's donor–H distance ends at
 its broken target, not at the start's H···acceptor distance. The full OptTS recomputes
 its exact Hessian every 40 cycles, and one that does not converge runs once
 more from its lowest-gradient cycle. Recomputing every 5 cycles was taken
