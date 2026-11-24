@@ -148,9 +148,17 @@ FULL_RECALC_HESS = 40
 RETRY_RECALC_HESS = 20
 UNCONVERGED = "full-unconverged"
 
-# A hydrogen grid that ends with no saddle that changes a bond is scanned once
+# A hydrogen grid that ends with no Found saddle is scanned once
 # more here, its donor-H end at the start's H...acceptor distance (ADR 0069).
 LONG_DONOR = "long-donor"
+
+# What a verified saddle is to the route (`RouteRun._saddle_reading`), and the
+# note that says why one that is no find did not end its grid.
+FIND = "find"
+NO_CHANGE = "no change"
+ION_PAIR = "ion pair"
+UNCHANGED_WHY = "shows no change"
+ION_PAIR_WHY = "has an ion-pair end in a run with no solvent"
 
 
 def attempt_indices(folder: Path | str) -> list[int]:
@@ -544,11 +552,12 @@ class RouteRun:
             list(workers.map(self.run_irc, self.kept))
 
     def _run_unchanged_rounds(self) -> None:
-        """A saddle whose IRC ends are one bond graph is no reaction, so the
-        grids that reached it step that attempt aside and try their next
-        guess; the merge and the IRC then run over what those attempts pass,
-        until no grid with a guess left stands on such a saddle. A grid with
-        no guess left keeps its no-change saddle."""
+        """A saddle that is no find -- its IRC ends are one bond graph
+        (ADR 0068), or a gas-phase end is an ion pair (ADR 0070) -- does not
+        end its grid: the grids that reached it step that attempt aside and
+        try their next guess, and the merge and the IRC then run over what
+        those attempts pass, until no grid with a guess left stands on such a
+        saddle. A grid with no guess left keeps its saddle."""
         while not self.stop.is_set():
             names = self._unchanged_grids()
             if not names:
@@ -557,9 +566,11 @@ class RouteRun:
                 if record.scan in names:
                     self._move_attempt(route_scan_paths(
                         self.tree, self._entry(record.scan)), record.attempt)
+                    why = (UNCHANGED_WHY if names[record.scan] == NO_CHANGE
+                           else ION_PAIR_WHY)
                     self.notes.append(
                         f"{record.scan}: the saddle of attempt {record.attempt} "
-                        "shows no change, so the grid tries its next guess")
+                        f"{why}, so the grid tries its next guess")
             self.passes = [record for record in self.passes
                            if record.scan not in names]
             with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
@@ -567,10 +578,11 @@ class RouteRun:
             self._fold_passes()
             self._run_irc_phase()
 
-    def _unchanged_grids(self) -> set:
-        """The grids whose pass, or the saddle it merged into, shows no
-        change and which still have a guess under the ceiling to try."""
-        found = set()
+    def _unchanged_grids(self) -> dict:
+        """The grids whose pass, or the saddle it merged into, is no find,
+        each with that saddle's reading, when they still have a guess under
+        the ceiling to try."""
+        found: dict = {}
         for record in self.passes:
             name = record.scan
             if name is None:
@@ -578,16 +590,17 @@ class RouteRun:
             runnable = [guess for guess in self.guesses.get(name) or []
                         if not guess.get("above_ceiling")]
             target = self.merged_into.get(name, name)
-            if record.attempt < len(runnable) and self._no_change(target):
-                found.add(name)
+            reading = self._saddle_reading(target)
+            if record.attempt < len(runnable) and reading in (NO_CHANGE, ION_PAIR):
+                found[name] = reading
         return found
 
     def _run_long_donor_phase(self) -> None:
         """The donor end that lets donor and acceptor close (ADR 0067) moves
         some guesses past the saddle, where OptTS falls to a minimum. A
-        hydrogen grid that had a guess to try and ends with no saddle that
-        changes a bond is scanned once more with ADR 0065's donor end, and
-        its guesses run as the grid's next attempts."""
+        hydrogen grid that had a guess to try and ends with no Found saddle
+        (`FIND`) is scanned once more with ADR 0065's donor end, and its
+        guesses run as the grid's next attempts."""
         if self.stop.is_set():
             return
         names = [name for name in sorted(self.guesses)
@@ -631,7 +644,7 @@ class RouteRun:
         record = next((item for item in self.passes if item.scan == name), None)
         if record is None:
             return True
-        return not self._changes_bonds(self.merged_into.get(name, name))
+        return self._saddle_reading(self.merged_into.get(name, name)) != FIND
 
     def _long_donor_scan(self, name: str) -> bool:
         """Scan the long-donor grid, or read the one an earlier run left, and
@@ -644,7 +657,7 @@ class RouteRun:
         folder = route_scan_paths(self.tree, grid) / LONG_DONOR
         if not folder.is_dir():
             self.notes.append(
-                f"{name}: no saddle changes a bond, so the grid scans again in "
+                f"{name}: no Found saddle, so the grid scans again in "
                 f"{LONG_DONOR}/ with each donor end at the start's "
                 "H...acceptor distance")
         folder.mkdir(parents=True, exist_ok=True)
@@ -671,25 +684,36 @@ class RouteRun:
             self.passes = [record for record in self.passes
                            if record.scan != name]
 
-    def _changes_bonds(self, name: str) -> bool:
+    def _saddle_reading(self, name: str) -> str | None:
+        """What a grid's verified saddle is: `NO_CHANGE` when its IRC ends
+        are one bond graph, `ION_PAIR` when a gas-phase run's end holds
+        oppositely charged fragments (ADR 0070), else `FIND`. None when the
+        grid has no verified saddle with a reaction."""
         path = self.tree / "scans" / name / "saddle.json"
         try:
             held = json.loads(path.read_text())
         except (OSError, ValueError):
-            return False
+            return None
         reaction = held.get("reaction")
-        return isinstance(reaction, dict) and bool(
-            reaction.get("formed") or reaction.get("broken"))
+        if not held.get("verified") or not isinstance(reaction, dict):
+            return None
+        if not reaction.get("formed") and not reaction.get("broken"):
+            return NO_CHANGE
+        if not self.plan.solvent and self._ion_pair_end(held.get("ends") or {}):
+            return ION_PAIR
+        return FIND
 
-    def _no_change(self, name: str) -> bool:
-        path = self.tree / "scans" / name / "saddle.json"
-        try:
-            held = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return False
-        reaction = held.get("reaction")
-        return (bool(held.get("verified")) and isinstance(reaction, dict)
-                and not reaction.get("formed") and not reaction.get("broken"))
+    def _ion_pair_end(self, ends: dict) -> bool:
+        from ..build import charges
+
+        for side in ("rc", "pc"):
+            try:
+                atoms = read_xyz(self.tree / f"{ends[side]}.xyz")
+            except (KeyError, OSError, ValueError):
+                continue
+            if atoms and charges.charge_class(atoms, self.charge) == charges.ION_PAIR:
+                return True
+        return False
 
     # -- one grid and one guess -------------------------------------------
     def _run_axis(self, folder: Path, axis: dict, atoms: list, points: int,  # noqa: PLR0913

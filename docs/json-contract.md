@@ -109,7 +109,7 @@ A grid folder holds `grid.json` (its schema, `name`, `start`, `drivers`,
 `axes`, `e_stop`, `rows`, `computed`, `not_computed`, `guess`, `guess_energy`,
 `above_ceiling`, `guesses`, `failed` and `failure`), the outer scan, and one
 `row-<N>` folder per row. A grid with a Transferred hydrogen that ended with no
-saddle that changes a bond also holds `long-donor/`, laid out the same (its own
+Found saddle also holds `long-donor/`, laid out the same (its own
 `grid.json`, outer scan and rows), for the scan with each donor end at the
 start's H-acceptor distance; its guesses run as the grid's attempts after its
 own. `guesses` lists each guess the grid could make, as

@@ -4,7 +4,8 @@
 
 Accepted. Amends ADR 0064: a grid tries its guesses in turn until a saddle
 passes the gate and its IRC ends differ in a bond, not only until one passes
-the gate.
+the gate. Amended by ADR 0070: a gas-phase saddle with an ion-pair end does not
+end its grid either.
 
 ## Context
 

@@ -5,7 +5,8 @@
 Accepted. Amends ADR 0067: the donor–H end at its broken target stays the
 grid's first scan, and a grid with a Transferred hydrogen that ends with no
 saddle that changes a bond is scanned once more with ADR 0065's donor end, the
-start's H···acceptor distance.
+start's H···acceptor distance. Amended by ADR 0070: a gas-phase saddle with an
+ion-pair end counts as no bond change here too.
 
 ## Context
 

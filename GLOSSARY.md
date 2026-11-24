@@ -473,20 +473,28 @@ start's to the H–Y covalent sum while the donor–H distance moves from the
 start's to its broken target, 1.6 × its covalent sum (never past the start's
 H···acceptor distance; an H–H donor keeps that distance), in steps of about
 0.15 Å. It is built from a scan of the outer axis and one scan of the inner
-axis per row. A grid with a Transferred hydrogen that ends with no saddle that
-changes a bond is scanned once more with each donor end at the start's
+axis per row. A grid with a Transferred hydrogen that ends with no Found
+saddle is scanned once more with each donor end at the start's
 H···acceptor distance, and its guesses run after the grid's own.
 For two partners a grid belongs to its Aligned EC's Candidate and is shared
 with none. It stops early once a whole row lies above the Energy ceiling plus
 the guess margin plus a further margin.
 _Avoid_: 2D scan, PES scan, nested scan
 
+**Found saddle**:
+A verified saddle whose IRC ends differ in a bond and, in a run with no
+solvent, neither of whose ends is an ion pair (two fragments with opposite net
+formal charge, read by RDKit bond perception at the system's charge). Ylides,
+zwitterions and ends RDKit cannot perceive still count. Only a Found saddle
+ends its grid's guesses, and only a grid with none gets the long-donor rescan.
+_Avoid_: hit (a hit is a Found saddle of the grid's own Candidate)
+
 **TS guess**:
 The highest point on a Coordinate grid's lowest path, from its start to the
 points where every Driver is formed (the bottleneck path): the geometry an
 OptTS attempt starts from. A grid gives up to three guesses, tried in turn
-until a saddle passes the gate and its IRC ends differ in a bond: a saddle
-with no change does not end the grid. After a failed attempt the next guess is
+until a Found saddle passes the gate: a saddle with no change, or a gas-phase
+saddle with an ion-pair end, does not end the grid. After a failed attempt the next guess is
 the highest point of the path with every earlier guess and its neighbours
 blocked. A grid with no such path, or whose highest point is its start, gives
 no guess. A TS-active stage that fails retries once from the next point along

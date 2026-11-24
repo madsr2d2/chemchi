@@ -28,7 +28,9 @@ from support.fixtures import (
     _two_heavy_entry,
     _two_proton_entry,
     bench_arm_standins,
+    bench_frame,
     bench_irc10,
+    bench_pair_atoms,
     bench_pair_at,
     bench_ts,
     explore_route,
@@ -706,21 +708,41 @@ def test_an_attempt_that_passes_runs_no_second_attempt():
               f"{saved_pass.get('attempt')} {(out + err)[-400:]}")
 
 
-def _two_door_route(root, unchanged_irc):
+def _ion_pair_irc(prepared, name):
+    """A first IRC whose forward end is an ion pair (a methyl anion, a
+    methane and a bare proton) and whose backward end is the neutral pair."""
+    job = bench_irc10(prepared, name, (2.10,) * 7)
+    neutral = bench_pair_atoms(2.00)
+    apart = list(neutral)
+    apart[1] = ("H", 0.0, 8.0, 0.0)
+    (job / "job_IRC_F_trj.xyz").write_text(
+        bench_frame(neutral, "IRC forward") + bench_frame(apart, "IRC forward"))
+    (job / "job_IRC_B_trj.xyz").write_text(
+        bench_frame(neutral, "IRC backward") * 2)
+
+
+def _two_door_route(root, unchanged_irc, first="still", solvent=None):
     """The two-door grid run through `--ts`. The first IRC's ends are one
-    bond graph (the pair stays 2.10 Å apart at both); a later IRC is the
-    standard one, whose ends differ by the carbons' bond, unless
-    `unchanged_irc` is "always"."""
+    bond graph (the pair stays 2.10 Å apart at both), or with `first` "ion
+    pair" its forward end is an ion pair; a later IRC is the standard one,
+    whose ends differ by the carbons' bond, unless `unchanged_irc` is
+    "always". `solvent` is written into the plan."""
     atoms = _heavy_pair_atoms(4.0)
     folder, plan, standins, xtb = _route_folder(
         root, [{"rank": 1, "entry": _two_heavy_entry(),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
         poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+    if solvent is not None:
+        plan["solvent"] = solvent
+        (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
     name, energies = _two_door_energies(plan["grids"][0])
     modes = {name: "interior"}
     prepared = _route_prepare(root, folder, plan, modes)
     still = (2.10,) * 7
-    bench_irc10(prepared, f"scans/{name}/irc-first", still)
+    if first == "ion pair":
+        _ion_pair_irc(prepared, f"scans/{name}/irc-first")
+    else:
+        bench_irc10(prepared, f"scans/{name}/irc-first", still)
     if unchanged_irc == "always":
         bench_irc10(prepared, f"scans/{name}/irc", still)
     for stage in ("irc-first", "irc"):
@@ -761,6 +783,44 @@ def test_a_saddle_with_no_change_steps_aside_and_the_next_guess_runs():
               f"{saved_pass} {second.get('reaction')} {output[-400:]}")
         check("the run says why the grid tried its next guess",
               "no change" in output, output[-600:])
+
+
+def test_a_gas_phase_ion_pair_saddle_steps_aside_and_the_next_guess_runs():
+    print("\nattempts: a gas-phase saddle with an ion-pair end is no find, and "
+          "the grid tries its next guess")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        grid_folder, code, output = _two_door_route(Path(tmp), "once",
+                                                    first="ion pair")
+        moved = grid_folder / "attempt-1" / "saddle.json"
+        first = json.loads(moved.read_text()) if moved.is_file() else {}
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        reaction = first.get("reaction") or {}
+        check("attempt 1's bond-changing ion-pair saddle steps aside",
+              code == 0 and (reaction.get("formed") or reaction.get("broken"))
+              and saved_pass.get("attempt") == 2,
+              f"{code} {first.get('reaction')} {saved_pass} {output[-400:]}")
+        check("the run says why", "ion-pair end" in output, output[-600:])
+
+
+def test_an_ion_pair_saddle_stands_in_a_solvent():
+    print("\nattempts: with a solvent, an ion-pair saddle is a find and ends "
+          "its grid")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        grid_folder, code, output = _two_door_route(
+            Path(tmp), "once", first="ion pair", solvent="water")
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        check("attempt 1 stands and nothing steps aside",
+              code == 0 and saved_pass.get("attempt") == 1
+              and not (grid_folder / "attempt-1").exists(),
+              f"{code} {saved_pass} {output[-400:]}")
 
 
 def test_the_last_guesss_no_change_saddle_stands():
@@ -945,6 +1005,49 @@ def test_a_hydrogen_grid_whose_saddle_changes_bonds_runs_no_rescan():
               code == 0 and saved_pass.get("attempt") == 1
               and not (grid_folder / "long-donor").exists(),
               f"{code} {saved_pass} {output[-400:]}")
+
+
+def _embedded(smiles, apart=6.0):
+    """Atoms for `smiles` embedded by RDKit, each dot-separated fragment
+    moved `apart` angstrom along x from the one before, so no contact
+    between fragments reads as a bond."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    atoms = []
+    for index, part in enumerate(smiles.split(".")):
+        molecule = Chem.AddHs(Chem.MolFromSmiles(part))
+        AllChem.EmbedMolecule(molecule, randomSeed=7)
+        AllChem.MMFFOptimizeMolecule(molecule)
+        position = molecule.GetConformer().GetPositions()
+        for atom, (x, y, z) in zip(molecule.GetAtoms(), position):
+            atoms.append((atom.GetSymbol(), float(x) + index * apart,
+                          float(y), float(z)))
+    return atoms
+
+
+def test_a_structures_charge_class_follows_its_formal_charges():
+    print("\ncharges: a structure is neutral, an ylide, a zwitterion or an ion "
+          "pair by the formal charges its perceived bond orders carry")
+    from chemchi.build import charges
+
+    cases = {
+        "neutral": ("CCO", 0),
+        "ylide": ("[NH3+][BH3-]", 0),
+        "zwitterion": ("[NH3+]CC([O-])=O", 0),
+        "ion pair": ("[OH3+].[OH-]", 0),
+        "a cation alone": ("C[NH3+]", 1),
+        "a cation beside a neutral": ("C[NH3+].O", 1),
+    }
+    want = {"neutral": "neutral", "ylide": "ylide", "zwitterion": "zwitterion",
+            "ion pair": "ion pair", "a cation alone": "neutral",
+            "a cation beside a neutral": "neutral"}
+    got = {name: charges.charge_class(_embedded(smiles), charge)
+           for name, (smiles, charge) in cases.items()}
+    check("each structure reads as its class", got == want, f"{got}")
+    check("a structure with no valid bond orders at its charge is unperceived",
+          charges.charge_class(_embedded("CCO"), 1) == "unperceived",
+          charges.charge_class(_embedded("CCO"), 1))
 
 
 def test_grid_json_records_every_guess_and_status_counts_attempts():
@@ -2470,10 +2573,13 @@ TESTS = [
     "test_an_attempt_that_passes_runs_no_second_attempt",
     "test_a_saddle_with_no_change_steps_aside_and_the_next_guess_runs",
     "test_the_last_guesss_no_change_saddle_stands",
+    "test_a_gas_phase_ion_pair_saddle_steps_aside_and_the_next_guess_runs",
+    "test_an_ion_pair_saddle_stands_in_a_solvent",
     "test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess",
     "test_a_hydrogen_grid_with_no_change_rescans_on_the_long_donor_end",
     "test_a_hydrogen_grid_whose_own_attempt_fails_rescans",
     "test_a_hydrogen_grid_whose_saddle_changes_bonds_runs_no_rescan",
+    "test_a_structures_charge_class_follows_its_formal_charges",
     "test_grid_json_records_every_guess_and_status_counts_attempts",
     "test_a_rerun_continues_the_attempt_it_stopped_in",
     "test_early_stop_runs_no_row_after_the_stopping_row",
