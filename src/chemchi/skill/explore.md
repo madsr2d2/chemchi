@@ -310,7 +310,10 @@ change is a Consequence that relaxes freely. Each grid drives one or two Drivers
 its start: an approach axis to the covalent sum + 0.3 A, and a transferred H's axis is concerted:
 both its bonds move in one xtb scan (H···acceptor to the H–Y covalent sum while donor–H
 lengthens to 1.6 x its covalent sum, so donor and acceptor can close), in 0.15 A steps. A start and ordered
-Driver list is one grid, and a grid belongs to its start's Candidate. A grid
+Driver list is one grid, and a grid belongs to its start's Candidate. A plan grids one
+Candidate per **Driver set** (the atom pairs its grids drive): the one breaking the weakest
+bonds, from one xtb single point per partner. The `driver sets:` line counts the rest, which
+`--status` reads `same Drivers as c<N>`; `--every-candidate` grids every Candidate. A grid
 stops early once a whole row lies above the ceiling plus 150 kJ/mol; rows it did not run
 are recorded as not computed. A grid the stop cut before any guess reads `above the
 ceiling`; a full grid with no path to its Drivers' product region reads `no peak`.

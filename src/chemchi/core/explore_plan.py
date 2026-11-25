@@ -23,6 +23,7 @@ from . import explore_records as exrecords
 from . import explore_route as exroute
 from . import explore_shared as exshared
 from . import explore_status as exstatus
+from . import explore_drivers as exdrivers
 from . import explore_kept as exkept, explore_pools as expools
 from . import explore_aligned as explaligned
 from . import pool, runner
@@ -391,6 +392,38 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
         reports.append(exstatus.crest_line(name, record))
 
 
+def _gridded(options: ExploreRequest, folder: Path, document: Candidates,
+             state: _PlanState, notes: list) -> tuple[list, dict]:
+    """The Candidates this plan grids and what the `driver sets` line says:
+    one Candidate per Driver set (ADR 0071), or every Candidate with
+    `--every-candidate`."""
+    total = len(document.candidates)
+    if options.every_candidate:
+        return exkept.chosen(document), {"candidates": total, "gridded": total,
+                                         "same_drivers": 0, "images": 0,
+                                         "every_candidate": True}
+    orders, order_notes = exdrivers.bond_orders(
+        state.binaries["xtb"], folder, document, document.solvent, state.env or {})
+    notes.extend(order_notes)
+    kept, shared = exdrivers.gridded(document, orders)
+    return kept, {"candidates": total, "gridded": len(kept),
+                  "same_drivers": len(shared),
+                  "images": total - len(kept) - len(shared),
+                  "every_candidate": False}
+
+
+def _driver_line(info: dict | None) -> list:
+    if not info:
+        return []
+    if info["every_candidate"]:
+        return [f"driver sets: every Candidate gridded ({info['candidates']}, "
+                "--every-candidate)"]
+    return [f"driver sets: {info['gridded']} of {info['candidates']} Candidates "
+            f"gridded \u00b7 {info['same_drivers']} share a gridded Candidate's "
+            f"Drivers \u00b7 {info['images']} symmetry images "
+            "(--every-candidate grids each)"]
+
+
 def _plan_pose_count(held: Plan | None, poses) -> int:
     return len(held.poses if held else poses)
 
@@ -651,6 +684,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     fresh = 0
     poses: list = []
     no_grid: list = []
+    driver_info: dict = {"value": None}
 
     def prepare(state):
         reader_arm = exroute.Arm(None, exroute.step_environment())
@@ -723,7 +757,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             _accepted_searches(_OneCrestPlan(draft, document.solvent, core_count),
                                folder) if pool_source == "crest/A" else [])
         write_candidates(path, document)
-        kept = exkept.chosen(document)
+        kept, driver_info["value"] = _gridded(options, folder, document, state, notes)
         state.kept = kept
         sets = {}
         for candidate in kept:
@@ -775,6 +809,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
              f"plan: {len(merged)} grids · "
              f"{_plan_pose_count(kept_plan, poses)} poses "
              f"· {len(kept)} Candidates",
+             *_driver_line(driver_info["value"]),
              f"new grids: {fresh}"]
     for rank, pose_number in no_grid:
         lines.append(f"c{rank} pose {pose_number}: no grid")
@@ -787,6 +822,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
              "worst_case_points": worst,
              "notes": notes,
              "pool": record, "crest": crest_records,
+             "driver_sets": driver_info["value"],
              "consent": consent.report(document)}
     if stopped is not None:
         extra["stopped"] = stopped
@@ -1047,6 +1083,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     crest_reports: list = []
     crest_records: dict = {}
     partner_pools: dict = {}
+    driver_info: dict = {"value": None}
 
     def prepare(state):
         reader_arm = exroute.Arm(None, exroute.step_environment())
@@ -1153,7 +1190,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             "solvent": solvent_how},
             _accepted_searches(plan, folder))
         write_candidates(path, document)
-        kept = state.kept = exkept.chosen(document)
+        kept, driver_info["value"] = _gridded(options, folder, document, state, notes)
+        state.kept = kept
         sets = {}
         for candidate in kept:
             refused = exroute.write_set(arm, folder, env, view,
@@ -1215,6 +1253,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
              f"plan: {len(merged)} grids \u00b7 "
              f"{len(built_entries)} starts "
              f"\u00b7 {len(kept)} Candidates",
+             *_driver_line(driver_info["value"]),
              f"new grids: {fresh}"]
     for rank, start_name in no_grid:
         lines.append(f"c{rank} start {start_name}: no grid")
@@ -1226,6 +1265,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
              "notes": notes,
              "pool": records,
              "crest": crest_records,
+             "driver_sets": driver_info["value"],
              "consent": consent.report(document)}
     if stopped is not None:
         extra["stopped"] = stopped

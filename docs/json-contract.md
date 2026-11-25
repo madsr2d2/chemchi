@@ -71,7 +71,10 @@ ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `compu
 `not_computed`, `guess`, `above_ceiling` and `attempts` under `grids`; the
 `scans` row key still names the grid folders under `scans/`. Schema 9 renames the plan's and the funnel's `poses` to `aligned`, the number of
 Aligned ECs the plan holds (0 for one molecule, whose starts are its
-conformers), and adds the plan's `strained`. `explore --plan`
+conformers), and adds the plan's `strained`. A Candidate row's `stage` reads
+`same Drivers as c<N>` when the plan gridded c<N> for its Driver set instead of it
+(ADR 0071). `explore --plan --json` carries `driver_sets`: `candidates`, `gridded`,
+`same_drivers`, `images` and `every_candidate`. `explore --plan`
 and `--ts` also write
 `ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
 same projection (`schema`, `ranked`, `later_step`, `not_connected`,

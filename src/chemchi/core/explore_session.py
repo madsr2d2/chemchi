@@ -33,6 +33,7 @@ class ExploreRequest:
     solvent: str | None
     ceiling: float | None
     starts: int | None
+    every_candidate: bool
     pool: list | None
     crest_ok: list | None
     crest_floor: int | None

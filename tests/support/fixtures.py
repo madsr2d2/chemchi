@@ -1189,6 +1189,17 @@ if "--input" in args:
     print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
     print("normal termination of xtb", flush=True)
     sys.exit(0)
+if "--sp" in args:
+    # A partner's single point for its bond orders: ROUTE_WBO_DIR/<atoms>.wbo
+    # when a test supplies one for that atom count, else an empty `wbo`.
+    count = int(open(args[0]).read().split()[0])
+    supplied = os.path.join(os.environ.get("ROUTE_WBO_DIR", ""), f"{count}.wbo")
+    if os.environ.get("ROUTE_WBO_DIR") and os.path.isfile(supplied):
+        shutil.copyfile(supplied, "wbo")
+    else:
+        open("wbo", "w").close()
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
 if "--opt" in args:
     geometry = args[0]
     namespace = "xtbopt"
@@ -1900,6 +1911,17 @@ if "--input" in args:
         frames += (f"{count}\\nenergy: {energy:.10f}\\n"
                    + "\\n".join(" ".join(atom) for atom in frame) + "\\n")
     open("xtbscan.log", "w").write(frames)
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+if "--sp" in args:
+    # A partner's single point for its bond orders: ROUTE_WBO_DIR/<atoms>.wbo
+    # when a test supplies one for that atom count, else an empty `wbo`.
+    count = int(open(args[0]).read().split()[0])
+    supplied = os.path.join(os.environ.get("ROUTE_WBO_DIR", ""), f"{count}.wbo")
+    if os.environ.get("ROUTE_WBO_DIR") and os.path.isfile(supplied):
+        shutil.copyfile(supplied, "wbo")
+    else:
+        open("wbo", "w").close()
     print("normal termination of xtb", flush=True)
     sys.exit(0)
 if "--opt" in args:
@@ -3462,9 +3484,11 @@ def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):  # noq
                 os.environ[key] = value
 
 
-def _route_folder(root, entries, poses, partner_atoms=None):
+def _route_folder(root, entries, poses, partner_atoms=None, every_candidate=True):
     """A planned folder: the screen, the reference, the xtb pool and
-    `plan.json`."""
+    `plan.json`. It grids every Candidate unless `every_candidate` is false,
+    since the route tests give two Candidates the same Drivers to get two
+    grids."""
     import json
 
     folder, _entries = _plan_folder(root, entries, poses=poses,
@@ -3479,7 +3503,8 @@ def _route_folder(root, entries, poses, partner_atoms=None):
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
-                                  "--cores", "1")
+                                  "--cores", "1",
+                                  *(["--every-candidate"] if every_candidate else []))
     if code != 0:
         raise AssertionError(f"the route fixture's --plan exited {code}: {out}{err}")
     return folder, json.loads((folder / "plan.json").read_text()), standins, xtb

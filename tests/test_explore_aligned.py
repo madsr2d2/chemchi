@@ -651,7 +651,7 @@ def test_a_two_candidates_with_the_same_drivers_get_two_grids_and_starts():
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         standins, xtb = bench_arm_standins(root), route_xtb(root)
         code, out, err, _calls = _aligned_plan(root, folder, standins, xtb,
-                                       "--starts", "1")
+                                       "--starts", "1", "--every-candidate")
         plan = _read(folder)
         starts = {grid["start"] for grid in plan["grids"]}
         check("each Candidate has its own start and its own grid",

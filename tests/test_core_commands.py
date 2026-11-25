@@ -3019,8 +3019,11 @@ def test_a_charged_candidate_is_planned_like_any_other():
             poses=[bench_pair_at(2.0)])
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
+        # The two Candidates drive the same C-C pair; every Candidate is
+        # gridded so the charged one gets its own grid.
         with _route_env(root, folder, root):
-            code, out, err = _route_plan_run(root, folder, standins, xtb)
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--every-candidate")
         with _route_env(root, folder, root):
             code, out, err = _route_ts(root, folder, standins, xtb)
         table = (folder / "explore.md").read_text()

@@ -452,6 +452,15 @@ and the rest are Consequences for that grid. A set that forms no bond drives
 its broken heavy-atom bond or bonds with the largest change.
 _Avoid_: scanned bond, active bond
 
+**Driver set**:
+The atom pairs a Candidate's grids drive, read without geometry: each
+Transferred hydrogen by its H, acceptor and donor, each formed bond between
+heavy atoms by its pair, and, when the set has neither, its broken bonds
+between heavy atoms. A plan grids one Candidate per Driver set: the one that
+breaks the weakest bonds, then the lowest rank. Another Candidate with that
+set reads `same Drivers as c<N>` (ADR 0071).
+_Avoid_: reaction coordinate, scan set
+
 **Consequence**:
 A changed bond of a Candidate that is not a Driver. It is never driven and
 relaxes freely as the drivers move.

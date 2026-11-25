@@ -1072,7 +1072,7 @@ options:
 ```
 usage: chemchi explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--status | --plan | --ts] [--all]
-                       [--solvent NAME] [--ceiling KJ] [--starts N]
+                       [--solvent NAME] [--ceiling KJ] [--starts N] [--every-candidate]
                        [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] [--crest-floor N]
                        [--refresh-crest A|B|all] [--no-irc] [--orca PATH] [--xtb PATH]
                        [--crest PATH] [--cores N] [--json] [--max-lines N]
@@ -1113,6 +1113,8 @@ options:
                         Candidate: Aligned ECs from that many conformer pairs of two
                         partners, pool members of one molecule (default: 2, or 3 for one
                         molecule), stored in candidates.json
+  --every-candidate     with --plan: grid every Candidate, not one Candidate per Driver
+                        set (the Candidate that breaks the weakest bonds)
   --pool DIR|PARTNER=DIR
                         with --plan: use a finished conformer search's conformers as the
                         Start pool instead of running one; a one-molecule plan takes

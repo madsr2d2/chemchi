@@ -32,6 +32,7 @@ from ...core import explore_session as exsession
 from ...core import explore_shared as exshared
 from ...core import explore_status as exstatus
 from ...core.candidates import Candidates, as_candidates
+from ...core.explore_drivers import SAME_DRIVERS
 from ...core.explore_session import ExploreRequest
 from ._shared import Answer, Command, Result, UsageError, output, read_common, Kind
 
@@ -81,6 +82,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                         "each Candidate: Aligned ECs from that many conformer pairs "
                         "of two partners, pool members of one molecule (default: 2, "
                         "or 3 for one molecule), stored in candidates.json")
+    p.add_argument("--every-candidate", action="store_true",
+                   help="with --plan: grid every Candidate, not one Candidate per "
+                        "Driver set (the Candidate that breaks the weakest bonds)")
     p.add_argument("--pool", action="append", metavar="DIR|PARTNER=DIR",
                    help="with --plan: use a finished conformer search's conformers "
                         "as the Start pool instead of running one; a one-molecule "
@@ -130,6 +134,7 @@ def _read(args) -> ExploreRequest:
                              no_irc=args.no_irc,
                              solvent=args.solvent,
                              ceiling=args.ceiling, starts=args.starts,
+                             every_candidate=args.every_candidate,
                              pool=args.pool, crest_ok=args.crest_ok,
                              crest_floor=args.crest_floor,
                              refresh_crest=args.refresh_crest,
@@ -157,7 +162,8 @@ def _status_is_finding(row: dict) -> bool:
     """Whether one `read_status` row is worth printing: it has a saddle, or
     its stage is not one of the quiet ones. This reads the row the route
     already built, so the filter costs no tree read."""
-    return row["saddles"] > 0 or row["stage"] not in QUIET_STAGES
+    return row["saddles"] > 0 or not (row["stage"] in QUIET_STAGES
+                                      or row["stage"].startswith(SAME_DRIVERS))
 
 
 def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0912
@@ -271,6 +277,18 @@ def _render(answer: ExploreAnswer) -> Result:
                   kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED)
 
 
+def _refuse_misplaced(flags: ExploreRequest) -> None:
+    """Refuse a flag given to a tier that does not read it."""
+    for flag, given in (("--starts", flags.starts is not None),
+                        ("--refresh-crest", flags.refresh_crest is not None),
+                        ("--crest-floor", flags.crest_floor is not None),
+                        ("--crest-ok", flags.crest_ok is not None)):
+        if given and not (flags.plan or flags.ts):
+            raise UsageError(f"{flag} needs --plan or --ts")
+    if flags.every_candidate and not flags.plan:
+        raise UsageError("--every-candidate needs --plan")
+
+
 def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
     """Run the tier the request asks for: the plan, the TS search, or a
     report of where the folder stands."""
@@ -286,16 +304,9 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
         except bondset.SetFileError as exc:
             raise UsageError(str(exc)) from None
         path = Path(flags.folder) / "candidates.json"
-        if flags.starts is not None and not (flags.plan or flags.ts):
-            raise UsageError("--starts needs --plan or --ts")
         if flags.crest_floor is not None and flags.crest_floor < 1:
             raise UsageError("--crest-floor takes at least 1")
-        if flags.refresh_crest is not None and not (flags.plan or flags.ts):
-            raise UsageError("--refresh-crest needs --plan or --ts")
-        if flags.crest_floor is not None and not (flags.plan or flags.ts):
-            raise UsageError("--crest-floor needs --plan or --ts")
-        if flags.crest_ok is not None and not (flags.plan or flags.ts):
-            raise UsageError("--crest-ok needs --plan or --ts")
+        _refuse_misplaced(flags)
         if flags.solvent is not None and not flags.plan:
             raise UsageError("--solvent applies to --plan: --ts and --status "
                              "read it from plan.json")

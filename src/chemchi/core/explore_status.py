@@ -13,7 +13,9 @@ from .dispatch import new_parser
 from .parser import update_job
 from .units import EH_TO_KJ_PER_MOL
 
+from . import explore_drivers as exdrivers
 from . import explore_ranked as exranked
+from .explore_drivers import SAME_DRIVERS
 from .explore_kept import kept_sets, pool_record
 from .explore_pools import source_poses
 from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS, scan_folder_name
@@ -1065,4 +1067,16 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
                          saddles=saddles, marks=marks, answers=answers,
                          members=members, above=above)
         for candidate in document.candidates]
+    _mark_same_drivers(document, counts["candidates"], set(ranks.values()))
     return counts
+
+
+def _mark_same_drivers(document: Candidates, rows: list, gridded: set) -> None:
+    """A Candidate the plan did not grid because a gridded Candidate holds
+    its Driver set reads `same Drivers as c<N>` (ADR 0071)."""
+    if not gridded:
+        return
+    same = exdrivers.same_drivers(document, gridded)
+    for row in rows:
+        if row["stage"] == "not planned" and row["rank"] in same:
+            row["stage"] = f"{SAME_DRIVERS} c{same[row['rank']]}"

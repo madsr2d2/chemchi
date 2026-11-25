@@ -359,7 +359,7 @@ def test_plan_writes_one_grid_per_start_with_the_worst_case_point_count():
         check("there is no scans or nested_bound key",
               "scans" not in plan and "nested_bound" not in plan,
               f"{sorted(plan)}")
-        code, doc, err = _plan_json(root, folder, standins, xtb)
+        code, doc, err = _plan_json(root, folder, standins, xtb, "--every-candidate")
         check("--plan --json carries grids, worst_case_points and no charged keys",
               code == 0 and doc is not None
               and len(doc["grids"]) == 2 and doc["worst_case_points"] == 14
@@ -369,7 +369,7 @@ def test_plan_writes_one_grid_per_start_with_the_worst_case_point_count():
         code, out, err = explore_route(
             root, folder, "--plan", "--solvent", "none",
             "--orca", str(standins["orca"]), "--xtb", str(xtb),
-            "--crest", str(standins["crest"]), "--cores", "1")
+            "--crest", str(standins["crest"]), "--cores", "1", "--every-candidate")
         check("the text states the grid count and worst-case points",
               code == 0 and "grids: 2 \u00b7 worst-case points 14" in out,
               f"{code} {out[-400:]} {err[-200:]}")
@@ -2524,6 +2524,108 @@ def test_a_replan_keeps_two_candidates_grids_on_one_start_apart():
           [g["name"] for g in merged] == [gx["name"]] and fresh == 1,
           f"{[g['name'] for g in merged]}")
 
+# --------------------------------------------------------------------------
+# One Candidate per Driver set (ADR 0071).
+# --------------------------------------------------------------------------
+def test_a_plan_grids_one_candidate_per_driver_set():
+    print("\nplan: two Candidates with the same Drivers get one grid set, and "
+          "the other reads same Drivers as its holder")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root,
+            [{"rank": 1, "entry": _explore_entry(True),
+              "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+             {"rank": 2, "entry": _explore_entry(False),
+              "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=None, every_candidate=False)
+        check("only the lower-ranked Candidate is gridded when neither breaks a bond",
+              plan["grids"] and {grid["answer"] for grid in plan["grids"]} == {1},
+              f"{[(grid['name'], grid['answer']) for grid in plan['grids']]}")
+        code, out, err = explore_route(
+            root, folder, "--plan", "--solvent", "none",
+            "--orca", str(standins["orca"]), "--xtb", str(xtb),
+            "--crest", str(standins["crest"]), "--cores", "1")
+        check("the plan says how many Candidates it grids and names --every-candidate",
+              code == 0 and "driver sets: 1 of 2 Candidates gridded \u00b7 1 share a "
+              "gridded Candidate's Drivers \u00b7 0 symmetry images "
+              "(--every-candidate grids each)" in out,
+              f"{code} {out[-500:]} {err[-200:]}")
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                   "explore", str(folder), "--status"])
+        rows = {row["rank"]: row for row in (doc or {}).get("candidates") or []}
+        check("--status reads the other Candidate as same Drivers as c1",
+              code == 0 and rows.get(2, {}).get("stage") == "same Drivers as c1"
+              and rows.get(2, {}).get("scans") == 0,
+              f"{code} {rows} {err[-200:]}")
+        code, out, err = explore_route(root, folder, "--status")
+        check("its text row is quiet, like a Candidate with nothing to report",
+              code == 0 and "same Drivers as" not in out
+              and "1 more Candidates with nothing to report" in out,
+              f"{code} {out[-500:]}")
+        code, doc, err = _plan_json(root, folder, standins, xtb, "--every-candidate")
+        check("--every-candidate grids both Candidates and says so",
+              code == 0 and doc is not None
+              and {grid["answer"] for grid in doc["grids"]} == {1, 2}
+              and doc["driver_sets"]["every_candidate"] is True,
+              f"{code} {doc and doc.get('driver_sets')} {err[-300:]}")
+        code, out, err = explore_route(root, folder, "--status", "--every-candidate")
+        check("--every-candidate is refused outside --plan",
+              code == 2 and "--every-candidate needs --plan" in err, f"{code} {err[-200:]}")
+
+
+def _driver_document(broken_second):
+    """Two Candidates of a C2H6 + H2O pair forming the same C-O bond, the
+    first breaking A's C-C bond (atoms 0-1), the second `broken_second`."""
+    partner_a = {"label": "A", "job": "partners/A", "smiles": "CC",
+                 "elements": ["C", "C", "H", "H", "H", "H", "H", "H"],
+                 "bonds": [[0, 1], [0, 2], [0, 3], [0, 4], [1, 5], [1, 6], [1, 7]]}
+    partner_b = {"label": "B", "job": "partners/B", "smiles": "O",
+                 "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]}
+
+    def changes(broken):
+        return [{"atoms": [["A", 0], ["B", 0]], "kind": "formed"},
+                {"atoms": [["A", broken[0]], ["A", broken[1]]], "kind": "broken"}]
+    return {"schema": 5, "partners": [partner_a, partner_b],
+            "candidates": [{"rank": 1, "changes": changes((0, 1)), "products": []},
+                           {"rank": 2, "changes": changes(broken_second), "products": []}]}
+
+
+def test_the_candidate_breaking_the_weakest_bonds_stands_for_its_driver_set():
+    print("\ndriver sets: the Candidate whose broken bonds have the lowest Wiberg "
+          "order is gridded, else the lowest rank")
+    from chemchi.core import explore_drivers as exdrivers
+
+    document = _driver_document((0, 2))
+    check("two Candidates forming the same bond share a Driver set",
+          exdrivers.driver_key(document, document["candidates"][0])
+          == exdrivers.driver_key(document, document["candidates"][1]))
+    orders = {"A": {(0, 1): 1.01, (0, 2): 0.92}}
+    kept, shared = exdrivers.gridded(document, orders)
+    check("the one breaking the weaker bond is gridded, and the other maps to it",
+          [item["rank"] for item in kept] == [2] and shared == {1: 2},
+          f"{[item['rank'] for item in kept]} {shared}")
+    kept, shared = exdrivers.gridded(document, {})
+    check("with no bond orders read, the lowest rank is gridded",
+          [item["rank"] for item in kept] == [1] and shared == {2: 1},
+          f"{[item['rank'] for item in kept]} {shared}")
+    check("a reader maps the ungridded Candidate to the gridded one",
+          exdrivers.same_drivers(document, {2}) == {1: 2})
+    transfer = {"schema": 5, "partners": document["partners"], "candidates": [
+        {"rank": 1, "products": [], "changes": [
+            {"atoms": [["A", 2], ["B", 0]], "kind": "formed"},
+            {"atoms": [["A", 0], ["A", 2]], "kind": "broken"}]},
+        {"rank": 2, "products": [], "changes": [
+            {"atoms": [["A", 5], ["B", 0]], "kind": "formed"},
+            {"atoms": [["A", 1], ["A", 5]], "kind": "broken"}]}]}
+    check("a Transferred hydrogen from another donor is another Driver set",
+          exdrivers.driver_key(transfer, transfer["candidates"][0])
+          != exdrivers.driver_key(transfer, transfer["candidates"][1]))
+
+
 BLACK_BOX_TESTS = [
     "test_plan_writes_one_grid_per_start_with_the_worst_case_point_count",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
@@ -2550,6 +2652,8 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
+    "test_a_plan_grids_one_candidate_per_driver_set",
+    "test_the_candidate_breaking_the_weakest_bonds_stands_for_its_driver_set",
     "test_classification_h_transfer_has_the_heavy_and_h_formed_bonds",
     "test_a_donor_never_ends_past_the_start_h_acceptor_distance",
     "test_an_h_h_donor_keeps_the_start_h_acceptor_end",
