@@ -9,17 +9,18 @@ from pathlib import Path
 
 from ...core import campaign_manifest as cmanifest
 from ...core import campaign_provenance as cprov
+from ...core import campaign_route as croute
 from ._shared import Answer, Command, Kind, Result, UsageError, output, read_common
 
 NAME = "campaign"
-HELP = "manage a multi-step campaign manifest (campaign.toml) over explore folders"
+HELP = "compose explore folders into a multi-step campaign and query minimax routes"
 EXAMPLE = "chemchi campaign status my_campaign"
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument("action", choices=("init", "add", "status"),
+    p.add_argument("action", choices=("init", "add", "status", "route"),
                    metavar="ACTION",
-                   help="campaign action: init, add, or status")
+                   help="campaign action: init, add, status, or route")
     p.add_argument("folder", metavar="CAMPAIGN_DIR",
                    help="the campaign directory holding campaign.toml")
     p.add_argument("members", nargs="*", metavar="MEMBER",
@@ -34,10 +35,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="with add: declare a preparation edge ("
                         + ", ".join(cmanifest.PREP_KINDS) + ")")
     p.add_argument("--from", dest="from_ref", metavar="REF",
-                   help="with --edge: parent geometry, job, or JOB:POINT")
+                   help="with add --edge or route: parent or start geometry, "
+                        "job, or JOB:POINT")
     p.add_argument("--to", dest="to_ref", metavar="REF",
-                   help="with --edge: child geometry, job, or JOB:POINT "
-                        "(default: first MEMBER)")
+                   help="with add --edge or route: child or target geometry, "
+                        "job, or JOB:POINT")
     p.add_argument("--job", metavar="DIR",
                    help="with --edge: state job folder that produced the step")
     p.add_argument("--reason", metavar="TEXT", default="",
@@ -89,22 +91,44 @@ def _render(answer: CampaignAnswer) -> Result:
                   kind=Kind.CAPPED)
 
 
+def _validate_init(req: CampaignRequest) -> None:
+    if req.members:
+        raise UsageError("campaign init takes no MEMBER arguments")
+    if req.edge or req.from_ref or req.to_ref or req.job or req.no_walk:
+        raise UsageError("--edge/--from/--to/--job/--no-walk apply to add")
+
+
+def _validate_status(req: CampaignRequest) -> None:
+    if req.members:
+        raise UsageError("campaign status takes no MEMBER arguments")
+    if req.name or req.edge or req.from_ref or req.to_ref or req.job or req.no_walk:
+        raise UsageError("campaign status accepts only CAMPAIGN_DIR")
+
+
+def _validate_add(req: CampaignRequest) -> None:
+    if req.name:
+        raise UsageError("--name applies only to campaign init")
+    if (req.from_ref or req.to_ref or req.job or req.note) and not req.edge:
+        raise UsageError("--from, --to, --job and --reason require --edge")
+
+
+def _validate_route(req: CampaignRequest) -> None:
+    if req.members:
+        raise UsageError("campaign route takes no MEMBER arguments")
+    if not req.to_ref:
+        raise UsageError("campaign route requires --to REF")
+    if req.name or req.edge or req.job or req.note or req.no_walk:
+        raise UsageError("campaign route accepts only --to and optional --from")
+
+
 def _validate_flags(req: CampaignRequest) -> None:
-    if req.action == "init":
-        if req.members:
-            raise UsageError("campaign init takes no MEMBER arguments")
-        if req.edge or req.from_ref or req.to_ref or req.job or req.no_walk:
-            raise UsageError("--edge/--from/--to/--job/--no-walk apply to add")
-    elif req.action == "status":
-        if req.members:
-            raise UsageError("campaign status takes no MEMBER arguments")
-        if req.name or req.edge or req.from_ref or req.to_ref or req.job or req.no_walk:
-            raise UsageError("campaign status accepts only CAMPAIGN_DIR")
-    elif req.action == "add":
-        if req.name:
-            raise UsageError("--name applies only to campaign init")
-        if (req.from_ref or req.to_ref or req.job or req.note) and not req.edge:
-            raise UsageError("--from, --to, --job and --reason require --edge")
+    validators = {
+        "init": _validate_init,
+        "status": _validate_status,
+        "add": _validate_add,
+        "route": _validate_route,
+    }
+    validators[req.action](req)
 
 
 def _status_lines(doc: dict) -> list[str]:
@@ -160,6 +184,76 @@ def _add_lines(doc: dict) -> list[str]:
     return lines
 
 
+def _changes_text(changes: dict) -> str:
+    parts = [f"forms {a}-{b}" for a, b in changes.get("formed") or []]
+    parts += [f"breaks {a}-{b}" for a, b in changes.get("broken") or []]
+    return ", ".join(parts) or "no bonds change"
+
+
+def _segment_lines(seg: dict) -> list[str]:
+    layer = seg["layer"]
+    solvent = layer["solvent"] or "gas"
+    start_e = (f"E={seg['start_energy_eh']:.6f} Eh"
+               if seg["start_energy_eh"] is not None else "E=?")
+    mh = (f"{seg['max_height_kj']:+.1f} kJ/mol"
+          if seg["max_height_kj"] is not None else "height ?")
+    lines = [
+        f"  layer {layer['formula']} (charge {layer['charge']}, mult {layer['mult']}) "
+        f"\u00b7 {layer['method']} / {solvent} \u00b7 start {seg['start_ref']} ({start_e}) "
+        f"\u00b7 minimax {mh}"
+    ]
+    for step in seg["steps"]:
+        ts_tag = f"ts/{step['ts']} " if step["ts"] is not None else ""
+        h_text = (f"{step['ts_above_start_kj']:+.1f} kJ/mol"
+                  if step["ts_above_start_kj"] is not None else "?")
+        imag = (f"imag {step['imaginary_cm1']:.1f} cm-1"
+                if step["imaginary_cm1"] is not None else "imag ?")
+        lines.append(
+            f"    {step['folder']}  {ts_tag}{step['scan']}  "
+            f"{_changes_text(step['changes'])}  TS {h_text}  {imag}")
+    return lines
+
+
+def _prep_line(prep: dict) -> str:
+    p_e = prep["parent_energy_eh"]
+    c_e = prep["child_energy_eh"]
+    left = "?" if p_e is None else f"{p_e:.6f}"
+    right = "?" if c_e is None else f"{c_e:.6f}"
+    note = f"  ({prep['note']})" if prep["note"] else ""
+    return (f"  prep {prep['kind']}  {prep['parent']} -> {prep['child']}  "
+            f"E: {left} -> {right} Eh (preparation, no barrier){note}")
+
+
+def _route_lines(doc: dict) -> list[str]:
+    tgt = doc["target"]
+    start = doc["start"]
+    start_e = (f"E={start['energy_eh']:.6f} Eh"
+               if start["energy_eh"] is not None else "E=?")
+    lines = [
+        f"campaign {doc['name']}: route to {tgt['ref']} "
+        f"({tgt['species_id']}, {tgt['formula']})",
+        f"start: {start['ref']} ({start['species_id']}, {start_e})",
+    ]
+    if not doc["connected"]:
+        lines.append("no connected route")
+        return lines
+    for route in doc["routes"]:
+        if not route["via_prep"] and route["headline_kj"] is not None:
+            head = f"route {route['rank']}: minimax {route['headline_kj']:+.1f} kJ/mol"
+        elif route["via_prep"]:
+            kinds = ", ".join(p["kind"] for p in route["prep_steps"])
+            head = (f"route {route['rank']}: {len(route['segments'])} layer segment(s) "
+                    f"via preparation ({kinds}; barriers per layer only)")
+        else:
+            head = f"route {route['rank']}: connected"
+        lines.append(head)
+        for idx, seg in enumerate(route["segments"]):
+            lines.extend(_segment_lines(seg))
+            if idx < len(route["prep_steps"]):
+                lines.append(_prep_line(route["prep_steps"][idx]))
+    return lines
+
+
 def _run_campaign(req: CampaignRequest) -> CampaignAnswer:
     _validate_flags(req)
     try:
@@ -189,6 +283,12 @@ def _run_campaign(req: CampaignRequest) -> CampaignAnswer:
                 walk=not req.no_walk, edge=edge_spec)
             doc = {"action": "add", **result}
             return CampaignAnswer(document=doc, lines=_add_lines(result))
+        if req.action == "route":
+            assert req.to_ref is not None
+            routed = croute.find_campaign_routes(
+                req.folder, req.root, req.to_ref, from_ref=req.from_ref)
+            doc = {"action": "route", **routed}
+            return CampaignAnswer(document=doc, lines=_route_lines(routed))
         status = cprov.campaign_status(req.folder)
         doc = {"action": "status", **status}
         return CampaignAnswer(document=doc, lines=_status_lines(status))

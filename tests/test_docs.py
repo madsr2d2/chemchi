@@ -53,7 +53,7 @@ _SHELL_OPERATORS = {">", ">>", "|", "&&", ";", "&", "2>&1"}
 
 _SKILL_EXCLUDED = {
     **{name: "a command-name mention, not an invocation" for name in (
-        "barrier", "build", "check", "clean", "compare", "connectivity",
+        "barrier", "build", "campaign", "check", "clean", "compare", "connectivity",
         "derive", "dock", "edit", "energies", "errors", "files", "focus", "freqs",
         "geom", "input", "ls", "measure", "new", "notes", "run", "select",
         "show", "snapshot", "stop", "view", "wait")},
@@ -1566,8 +1566,8 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
           f"{redirected}")
 
     files = skillcheck.files()
-    check("the inline commands come from all thirteen hand-written files",
-          len(files) == 13, f"{sorted(files)}")
+    check("the inline commands come from all fourteen hand-written files",
+          len(files) == 14, f"{sorted(files)}")
     extracted = set()
     for text in files.values():
         extracted.update(_skill_inline_commands(text))
@@ -2335,7 +2335,7 @@ def test_the_skill_follows_the_authoring_guide():
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "docking.md",
                 "editing.md", "building.md", "crest.md", "barrier.md",
                 "ts-multilevel.md", "host-relax.md", "explore.md",
-                "canonical-layout.md", "describe.md"}
+                "campaign.md", "canonical-layout.md", "describe.md"}
     check("the hand-written files are exactly the ones the split names",
           set(files) == expected, f"{sorted(files)}")
 

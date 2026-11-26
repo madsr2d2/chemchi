@@ -62,8 +62,8 @@ positional arguments:
     propose             write a reaction's Bond-change set
     explore             run one tier of a Reaction folder's exploration, or report where
                         it stands
-    campaign            manage a multi-step campaign manifest (campaign.toml) over
-                        explore folders
+    campaign            compose explore folders into a multi-step campaign and query
+                        minimax routes
     changes             the bonds between two jobs' geometries, against a planned set
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
@@ -1155,12 +1155,12 @@ usage: chemchi campaign [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}
                         [--reason TEXT] [--json] [--max-lines N]
                         ACTION CAMPAIGN_DIR [MEMBER ...]
 
-manage a multi-step campaign manifest (campaign.toml) over explore folders
+compose explore folders into a multi-step campaign and query minimax routes
 
 example: chemchi campaign status my_campaign
 
 positional arguments:
-  ACTION                campaign action: init, add, or status
+  ACTION                campaign action: init, add, status, or route
   CAMPAIGN_DIR          the campaign directory holding campaign.toml
   MEMBER                with add: explore folders or state/supplied job directories to
                         register
@@ -1179,9 +1179,10 @@ options:
                         jobs automatically
   --edge KIND           with add: declare a preparation edge (protonate, deprotonate,
                         tautomerize, add_partner, drop_fragment, supplied)
-  --from REF            with --edge: parent geometry, job, or JOB:POINT
-  --to REF              with --edge: child geometry, job, or JOB:POINT (default: first
-                        MEMBER)
+  --from REF            with add --edge or route: parent or start geometry, job, or
+                        JOB:POINT
+  --to REF              with add --edge or route: child or target geometry, job, or
+                        JOB:POINT
   --job DIR             with --edge: state job folder that produced the step
   --reason TEXT         with --edge: short note describing the preparation
   --json                print one JSON document instead of text

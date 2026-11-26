@@ -199,6 +199,7 @@ Composite ones name that owner instead of its numbers: explore, barrier, ts-mult
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
 | one molecule (a Unimolecular reaction: rearrangement, elimination, ring opening, sigmatropic shift, dissociation) or two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets at the xtb level: the enumeration, the plan and the Coordinate grids | [explore.md](explore.md) — read its short path first |
+| composing multi-step explore folders and state jobs (`protonate`, `deprotonate`, `tautomerize`, partner add/drop) into one layered species graph and querying minimax routes | [campaign.md](campaign.md) |
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | a transition state on a multilayer host: one QM-first round, a second only when the saddle was lost, the full `OptTS Freq` and the single point | [ts-multilevel.md](ts-multilevel.md) |
 | relaxing a multilayer host around a minimum or a TS: the bounded CREST search, the discard, the ranking and the keeper | [host-relax.md](host-relax.md) |
@@ -232,10 +233,7 @@ Before changing anything:
   own process table for anything SLURM does not list. `show` prints a
   `liveness:` line whenever the answer did not come from a local process,
   and says so when it could not decide. See `--liveness` in reference.md.
-- `chemchi tui` is the interactive view for a person. An agent should not
-  start it.
-- Only `chemchi tui` needs a terminal; every other command runs as it is from
-  an agent's shell, with no special environment.
+- `chemchi tui` is the interactive view for a person (an agent should not start it); every other command runs as it is from an agent's shell, with no special environment.
 - Start a job with `chemchi run` and stop one with `chemchi stop` only when
   the person has asked for that job: `chemchi stop` is the one way to end a
   running job, and a running job's files stay as they are. `chemchi stop JOB`
