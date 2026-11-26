@@ -2,108 +2,148 @@
 
 ## Status
 
-Draft. Written for a grilling; not accepted. Nothing is to be implemented from
-this record until that grilling settles the open questions below.
+Accepted (2026-11-26). Grilling settled all ten design questions, including
+the outer-loop agent/human framing following ADRs 0071 and 0072.
 
 ## Context
 
 An exploration answers one question in one folder: the reactions of one
-molecule, or one pair, from one start, at one composition and charge. The
-folder's route table groups its saddles by product and, where it can, gives the
-cheapest connected route inside that folder.
+molecule, or one pair, from one start, at one composition, charge, multiplicity,
+method and solvent. With ADRs 0071 and 0072, single-step exploration is
+deterministic, priority-ordered, and adaptively early-stopping with no LLM in
+the inner loop.
 
 A real study is not one folder. A product of one exploration becomes the start
-of the next, usually through a protonation or tautomerisation state job: a
-product is deprotonated, explored, protonated, tautomerised, deprotonated
-again and explored again. In the session that produced this record, four such
-generations were strung together by hand, and the question "what is the route
-from the starting material to this product, and how high is it?" was answered
-by a throwaway script: a species graph from the IRC ends, a minimax path, and
-absolute TS energies against one start.
+of the next, through protonation, deprotonation, tautomerisation, splitting a
+dissociated fragment, or adding a second reagent/catalyst partner. Blind
+multi-step network explorers suffer an $N^k$ combinatorial explosion across
+generations. Separating the workflow into:
 
-The per-folder route table cannot see the folder next door. That is the gap.
+1. a fast, deterministic 1-step `explore` inner engine,
+2. an outer-loop human + agent strategist choosing which verified intermediates
+   to prepare and branch from next, and
+3. a strictly deterministic campaign bookkeeping layer composing explored
+   folders and state jobs into one inspectable species graph
+
+prevents combinatorial explosion while keeping every energy, species identity,
+and route completely reproducible.
+
+The per-folder route table cannot see the folder next door, and `ts/index.json`
+does not yet expose distinct verified intermediate species for outer-loop
+branching or fast cross-folder indexing. That is the gap.
 
 ## Decision
 
-- **A campaign is a named set of members.** Members are explore folders and
-  state jobs: deprotonate, protonate, tautomerize, and a hand-supplied
-  structure. A campaign references its members; it never copies, moves or
-  rewrites a job folder.
-- **Two node kinds and two edge kinds.** A species (a molecular graph and a
-  charge) is a node. A **reaction edge** is a verified saddle from an explore
-  folder, carrying its two species ends and its TS energy. A **state edge** is
-  a protonation, deprotonation or tautomerisation link between species; it has
-  no single TS.
-- **A route stays inside one composition layer.** A route from A to B requires
-  A and B to share composition and charge. A state edge is a preparation edge,
-  reported as a prerequisite, never as a barrier. No proton chemical potential
-  is invented to turn a deprotonation into a barrier.
-- **Heights are absolute, against one chosen start.** A route's heights use the
-  stored absolute energies at the campaign's level and solvent. The start is an
-  explicit species conformer (the layer's entry, or the campaign's start on
-  request). The headline is the lowest, over connected routes, of the route's
-  highest TS above that start — the same minimax the per-folder table uses.
-- **Membership is inferred where provenance allows.** An explore partner and a
-  derived CREST job already name their parent in their provenance line; a
-  campaign may be built from a folder by walking provenance. `campaign add`
-  covers what provenance cannot express, and a state edge whose parent is a
-  supplied structure must be declared.
-- **The query is a selected product.** `campaign route --to JOB[:POINT]` maps
-  the selected geometry to a species and reports every connected route from the
-  layer's start, cheapest first: folder, saddle, reaction, TS above the start,
-  imaginary mode. A product with no connected route reads `no connected route`,
-  never a blank or a local number.
+- **A campaign is a named manifest (`campaign.toml`) in a campaign folder.**
+  Members are explore folders and state jobs (`protonate`, `deprotonate`,
+  `tautomerize`, `add_partner`, `drop_fragment`, and hand-supplied structures).
+  The campaign owns only its own manifest and derived index/view files; it
+  references members by relative path and never copies, moves or rewrites a
+  member folder. Manifest updates are atomic (write temp + rename). A missing,
+  moved or unreadable member is a named error, never a silent skip.
+- **Membership is explicit in `campaign.toml`, seeded by provenance walking.**
+  `campaign init` creates the manifest; `campaign add` registers an explore
+  folder or state job and walks recorded provenance (`provenance.json` and
+  leading `# chemchi ...` header lines) to pull ancestor jobs/folders
+  automatically when resolvable. Edges that provenance cannot express (such as
+  hand-supplied structures or explicit partner additions) are declared via
+  `campaign add`.
+- **Species identity uses chemchi's one bond rule.** A species node is keyed by
+  its canonical connectivity graph (`core.geometry.bonds`, element + bond
+  adjacency) plus `(charge, mult)`. When RDKit perception succeeds, canonical
+  SMILES, fixed-H InChIKey, Hill formula, fragment breakdown, and CIP
+  stereocentre labels are attached as metadata (never a crash if perception
+  fails on a metal or hypervalent intermediate).
+- **Per-folder compact species summary (no block on `explore.md` rewrite).**
+  Each explore folder exposes a compact machine-readable species/intermediates
+  summary built directly from its existing `scans/*/saddle.json` records and
+  verified IRC ends (`rc`, `pc`) — no rewrite of `explore.md` is required as a
+  prerequisite. Each summary records the folder's `(formula, charge, mult,
+  method, solvent)`, its entry start species, its distinct verified species
+  nodes (with lowest energy, lowest barrier/height, fragment list, and best
+  geometry pointer), and its verified reaction edges. Both the outer-loop
+  agent/person (deciding what to branch next) and the campaign graph reader
+  consume this compact summary without re-reading raw `scans/` folders.
+- **Two edge kinds, strict composition + method layers.**
+  - A **reaction edge** is a verified saddle from an explore folder carrying
+    its two species ends, TS absolute energy, imaginary mode, and folder/scan
+    pointer.
+  - A **preparation edge** links species across a state or composition change
+    without a single verified TS: `protonate`, `deprotonate`, `tautomerize`,
+    `add_partner`, `drop_fragment`, or `supplied`.
+  - A **layer** is uniquely identified by `(formula, charge, mult, method,
+    solvent)`. Every reaction edge stays inside one layer. Method or solvent
+    mismatches inside a layer are a named error — the campaign never silently
+    mixes gas-phase and solvated or GFN2 and DFT energies on one scale.
+  - Protonation, deprotonation, partner addition/removal, **and**
+    tautomerisation are all preparation edges, never zero-barrier hops, so a
+    route cannot silently teleport across an unverified tautomer barrier.
+    Preparation edges report the two species' energies separately and invent no
+    proton or reagent chemical potential (declared external references may be
+    considered in a future ADR, never as a default).
+- **Heights are absolute against one explicit start.** Inside a layer, every
+  route height uses stored absolute energies at that layer's method and solvent
+  against an explicit start conformer: by default the layer's declared entry
+  conformer (always printed in the output header), overridable via `--from
+  JOB[:POINT]`. The headline is the minimax route: the lowest, over connected
+  reaction routes inside the layer, of the route's highest TS above that start.
+- **CLI-first query surface.**
+  - `chemchi campaign init` / `add` / `status` manage and inspect the campaign.
+  - `chemchi campaign route --to JOB[:POINT] [--from JOB[:POINT]]` maps the
+    target geometry to its species node and reports every connected route,
+    cheapest first (folder, saddle, reaction, TS above start, imaginary mode).
+    A cross-layer path is reported as a sequence of within-layer route segments
+    joined by named preparation edges, with barriers quoted only inside each
+    layer. An unconnected target prints `no connected route`, never a blank or
+    a local-only number.
+  - TUI campaign visualisation and interactive target selection follow in a
+    separate ticket after the CLI lands.
 - **The campaign is bookkeeping, not a decision-maker.** It chooses no product,
   region, ceiling, state change or level. Those remain the person's, through
-  the same consent points; the agent may propose.
-- **Ownership is the campaign's own output only.** The campaign reads members
-  and writes its own manifest or view. A missing, moved or changed member is a
-  named error, never a silent skip.
+  the same consent points; the agent proposes which intermediates to branch.
 
-## Open questions for the grilling
+## Settled grilling decisions
 
-1. **The layer rule.** Is "same formula and charge" the right boundary? A
-   tautomer has the same composition but is not the same species, and a
-   tautomerise job is a thermodynamic search, not a path. Is a tautomer hop a
-   zero-barrier edge with the species' energy difference, or a preparation edge
-   like a protonation? What stops a route teleporting to a high tautomer?
-2. **The energy of a state edge.** Two compositions have no common electronic
-   reference. Does the campaign report only the two species' energies
-   separately, or a deprotonation energy at the same level (a proton affinity,
-   not a free energy)? May an explicit experimental or computed proton reference
-   enter later, as a declared input rather than a default?
-3. **The start.** The layer's entry conformer, the lowest conformer, or the
-   person's selected conformer? A route's headline moves with the start, so the
-   choice must be written down with the answer.
-4. **Membership and provenance.** How much is inferred from the free-text
-   provenance line? Is a structured provenance record (see the typed provenance
-   work) a prerequisite, or does the first cut take an explicit manifest only?
-5. **The dependency on the per-folder route.** The campaign needs the
-   per-folder product/route model. The current writer emits the old reaction
-   table, not the product/route table. Is the campaign blocked until that is
-   settled, or does it build its own species graph from the IRC ends?
-6. **The manifest.** A `campaign.toml` in a campaign folder, a folder
-   convention, or no file at all (inferred on every query)? Who owns it, and
-   what is its crash and overwrite contract?
-7. **The query surface.** `campaign route` only, or also a campaign view in the
-   TUI that marks the cheapest route on the chart? How does a TUI selection
-   become the target without a hand-copied atom list?
-8. **Scale and caching.** A campaign of many folders must not re-read every
-   scan on every query. What is the campaign index, what invalidates it, and is
-   it owned output like `ts/`?
-9. **Alternatives.** Is a campaign the right object at all, or is a single
-   global species graph over a folder tree (with provenance as its edges),
-   queried without a manifest, the smaller thing that answers the same
-   question?
+1. **Layer rule & tautomer hops:** Layer = `(formula, charge, mult, method,
+   solvent)`. Tautomerisation (`tautomerize`) is a preparation edge, never a
+   zero-barrier hop.
+2. **State-edge energy:** Report endpoint energies separately; invent no proton
+   or reagent chemical potential in v1.
+3. **Start reference:** Explicit layer entry conformer by default (always
+   printed), overridable via `--from`.
+4. **Membership & provenance:** Explicit `campaign.toml` manifest with
+   `campaign add` walking `provenance.json` and `# chemchi ...` headers to pull
+   ancestors automatically.
+5. **Per-folder route dependency:** Unblocked — build directly from existing
+   `scans/*/saddle.json` + verified IRC ends via a new compact per-folder
+   species summary; no prerequisite rewrite of `explore.md`.
+6. **Manifest & ownership:** `campaign.toml` inside the campaign folder,
+   atomically updated; member folders are read-only; missing/changed/mismatched
+   members raise named errors.
+7. **Query surface:** CLI-first (`campaign init/add/status/route` + per-folder
+   intermediates summary); TUI view in a follow-up ticket.
+8. **Scale & caching:** Per-folder species summary acts as the per-folder cache
+   (rebuilt when the folder's ranked/verified view updates), so campaign queries
+   read one small JSON per explore folder instead of walking `scans/`.
+9. **Alternatives:** Explicit `campaign.toml` beats a manifest-less tree walk
+   so unrelated scratch folders are never pulled in and preparation edges are
+   auditable.
+10. **Outer-loop agent summary:** The per-folder compact species summary serves
+    both the campaign composer and the human + agent outer loop (distinct
+    verified intermediates, lowest barriers/heights, fragment breakdown,
+    SMILES/InChIKey metadata, and best geometry pointers).
 
 ## Consequences
 
-- The campaign is a read layer over outputs that already exist; it adds no
-  chemistry and no new level.
-- A route that crosses a state change is reported as a sequence of layer
-  routes, with the state edge named. The barrier number is defined only inside
-  a layer; the cross-layer part is preparation.
-- The per-folder route table remains the owner of its own route. The campaign
-  reads it; it never rewrites it.
-- The feature waits on the per-folder route model and, if provenance is walked,
-  on a provenance form that can be parsed without guessing.
+- The campaign is a deterministic read/composition layer over outputs that
+  already exist; it adds no chemistry and no new QM level.
+- Single-step `explore` immediately gains a compact machine-readable
+  intermediates view usable by humans and agents even outside a campaign.
+- Routes crossing protonation, tautomerisation, fragment loss, or reagent
+  addition are reported as layer-by-layer sub-routes joined by named
+  preparation edges; barrier numbers are strictly well-defined inside each
+  `(formula, charge, mult, method, solvent)` layer.
+- Implementation splits cleanly into four tickets: (1) per-folder species
+  summary, (2) `campaign.toml` manifest + provenance walk + preparation edges,
+  (3) cross-folder species graph + `campaign route` minimax query + skill docs,
+  and (4) TUI campaign surface.
