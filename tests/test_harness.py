@@ -4806,7 +4806,7 @@ def test_the_benchmark_cleans_up_after_sigterm():
         peaks = run_json.loads((base / "scan-peaks.json").read_text())
         sleeping = next(name for name, mode in peaks.items() if mode == "interior")
         driven = sleeping.removeprefix("drivers:")
-        env["CHEMCHI_TEST_SLEEP_IN"] = f"scans/@drivers-{driven}/ts-active"
+        env["CHEMCHI_TEST_SLEEP_IN"] = f"scans/@drivers-{driven}/full"
         env["TMPDIR"] = str(scratch)
         process = subprocess.Popen(
             [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
@@ -4820,8 +4820,8 @@ def test_the_benchmark_cleans_up_after_sigterm():
         waited = False
         while time.time() < deadline and not waited:
             real = _bench_grid_driving(tree, driven)
-            if real and (tree / "scans" / real / "ts-active" / "job.inp").is_file():
-                waited = any(f" wait scans/{real}/ts-active " in line
+            if real and (tree / "scans" / real / "full" / "job.inp").is_file():
+                waited = any(f" wait scans/{real}/full " in line
                              for _pid, line in _bench_processes_naming(scratch))
             if not waited:
                 time.sleep(0.2)

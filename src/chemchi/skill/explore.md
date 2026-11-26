@@ -361,34 +361,12 @@ points where every Driver is formed; a grid with no such path, or whose highest 
 the start, gives no guess, and a Candidate whose grids all give none reads `no peak`.
 A grid gives up to three guesses, tried in turn until a saddle passes the gate and its
 IRC shows a change (with no solvent, also no ion-pair end): after a failed attempt the next guess blocks every earlier guess and
-its neighbours and crosses the ridge elsewhere. Each guess runs two OptTS stages, both
-`OptTS Freq` and `Calc_Hess true`; each follows the lowest eigenvector of a numerical Hessian at its own
-starting geometry, so where a stage starts decides which saddle it reaches. The first
-stage's `MaxIter` is 100 and the second's 300. A TS-active stage that fails retries once
-from the next point along the bottleneck path on the product side. A grid with a
+its neighbours and crosses the ridge elsewhere, capped at two failed OptTS/gate attempts per scan (IRC step-asides do not spend that budget). Each guess runs a single **full OptTS** directly (`OptTS Freq`, `Calc_Hess true`, `MaxIter 300`, `Recalc_Hess 40`), taking the exact Hessian of every atom so its saddle is the whole molecule's. One that does not converge runs once more from its lowest-gradient cycle (`MaxIter 100`, `Recalc_Hess 40`); the first run stays as `full-unconverged/`. A grid with a
 transferred H that ends with no such saddle scans once more in
 `long-donor/`, donor–H ending at the start's H···acceptor distance, and its guesses run
 as the grid's next attempts.
 
-- **TS-active OptTS** starts from the guess and passes `TS_Active_Atoms` over the
-  answering Candidate's changed atoms. ORCA widens its bond detection for those atoms
-  and their neighbours, so a forming bond longer than a normal one becomes an internal
-  coordinate instead of a non-bonded contact, and the Hessian is taken over those atoms
-  only (`%freq Hybrid_Hess { … } end`), so the host's soft modes never enter its
-  curvature, at a fraction of a full Hessian's cost. Its in-job `Freq` is silently
-  skipped on that modified surface: the stage is a **guess**, never a saddle. It stops
-  at 100 cycles.
-- **full OptTS** starts from the TS-active final geometry with no active-atom limit and
-  takes the exact Hessian of every atom, so its saddle is the whole molecule's,
-  recomputing it every 40 cycles. The gate and IRC read this stage. One that does not
-  converge runs once more from its lowest-gradient cycle, recomputing every 20 cycles;
-  the first run stays as `full-unconverged/`.
-
-A TS-active stage that ran out of cycles is no guess: its last geometry can be the
-product, so the full stage starts from the grid's guess instead and the run's notes say
-so.
-
-A full stage that refines a saddle the TS-active stage found elsewhere fails the gate
+A full stage that refines an unrelated saddle fails the gate
 (`gate failed`): no admissible saddle came from this guess, not that the reaction has no
 barrier. `chain.gate` reads the full stage: exactly one imaginary mode of 50 cm⁻¹ or
 more, softer ones allowed, and it moves the set. Saddles compare their optimised TS
@@ -445,14 +423,13 @@ interpretation in the conversation.
 
 ## Cores, and what is written
 
-At most `max(1, cores // 2)` jobs run at once, each with two threads (a lone core gets
-one, and no ORCA `%pal`). Scans finish before any OptTS, gate results before any IRC.
-The Aligned ECs build over the run's workers; CREST and the reference use all cores, one at a time; `--cores N` caps the
+Each stage splits `cores` across its runnable jobs: `workers = min(jobs, cores)` and `threads = max(1, min(8, cores // workers))` (one thread per job with no ORCA `%pal` whenever a stage fills the budget, and `KMP_BLOCKTIME=100000` when spare cores give a job more than one thread and the user did not set it). Resumed ORCA inputs keep their existing `%pal` and fail fast if one exceeds `--cores`. Scans finish before any OptTS, gate results before any IRC.
+The Aligned ECs build under the same per-stage core policy; CREST and the reference use all cores, one at a time; `--cores N` caps the
 count.
 
 Every job is an ordinary folder the TUI shows. The Reaction folder holds `partners/`,
 `candidates.json`, `crest/A` and `crest/B`, `plan.json`, each Candidate's `c<N>/set.json`,
-`scans/<name>/` (the outer grid scan, one folder per row, both OptTS stages, one IRC and both ends), `reference.json`,
+`scans/<name>/` (the outer grid scan, one folder per row, full OptTS, one IRC and both ends), `reference.json`,
 `timings.jsonl`, `species.json` (read via `chemchi explore FOLDER --species`) and `explore.md`; two partners add `aligned/` (one folder per start: the fit's input, the held relaxation and `start.json`), and a supplied pool is `pool/` with a `provenance.json`
 (`pool/conformers.xyz` for one molecule, `pool/<name>/` for a partner), not `crest`. A
 rigid one molecule's members are `conf/<N>/`.

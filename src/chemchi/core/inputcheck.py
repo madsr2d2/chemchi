@@ -382,14 +382,14 @@ def _physical_cores_from_lscpu(text: str) -> int | None:
     return None
 
 
-def _machine_cpus() -> int | None:
+def physical_cores() -> int | None:
     """This machine's physical core count, or None where no source can say:
-    `/proc/cpuinfo`'s unique (physical id, core id) pairs first, then
-    `lscpu`'s cores per socket times sockets, then `os.cpu_count` as the old
-    behaviour on a platform without either. `CHEMCHI_MACHINE_CPUS` replaces
-    the detection."""
+    positive `CHEMCHI_MACHINE_CPUS` first, then `/proc/cpuinfo`'s unique
+    (physical id, core id) pairs, then `lscpu`'s cores per socket times
+    sockets, then `os.cpu_count` on a platform without either. Non-positive
+    or malformed overrides fall through to detection."""
     declared = _declared_machine("CHEMCHI_MACHINE_CPUS")
-    if declared is not None:
+    if declared is not None and declared > 0:
         return declared
     text = _cpuinfo_text()
     if text is not None:
@@ -401,7 +401,8 @@ def _machine_cpus() -> int | None:
         cores = _physical_cores_from_lscpu(text)
         if cores is not None:
             return cores
-    return os.cpu_count()
+    count = os.cpu_count()
+    return count if count and count > 0 else None
 
 
 # ORCA's `PALn` keywords (2-8, 16, 32, 64). A count it has no keyword for is
@@ -622,7 +623,7 @@ def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
         warnings.append(Finding("scan_hessian",
                                 "a relaxed scan keeps Calc_Hess or Recalc_Hess: a scan is "
                                 "driven by the model Hessian, so remove them"))
-    cpus = _machine_cpus()
+    cpus = physical_cores()
     if inp.nprocs is not None and cpus is not None and inp.nprocs > cpus:
         warnings.append(Finding("nprocs", f"nprocs {inp.nprocs} is more than "
                                           f"this machine's {cpus} physical cores"))

@@ -1305,7 +1305,7 @@ def _build_aligned(document, plan: chain.Plan, kept: list, sets: dict,  # noqa: 
     workers. Returns the starts and one note for each Candidate or start that
     gave none."""
     notes: list = []
-    arm, _env, job_env, _view = _opened(state)
+    arm, env, job_env, _view = _opened(state)
     xtb = explaligned.Xtb(state.binaries["xtb"], document.solvent, job_env)
     conformers = {}
     for name in ("A", "B"):
@@ -1326,13 +1326,12 @@ def _build_aligned(document, plan: chain.Plan, kept: list, sets: dict,  # noqa: 
                                           candidate["changes"], first, second))
     charge, mult = exroute.pair_charge_mult(arm, folder, document)
     context = explaligned.BuildContext(
-        folder=folder, xtb=xtb.path, env=job_env,
+        folder=folder, xtb=xtb.path, env=env,
         solvent=document.solvent, charge=charge, mult=mult,
         symmetry=explaligned.Symmetry(document),
         atoms_a=len(document.partners[0]["elements"]),
         started=state.started)
-    built, failures = explaligned.build_starts(
-        context, tasks, max(1, core_count // 2))
+    built, failures = explaligned.build_starts(context, tasks, core_count)
     if tasks and not built:
         detail = "; ".join(failures)
         raise ExploreError("explore --plan: no Aligned EC could be built"

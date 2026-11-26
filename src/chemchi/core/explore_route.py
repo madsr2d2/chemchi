@@ -20,12 +20,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import bondset, candidates, chain, liveness, runner
+from . import bondset, candidates, chain, liveness, orca_input, runner
 from .geometry import bonds, read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import ExploreError, Failure, INTERRUPTED, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, Stopped, TIMEOUT, TimedOut, USAGE
+from .explore_shared import (CoreBudget, ExploreError, Failure, INTERRUPTED,
+                             ROUTE_PID, ROUTE_STOPPED, Refused, Stopped,
+                             TIMEOUT, TimedOut, USAGE, child_env,
+                             stage_resources)
 from .explore_kept import kept_sets
 from . import explore_aligned as explaligned
 from . import explore_planning as explanning
@@ -139,14 +142,18 @@ def route_scan_paths(tree: Path | str, grid: dict) -> Path:
 ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged",
                  "irc")
 
-# The full OptTS recomputes its exact Hessian every FULL_RECALC_HESS cycles,
-# and a full OptTS that does not converge is run once more from its own
-# lowest-gradient geometry, recomputing every RETRY_RECALC_HESS cycles; the
-# first run steps aside as UNCONVERGED (ADR 0067). On 100 jobs that never
-# converged this passed 53 gates against 19, at +77% of their run time, and
-# cost +9% on 100 that converge: most converge before the first recompute.
+# Full OptTS runs directly from the grid's guess (ADR 0074): up to
+# FULL_MAX_ITER cycles recomputing its exact Hessian every FULL_RECALC_HESS
+# cycles. An unconverged full OptTS retries once from its own lowest-gradient
+# geometry for RETRY_MAX_ITER cycles with RETRY_RECALC_HESS; the first run
+# steps aside as UNCONVERGED. At most MAX_FAILED_ATTEMPTS failed OptTS/gate
+# attempts run per grid scan; IRC step-asides (NO_CHANGE / ION_PAIR) do not
+# spend that budget.
+FULL_MAX_ITER = 300
 FULL_RECALC_HESS = 40
-RETRY_RECALC_HESS = 20
+RETRY_MAX_ITER = 100
+RETRY_RECALC_HESS = 40
+MAX_FAILED_ATTEMPTS = 2
 UNCONVERGED = "full-unconverged"
 
 # A hydrogen grid that ends with no Found saddle is scanned once
@@ -257,39 +264,41 @@ def scan_barrier_kj(profile_energy: float | None,
 def _route_keywords(run_type: str, solvent: str | None) -> str:
     return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
 
-def ts_input(atoms: list, active: set | None, solvent: str | None,  # noqa: PLR0913
-             charge: int, mult: int, guess: str, threads: int,
-             recalc: int | None = None) -> str:
-    """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
-    Freq` and `Calc_Hess true`; for TS-active, the answering Candidate's
-    atoms, 0-based, with the Hessian taken over those atoms alone and
-    `MaxIter 100`. The full stage passes no `active`, so it takes the exact
-    Hessian of every atom and `MaxIter 300`; that is the stage the gate reads.
-    `recalc` recomputes the exact Hessian every that many cycles.
-    The first stage is a guess, so a search still running at 100
-    cycles is a failed one, and the route falls back to the scan's top frame."""
+def _preserved_threads(path: Path) -> int | None:
+    """The thread count an existing ORCA `job.inp` names (`%pal nprocs N` or
+    `PALn`), or 1 when it names none. Returns None when the file is absent."""
+    if not path.is_file():
+        return None
+    parsed = orca_input.read_input(path)
+    return max(1, parsed.nprocs) if parsed is not None and parsed.nprocs else 1
+
+
+def _failed_attempts(folder: Path, since: int = 1) -> int:
+    """Moved attempts at or after `since` that failed OptTS or the gate
+    (holding no `irc/` folder): IRC step-asides (`NO_CHANGE`, `ION_PAIR`)
+    do not count against the failed-attempt cap."""
+    count = 0
+    for index in attempt_indices(folder):
+        if index >= since and not (folder / f"attempt-{index}" / "irc").is_dir():
+            count += 1
+    return count
+
+
+def ts_input(solvent: str | None, charge: int, mult: int, guess: str,  # noqa: PLR0913
+             threads: int, max_iter: int = FULL_MAX_ITER,
+             recalc: int | None = FULL_RECALC_HESS) -> str:
+    """The pinned full OptTS input: `%pal` only for a job above one thread,
+    `OptTS Freq`, `Calc_Hess true`, `MaxIter`, and optional `Recalc_Hess`."""
     lines = []
     if threads > 1:
         lines.append(f"%pal nprocs {threads} end")
     lines.append(_route_keywords("OptTS Freq", solvent))
     lines.append("%geom")
     lines.append("  Calc_Hess true")
-    if active is not None:
-        lines.append("  TS_Active_Atoms { "
-                     + " ".join(str(atom) for atom in active) + " } end")
-    lines.append(f"  MaxIter {100 if active is not None else 300}")
+    lines.append(f"  MaxIter {max_iter}")
     if recalc:
         lines.append(f"  Recalc_Hess {recalc}")
     lines.append("end")
-    if active is not None:
-        # The first stage's curvature is the set's own: the host's soft modes
-        # never enter it, and the Hessian costs a fraction of a full one.  Its
-        # surface is modified, so it is a guess and not a saddle -- the full
-        # stage is the exact one.
-        lines.append("%freq")
-        lines.append("  Hybrid_Hess { "
-                     + " ".join(str(atom) for atom in active) + " } end")
-        lines.append("end")
     lines.append(f"* xyzfile {charge} {mult} {guess}")
     return "\n".join(lines) + "\n"
 
@@ -469,12 +478,9 @@ class RouteRun:
         self.progress = inputs.progress
         self.no_irc = inputs.no_irc
         self.no_early_stop = inputs.no_early_stop
-        self.worker_count = max(1, self.cores // 2)
-        self.threads = ROUTE_THREADS if self.cores >= 2 else 1
-        self.run_env = dict(self.env)
-        self.run_env["OMP_NUM_THREADS"] = str(self.threads)
-        self.run_env["MKL_NUM_THREADS"] = str(self.threads)
-        self.run_env["OMP_STACKSIZE"] = "1G"
+        self.worker_count = max(1, self.cores)
+        self.scan_workers = self.worker_count
+        self.scan_env = child_env(self.env, 1)
         # One writer at a time for timings.jsonl and for the two child sets.
         self.timings_lock = threading.Lock()
         self.active: set = set()
@@ -485,7 +491,7 @@ class RouteRun:
         self.stop = threading.Event()
         # One slot per worker for every xtb scan, outer or row, so grids run
         # beside each other and a grid's rows share the same workers.
-        self.scan_slots = threading.Semaphore(self.worker_count)
+        self.scan_slots = threading.Semaphore(self.scan_workers)
         # What this run recorded, filled in as the phases run.
         self.starts: dict = {}
         self.entries: list = []
@@ -497,7 +503,6 @@ class RouteRun:
         self.kept: list = []
         self.reference: Reference | None = None
         self.notes: list = []
-        self.unconverged: set = set()
         self.merged_into: dict = {}
         self.ran_scans: set = set()
         self.early_stopped: dict | None = None
@@ -660,14 +665,46 @@ class RouteRun:
                 found[entry["name"]] = Begin(atoms, entry["name"])
         return found
 
+    def _configure_scan_pool(self, entries: list) -> int:
+        """Set scan concurrency and xtb child env for `entries` under
+        `self.cores` (ADR 0074). Returns worker count (0 when empty)."""
+        jobs = 0
+        for entry in entries:
+            axes = entry.get("axes") or []
+            if not axes:
+                continue
+            jobs += 1 if len(axes) <= 1 else max(1, axes[0].get("points") or 1)
+        workers, threads = stage_resources(jobs, self.cores)
+        if workers <= 0:
+            return 0
+        self.scan_workers = workers
+        self.scan_slots = threading.Semaphore(workers)
+        self.scan_env = child_env(self.env, threads)
+        return workers
+
+    def _check_preserved_budget(self, inputs: list[Path]) -> None:
+        """Refuse before launching a stage unit if any preserved ORCA input
+        asks for more threads than `--cores`."""
+        for path in inputs:
+            nprocs = _preserved_threads(path)
+            if nprocs is not None and nprocs > self.cores:
+                raise ExploreError(
+                    f"explore --ts: {path} requests {nprocs} threads, "
+                    f"exceeding --cores {self.cores}; rerun with --cores "
+                    f"{nprocs} or in a fresh folder")
+
     def _run_grids(self, entries: list | None = None) -> None:
-        # Grids run over the route's workers, and so do one grid's rows: the
+        # Grids run over the stage's workers, and so do one grid's rows: the
         # scan slots hold the xtb runs of both to the worker count.
         batch = self.entries if entries is None else entries
+        if not batch:
+            return
         for entry in batch:
             self.ran_scans.add(entry["folder"])
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-            list(workers.map(self.run_grid, batch))
+        workers_n = self._configure_scan_pool(batch)
+        if workers_n > 0:
+            with ThreadPoolExecutor(max_workers=workers_n) as workers:
+                list(workers.map(self.run_grid, batch))
         for entry in batch:
             name = entry["folder"]
             data = self.grid_data.get(name)
@@ -678,12 +715,55 @@ class RouteRun:
         batch = sorted(self.guesses) if names is None else names
         if not batch:
             return
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-            list(workers.map(self.run_stages, batch))
+        pending = []
+        for name in batch:
+            guesses = self.guesses.get(name) or []
+            if not self._stageable(name, guesses):
+                continue
+            folder = route_scan_paths(self.tree, self._entry(name))
+            if (folder / "pass.json").is_file():
+                try:
+                    held = json.loads((folder / "pass.json").read_text())
+                    self.passes.append(Pass(
+                        scan=held.get("scan") or name,
+                        kind=held.get("kind") or "grid",
+                        answer=held.get("answer") or self._entry(name)["answer"],
+                        energy_eh=held["energy_eh"],
+                        imaginary=held["imaginary"],
+                        imaginary_modes=held.get("imaginary_modes") or [held["imaginary"]],
+                        pairs=[tuple(p) for p in held.get("pairs") or []],
+                        start=held.get("start") or "guess",
+                        attempt=int(held.get("attempt") or 1),
+                    ))
+                    continue
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+            pending.append(name)
+        if not pending:
+            return
+        self._check_preserved_budget([
+            route_scan_paths(self.tree, self._entry(name)) / "full" / "job.inp"
+            for name in pending])
+        workers_n, stage_threads = stage_resources(len(pending), self.cores)
+        budget = CoreBudget(self.cores)
+        with ThreadPoolExecutor(max_workers=workers_n) as workers:
+            list(workers.map(
+                lambda nm: self.run_stages(nm, stage_threads, budget), pending))
 
     def _run_irc_phase(self) -> None:
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-            list(workers.map(self.run_irc, self.kept))
+        pending = [record for record in self.kept
+                   if record.scan is not None
+                   and not self._already_verified(self._entry(record.scan))]
+        if not pending:
+            return
+        self._check_preserved_budget([
+            route_scan_paths(self.tree, self._entry(rec.scan)) / "irc" / "job.inp"
+            for rec in pending if rec.scan is not None])
+        workers_n, stage_threads = stage_resources(len(pending), self.cores)
+        budget = CoreBudget(self.cores)
+        with ThreadPoolExecutor(max_workers=workers_n) as workers:
+            list(workers.map(
+                lambda rec: self.run_irc(rec, stage_threads, budget), pending))
 
     def _run_unchanged_rounds(self) -> None:
         """A saddle that is no find -- its IRC ends are one bond graph
@@ -707,8 +787,7 @@ class RouteRun:
                         f"{why}, so the grid tries its next guess")
             self.passes = [record for record in self.passes
                            if record.scan not in names]
-            with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-                list(workers.map(self.run_stages, sorted(names)))
+            self._run_stage_phase(sorted(names))
             self._fold_passes()
             self._run_irc_phase()
 
@@ -741,13 +820,18 @@ class RouteRun:
                  if self._wants_long_donor(name)]
         if not names:
             return
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
+        workers_n = self._configure_scan_pool(
+            [self._entry(name) for name in names])
+        if workers_n <= 0:
+            return
+        with ThreadPoolExecutor(max_workers=workers_n) as workers:
             found = list(workers.map(self._long_donor_scan, names))
         names = [name for name, ready in zip(names, found) if ready]
+        if not names:
+            return
         for name in names:
             self._step_aside_scanned(name)
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-            list(workers.map(self.run_stages, names))
+        self._run_stage_phase(names)
         self._fold_passes()
         self._run_irc_phase()
         self._run_unchanged_rounds()
@@ -873,7 +957,7 @@ class RouteRun:
                     return [], "stopped"
                 start = time.time()
                 try:
-                    text = self.run_child(command, folder)
+                    text = self.run_child(command, folder, env=self.scan_env)
                     (folder / "job.out").write_text(text)
                 except OSError as exc:
                     (folder / "job.out").write_text(str(exc) + "\n")
@@ -1046,14 +1130,14 @@ class RouteRun:
             return bool(energies) and all(
                 energy is not None and above(energy) for energy in energies)
 
-        with ThreadPoolExecutor(max_workers=self.worker_count) as pool:
+        with ThreadPoolExecutor(max_workers=self.scan_workers) as pool:
             pending: dict = {}
             next_index = 0
 
             def submit() -> None:
                 nonlocal next_index, stopped
                 while (not stopped and not self.stop.is_set()
-                       and len(pending) < self.worker_count
+                       and len(pending) < self.scan_workers
                        and next_index < count):
                     index = next_index
                     if above(outer_energies[index]):
@@ -1094,7 +1178,8 @@ class RouteRun:
                            if energy is None)
         return computed, not_computed
 
-    def run_stages(self, name: str) -> None:
+    def run_stages(self, name: str, stage_threads: int = 1,
+                   budget: CoreBudget | None = None) -> None:
         if self.stop.is_set():
             return
         grid = self._entry(name)
@@ -1104,9 +1189,15 @@ class RouteRun:
             return
         runnable = [guess for guess in guesses
                     if not guess.get("above_ceiling")]
+        own_count = sum(1 for guess in runnable
+                        if guess.get("base") != folder / LONG_DONOR)
+        active_budget = budget or CoreBudget(self.cores)
         for attempt in range(self._current_attempt(folder), len(runnable) + 1):
-            if self._run_attempt(grid, folder, attempt, runnable[attempt - 1],
-                                 len(runnable)):
+            guess = runnable[attempt - 1]
+            since = (own_count + 1
+                     if guess.get("base") == folder / LONG_DONOR else 1)
+            if self._run_attempt(grid, folder, attempt, guess, len(runnable),
+                                 stage_threads, active_budget, since):
                 return
 
     def _stageable(self, name: str, guesses: list) -> bool:
@@ -1129,54 +1220,52 @@ class RouteRun:
             return False
         return True
 
-    def _run_attempt(self, grid: dict, folder: Path, attempt: int,
-                     guess: dict, count: int) -> bool:
-        """Run one attempt from its guess. Returns true when the grid stops
-        (a pass, a stop, or no further guess) and false to try the next."""
+    def _run_attempt(self, grid: dict, folder: Path, attempt: int,  # noqa: PLR0913
+                     guess: dict, count: int, stage_threads: int,
+                     budget: CoreBudget, since: int) -> bool:
+        """Run one full OptTS attempt directly from `guess`. Returns true when
+        the grid stops (a pass, a stop, the failed-attempt cap, or no further
+        guess) and false to try the next."""
         name = grid["folder"]
         if self.stop.is_set():
             return True
-        active = folder / "ts-active"
-        active.mkdir(parents=True, exist_ok=True)
-        (active / "attempt.json").write_text(
+        full = folder / "full"
+        full.mkdir(parents=True, exist_ok=True)
+        (full / "attempt.json").write_text(
             json.dumps({"attempt": attempt}) + "\n")
-        prior = self._active_stage(name, grid, folder, guess)
-        if prior is None:
-            return True
-        start = "guess"
-        if not prior[1]:
-            retry = self._retry_active(name, grid, folder, guess)
-            if self.stop.is_set():
-                return True
-            if retry is not None and retry[1]:
-                prior = retry
-                start = "retry"
-        passed, stopped = self._full_stage(name, grid, folder, prior)
+        passed, stopped = self._full_stage(
+            name, grid, folder, guess["atoms"], attempt, stage_threads, budget)
         if stopped or self.stop.is_set():
             return True
         if passed is None:
-            # A further guess under the ceiling runs after this attempt's
-            # folders step aside, so the standard places hold the latest.
             if attempt < count:
+                failed = _failed_attempts(folder, since) + 1
+                if failed >= MAX_FAILED_ATTEMPTS:
+                    self.notes.append(
+                        f"{name}: {MAX_FAILED_ATTEMPTS} failed OptTS attempts; "
+                        "skipping remaining guesses")
+                    return True
                 self._move_attempt(folder, attempt)
                 return False
             return True
-        record = self._pass_record(name, grid, passed, start, attempt)
+        record = self._pass_record(name, grid, passed, "guess", attempt)
         write_pass(folder, record)
         self.passes.append(record)
         return True
 
     def _current_attempt(self, folder: Path) -> int:
         """The attempt whose folders the standard places hold, from its own
-        marker, else one past the latest attempt that stepped aside."""
-        marker = folder / "ts-active" / "attempt.json"
-        if marker.is_file():
-            try:
-                attempt = int(json.loads(marker.read_text()).get("attempt") or 1)
-            except (OSError, ValueError, TypeError):
-                attempt = 0
-            if attempt > 0:
-                return attempt
+        marker (`full/attempt.json`, or legacy `ts-active/attempt.json`),
+        else one past the latest attempt that stepped aside."""
+        for sub in ("full", "ts-active"):
+            marker = folder / sub / "attempt.json"
+            if marker.is_file():
+                try:
+                    attempt = int(json.loads(marker.read_text()).get("attempt") or 1)
+                except (OSError, ValueError, TypeError):
+                    attempt = 0
+                if attempt > 0:
+                    return attempt
         moved = attempt_indices(folder)
         return (moved[-1] if moved else 0) + 1
 
@@ -1189,164 +1278,103 @@ class RouteRun:
             if source.exists():
                 shutil.move(str(source), str(target / part))
 
-    def _retry_active(self, name: str, grid: dict, folder: Path, guess: dict):
-        """Run the TS-active stage once more from the next point along the
-        attempt's bottleneck path on the product side, as
-        `ts-active-retry/`."""
-        path_points = guess.get("path")
-        point = guess.get("point")
-        if not path_points or point not in path_points:
-            return None
-        position = path_points.index(point)
-        if position + 1 >= len(path_points):
-            return None
-        next_point = path_points[position + 1]
-        # The frame is the one the grid's guess reader kept: read it again
-        # from the row (or the 1-D outer) profile of the scan it came from.
-        atoms = self._frame_at(name, next_point, guess.get("base"))
-        if atoms is None:
-            return None
-        return self._active_job(name, grid, folder / "ts-active-retry", atoms,
-                                "the next point on the bottleneck path")
-
-    def _frame_at(self, name: str, point: tuple, base: Path | None = None):
-        grid = self._entry(name)
-        folder = base or route_scan_paths(self.tree, grid)
-        axes = grid["axes"]
-        if len(axes) == 1:
-            profile = read_scan_profile(folder / "xtbscan.log")
-            column = point[1]
-        else:
-            profile = read_scan_profile(folder / f"row-{point[0]}" / "xtbscan.log")
-            column = point[1]
-        return profile[column][1] if column < len(profile) else None
-
     def _entry(self, name: str) -> dict:
         return next(entry for entry in self.entries if entry["folder"] == name)
 
-    def _active_stage(self, name: str, grid: dict, folder: Path, guess: dict):
-        return self._active_job(name, grid, folder / "ts-active",
-                                guess["atoms"], "the grid's guess")
-
-    def _active_job(self, name: str, grid: dict, active: Path, guess: list,
-                    comment: str):
-        solvent = self.plan.solvent or None
-        active.mkdir(parents=True, exist_ok=True)
-        (active / "guess.xyz").write_text(scan_xyz(guess, comment))
-        if not (active / "job.inp").is_file():
-            (active / "job.inp").write_text(ts_input(
-                grid["atoms"], grid["atoms"], solvent, self.charge, self.mult,
-                "guess.xyz", self.threads))
-        start = time.time()
-        failure, started = _run_orca_job(
-            self.arm, self.tree, self.run_env, active.relative_to(self.tree),
-            on_start=self.remember)
-        if started:
-            self.timing("ts-active", name, start, time.time(),
-                        _job_span(self.arm, self.tree,
-                                  active.relative_to(self.tree)))
-        if failure == "stopped" or self.stop.is_set():
+    def _read_passed(self, view, name: str, grid: dict, full: Path):
+        """Check the gate on a finished `full/` job and read its saddle
+        values, or None when it fails."""
+        rel = str(full.relative_to(self.tree))
+        pairs = [tuple(change["bond"]) for change in grid["changes"]]
+        if not chain.gate(view, rel, pairs):
             return None
-        if failure:
-            self.notes.append(f"{name} ts-active: {failure}")
-        view = chain.View(chain.Reader(self.arm, self.tree))
-        converged = failure is None and _job_converged(
-            view, str(active.relative_to(self.tree)))
-        if (failure is None and not converged
-                and name not in self.unconverged):
-            # Once per grid: each attempt and each retry of a grid that
-            # never converges would otherwise repeat it.
-            self.unconverged.add(name)
-            self.notes.append(
-                f"{name}: the TS-active stage did not converge, so the "
-                "full stage starts from the grid's guess")
-        try:
-            final = (view.reader.geom(str(active.relative_to(self.tree)))
-                     or {} if converged else {})
-        except Exception:  # a job without a geometry is no geometry
-            final = {}
-        return view, converged, final, guess
+        geometry = view.reader.geom(rel) or {}
+        full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
+        if full_atoms:
+            (full / "ts.xyz").write_text(
+                scan_xyz(full_atoms, "the full OptTS geometry"))
+        energy = view.final_energy(rel)
+        imaginary = view.imaginary(rel) or []
+        stiff = chain.stiff_modes(imaginary)
+        if energy is None or not stiff:
+            self.notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
+            return None
+        return energy, stiff, imaginary, pairs
 
-    def _full_stage(self, name: str, grid: dict, folder: Path, prior):
-        """Run the full OptTS and the gate. Returns `(passed, stopped)`:
-        `passed` is the saddle's values or None, and `stopped` is true when
-        the run was stopped rather than the attempt failing."""
-        view, converged, final, guess = prior
+    def _full_stage(self, name: str, grid: dict, folder: Path, guess: list,  # noqa: PLR0913
+                    attempt: int, stage_threads: int, budget: CoreBudget):
+        """Run the full OptTS directly from `guess` and check the gate.
+        Returns `(passed, stopped)`."""
         solvent = self.plan.solvent or None
         full = folder / "full"
         full.mkdir(parents=True, exist_ok=True)
-        atoms = final.get("atoms") or []
         if not (folder / UNCONVERGED).is_dir():
             # Once the retry stands in `full/`, its own restart geometry stays.
-            (full / "guess.xyz").write_text(
-                scan_xyz(atoms, "the TS-active final geometry") if atoms
-                else scan_xyz(guess, "the grid's guess"))
-        if not (full / "job.inp").is_file():
-            (full / "job.inp").write_text(ts_input(
-                grid["atoms"], None, solvent, self.charge, self.mult,
-                "guess.xyz", self.threads, FULL_RECALC_HESS))
-        failure = self._run_full(name, full)
+            (full / "guess.xyz").write_text(scan_xyz(guess, "the grid's guess"))
+        job_inp = full / "job.inp"
+        if not job_inp.is_file():
+            job_inp.write_text(ts_input(
+                solvent, self.charge, self.mult, "guess.xyz", stage_threads,
+                FULL_MAX_ITER, FULL_RECALC_HESS))
+        job_threads = _preserved_threads(job_inp) or stage_threads
+        failure = self._run_full(name, full, job_threads, budget)
+        view = chain.View(chain.Reader(self.arm, self.tree))
         if not failure and not self.stop.is_set():
-            failure = self._retry_unconverged(name, grid, folder, view)
+            retried, failure = self._retry_unconverged(
+                name, grid, folder, view, attempt, stage_threads, budget)
+            if retried:
+                view = chain.View(chain.Reader(self.arm, self.tree))
         if failure:
             if failure != "stopped":
                 self.notes.append(f"{name} full: {failure}")
             return None, failure == "stopped" or self.stop.is_set()
         if self.stop.is_set():
             return None, True
-        pairs = [tuple(change["bond"]) for change in grid["changes"]]
-        if not chain.gate(view, str(full.relative_to(self.tree)), pairs):
-            return None, False
-        geometry = view.reader.geom(str(full.relative_to(self.tree))) or {}
-        full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
-        if full_atoms:
-            (full / "ts.xyz").write_text(
-                scan_xyz(full_atoms, "the full OptTS geometry"))
-        energy = view.final_energy(str(full.relative_to(self.tree)))
-        imaginary = view.imaginary(str(full.relative_to(self.tree))) or []
-        stiff = chain.stiff_modes(imaginary)
-        if energy is None or not stiff:
-            self.notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
-            return None, False
-        return (energy, stiff, imaginary, pairs), False
+        return self._read_passed(view, name, grid, full), False
 
-    def _run_full(self, name: str, full: Path) -> str | None:
-        """Run one full OptTS job and time it; its failure, or None."""
-        start = time.time()
-        failure, started = _run_orca_job(
-            self.arm, self.tree, self.run_env, full.relative_to(self.tree),
-            on_start=self.remember)
-        if started:
-            self.timing("full", name, start, time.time(),
-                        _job_span(self.arm, self.tree,
-                                  full.relative_to(self.tree)))
+    def _run_full(self, name: str, full: Path, job_threads: int,
+                  budget: CoreBudget) -> str | None:
+        """Run one full OptTS job under `budget` and time it; its failure,
+        or None."""
+        job_env = child_env(self.env, job_threads)
+        with budget.reserve(job_threads):
+            start = time.time()
+            failure, started = _run_orca_job(
+                self.arm, self.tree, job_env, full.relative_to(self.tree),
+                on_start=self.remember)
+            if started:
+                self.timing("full", name, start, time.time(),
+                            _job_span(self.arm, self.tree,
+                                      full.relative_to(self.tree)))
         return failure
 
-    def _retry_unconverged(self, name: str, grid: dict, folder: Path,
-                           view) -> str | None:
+    def _retry_unconverged(self, name: str, grid: dict, folder: Path,  # noqa: PLR0913
+                           view, attempt: int, stage_threads: int,
+                           budget: CoreBudget) -> tuple[bool, str | None]:
         """Run a full OptTS that did not converge once more, from the
-        geometry where its gradient was lowest: a search that wandered a
-        flat surface often passed nearer the saddle than where it stopped.
-        The first run steps aside as `full-unconverged/`, so the retry
-        stands in `full/` for every reader, and its presence spends the one
-        retry. Returns the retry's failure, or None."""
+        geometry where its gradient was lowest, capped at RETRY_MAX_ITER
+        cycles with RETRY_RECALC_HESS (ADR 0074). The first run steps aside
+        as `full-unconverged/`, so the retry stands in `full/` for every
+        reader, and its presence spends the one retry."""
         full = folder / "full"
         if (folder / UNCONVERGED).is_dir() or _job_converged(
                 view, str(full.relative_to(self.tree))):
-            return None
+            return False, None
         restart = lowest_gradient_geometry(full / "job.out")
         if not restart:
-            return None
+            return False, None
         shutil.move(str(full), str(folder / UNCONVERGED))
         full.mkdir(parents=True)
+        (full / "attempt.json").write_text(
+            json.dumps({"attempt": attempt}) + "\n")
         (full / "guess.xyz").write_text(scan_xyz(
             restart, "the unconverged full OptTS's lowest-gradient geometry"))
         (full / "job.inp").write_text(ts_input(
-            grid["atoms"], None, self.plan.solvent or None, self.charge,
-            self.mult, "guess.xyz", self.threads, RETRY_RECALC_HESS))
+            self.plan.solvent or None, self.charge, self.mult, "guess.xyz",
+            stage_threads, RETRY_MAX_ITER, RETRY_RECALC_HESS))
         self.notes.append(f"{name}: the full OptTS did not converge, so it "
                           "runs once more from its lowest-gradient geometry")
-        return self._run_full(name, full)
+        return True, self._run_full(name, full, stage_threads, budget)
 
     def _pass_record(self, name: str, grid: dict, passed,
                      start: str = "guess", attempt: int = 1) -> Pass:
@@ -1453,14 +1481,15 @@ class RouteRun:
             return False
         return bool(held.get("verified"))
 
-    def _write_irc_input(self, irc: Path, solvent) -> None:
+    def _write_irc_input(self, irc: Path, solvent, threads: int) -> None:
         irc.mkdir(parents=True, exist_ok=True)
         if not (irc / "job.inp").is_file():
             (irc / "job.inp").write_text(irc_input(
                 solvent, self.charge, self.mult, "../full/job.hess",
-                "../full/ts.xyz", self.threads))
+                "../full/ts.xyz", threads))
 
-    def run_irc(self, pass_record: Pass) -> None:
+    def run_irc(self, pass_record: Pass, stage_threads: int = 1,
+                budget: CoreBudget | None = None) -> None:
         if self.stop.is_set():
             return
         name = pass_record.scan
@@ -1472,20 +1501,24 @@ class RouteRun:
         folder = route_scan_paths(self.tree, scan)
         solvent = self.plan.solvent or None
         irc = folder / "irc"
-        self._write_irc_input(irc, solvent)
+        self._write_irc_input(irc, solvent, stage_threads)
         hess = folder / "full" / "job.hess"
         geometry = folder / "full" / "ts.xyz"
         if not geometry.is_file():
             self.notes.append(f"{name}: no full OptTS geometry for the IRC")
             return
-        start = time.time()
-        failure, started = _run_orca_job(
-            self.arm, self.tree, self.run_env, irc.relative_to(self.tree),
-            retry=(irc / "job.out").is_file(), on_start=self.remember)
-        if started:
-            self.timing("irc", name, start, time.time(),
-                        _job_span(self.arm, self.tree,
-                                  irc.relative_to(self.tree)))
+        job_threads = _preserved_threads(irc / "job.inp") or stage_threads
+        job_env = child_env(self.env, job_threads)
+        active_budget = budget or CoreBudget(self.cores)
+        with active_budget.reserve(job_threads):
+            start = time.time()
+            failure, started = _run_orca_job(
+                self.arm, self.tree, job_env, irc.relative_to(self.tree),
+                retry=(irc / "job.out").is_file(), on_start=self.remember)
+            if started:
+                self.timing("irc", name, start, time.time(),
+                            _job_span(self.arm, self.tree,
+                                      irc.relative_to(self.tree)))
         if failure:
             self.notes.append(f"{name} irc: {failure}")
             return
@@ -1495,7 +1528,7 @@ class RouteRun:
             # A prepared or real full OptTS may write the Hessian under the
             # job's own name; the IRC reads what is there.
             self.notes.append(f"{name} irc: the full OptTS wrote no job.hess")
-        ends = self._irc_ends(name, irc, solvent)
+        ends = self._irc_ends(name, irc, solvent, stage_threads, active_budget)
         if ends is None:
             return
         reaction = reaction_between(ends["F"]["elements"],
@@ -1503,8 +1536,10 @@ class RouteRun:
         record = self._irc_record(scan, pass_record, ends, reaction)
         write_saddle(self.tree, scan, record)
 
-    def _irc_ends(self, name: str, irc: Path, solvent):
+    def _irc_ends(self, name: str, irc: Path, solvent, threads: int,
+                  budget: CoreBudget):
         ends = {}
+        end_env = child_env(self.env, threads)
         for side in ("F", "B"):
             atoms = irc_end(irc, side)
             if atoms is None:
@@ -1515,13 +1550,14 @@ class RouteRun:
             if not product.is_file():
                 command = end_command(self.binaries["xtb"], side, solvent,
                                       self.charge, self.mult)
-                start = time.time()
-                try:
-                    text = self.run_child(command, irc)
-                    (irc / f"min{side}.out").write_text(text)
-                except OSError as exc:
-                    (irc / f"min{side}.out").write_text(str(exc) + "\n")
-                self.timing("end", name, start, time.time())
+                with budget.reserve(threads):
+                    start = time.time()
+                    try:
+                        text = self.run_child(command, irc, env=end_env)
+                        (irc / f"min{side}.out").write_text(text)
+                    except OSError as exc:
+                        (irc / f"min{side}.out").write_text(str(exc) + "\n")
+                    self.timing("end", name, start, time.time())
             ends[side] = read_end(product)
             if ends[side] is None:
                 self.notes.append(f"{name} irc: the {side} end was not minimised")
@@ -1562,11 +1598,13 @@ class RouteRun:
         with self.started_lock:
             self.started_jobs.add(job)
 
-    def run_child(self, command: list, cwd: Path | str) -> str:
+    def run_child(self, command: list, cwd: Path | str,
+                  env: dict | None = None) -> str:
         """One xtb step, with its process registered so a SIGTERM that stops
         the run ends it at once instead of waiting for it."""
         process = subprocess.Popen(
-            command, cwd=cwd, env=self.run_env, stdin=subprocess.DEVNULL,
+            command, cwd=cwd, env=self.scan_env if env is None else env,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         with self.active_lock:
             self.active.add(process)
@@ -1616,7 +1654,7 @@ class RouteRun:
             chain.stop_children()
             with self.started_lock:
                 jobs = sorted(self.started_jobs)
-            stop_jobs(self.arm, self.tree, self.run_env, jobs)
+            stop_jobs(self.arm, self.tree, self.env, jobs)
         clear_route_pid(self.tree)
 
 

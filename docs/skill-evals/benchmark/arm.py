@@ -20,9 +20,10 @@ from . import cgr, listing
 from chemchi.core.chain import (  # noqa: F401 -- re-exported as procedure.<name>
     CHILDREN, Children, Draft, Plan, View,
     execute,
-    gate, pal_keyword, pal_value, physical_cores,
+    gate, pal_keyword, pal_value,
     reset_children, stop_children,
 )
+from chemchi.core.inputcheck import physical_cores  # noqa: F401 -- re-exported as procedure.physical_cores
 from chemchi.core.geometry import bonds  # noqa: F401 -- re-exported as procedure.bonds
 from .oldchain import ArmError, Drafts, parse_xyz, run_env, run_key  # noqa: F401 -- procedure.<name>
 

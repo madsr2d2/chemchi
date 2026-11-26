@@ -75,9 +75,9 @@ def cores(options: ExploreRequest) -> int:
         if options.cores < 1:
             raise ExploreError("--cores takes at least 1")
         return options.cores
-    from .chain import physical_cores
+    from .inputcheck import physical_cores
 
-    return physical_cores()
+    return physical_cores() or 1
 
 
 def name_of(value: str | None) -> str | None:

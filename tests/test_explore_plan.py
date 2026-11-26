@@ -4496,14 +4496,14 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
                 code, out, err = _route_ts(root / "high", folder, standins, xtb)
         finally:
             os.environ.pop("ROUTE_SCAN_TOP", None)
-        ts_active = [path for path in (folder / "scans").glob("*/ts-active")]
+        full_jobs = [path for path in (folder / "scans").glob("*/full")]
         code_status, status, err_status = run_json([
             "--root", str(root / "high"), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         row = (status or {}).get("candidates", [{}])[0]
         check("the guess above 150 + 100 starts no OptTS",
-              code == 0 and not ts_active and "above the ceiling" in (out + err),
-              f"{code} {ts_active} {(out + err)[-400:]}")
+              code == 0 and not full_jobs and "above the ceiling" in (out + err),
+              f"{code} {full_jobs} {(out + err)[-400:]}")
         check("--status names it above the ceiling",
               code_status == 0 and row.get("stage") == "above the ceiling",
               f"{code_status} {row} {(err_status or '')[-200:]}")
@@ -4511,10 +4511,10 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
                         {scan: "interior" for scan in names}):
             code, out, err = _route_ts(root / "high", folder, standins, xtb,
                                        "--ceiling", "170")
-        ts_active = [path for path in (folder / "scans").glob("*/ts-active")]
+        full_jobs = [path for path in (folder / "scans").glob("*/full")]
         check("raising the ceiling to 170 (cutoff 270) runs the same guess",
-              code == 0 and ts_active,
-              f"{code} {ts_active} {(out + err)[-400:]}")
+              code == 0 and full_jobs,
+              f"{code} {full_jobs} {(out + err)[-400:]}")
         kept = sorted(str(path.relative_to(folder))
                       for path in (folder / "scans").rglob("*")
                       if path.is_file())
@@ -4536,9 +4536,9 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
                 code, out, err = _route_ts(root / "low", folder, standins, xtb)
         finally:
             os.environ.pop("ROUTE_SCAN_TOP", None)
-        ts_active = [path for path in (folder / "scans").glob("*/ts-active")]
+        full_jobs = [path for path in (folder / "scans").glob("*/full")]
         check("a guess at 160 kJ/mol, over the ceiling and inside the margin, starts OptTS",
-              code == 0 and ts_active, f"{code} {ts_active} {(out + err)[-400:]}")
+              code == 0 and full_jobs, f"{code} {full_jobs} {(out + err)[-400:]}")
 
 BLACK_BOX_TESTS = [
     'test_cumulative_docking_keeps_its_last_section',

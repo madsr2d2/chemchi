@@ -3624,7 +3624,7 @@ def _benchmark_plan(args, listing, procedure) -> int:
     unknown = [rid for rid in wanted if rid not in by_id]
     if unknown:
         raise SystemExit(f"--benchmark: the set has no entry {', '.join(unknown)}")
-    cores = args.cores or procedure.physical_cores()
+    cores = args.cores or procedure.physical_cores() or 1
     install_sigterm_exit()
     scratch = SCRATCH / "benchmark"
     work = scratch / f"dry-{os.getpid()}"
@@ -3718,7 +3718,7 @@ def _benchmark_procedure(args, listing, procedure) -> int:
             {"orca": args.orca, "xtb": args.xtb, "crest": args.crest}, os.environ)
     except procedure.MissingBinaries as exc:
         raise SystemExit(f"--benchmark: {exc}")
-    cores = args.cores or procedure.physical_cores()
+    cores = args.cores or procedure.physical_cores() or 1
     limit_seconds = ((args.wall_limit if args.wall_limit is not None
                       else procedure.LIMIT_HOURS) * 3600.0)
     root = SCRATCH / "benchmark"
@@ -3769,7 +3769,7 @@ def _benchmark_agent(args, listing, procedure) -> int:
             {"orca": args.orca, "xtb": args.xtb, "crest": args.crest}, os.environ)
     except procedure.MissingBinaries as exc:
         raise SystemExit(f"--benchmark: {exc}")
-    cores = args.cores or procedure.physical_cores()
+    cores = args.cores or procedure.physical_cores() or 1
     limit_seconds = ((args.wall_limit if args.wall_limit is not None
                       else procedure.LIMIT_HOURS) * 3600.0)
     model = args.model or (HEADLINE_MODEL if args.driver == HEADLINE_DRIVER

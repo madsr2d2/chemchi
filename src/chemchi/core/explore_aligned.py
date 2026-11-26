@@ -26,7 +26,7 @@ from pathlib import Path
 from . import chain, explore_pools as expools
 from .candidates import Candidates
 from . import graph as graphs
-from .explore_shared import ROUTE_THREADS, set_signature
+from .explore_shared import child_env, set_signature, stage_resources
 from .geometry import read_xyz
 
 # The fit's held relaxation: xtb's `$constrain` force constant.
@@ -427,9 +427,8 @@ def start_folder(tree: Path | str, name: str) -> Path:
     return Path(tree) / START_FOLDER / name
 
 
-def _thread_env(env: dict) -> dict:
-    return {**env, "OMP_NUM_THREADS": str(ROUTE_THREADS),
-            "MKL_NUM_THREADS": str(ROUTE_THREADS), "OMP_STACKSIZE": "1G"}
+def _thread_env(env: dict, threads: int = 1) -> dict:
+    return child_env(env, threads)
 
 
 def hold_input(pairs: list, targets: list) -> str:
@@ -473,6 +472,7 @@ class BuildContext:
     mult: int
     symmetry: Symmetry
     atoms_a: int
+    threads: int = 1
     started: set = field(default_factory=set)
     active: set = field(default_factory=set)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -518,7 +518,7 @@ def _run_xtb(context: BuildContext, command: list, directory: Path) -> str:
         process = subprocess.Popen(
             command, cwd=directory, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env=_thread_env(context.env))
+            env=_thread_env(context.env, context.threads))
         context.active.add(process)
     try:
         try:
@@ -632,10 +632,16 @@ def _distance(atoms, first: int, second: int) -> float:
     return math.dist(atoms[first][1:], atoms[second][1:])
 
 
-def build_starts(context: BuildContext, tasks: list, workers: int) -> tuple:
-    """Build every start over `workers` threads. Returns the built starts in
-    the tasks' order, and one note for each task that built none. A stop, or
-    an interrupt of the caller, ends the xtb runs in flight."""
+def build_starts(context: BuildContext, tasks: list, cores: int) -> tuple:
+    """Build every start under `cores`: one thread per job when the batch
+    fills the budget, and spare cores split up to `MAX_STAGE_THREADS` per
+    job. Returns the built starts in the tasks' order, and one note for each
+    task that built none. A stop, or an interrupt of the caller, ends the
+    xtb runs in flight."""
+    if not tasks:
+        return [], []
+    workers, threads = stage_resources(len(tasks), cores)
+    context.threads = threads
     built: list = [None] * len(tasks)
     notes: list = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:

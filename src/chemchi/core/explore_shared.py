@@ -4,9 +4,11 @@ planning and the route need.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import threading
 from dataclasses import dataclass
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Iterator
 
 
 
@@ -210,13 +212,63 @@ ROUTE_STOPPED = "route.stopped"
 
 
 # --------------------------------------------------------------------------
-# The route: xtb scans, two OptTS stages, the gate, the merge and one IRC
+# The route: xtb scans, full OptTS, the gate, the merge and one IRC
 # --------------------------------------------------------------------------
 
-# The two OptTS stages and the IRC use this many threads per job; at most
-# `cores // 2` jobs run at once. A lone core gets one thread and no
-# `%pal`.
-ROUTE_THREADS = 2
+# Per-stage resource allocation (ADR 0074): one thread per job whenever the
+# stage fills the core budget, and spare cores split up to MAX_STAGE_THREADS
+# per job with KMP_BLOCKTIME_DEFAULT when multi-threaded and unset.
+MAX_STAGE_THREADS = 8
+KMP_BLOCKTIME_DEFAULT = "100000"
+
+
+def stage_resources(jobs: int, cores: int) -> tuple[int, int]:
+    """`(workers, threads)` for a stage with `jobs` runnable items under
+    `cores`: `(0, 1)` when empty, else `workers = min(jobs, cores)` and
+    `threads = max(1, min(MAX_STAGE_THREADS, cores // workers))`."""
+    if jobs <= 0:
+        return 0, 1
+    budget = max(1, cores)
+    workers = min(jobs, budget)
+    threads = max(1, min(MAX_STAGE_THREADS, budget // workers))
+    return workers, threads
+
+
+def child_env(base_env: dict[str, str], threads: int) -> dict[str, str]:
+    """Fresh child environment for a job running on `threads` threads: sets
+    OMP/MKL thread counts and stack size, and injects `KMP_BLOCKTIME` only
+    when `threads > 1` and `KMP_BLOCKTIME` is absent from `base_env`."""
+    env = dict(base_env)
+    env["OMP_NUM_THREADS"] = str(threads)
+    env["MKL_NUM_THREADS"] = str(threads)
+    env["OMP_STACKSIZE"] = "1G"
+    if threads > 1 and "KMP_BLOCKTIME" not in base_env:
+        env["KMP_BLOCKTIME"] = KMP_BLOCKTIME_DEFAULT
+    return env
+
+
+class CoreBudget:
+    """Thread-safe core-count reservation keeping simultaneous children within
+    the `--cores` budget, including mixed-count resumed inputs."""
+
+    def __init__(self, cores: int) -> None:
+        self.cores = max(1, cores)
+        self._used = 0
+        self._cond = threading.Condition()
+
+    @contextlib.contextmanager
+    def reserve(self, need: int) -> Iterator[None]:
+        want = max(1, need)
+        with self._cond:
+            while self._used + want > self.cores:
+                self._cond.wait()
+            self._used += want
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._used -= want
+                self._cond.notify_all()
 
 ROUTE_ENERGY = 0.4      # kJ/mol, the merge's energy
 

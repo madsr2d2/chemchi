@@ -302,7 +302,9 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         under = sum(1 for fact in facts if fact["guess"] is not None
                     and not fact["above_ceiling"])
     else:
-        guesses = len(list(Path(tree).glob("scans/*/ts-active")))
+        started = ({p.parent for p in Path(tree).glob("scans/*/full")}
+                   | {p.parent for p in Path(tree).glob("scans/*/ts-active")})
+        guesses = len(started)
         under = guesses
     gates = len(list(Path(tree).glob("scans/*/pass.json")))
     if saddles is None:
@@ -769,7 +771,8 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["ts"] = len(saddles)
     counts["searched"] = len({
         grid["answer"] for grid in planned
-        if (Path(tree) / "scans" / scan_folder_name(grid) / "ts-active").is_dir()})
+        if ((Path(tree) / "scans" / scan_folder_name(grid) / "full").is_dir()
+            or (Path(tree) / "scans" / scan_folder_name(grid) / "ts-active").is_dir())})
 
 def _scan_ended(tree, name: str) -> bool:
     folder = Path(tree) / "scans" / name

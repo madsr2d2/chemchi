@@ -201,7 +201,7 @@ def _stop_a_route_job(signum):
                 env = {**child_environment(), "CHEMCHI_TEST_SLEEP": "1",
                        "CHEMCHI_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
-                job = folder / "scans" / name / "ts-active" / "job.inp"
+                job = folder / "scans" / name / "full" / "job.inp"
                 deadline = time.time() + 120
                 while time.time() < deadline and not (
                         job.is_file() and marker.is_file()):
@@ -220,11 +220,11 @@ def _stop_a_route_job(signum):
                      "sys.exit(main(sys.argv[1:]))",
                      "--root", str(root), "--liveness", "mtime",
                      "--no-cache", "show",
-                     str(folder / "scans" / name / "ts-active")],
+                     str(folder / "scans" / name / "full")],
                     capture_output=True, text=True, env=child_environment())
             with _route_env(root, folder, prepared, modes):
                 code, out2, err2 = _route_ts(root, folder, standins, xtb)
-            resumed = folder / "scans" / name / "ts-active" / "job.out"
+            resumed = folder / "scans" / name / "full" / "job.out"
             return (process.returncode, out, left, show.stdout, code,
                     resumed.read_text() if resumed.is_file() else "")
         finally:
@@ -2487,7 +2487,7 @@ def test_sigterm_during_an_orca_job_stops_the_run():
             env = {**child_environment(), "CHEMCHI_TEST_SLEEP": "1",
                    "CHEMCHI_TEST_SLEEP_MARKER": str(marker)}
             process = _start_route(root, folder, standins, xtb, env)
-            job = folder / "scans" / name / "ts-active" / "job.inp"
+            job = folder / "scans" / name / "full" / "job.inp"
             deadline = time.time() + 120
             while time.time() < deadline and not (job.is_file()
                                                   and marker.is_file()):
@@ -2500,11 +2500,11 @@ def test_sigterm_during_an_orca_job_stops_the_run():
             except subprocess.TimeoutExpired:
                 stopped = False
                 out = ""
-            waits = _children_named(f"wait scans/{name}/ts-active")
+            waits = _children_named(f"wait scans/{name}/full")
             deadline = time.time() + 3
             while waits and time.time() < deadline:
                 time.sleep(0.2)
-                waits = _children_named(f"wait scans/{name}/ts-active")
+                waits = _children_named(f"wait scans/{name}/full")
         check("SIGTERM during an ORCA job ends the command within 40 s",
               stopped and process.returncode == 130,
               f"code {process.returncode} {out[-300:]}")
@@ -2544,7 +2544,7 @@ def test_a_stop_signals_only_the_runs_children():
                 env = {**child_environment(), "CHEMCHI_TEST_SLEEP": "1",
                        "CHEMCHI_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
-                job = folder / "scans" / name / "ts-active" / "job.inp"
+                job = folder / "scans" / name / "full" / "job.inp"
                 deadline = time.time() + 120
                 while time.time() < deadline and not (job.is_file()
                                                       and marker.is_file()):
@@ -2557,7 +2557,7 @@ def test_a_stop_signals_only_the_runs_children():
                     pass
             check("the bystander named orca is still alive",
                   bystander.poll() is None, f"return {bystander.poll()}")
-            for line in _children_named(f"wait scans/{name}/ts-active"):
+            for line in _children_named(f"wait scans/{name}/full"):
                 try:
                     os.kill(int(line.split()[0]), signal.SIGKILL)
                 except OSError:
@@ -2599,7 +2599,7 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
             while time.time() < deadline and first is None:
                 if marker.is_file():
                     for name in sorted(names):
-                        if (folder / "scans" / name / "ts-active" /
+                        if (folder / "scans" / name / "full" /
                                 "job.inp").is_file():
                             first = name
                             break
@@ -2745,7 +2745,7 @@ def test_a_stopped_job_does_not_read_running():
                 env = {**child_environment(), "CHEMCHI_TEST_SLEEP": "1",
                        "CHEMCHI_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
-                job = folder / "scans" / name / "ts-active" / "job.inp"
+                job = folder / "scans" / name / "full" / "job.inp"
                 deadline = time.time() + 120
                 while time.time() < deadline and not (
                         job.is_file() and marker.is_file()):

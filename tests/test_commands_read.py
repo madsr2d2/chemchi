@@ -1789,16 +1789,16 @@ def test_check_reads_physical_cores():
     inputcheck.os.cpu_count = lambda: threads
     try:
         check("cpuinfo answers before lscpu and the 32 hardware threads",
-              inputcheck._machine_cpus() == physical,
-              f"{inputcheck._machine_cpus()}")
+              inputcheck.physical_cores() == physical,
+              f"{inputcheck.physical_cores()}")
         inputcheck._cpuinfo_text = lambda: None
         check("lscpu answers when cpuinfo is absent",
-              inputcheck._machine_cpus() == physical,
-              f"{inputcheck._machine_cpus()}")
+              inputcheck.physical_cores() == physical,
+              f"{inputcheck.physical_cores()}")
         inputcheck._lscpu_text = lambda: None
         check("os.cpu_count answers, as the old behaviour, when neither source exists",
-              inputcheck._machine_cpus() == threads,
-              f"{inputcheck._machine_cpus()}")
+              inputcheck.physical_cores() == threads,
+              f"{inputcheck.physical_cores()}")
     finally:
         inputcheck._cpuinfo_text, inputcheck._lscpu_text, inputcheck.os.cpu_count = real
 
@@ -2381,9 +2381,8 @@ def test_no_irc_reads_unverified():
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
-        check("both OptTS stages ran and no IRC did",
+        check("full OptTS ran and no IRC did",
               code == 0
-              and (folder / "scans" / name / "ts-active" / "job.out").is_file()
               and (folder / "scans" / name / "full" / "job.out").is_file()
               and not (folder / "scans" / name / "irc").exists(),
               f"{code} {(out + err)[:400]}")

@@ -158,25 +158,6 @@ class Reader:
 XTB_DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"
 
 
-def physical_cores() -> int:
-    """The machine's physical core count, as `explore.md` reads it from
-    `lscpu`: cores per socket times sockets."""
-    try:
-        text = subprocess.run(["lscpu"], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return max(1, (os.cpu_count() or 2) // 2)
-    cores = sockets = None
-    for line in text.splitlines():
-        key, _, value = line.partition(":")
-        if key.strip().startswith("Core(s) per socket"):
-            cores = int(value.strip() or 0) or None
-        elif key.strip().startswith("Socket(s)"):
-            sockets = int(value.strip() or 0) or None
-    if cores and sockets:
-        return cores * sockets
-    return max(1, (os.cpu_count() or 2) // 2)
-
-
 def pal_value(cores: int, chains: int) -> int | None:
     """`PALn` for `chains` chains on `cores` cores: the cores divided between
     them, rounded down to a value ORCA has a keyword for (2 to 8, 16, 32, 64); below 2, none."""

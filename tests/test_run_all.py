@@ -78,8 +78,8 @@ def _conformance_suite(tmp, offender=None):
         "    print('seam ran', code)\n"
         + (offender or
            "def test_calls_the_package():\n"
-           "    from chemchi.core.inputcheck import _machine_cpus\n"
-           "    _machine_cpus()\n")
+           "    from chemchi.core.inputcheck import physical_cores\n"
+           "    physical_cores()\n")
         + "TESTS = ['test_uses_the_seam', 'test_calls_the_package']\n"
         "BLACK_BOX_TESTS = list(TESTS)\n"
         "if __name__ == '__main__':\n"
@@ -212,7 +212,7 @@ def test_conformance_fails_a_black_box_test_that_runs_package_code():
                                           "black-box test ran package code:"),
               out[-600:])
         check("the failure names the function that ran",
-              "_machine_cpus" in failure_line, failure_line)
+              "physical_cores" in failure_line, failure_line)
         check("the seam-only black-box test ran and passed",
               "seam ran 0" in out and "test_uses_the_seam" not in failure_line,
               out[-600:])

@@ -32,7 +32,6 @@ from support.fixtures import (
     bench_irc10,
     bench_pair_atoms,
     bench_pair_at,
-    bench_ts,
     explore_route,
     one_molecule_plan,
     one_molecule_rigid_folder,
@@ -395,13 +394,14 @@ def test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start():
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
         folder_path = folder / "scans" / exshared.scan_folder_name(grid)
-        guess = (folder_path / "ts-active" / "guess.xyz").read_text()
+        guess = (folder_path / "full" / "guess.xyz").read_text()
         record = (folder_path / "pass.json")
-        check("the route runs and starts TS-active from the grid's guess",
+        inp = (folder_path / "full" / "job.inp").read_text()
+        check("the route runs and starts full OptTS directly from the grid's guess",
               code == 0 and guess.splitlines()[1] == "the grid's guess"
-              and "TS_Active_Atoms { 0 5 } end"
-              in (folder_path / "ts-active" / "job.inp").read_text(),
-              f"{code} {guess.splitlines()[:2]} {(out + err)[-400:]}")
+              and not (folder_path / "ts-active").exists()
+              and "MaxIter 300" in inp and "Recalc_Hess 40" in inp,
+              f"{code} {guess.splitlines()[:2]} {inp} {(out + err)[-400:]}")
         check("a converging guess records start guess in pass.json",
               record.is_file()
               and json.loads(record.read_text()).get("start") == "guess",
@@ -470,8 +470,9 @@ def test_an_unconverged_full_optts_retries_once_from_its_lowest_gradient_geometr
               "steps aside as full-unconverged",
               code == 0 and first.is_file() and "Recalc_Hess 40" in first.read_text(),
               f"{code} {text[-400:]}")
-        check("the retry recomputes it every 20 cycles",
-              retry.is_file() and "Recalc_Hess 20" in retry.read_text(),
+        check("the retry caps at 100 cycles and recomputes Hessian every 40",
+              retry.is_file() and "MaxIter 100" in retry.read_text()
+              and "Recalc_Hess 40" in retry.read_text(),
               retry.read_text() if retry.is_file() else "absent")
         guess = (base / "full" / "guess.xyz").read_text().splitlines()
         wanted = bench_pair_at(1.60)
@@ -524,51 +525,62 @@ def test_the_lowest_gradient_geometry_reads_every_cycle():
               exroute.lowest_gradient_geometry(out) == [], "")
 
 
-def test_a_failed_ts_active_retries_once_from_the_next_path_point():
-    print("\nts: a failed TS-active retries once from the next point on the "
-          "product side and records start retry")
+def test_failed_optts_attempts_cap_at_two_while_irc_step_asides_keep_going():
+    print("\nattempts: failed OptTS attempts cap at 2 while IRC step-asides stay exempt")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        atoms = _heavy_pair_atoms(4.0)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_heavy_pair_atoms(2.0)],
-            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                           _heavy_pair_atoms(2.0)[5:]))
+            poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
-        modes = {name: "interior",
-                 **{f"{name}/row-{index}": "first"
-                    for index in range(grid["axes"][0]["points"])}}
-        modes[f"{name}/row-{grid['axes'][0]['points'] // 2}"] = "retry"
+        outer, inner = grid["axes"][0], grid["axes"][1]
+        energies = {name: [-20.001] * outer["points"]}
+        for row in range(outer["points"]):
+            values = [-20.001] * inner["points"]
+            if row == 5:
+                values = [-19.90] * inner["points"]
+                for column, energy in ((1, -19.99), (3, -19.98), (5, -19.97)):
+                    values[column] = energy
+            energies[f"{name}/row-{row}"] = values
+        modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
-        bench_ts(prepared, f"scans/{name}/ts-active-retry", bench_pair_at(1.60),
-                 imaginary=(-150.0,))
-        (prepared / "scans" / name / "ts-active-retry" / "job.hess").write_text(
-            "$hessian\n$end\n")
         saved = os.environ.get("CHEMCHI_TEST_FAIL")
-        os.environ["CHEMCHI_TEST_FAIL"] = f"scans/{name}/ts-active"
+        os.environ["CHEMCHI_TEST_FAIL"] = f"scans/{name}/full"
         try:
-            with _route_env(root, folder, prepared, modes):
-                code, out, err = explore_route(
-                    root, folder, "--ts", "--orca", str(standins["orca"]),
-                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
-                    "--cores", "1")
+            with _scan_energies(root, energies):
+                with _route_env(root, folder, prepared, modes):
+                    code, out, err = explore_route(
+                        root, folder, "--ts", "--orca", str(standins["orca"]),
+                        "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                        "--cores", "1")
         finally:
             if saved is None:
                 os.environ.pop("CHEMCHI_TEST_FAIL", None)
             else:
                 os.environ["CHEMCHI_TEST_FAIL"] = saved
-        retry = folder / "scans" / name / "ts-active-retry"
-        record = folder / "scans" / name / "pass.json"
-        check("the retry folder exists and the pass names start retry",
-              retry.is_dir() and record.is_file()
-              and json.loads(record.read_text()).get("start") == "retry",
-              f"{retry.exists()} {record.read_text() if record.is_file() else ''} "
+        grid_folder = folder / "scans" / name
+        record = json.loads((grid_folder / "grid.json").read_text())
+        attempts = len(exroute.attempt_indices(grid_folder)) + 1
+        check("three guesses ran only two failed OptTS attempts and noted the cap",
+              code == 0 and len(record["guesses"]) == 3 and attempts == 2
+              and "2 failed OptTS attempts; skipping remaining guesses" in (out + err),
+              f"{code} {len(record['guesses'])} guesses, {attempts} attempts "
               f"{(out + err)[-400:]}")
+        # An attempt moved aside with an irc/ folder (NO_CHANGE / ION_PAIR)
+        # does not count toward the failed-OptTS cap.
+        synthetic = root / "irc-exempt"
+        (synthetic / "attempt-1" / "irc").mkdir(parents=True)
+        (synthetic / "attempt-2" / "irc").mkdir(parents=True)
+        (synthetic / "attempt-3" / "full").mkdir(parents=True)
+        check("IRC step-asides do not consume the failed-OptTS budget",
+              exroute._failed_attempts(synthetic) == 1,
+              f"{exroute._failed_attempts(synthetic)}")
 
 
 def _row_folders(folder, name):
@@ -637,9 +649,7 @@ def test_a_failed_attempt_moves_aside_and_the_next_guess_runs():
         marker = root / "failed-once"
         saved = os.environ.get("CHEMCHI_TEST_FAIL_ONCE")
         saved_marker = os.environ.get("CHEMCHI_TEST_FAIL_ONCE_MARKER")
-        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = (
-            f"scans/{name}/ts-active,scans/{name}/ts-active-retry,"
-            f"scans/{name}/full")
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"scans/{name}/full"
         os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(marker)
         try:
             with _scan_energies(root, energies):
@@ -659,13 +669,12 @@ def test_a_failed_attempt_moves_aside_and_the_next_guess_runs():
                 os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = saved_marker
         grid_folder = folder / "scans" / name
         profile = exroute.read_scan_profile(grid_folder / "row-5" / "xtbscan.log")
-        first = read_xyz(grid_folder / "attempt-1" / "ts-active" / "guess.xyz")
-        second = read_xyz(grid_folder / "ts-active" / "guess.xyz")
+        first = read_xyz(grid_folder / "attempt-1" / "full" / "guess.xyz")
+        second = read_xyz(grid_folder / "full" / "guess.xyz")
         record = grid_folder / "pass.json"
         saved_pass = json.loads(record.read_text()) if record.is_file() else {}
         check("attempt 1's folders moved aside",
-              code == 0 and (grid_folder / "attempt-1" / "ts-active").is_dir()
-              and (grid_folder / "attempt-1" / "full").is_dir(),
+              code == 0 and (grid_folder / "attempt-1" / "full").is_dir(),
               f"{code} {(out + err)[-400:]}")
         check("attempt 2 starts from guess 2's geometry and attempt 1 from "
               "guess 1's",
@@ -959,7 +968,7 @@ def test_a_hydrogen_grid_with_no_change_rescans_on_the_long_donor_end():
         frames = exroute.read_scan_profile(
             grid_folder / "long-donor" / "xtbscan.log")
         column = record["guesses"][0]["point"][1] if record.get("guesses") else 0
-        started = read_xyz(grid_folder / "ts-active" / "guess.xyz")
+        started = read_xyz(grid_folder / "full" / "guess.xyz")
         check("attempt 2 starts from the long-donor scan's guess frame",
               bool(frames) and _same_atoms(started, frames[column][1]),
               f"{started[:2]} {frames[column][1][:2] if frames else None}")
@@ -1068,9 +1077,7 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
         marker = root / "failed-once"
         saved = os.environ.get("CHEMCHI_TEST_FAIL_ONCE")
         saved_marker = os.environ.get("CHEMCHI_TEST_FAIL_ONCE_MARKER")
-        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = (
-            f"scans/{name}/ts-active,scans/{name}/ts-active-retry,"
-            f"scans/{name}/full")
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"scans/{name}/full"
         os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(marker)
         try:
             with _scan_energies(root, energies):
@@ -1167,11 +1174,9 @@ def test_a_rerun_continues_the_attempt_it_stopped_in():
                 "CHEMCHI_TEST_SLEEP_IN", "CHEMCHI_TEST_SLEEP_WHEN",
                 "CHEMCHI_TEST_SLEEP_MARKER")
         saved = {key: os.environ.get(key) for key in keys}
-        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = (
-            f"scans/{name}/ts-active,scans/{name}/ts-active-retry,"
-            f"scans/{name}/full")
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"scans/{name}/full"
         os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(fail_marker)
-        os.environ["CHEMCHI_TEST_SLEEP_IN"] = f"scans/{name}/ts-active"
+        os.environ["CHEMCHI_TEST_SLEEP_IN"] = f"scans/{name}/full"
         os.environ["CHEMCHI_TEST_SLEEP_WHEN"] = str(
             folder / "scans" / name / "attempt-1")
         os.environ["CHEMCHI_TEST_SLEEP_MARKER"] = str(sleep_marker)
@@ -1191,7 +1196,7 @@ def test_a_rerun_continues_the_attempt_it_stopped_in():
             if not calls.is_file():
                 return []
             return [line for line in calls.read_text().splitlines()
-                    if Path(line.split("|")[1]).name in ("ts-active", "full")]
+                    if Path(line.split("|")[1]).name == "full"]
 
         before = len(jobs())
         with _scan_energies(root, energies):
@@ -1208,9 +1213,9 @@ def test_a_rerun_continues_the_attempt_it_stopped_in():
               code == 0 and saved_pass.get("attempt") == 2
               and not (grid_folder / "attempt-2").exists(),
               f"{code} {saved_pass.get('attempt')} {(out2 + err2)[-400:]}")
-        check("the rerun runs attempt 2's two ORCA jobs and attempt 1's none",
-              after - before == 2 and before > 0,
-              f"{before} -> {after} TS-active and full calls")
+        check("the rerun runs attempt 2's full ORCA job and attempt 1's none",
+              after - before == 1 and before > 0,
+              f"{before} -> {after} full calls")
 
 
 def test_early_stop_runs_no_row_after_the_stopping_row():
@@ -1722,7 +1727,7 @@ def test_rows_run_in_parallel_across_the_workers():
                 code, out, err = explore_route(
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
-                    "--cores", "4")
+                    "--cores", "2")
         finally:
             if saved is None:
                 os.environ.pop("ROUTE_XTB_TIMES", None)
@@ -1756,58 +1761,47 @@ def test_rows_run_in_parallel_across_the_workers():
         check("the route ran", code == 0, f"{code} {(out + err)[-300:]}")
 
 
-def test_a_failed_retry_falls_back_to_the_guess():
-    print("\nretry: a retry that also fails starts the full stage from the "
-          "grid's guess")
-    import json
-    import tempfile
-    from pathlib import Path
+def test_stage_resource_policy_blocktime_and_core_detection():
+    print("\nresources: per-stage workers/threads, KMP_BLOCKTIME, and physical_cores")
+    from chemchi.core import inputcheck
 
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _two_heavy_entry(),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_heavy_pair_atoms(2.0)],
-            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                           _heavy_pair_atoms(2.0)[5:]))
-        grid = plan["grids"][0]
-        name = exshared.scan_folder_name(grid)
-        modes = {name: "interior",
-                 **{f"{name}/row-{index}": "first"
-                    for index in range(grid["axes"][0]["points"])}}
-        modes[f"{name}/row-{grid['axes'][0]['points'] // 2}"] = "retry"
-        prepared = _route_prepare(root, folder, plan, modes)
-        bench_ts(prepared, f"scans/{name}/ts-active-retry",
-                 bench_pair_at(1.60), imaginary=(-150.0,))
-        (prepared / "scans" / name / "ts-active-retry" / "job.hess").write_text(
-            "$hessian\n$end\n")
-        saved = os.environ.get("CHEMCHI_TEST_FAIL_IF")
-        os.environ["CHEMCHI_TEST_FAIL_IF"] = "TS_Active_Atoms"
-        try:
-            with _route_env(root, folder, prepared, modes):
-                code, out, err = explore_route(
-                    root, folder, "--ts", "--orca", str(standins["orca"]),
-                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
-                    "--cores", "1")
-        finally:
-            if saved is None:
-                os.environ.pop("CHEMCHI_TEST_FAIL_IF", None)
-            else:
-                os.environ["CHEMCHI_TEST_FAIL_IF"] = saved
-        record = folder / "scans" / name / "pass.json"
-        full = folder / "scans" / name / "full" / "guess.xyz"
-        check("the full stage starts from the guess and pass.json says so",
-              record.is_file()
-              and json.loads(record.read_text()).get("start") == "guess"
-              and full.is_file()
-              and full.read_text().splitlines()[1] == "the grid's guess",
-              f"{record.is_file()} "
-              f"{json.loads(record.read_text()).get('start') if record.is_file() else None} "
-              f"{full.read_text().splitlines()[:2] if full.is_file() else None} "
-              f"{(out + err)[-300:]}")
-        check("both TS-active runs failed", code == 0,
-              f"{code} {(out + err)[-300:]}")
+    check("stage_resources handles empty, full, partial, and >8-core single-job units",
+          exshared.stage_resources(0, 8) == (0, 1)
+          and exshared.stage_resources(8, 8) == (8, 1)
+          and exshared.stage_resources(12, 8) == (8, 1)
+          and exshared.stage_resources(3, 8) == (3, 2)
+          and exshared.stage_resources(1, 8) == (1, 8)
+          and exshared.stage_resources(1, 16) == (1, 8))
+    base = {"PATH": "/usr/bin"}
+    e1 = exshared.child_env(base, 1)
+    e2 = exshared.child_env(base, 2)
+    e_set = exshared.child_env({**base, "KMP_BLOCKTIME": "5"}, 4)
+    e_empty = exshared.child_env({**base, "KMP_BLOCKTIME": ""}, 4)
+    check("KMP_BLOCKTIME is added only for multi-thread unset envs, never mutating base",
+          "KMP_BLOCKTIME" not in base
+          and "KMP_BLOCKTIME" not in e1 and e1["OMP_NUM_THREADS"] == "1"
+          and e2.get("KMP_BLOCKTIME") == "100000" and e2["OMP_NUM_THREADS"] == "2"
+          and e_set.get("KMP_BLOCKTIME") == "5"
+          and e_empty.get("KMP_BLOCKTIME") == "",
+          f"{e1} {e2} {e_set} {e_empty}")
+    saved = os.environ.get("CHEMCHI_MACHINE_CPUS")
+    try:
+        os.environ["CHEMCHI_MACHINE_CPUS"] = "6"
+        pos = inputcheck.physical_cores()
+        os.environ["CHEMCHI_MACHINE_CPUS"] = "0"
+        zero = inputcheck.physical_cores()
+        os.environ["CHEMCHI_MACHINE_CPUS"] = "-3"
+        neg = inputcheck.physical_cores()
+        os.environ["CHEMCHI_MACHINE_CPUS"] = "nope"
+        bad = inputcheck.physical_cores()
+    finally:
+        if saved is None:
+            os.environ.pop("CHEMCHI_MACHINE_CPUS", None)
+        else:
+            os.environ["CHEMCHI_MACHINE_CPUS"] = saved
+    check("physical_cores honours positive override and falls through on non-positive/invalid",
+          pos == 6 and (zero or 0) > 0 and (neg or 0) > 0 and (bad or 0) > 0,
+          f"{pos} {zero} {neg} {bad}")
 
 
 def _two_start_folder(root):
@@ -1872,9 +1866,9 @@ def test_a_failed_grid_starts_no_optts():
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(failing), "--crest", str(standins["crest"]),
                 "--cores", "1")
-        active = folder / "scans" / name / "ts-active"
-        check("a failed grid starts no OptTS", code == 0 and not active.is_dir(),
-              f"{code} {active.is_dir()} {(out + err)[-300:]}")
+        full = folder / "scans" / name / "full"
+        check("a failed grid starts no OptTS", code == 0 and not full.is_dir(),
+              f"{code} {full.is_dir()} {(out + err)[-300:]}")
 
 
 def test_the_funnel_counts_distinct_ordered_driver_lists():
@@ -1974,7 +1968,7 @@ def test_the_stopping_row_is_the_third_row():
             code, out, err = explore_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
-                "--cores", "2")
+                "--cores", "1")
         rows = sorted(path.name for path in
                       (folder / "scans" / name).glob("row-*"))
         record = json.loads((folder / "scans" / name / "grid.json").read_text())
@@ -2436,65 +2430,44 @@ $end
           "concerted $scan", written == expected, written)
 
 
-def test_a_ts_active_that_never_converges_is_noted_once_per_grid():
-    print("\nnote: a grid whose TS-active stage never converges carries the "
-          "note once across its attempts and retries")
+def test_resumed_optts_preserves_pal_and_refuses_over_budget():
+    print("\nresources: resumed ORCA input keeps its %pal bytes and refuses over-budget --cores")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        atoms = _heavy_pair_atoms(4.0)
         folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _two_heavy_entry(),
+            root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+            poses=[bench_pair_at(2.0)])
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
-        outer, inner = grid["axes"][0], grid["axes"][1]
-        energies = {name: [-20.001] * outer["points"]}
-        for row in range(outer["points"]):
-            values = [-20.001] * inner["points"]
-            if row == 5:
-                values = [-19.90] * inner["points"]
-                for column, energy in ((1, -19.99), (3, -19.98), (5, -19.97)):
-                    values[column] = energy
-            energies[f"{name}/row-{row}"] = values
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
-        for stage in ("ts-active", "ts-active-retry"):
-            job = bench_ts(prepared, f"scans/{name}/{stage}",
-                           bench_pair_at(1.60), imaginary=(-150.0,))
-            (job / "job.hess").write_text("$hessian\n$end\n")
-            text = (job / "job.out").read_text()
-            (job / "job.out").write_text(text.replace(
-                "THE OPTIMIZATION HAS CONVERGED", "STILL OPTIMISING"))
-        saved = os.environ.get("CHEMCHI_TEST_FAIL")
-        os.environ["CHEMCHI_TEST_FAIL"] = f"scans/{name}/full"
-        try:
-            with _scan_energies(root, energies):
-                with _route_env(root, folder, prepared, modes):
-                    code, out, err = explore_route(
-                        root, folder, "--ts", "--orca", str(standins["orca"]),
-                        "--xtb", str(xtb), "--crest", str(standins["crest"]),
-                        "--cores", "1")
-        finally:
-            if saved is None:
-                os.environ.pop("CHEMCHI_TEST_FAIL", None)
-            else:
-                os.environ["CHEMCHI_TEST_FAIL"] = saved
-        record = json.loads((folder / "scans" / name / "grid.json").read_text())
-        attempts = len(exroute.attempt_indices(folder / "scans" / name)) + 1
-        phrase = "TS-active stage did not converge"
-        document = (folder / "explore.md").read_text()
-        check("the grid made three guesses and ran three attempts",
-              len(record["guesses"]) == 3 and attempts == 3,
-              f"{len(record['guesses'])} guesses, {attempts} attempts "
-              f"{(out + err)[-300:]}")
-        check("the command's output carries the note once",
-              out.count(phrase) == 1, f"{out.count(phrase)} in {out[-600:]}")
-        check("explore.md carries the note once",
-              document.count(phrase) == 1, f"{document.count(phrase)}")
+        full_dir = folder / "scans" / name / "full"
+        full_dir.mkdir(parents=True, exist_ok=True)
+        preserved = "%pal\n  nprocs 4\nend\n! XTB OptTS Freq\n* xyzfile 0 1 guess.xyz\n"
+        (full_dir / "job.inp").write_text(preserved)
+        with _route_env(root, folder, prepared, modes):
+            code_bad, out_bad, err_bad = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "2")
+        check("over-budget preserved input is refused before running and bytes stay intact",
+              code_bad != 0
+              and "requests 4 threads, exceeding --cores 2" in (out_bad + err_bad)
+              and (full_dir / "job.inp").read_text() == preserved,
+              f"{code_bad} {(out_bad + err_bad)[-400:]}")
+        with _route_env(root, folder, prepared, modes):
+            code_ok, out_ok, err_ok = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "4")
+        check("sufficient --cores runs and preserves the original input bytes",
+              code_ok == 0 and (full_dir / "job.inp").read_text() == preserved
+              and (folder / "scans" / name / "pass.json").is_file(),
+              f"{code_ok} {(out_ok + err_ok)[-400:]}")
 
 
 def test_a_replan_keeps_two_candidates_grids_on_one_start_apart():
@@ -2629,7 +2602,7 @@ def test_the_candidate_breaking_the_weakest_bonds_stands_for_its_driver_set():
 BLACK_BOX_TESTS = [
     "test_plan_writes_one_grid_per_start_with_the_worst_case_point_count",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
-    "test_a_failed_ts_active_retries_once_from_the_next_path_point",
+    "test_resumed_optts_preserves_pal_and_refuses_over_budget",
     "test_early_stop_runs_no_row_after_the_stopping_row",
     "test_raising_the_ceiling_runs_only_the_not_computed_rows",
     "test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it",
@@ -2637,7 +2610,6 @@ BLACK_BOX_TESTS = [
     "test_a_grid_whose_xtb_failed_reads_job_failed",
     "test_a_sigterm_during_a_two_axis_grid_ends_the_route",
     "test_rows_run_in_parallel_across_the_workers",
-    "test_a_failed_retry_falls_back_to_the_guess",
     "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
     "test_a_failed_grid_starts_no_optts",
     "test_the_funnel_counts_distinct_ordered_driver_lists",
@@ -2672,7 +2644,7 @@ TESTS = [
     "test_plan_writes_one_grid_per_start_with_the_worst_case_point_count",
     "test_a_replan_keeps_two_candidates_grids_on_one_start_apart",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
-    "test_a_failed_ts_active_retries_once_from_the_next_path_point",
+    "test_failed_optts_attempts_cap_at_two_while_irc_step_asides_keep_going",
     "test_a_failed_attempt_moves_aside_and_the_next_guess_runs",
     "test_an_attempt_that_passes_runs_no_second_attempt",
     "test_a_saddle_with_no_change_steps_aside_and_the_next_guess_runs",
@@ -2700,7 +2672,7 @@ TESTS = [
     "test_a_grid_whose_xtb_failed_reads_job_failed",
     "test_a_sigterm_during_a_two_axis_grid_ends_the_route",
     "test_rows_run_in_parallel_across_the_workers",
-    "test_a_failed_retry_falls_back_to_the_guess",
+    "test_stage_resource_policy_blocktime_and_core_detection",
     "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
     "test_a_failed_grid_starts_no_optts",
     "test_the_funnel_counts_distinct_ordered_driver_lists",
@@ -2718,7 +2690,7 @@ TESTS = [
     "test_formed_reads_the_h_acceptor_pair_and_never_the_donor",
     "test_the_donor_pair_is_never_a_driver",
     "test_a_hydrogen_axis_input_names_both_distances_and_the_held_pair",
-    "test_a_ts_active_that_never_converges_is_noted_once_per_grid",
+    "test_resumed_optts_preserves_pal_and_refuses_over_budget",
     "test_an_unconverged_full_optts_retries_once_from_its_lowest_gradient_geometry",
     "test_a_spent_retry_is_not_run_again",
     "test_the_lowest_gradient_geometry_reads_every_cycle",

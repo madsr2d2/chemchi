@@ -1749,10 +1749,10 @@ source = os.path.join(prepared, relative) if prepared else ""
 if source and not os.path.isdir(source):
     source = os.path.join(prepared, drivers_alias(relative))
 first_try = (os.path.isfile("job.inp")
-             and "Recalc_Hess 40" in open("job.inp").read())
+             and "MaxIter 300" in open("job.inp").read())
 if source and first_try and os.path.isfile(os.path.join(source, "unconverged.out")):
-    # The first full OptTS runs out of cycles; the retry, whose input
-    # recomputes its Hessian every 20 cycles, gets the prepared converged run.
+    # The first full OptTS runs out of cycles (MaxIter 300); the retry
+    # (MaxIter 100) gets the prepared converged run.
     shutil.copy2(os.path.join(source, "unconverged.out"), "job.out")
     sys.exit(0)
 first = source + "-first" if source else ""
