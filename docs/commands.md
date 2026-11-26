@@ -1065,8 +1065,9 @@ options:
 
 ```
 usage: chemchi explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] [--status | --plan | --ts] [--all]
-                       [--solvent NAME] [--ceiling KJ] [--starts N] [--every-candidate]
+                       [--quiet-after S] [--no-cache]
+                       [--status | --species | --plan | --ts] [--all] [--solvent NAME]
+                       [--ceiling KJ] [--starts N] [--every-candidate]
                        [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] [--crest-floor N]
                        [--refresh-crest A|B|all] [--no-irc] [--no-early-stop]
                        [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
@@ -1091,6 +1092,8 @@ options:
                         state cache
   --status              print where the folder stands: the Candidates with something to
                         report (--all for every row)
+  --species             print the distinct verified species and reaction edges found in
+                        the folder
   --plan                run the conformer search, the reference and, for two partners,
                         build each Candidate's Aligned ECs, then plan the Coordinate
                         grids; a one-molecule plan uses its conformers as the Start

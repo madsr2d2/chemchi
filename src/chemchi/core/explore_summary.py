@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import candidates, chain, explore_records as exrecords
+from . import explore_network as exnetwork
 from . import explore_ranked as exranked
 from . import explore_status as exstatus
 from . import explore_kept as exkept
@@ -60,6 +61,10 @@ def write_route_table(folder: Path, document: candidates.Candidates | dict,
     if index is None:
         raise failure or exranked.RankError("the ranked view has no index")
     exranked.rebuild_view(folder, index)
+    exnetwork.write_species_summary(
+        folder,
+        exnetwork.build_species_summary(
+            folder, document, plan=plan, saddles=saddles, index=index))
     return saddles
 
 

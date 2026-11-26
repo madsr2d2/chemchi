@@ -473,6 +473,63 @@ def constitution(atoms: list, charge: int, smiles_text: str | None = None,
     return result
 
 
+def _fragment_smiles(molecule: Chem.Mol,
+                     components: list[list[int]]) -> list[str | None]:
+    """Each connected component's canonical SMILES when RDKit can split the
+    molecule along its components, aligned 1-to-1 with `components`."""
+    mapping: list[list[int]] = []
+    fragments = Chem.GetMolFrags(molecule, asMols=True, sanitizeFrags=False,
+                                 fragsMolAtomMapping=mapping)
+    by_atoms: dict[tuple[int, ...], str] = {}
+    for fragment, indices in zip(fragments, mapping):
+        try:
+            bare = Chem.RemoveHs(fragment, sanitize=False)
+            by_atoms[tuple(sorted(int(i) for i in indices))] = Chem.MolToSmiles(bare)
+        except Exception:
+            continue
+    return [by_atoms.get(tuple(component)) for component in components]
+
+
+def species_metadata(atoms: list, charge: int | None,
+                     smiles_text: str | None = None) -> dict:
+    """Compact chemical metadata for one geometry under the package's one bond
+    rule: Hill formula, fragment breakdown, and RDKit canonical SMILES,
+    fixed-H InChIKey and CIP stereocentres when bond-order perception succeeds.
+    Perception failure leaves the connectivity facts intact and sets RDKit
+    fields to None without raising."""
+    bond_list = bonds(atoms)
+    components = _components(bond_list, len(atoms))
+    fragments = [{"formula": formula(atoms, component),
+                  "atom_count": len(component), "smiles": None}
+                 for component in components]
+    meta: dict = {
+        "formula": formula(atoms),
+        "fragments": fragments,
+        "smiles": None,
+        "inchikey_fixed_h": None,
+        "stereocentres": None,
+    }
+    if charge is None or not atoms:
+        return meta
+    warnings: list[str] = []
+    molecule, bond_orders_source, _route = _molecule(
+        atoms, int(charge), smiles_text, warnings)
+    if bond_orders_source is None or molecule is None:
+        return meta
+    with rdBase.BlockLogs():
+        try:
+            bare = Chem.RemoveHs(molecule)
+            meta["smiles"] = Chem.MolToSmiles(bare)
+            meta["inchikey_fixed_h"] = Chem.MolToInchiKey(bare, options="/FixedH")
+            meta["stereocentres"] = _stereocentres(molecule, warnings)
+            frag_smiles = _fragment_smiles(molecule, components)
+            for item, smi in zip(fragments, frag_smiles):
+                item["smiles"] = smi
+        except Exception:
+            return meta
+    return meta
+
+
 @dataclass(frozen=True)
 class Group:
     """One catalogue row: its name, SMARTS, the positions a match must still

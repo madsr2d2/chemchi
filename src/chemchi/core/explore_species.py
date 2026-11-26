@@ -3,6 +3,8 @@ graphs, the species a set reaches, and sameness across Candidates.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Iterable
 
@@ -206,6 +208,105 @@ def species_of(elements: list, bonds: list | set) -> Species | None:
     if elements is None or bonds is None:
         return None
     return Species(_components(elements, bonds))
+
+
+def _refine_component_colours(adj: list[tuple[int, ...]],
+                              initial: list) -> list[int]:
+    """WL-1 colour refinement on one connected component starting from
+    `initial` vertex colours."""
+    refined: list = list(initial)
+    while True:
+        signatures = [
+            (refined[i], tuple(sorted(refined[j] for j in adj[i])))
+            for i in range(len(adj))]
+        classes = {sig: idx for idx, sig in enumerate(sorted(set(signatures)))}
+        next_refined = [classes[sig] for sig in signatures]
+        if next_refined == refined:
+            return next_refined
+        refined = next_refined
+
+
+def _ordered_form(labels: tuple[str, ...], adj: list[tuple[int, ...]],
+                  order: list[int]) -> tuple:
+    """Canonical `(labels, edges)` tuple for a concrete vertex permutation."""
+    place = {vertex: index for index, vertex in enumerate(order)}
+    edges = sorted((min(place[u], place[v]), max(place[u], place[v]))
+                   for u in range(len(labels)) for v in adj[u] if u < v)
+    return tuple(labels[v] for v in order), tuple(edges)
+
+
+def _twin_representatives(elems: tuple[str, ...], adj: list[tuple[int, ...]],
+                          members: list[int]) -> list[int]:
+    """Keep one representative per structural twin `(element, neighbours)` so
+    symmetric degree-1 leaves (e.g. methyl H atoms) do not branch."""
+    representatives: list[int] = []
+    seen_twins: set[tuple] = set()
+    for vertex in members:
+        twin = (elems[vertex], adj[vertex])
+        if twin not in seen_twins:
+            seen_twins.add(twin)
+            representatives.append(vertex)
+    return representatives
+
+
+def _colour_groups(colours: list[int]) -> dict[int, list[int]]:
+    groups: dict[int, list[int]] = {}
+    for index, colour in enumerate(colours):
+        groups.setdefault(colour, []).append(index)
+    return groups
+
+
+def _canonical_search(elems: tuple[str, ...], adj: list[tuple[int, ...]],
+                      colours: list[int], budget: list[int]) -> tuple:
+    count = len(elems)
+    groups = _colour_groups(colours)
+    if len(groups) == count:
+        order = [groups[colour][0] for colour in sorted(groups)]
+        return _ordered_form(elems, adj, order)
+    if budget[0] <= 0:
+        order = sorted(range(count), key=lambda i: (colours[i], i))
+        return _ordered_form(elems, adj, order)
+    chosen = min((c for c, members in groups.items() if len(members) > 1),
+                 key=lambda c: (len(groups[c]), c))
+    best: tuple | None = None
+    for idx, vertex in enumerate(_twin_representatives(elems, adj, groups[chosen])):
+        if idx > 0:
+            budget[0] -= 1
+        split = [c * 2 + (0 if i == vertex else 1) for i, c in enumerate(colours)]
+        candidate = _canonical_search(
+            elems, adj, _refine_component_colours(adj, split), budget)
+        if best is None or candidate < best:
+            best = candidate
+    assert best is not None
+    return best
+
+
+def canonical_molecule_key(labels: tuple[str, ...] | list[str],
+                           bonds: tuple[tuple[int, int], ...] | list) -> tuple:
+    """Deterministic canonical `(labels, edges)` representation of one
+    connected molecular bond graph, invariant to atom numbering."""
+    elems = tuple(str(label) for label in labels)
+    neighbours: list[set[int]] = [set() for _ in range(len(elems))]
+    for one, other in bonds:
+        if one != other:
+            neighbours[one].add(other)
+            neighbours[other].add(one)
+    adj = [tuple(sorted(items)) for items in neighbours]
+    initial = _refine_component_colours(adj, list(elems))
+    return _canonical_search(elems, adj, initial, [256])
+
+
+def species_id(species: Species, charge: int | None,
+               mult: int | None) -> str:
+    """Stable cross-folder identifier for a species keyed by its canonical
+    connectivity graph (one bond rule) plus `(charge, mult)`."""
+    components = sorted(canonical_molecule_key(labels, bond_pairs)
+                        for labels, bond_pairs in species.molecules)
+    payload = json.dumps(
+        {"charge": charge, "mult": mult, "components": components},
+        separators=(",", ":"))
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return f"sp_{digest[:16]}"
 
 def reactant_species(document: Candidates | dict) -> Species:
     """The reactants' species from the partners' own `elements` and `bonds`,

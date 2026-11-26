@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import bondset, chain
+from ...core import explore_network as exnetwork
 from ...core import explore_plan as explantier
 from ...core import explore_planning as explanning
 from ...core import explore_records as exrecords
@@ -56,6 +57,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     tier.add_argument("--status", action="store_true",
                       help="print where the folder stands: the Candidates with "
                            "something to report (--all for every row)")
+    tier.add_argument("--species", action="store_true",
+                      help="print the distinct verified species and reaction "
+                           "edges found in the folder")
     tier.add_argument("--plan", action="store_true",
                       help="run the conformer search, the reference and, for two "
                            "partners, build each Candidate's Aligned ECs, then plan "
@@ -127,8 +131,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
 
 def _read(args) -> ExploreRequest:
     """The command line as the request a tier runs with."""
-    if not (args.plan or args.ts or args.status or args.push):
-        raise UsageError("one of the arguments --status --plan --ts is required")
+    if not (args.plan or args.ts or args.status or args.species or args.push):
+        raise UsageError(
+            "one of the arguments --status --species --plan --ts is required")
     common = read_common(args)
     return ExploreRequest(root=common.root, liveness=common.liveness,
                              quiet_after=common.quiet_after,
@@ -138,6 +143,7 @@ def _read(args) -> ExploreRequest:
                              plan=args.plan, push=args.push, ts=args.ts,
                              no_irc=args.no_irc,
                              no_early_stop=args.no_early_stop,
+                             species=args.species,
                              solvent=args.solvent,
                              ceiling=args.ceiling, starts=args.starts,
                              every_candidate=args.every_candidate,
@@ -264,6 +270,44 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
     return lines
 
 
+def _species_lines(summary: dict) -> list[str]:
+    """Compact human- and agent-readable summary of distinct verified species
+    and reaction edges in one Reaction folder."""
+    layer = summary["layer"]
+    species = summary["species"]
+    edges = summary["edges"]
+    reachable = sum(1 for row in species if row["reachable"])
+    charge = "?" if layer["charge"] is None else str(layer["charge"])
+    mult = "?" if layer["mult"] is None else str(layer["mult"])
+    solvent = layer["solvent"] or "gas"
+    lines = [
+        f"species: {len(species)} ({reachable} reachable) \u00b7 "
+        f"edges: {len(edges)} \u00b7 {layer['formula'] or '?'} "
+        f"(charge {charge}, mult {mult}) \u00b7 {layer['method']} / {solvent}"
+    ]
+    for row in species:
+        if row["is_start"]:
+            tag = "start"
+        elif row["reachable"] and row["min_height_kj"] is not None:
+            tag = f"{row['min_height_kj']:+.1f} kJ/mol"
+        elif row["reachable"]:
+            tag = "reachable"
+        else:
+            tag = "unreached"
+        frags = " + ".join(frag["formula"] for frag in row["fragments"]) or row["formula"]
+        parts = [f"{tag:<13s}", row["id"], frags]
+        if row["smiles"]:
+            parts.append(row["smiles"])
+        if row["energy_eh"] is not None:
+            parts.append(f"E={row['energy_eh']:.6f} Eh")
+        if not row["reachable"] and row["min_barrier_kj"] is not None:
+            parts.append(f"barrier {row['min_barrier_kj']:+.1f} kJ/mol")
+        if row["geometry"]:
+            parts.append(row["geometry"])
+        lines.append("  ".join(parts))
+    return lines
+
+
 def _ceiling_kj(document: Candidates | dict):
     """The folder's stored ceiling in kJ/mol, rounded to 0.1, or None."""
     document = as_candidates(document)
@@ -295,6 +339,45 @@ def _refuse_misplaced(flags: ExploreRequest) -> None:
         raise UsageError("--every-candidate needs --plan")
 
 
+def _species_answer(folder: Path, document: Candidates) -> ExploreAnswer:
+    """Read-only `--species` answer for one Reaction folder."""
+    removed = exstatus.removed_chain_folder(folder)
+    if removed is not None:
+        raise UsageError(
+            f"explore --species: {removed} was made by the removed route "
+            "(the Aligned EC, push, Target complex and NEB-TS chain), "
+            "which chemchi no longer reads: start a new exploration "
+            "folder with --plan --solvent, then --ts")
+    try:
+        summary = exnetwork.species_summary_for(folder, document, strict=True)
+    except exshared.StatusRecordError as exc:
+        raise UsageError(str(exc)) from None
+    return ExploreAnswer(document={"folder": str(folder),
+                                   "tier": "species", **summary},
+                         lines=_species_lines(summary), uncapped=False)
+
+
+def _status_answer(folder: Path, document: Candidates,
+                   show_all: bool) -> ExploreAnswer:
+    """Read-only `--status` answer for one Reaction folder."""
+    removed = exstatus.removed_chain_folder(folder)
+    if removed is not None:
+        raise UsageError(
+            f"explore --status: {removed} was made by the removed route "
+            "(the Aligned EC, push, Target complex and NEB-TS chain), "
+            "which chemchi no longer reads: start a new exploration "
+            "folder with --plan --solvent, then --ts")
+    try:
+        counts = exstatus.read_status(folder, document, strict=True)
+    except exshared.StatusRecordError as exc:
+        raise UsageError(str(exc)) from None
+    lines = _status_lines(document, counts, show_all, folder)
+    return ExploreAnswer(document={"schema": STATUS_SCHEMA,
+                                   "folder": str(folder), "tier": "status",
+                                   "ceiling": _ceiling_kj(document), **counts},
+                         lines=lines, uncapped=False)
+
+
 def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
     """Run the tier the request asks for: the plan, the TS search, or a
     report of where the folder stands."""
@@ -314,22 +397,18 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
             raise UsageError("--crest-floor takes at least 1")
         _refuse_misplaced(flags)
         if flags.solvent is not None and not flags.plan:
-            raise UsageError("--solvent applies to --plan: --ts and --status "
-                             "read it from plan.json")
-        tier = "plan" if flags.plan else "ts" if flags.ts else "status"
-        if flags.plan or flags.ts or flags.status:
-            # Before anything is stored, written or started: a folder an older
-            # version made is read by no tier of this one.
+            raise UsageError("--solvent applies to --plan: --ts, --status and "
+                             "--species read it from plan.json")
+        tier = ("plan" if flags.plan else "ts" if flags.ts
+                else "species" if flags.species else "status")
+        if flags.plan or flags.ts or flags.status or flags.species:
             problem = exrecords.unsupported_tree(
-                flags.folder, plan_older_ok=not flags.status)
+                flags.folder, plan_older_ok=not (flags.status or flags.species))
             if problem is not None:
                 raise UsageError(f"explore --{tier}: {problem}: "
                                  f"{exrecords.FRESH_FOLDER}")
         owner = exroute.folder_owner(path.parent)
-        if not flags.status and owner is not None:
-            # One route owns a folder's jobs at a time. A tier that writes is
-            # refused before it stores a flag or replans under the running
-            # route, naming what holds it.
+        if not (flags.status or flags.species) and owner is not None:
             who = "a --plan" if owner == "plan" else "another --ts"
             raise UsageError(f"explore: {who} is running on {path.parent}; "
                              "wait for it, or stop it, before running a tier "
@@ -342,25 +421,10 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
                                            "candidates": len(document.candidates),
                                            "ceiling": _ceiling_kj(document), **extra},
                                  lines=lines)
+        if flags.species:
+            return _species_answer(Path(flags.folder), document)
         if flags.status:
-            removed = exstatus.removed_chain_folder(Path(flags.folder))
-            if removed is not None:
-                raise UsageError(
-                    f"explore --status: {removed} was made by the removed route "
-                    "(the Aligned EC, push, Target complex and NEB-TS chain), "
-                    "which chemchi no longer reads: start a new exploration "
-                    "folder with --plan --solvent, then --ts")
-            try:
-                counts = exstatus.read_status(Path(flags.folder), document,
-                                              strict=True)
-            except exshared.StatusRecordError as exc:
-                raise UsageError(str(exc)) from None
-            lines = _status_lines(document, counts, flags.all_rows,
-                                  Path(flags.folder))
-            return ExploreAnswer(document={"schema": STATUS_SCHEMA,
-                                           "folder": str(Path(flags.folder)), "tier": "status",
-                                           "ceiling": _ceiling_kj(document), **counts},
-                                 lines=lines, uncapped=False)
+            return _status_answer(Path(flags.folder), document, flags.all_rows)
         lines, extra = exrun.run_ts(flags, document, path)
         return ExploreAnswer(document={"folder": str(Path(flags.folder)),
                                        "tier": "ts",

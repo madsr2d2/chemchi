@@ -453,7 +453,7 @@ count.
 Every job is an ordinary folder the TUI shows. The Reaction folder holds `partners/`,
 `candidates.json`, `crest/A` and `crest/B`, `plan.json`, each Candidate's `c<N>/set.json`,
 `scans/<name>/` (the outer grid scan, one folder per row, both OptTS stages, one IRC and both ends), `reference.json`,
-`timings.jsonl` and `explore.md`; two partners add `aligned/` (one folder per start: the fit's input, the held relaxation and `start.json`), and a supplied pool is `pool/` with a `provenance.json`
+`timings.jsonl`, `species.json` (read via `chemchi explore FOLDER --species`) and `explore.md`; two partners add `aligned/` (one folder per start: the fit's input, the held relaxation and `start.json`), and a supplied pool is `pool/` with a `provenance.json`
 (`pool/conformers.xyz` for one molecule, `pool/<name>/` for a partner), not `crest`. A
 rigid one molecule's members are `conf/<N>/`.
 
