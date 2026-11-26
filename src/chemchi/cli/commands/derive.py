@@ -17,6 +17,7 @@ from typing import Callable
 
 from ...core import bondset, cresttoml, draft, explore_records, paths, runner, selection
 from ...core import commandjob
+from ...core.describe import CREST_PROTOMERS, crest_runtype
 from ...core.geometry import FileGeometry, measure, read_xyz, read_xyz_frames
 from ...core.job import Job
 from ...core.parser import GeometryPoint
@@ -191,6 +192,7 @@ class DeriveOrcaRequest:
     yes: bool
     source_text: str | None
     own_note: str | None
+    whole_system: bool = True
 
 
 @dataclass
@@ -228,6 +230,18 @@ class DeriveAnswer:
 
 # The three scan flags `derive` writes: (dest, ORCA's letter, atoms it takes).
 SCAN_KINDS = (("scan_distance", "B", 2), ("scan_angle", "A", 3), ("scan_dihedral", "D", 4))
+
+
+def _crest_protomer_delta(job: Job, point: GeometryPoint | FileGeometry) -> int:
+    """Charge shift (`+1` for protonate, `-1` for deprotonate, else `0`) when
+    `point` comes from a CREST protomer job's output ensemble."""
+    rt = crest_runtype(job)
+    if rt not in CREST_PROTOMERS:
+        return 0
+    source = getattr(point, "source", None)
+    if source in ("protonated.xyz", "deprotonated.xyz"):
+        return CREST_PROTOMERS[rt]
+    return 0
 
 
 def _scan_spec(args, point):
@@ -716,12 +730,14 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
         _same_system(template, job, point.atoms,
                      None if docker is None else docker[:2])
     source_text = None
+    protomer_delta = _crest_protomer_delta(job, point)
     if template is job and job.state.program != Program.ORCA:
         charge = job.input.charge if job.input is not None else None
         mult = job.input.mult if job.input is not None else None
         if charge is None or mult is None:
             raise UsageError("the source's charge and multiplicity are not known: "
                              "give --charge and --mult")
+        charge += protomer_delta
         line = (args.keywords or "").strip().lstrip("!").strip()
         source_text = (f"! {line}\n"
                        f"* xyzfile {charge} {mult} {job.state.stem}.xyz\n")
@@ -862,7 +878,7 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
                         after=after, qm_doc=qm_doc, qm_lines=qm_lines,
                         docker=docker, draft=args.draft, replace=args.replace,
                         no_focus=args.no_focus, yes=args.yes, source_text=source_text,
-                        own_note=args.note)
+                        own_note=args.note, whole_system=protomer_delta >= 0)
 
 
 def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
@@ -929,7 +945,8 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
             single_point=req.single_point, neb=req.neb, constraints=req.constraints,
             charge=None if req.docker is None else req.docker[0],
             mult=None if req.docker is None else req.docker[1], docker=req.docker,
-            source_text=req.source_text, own_note=req.own_note)
+            source_text=req.source_text, own_note=req.own_note,
+            whole_system=req.whole_system)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if req.no_focus else draft.FocusIntent()
@@ -1050,6 +1067,8 @@ def _read_crest(args, opts, job, loader) -> DeriveCrestRequest:  # noqa: C901, P
     # CREST simulates every atom, so a multilayer source gives its whole
     # system's Charge_Total/Mult_Total, never the `*` line's QM-region charge.
     source_charge, source_mult = docker[:2] if docker is not None else job.charge_and_mult()
+    if docker is None and source_charge is not None:
+        source_charge += _crest_protomer_delta(job, point)
     charge = args.charge if args.charge is not None else source_charge
     mult = args.mult if args.mult is not None else source_mult
     if charge is None or mult is None:

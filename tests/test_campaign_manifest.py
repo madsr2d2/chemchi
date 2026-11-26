@@ -226,7 +226,7 @@ def test_campaign_init_add_walk_and_readonly_members():
             ["--root", str(root), "campaign", "status", str(camp)])
         check("campaign status succeeds in JSON and text with 0 mismatches",
               code_st == 0 and code_txt == 0 and st_doc is not None
-              and len(st_doc["members"]) == 5 and len(st_doc["prep_edges"]) == 4
+              and len(st_doc["members"]) == 5 and len(st_doc["prep_edges"]) == 2
               and st_doc["mismatches"] == []
               and "campaign: multi-gen" in st_txt
               and "prep deprotonate" in st_txt and "prep tautomerize" in st_txt,
@@ -343,12 +343,46 @@ def test_campaign_refuses_missing_moved_or_malformed():
               f"{code3} {(out3 + err3)!r}")
 
 
+def test_derive_from_crest_deprotonate_preserves_provenance_and_charge():
+    print("\nderive: CREST deprotonate/protonate output point shifts charge and writes draft")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        eth = _camp_smiles_atoms("CCO")
+        alkoxide = _camp_smiles_atoms("CC[O-]")
+        deprot = _camp_state_job(
+            root / "deprot1", "deprotonate", eth, [(alkoxide, -11.01)],
+            {"charge": 0, "solvent": "water"})
+        (deprot / "job.out").write_text(
+            "Conformer-Rotamer Ensemble Sampling Tool\n"
+            "Command line input:\n"
+            " $ crest job.toml\n"
+            "CREST terminated normally.\n")
+        # CREST writes the energy as the first float on the comment line.
+        (deprot / "deprotonated.xyz").write_text(
+            f"{len(alkoxide)}\n-11.010000\n"
+            + "\n".join(f"{el} {x:.6f} {y:.6f} {z:.6f}"
+                        for el, x, y, z in alkoxide) + "\n")
+
+        draft_dir = root / "next_step"
+        code, doc, err = run_json(
+            ["--root", str(root), "derive", "deprot1", "--point", "1",
+             "--keywords", "! XTB Opt", "--draft", str(draft_dir), "--no-focus"])
+        inp_text = (draft_dir / "job.inp").read_text() if (draft_dir / "job.inp").is_file() else ""
+        check("derive from deprotonate succeeds with inferred charge -1, 8 atoms and provenance",
+              code == 0 and doc is not None
+              and "* xyzfile -1 1 " in inp_text
+              and "# chemchi draft: deprot1 · structure 1" in inp_text
+              and (draft_dir / "job.xyz").read_text().splitlines()[0].strip() == "8",
+              f"{code} {inp_text!r} {err!r}")
+
+
 BLACK_BOX_TESTS = []
 SLOW_TESTS = []
 TESTS = [
     "test_campaign_init_add_walk_and_readonly_members",
     "test_campaign_explicit_prep_edges_and_level_mismatch",
     "test_campaign_refuses_missing_moved_or_malformed",
+    "test_derive_from_crest_deprotonate_preserves_provenance_and_charge",
 ]
 
 

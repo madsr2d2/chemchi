@@ -31,7 +31,8 @@ _PARENT_HEADER_RE = re.compile(
     rf"^#\s*{legacy.ANY_NAME}\s+(?:crest job|draft):\s*(.+?)\s*(?:·|$)",
     re.IGNORECASE,
 )
-_POINT_HEADER_RE = re.compile(r"·\s*point\s+(\d+)\b", re.IGNORECASE)
+_POINT_HEADER_RE = re.compile(
+    r"·\s*(?:point|structure|conformer)\s+(\d+)\b", re.IGNORECASE)
 _NEW_FILE_HEADER_RE = re.compile(
     rf"^#\s*{legacy.ANY_NAME}\s+new:\s*(?!smiles\b)(.+?)\s*$",
     re.IGNORECASE,
@@ -279,6 +280,25 @@ def _enclosing_context(target: Path) -> tuple[int | None, int | None]:
     return None, None
 
 
+def _enclosing_explore_energy(target: Path, species_id: str | None) -> float | None:
+    """Look up `species_id`'s lowest known energy in an enclosing explore
+    folder's species summary when the geometry file's own comment holds none."""
+    if not species_id:
+        return None
+    for ancestor in (target.parent, *target.parents):
+        if (ancestor / "candidates.json").is_file():
+            try:
+                doc = exrecords.read_candidates(ancestor / "candidates.json")
+                summary = exnetwork.species_summary_for(ancestor, doc)
+            except Exception:
+                return None
+            for row in summary.get("species") or []:
+                if row.get("id") == species_id and row.get("energy_eh") is not None:
+                    return float(row["energy_eh"])
+            return None
+    return None
+
+
 def _inspect_xyz_endpoint(ref: str, resolved: Path, point: int | None) -> dict:
     try:
         raw_frames = geometry.read_xyz_frames(resolved)
@@ -293,13 +313,16 @@ def _inspect_xyz_endpoint(ref: str, resolved: Path, point: int | None) -> dict:
     comment, atoms = raw_frames[idx]
     charge, mult = _enclosing_context(resolved)
     formula_str, sp_id = _geometry_summary(atoms, charge, mult)
+    energy = _comment_energy(comment)
+    if energy is None:
+        energy = _enclosing_explore_energy(resolved, sp_id)
     return {
         "ref": ref,
         "species_id": sp_id,
         "formula": formula_str,
         "charge": charge,
         "mult": mult,
-        "energy_eh": _comment_energy(comment),
+        "energy_eh": energy,
     }
 
 
@@ -501,6 +524,27 @@ def _infer_prep_edge(campaign_dir: Path, child: tuple[Path, str],
     return None
 
 
+def _record_inferred_edge(edges: list[PrepEdge], edge: PrepEdge,
+                          child_kind: str, parent_kind: str) -> None:
+    """Append `edge`, or collapse a redundant `state_job[:point] -> explore`
+    edge into the existing `ancestor -> state_job` edge of the same state job
+    so one state job produces one clean preparation edge."""
+    if child_kind == "explore" and parent_kind in STATE_JOB_KINDS and edge.job:
+        _p_path, p_point = cmanifest.split_ref(edge.parent)
+        target_child = edge.parent if p_point is not None else edge.child
+        for idx, prior in enumerate(edges):
+            if prior.kind == edge.kind and prior.job == edge.job:
+                edges[idx] = PrepEdge(
+                    kind=prior.kind,
+                    parent=prior.parent,
+                    child=target_child,
+                    job=prior.job,
+                    note=prior.note,
+                )
+                return
+    edges.append(edge)
+
+
 def walk_provenance(campaign_dir: Path | str, root: Path | str,
                     member_path: Path | str) -> tuple[list[Member], list[PrepEdge]]:
     """Walk recorded provenance (`provenance.json` and `# chemchi ...` headers)
@@ -528,7 +572,7 @@ def walk_provenance(campaign_dir: Path | str, root: Path | str,
                 camp, (real, kind), (parent_target, parent_dir, parent_kind),
                 point)
             if edge is not None:
-                discovered_edges.append(edge)
+                _record_inferred_edge(discovered_edges, edge, kind, parent_kind)
         discovered_members.append(
             Member(path=cmanifest.relative_path(camp, real), kind=kind))
 
