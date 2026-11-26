@@ -69,12 +69,14 @@ ORCA is free for academic and private use only; [docs/licence-and-scope.md](docs
 
 YARP and Chemoton explore reaction networks: from reactants they enumerate and
 evaluate many elementary steps, Chemoton with a database and calculators of its
-own. chemchi's `explore` works at a smaller scale: one molecule or a pair of
-partners, one tier per command, on the ORCA, xtb and CREST you installed, with
-the costly steps waiting for a person's yes. Each command is one deterministic
-step an agent can chain, and the chemistry lives in the skill behind those
-consents. Reach for a network explorer when you want the whole network; reach
-for chemchi to watch, steer and check each step.
+own. chemchi separates the inner step from the outer strategy: `explore` runs
+one deterministic, inspectable single-step search (one molecule or two partners,
+deduplicated by Driver set) on the ORCA, xtb and CREST you installed, while the
+person and their agent frame the flask, steer multi-step branching across
+intermediates (avoiding blind $N^k$ network blow-up), and refine the competing
+saddles to DFT. Reach for a network explorer when you want exhaustive network
+growth; reach for chemchi to steer, inspect and converge a mechanism step by
+step.
 
 ## The manual
 

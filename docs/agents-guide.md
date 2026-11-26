@@ -2,6 +2,20 @@
 
 Part of the chemchi manual; the front door is [README.md](../README.md).
 
+## How a person, an agent and chemchi divide the work
+
+chemchi is built around a clean split: **deterministic tools own the combinatorial and numerical inner loops; the person and their agent own chemical framing, multi-step strategy, troubleshooting and interpretation.**
+
+| layer | who owns it | what happens |
+|---|---|---|
+| **Framing the flask** | Person + agent | Choose the chemical model before jobs run: protonation states, tautomers, counterions, explicit solvent or catalyst molecules, `--atoms` search regions on large substrates, and whether to run blind `explore` or a targeted `--mapped` / `--product` check. |
+| **1-step exploration** | Deterministic `chemchi explore` | Enumerate feasible bond-change sets, deduplicate to distinct Driver sets, build starts, run coordinate grids, OptTS and IRCs, and apply strict verification gates (one imaginary mode, verified IRC ends, no-change and gas-phase ion-pair rejection). |
+| **Multi-step branching** | Person + agent | Avoid the $N^k$ combinatorial explosion of blind network explorers by reading a step's verified intermediates and barriers, filtering out dead ends and GFN2 artifacts, and choosing which productive intermediates (and state changes) to explore next. |
+| **Interpretation & blind spots** | Person + agent | Group raw saddles into named mechanistic families, flag semiempirical artifacts, and spot chemistry outside the automated bounds (e.g. concerted three-bond steps or clipped guess margins) that calls for a targeted follow-up. |
+| **DFT refinement & recovery** | Agent + `chemchi` guardrails | Promote the competing Seed-set saddles to DFT (`derive`, `--like`, `--inhess`), diagnose and fix ORCA failures (`show`, `conv`, `freqs`, `displace`, `edit`), and assemble consistent free-energy profiles (`barrier`) while the person watches and steers from the shared TUI pane (`view`, `focus`). |
+
+The agent never silently overwrites a job or guesses past an attention flag: every command is bounded, inspectable on disk, and gated by deterministic checks and the person's consents.
+
 ## For agents: the shipped skill
 
 ```
