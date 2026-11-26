@@ -75,6 +75,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--atoms", nargs="+", metavar="ATOM",
                    help="with --enumerate: the Search region, the atoms whose bonds may "
                         "change, each a partner letter and a 0-based atom such as a3 b5")
+    p.add_argument("--catalyst", metavar="PARTNER",
+                   help="with --enumerate on two partners: partner acting as catalyst "
+                        "(A, B, or 'none' to disable auto-detection of small protic shuttles)")
     p.add_argument("--set", metavar="FILE", default="set.json",
                    help="with --resolve: the partner set to resolve (default: %(default)s)")
     p.add_argument("--out", metavar="FILE",
@@ -99,6 +102,7 @@ class ProposeRequest:
     max_break: int | None
     max_changes: int | None
     atoms: tuple
+    catalyst: str | None
     set: str
     out: str | None
 
@@ -130,7 +134,7 @@ def _read(args) -> ProposeRequest:
                   pick=args.pick, candidates=args.candidates,
                   max_form=args.max_form, max_break=args.max_break,
                   max_changes=args.max_changes, atoms=tuple(args.atoms or ()),
-                  set=args.set, out=args.out)
+                  catalyst=args.catalyst, set=args.set, out=args.out)
 
 
 # --- the partners -----------------------------------------------------------
@@ -785,18 +789,30 @@ def _widen(partners: list, region, bounds: dict,
     return found_atoms
 
 
+def _validate_catalyst(flags: ProposeRequest) -> str | None:
+    if flags.catalyst is None:
+        return None
+    if not flags.enumerate or len(flags.partners) != 2 or flags.mapped or flags.product:
+        raise UsageError("--catalyst applies only to two-partner --enumerate")
+    token = flags.catalyst.strip().lower()
+    if token == "none":
+        return "none"
+    if token in ("a", "b"):
+        return token.upper()
+    raise UsageError(
+        f"--catalyst: expected A, B or none, got {flags.catalyst!r}")
+
+
 def _enumerated(partners: list, flags: ProposeRequest,
                 progress=None, charge=None
-                ) -> tuple[dict, int | None, int, int, list[dict]]:
+                ) -> tuple[dict, int | None, int, int, list[dict], list]:
     """The Candidates document the partners enumerate, the count without the
     Search region, how many sets the charge rule refused, how many were no
-    reaction, and the atoms whose addition to an empty region would admit a
-    Candidate. A run with a Search region enumerates only that region, once:
-    the whole space's count is neither computed nor printed. A one-partner run
-    with no region is refused above REGIONLESS_NONBONDS, printing the exact
-    count."""
+    reaction, the atoms whose addition to an empty region would admit a
+    Candidate, and the catalyst label for each catalysed Candidate added."""
     from ...build import enumeration
 
+    catalyst = _validate_catalyst(flags)
     region = _search_region(partners, flags.atoms)
     bounds = _bounds(flags, single=len(partners) == 1)
     if len(partners) == 1 and region is None:
@@ -809,14 +825,19 @@ def _enumerated(partners: list, flags: ProposeRequest,
     extra = {"charge": charge} if charge is not None else {}
     pruned: list = []
     unchanged: list = []
+    catalysed: list = []
     chosen = (enumeration.enumerate_sets(partners, region=region,
                                          progress=progress, pruned=pruned,
                                          unchanged=unchanged,
+                                         catalyst=catalyst,
+                                         catalysed=catalysed,
                                          **extra, **bounds)
               if region is not None
               else enumeration.enumerate_sets(partners, progress=progress,
                                               pruned=pruned,
                                               unchanged=unchanged,
+                                              catalyst=catalyst,
+                                              catalysed=catalysed,
                                               **extra, **bounds))
     without_region = None
     document = {
@@ -832,7 +853,7 @@ def _enumerated(partners: list, flags: ProposeRequest,
     }
     widen = (_widen(partners, region, bounds, charge)
              if region is not None and not chosen else [])
-    return document, without_region, len(pruned), len(unchanged), widen
+    return document, without_region, len(pruned), len(unchanged), widen, catalysed
 
 
 def _prior_candidates(out: str) -> candidates.Candidates | None:
@@ -848,21 +869,24 @@ def _prior_candidates(out: str) -> candidates.Candidates | None:
         raise UsageError(f"--enumerate: {exc}") from None
 
 
-def _enumerate_lines(document: dict, without_region: int | None,
-                     pruned: int = 0, unchanged: int = 0,
-                     widen: list | None = None) -> list:
+def _enumerate_lines(document: dict, pruned: int = 0, unchanged: int = 0,
+                     widen: list | None = None,
+                     catalysed: list | None = None) -> list:
     """What `--enumerate` prints: the Candidates' count, for one molecule how
     many of them are symmetry images of an earlier Candidate, the number the
     Charge separation rule refused when any, the number that were no reaction,
-    and -- for a region that admits none -- the both-ends rule and the atoms
-    whose addition would admit a Candidate. A run with a Search region has no
-    whole-space total to print."""
+    the number of catalysed Candidates added when any, and -- for a region
+    that admits none -- the both-ends rule and the atoms whose addition would
+    admit a Candidate. A run with a Search region has no whole-space total to
+    print."""
     line = f"candidates: {len(document['candidates'])}"
     if len(document.get("partners") or []) == 1:
         from ...build import enumeration
         line += (f" \u00b7 symmetry images: "
                  f"{len(enumeration.symmetry_images(document))}")
     lines = [line]
+    if catalysed:
+        lines.append(f"catalysed: {len(catalysed)} (partner {catalysed[0]})")
     if pruned:
         lines.append(f"pruned: {pruned} charge-separated")
     if unchanged:
@@ -1066,39 +1090,44 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                     for argument, job, label in zip(flags.partners, jobs, labels)]
         if flags.enumerate:
             prior = _prior_candidates(out)
+            catalysed: list = []
 
             def progress(text):
                 print(text, file=sys.stderr)
             if flags.mapped is not None:
+                _validate_catalyst(flags)
                 if flags.atoms:
                     raise UsageError("--enumerate --mapped is the one Candidate: it "
                                      "takes no Search region")
                 document, without_region, pruned, unchanged, widen = (
                     _mapped_candidates(partners, flags))
             elif flags.product is not None:
+                _validate_catalyst(flags)
                 document, without_region, pruned, unchanged, widen = (
                     _product_candidates(partners, flags, progress))
             else:
                 charge = None
                 if single:
+                    _validate_catalyst(flags)
                     charge = _charge_from_input(jobs[0])
                     if charge is None:
                         raise UsageError(
                             f"{flags.partners[0]}: its input states no charge: a "
                             "one-molecule enumeration needs the molecule's own "
                             "charge")
-                document, without_region, pruned, unchanged, widen = (
+                document, without_region, pruned, unchanged, widen, catalysed = (
                     _enumerated(partners, flags, progress, charge=charge))
             document["starts"] = 3 if single else 2
             document["consent"] = consent.enumeration(
                 prior, bounds=flags.mapped is not None or flags.bounds_supplied(),
                 region=bool(flags.atoms))
             replaced = explore_records.write_candidates(out, document)
-            lines = _enumerate_lines(document, without_region, pruned,
-                                     unchanged, widen)
+            lines = _enumerate_lines(document, pruned, unchanged, widen,
+                                     catalysed)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
             return ProposeAnswer({"path": out, "replaced": replaced,
                                   "candidates": document, "widen": widen}, lines)
+        _validate_catalyst(flags)
         if flags.mapped is not None:
             if flags.atoms:
                 raise UsageError("--atoms is the Search region for --enumerate: "

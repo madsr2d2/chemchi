@@ -315,6 +315,60 @@ def forming_pairs(changes: list) -> list:
     return pairs
 
 
+_HBOND_ELEMENTS = frozenset({"O", "N", "S"})
+
+
+def _spectator_anchor(symmetry: Symmetry, changes: list) -> list[tuple[int, int]]:
+    """For a Spectator Candidate whose changes all lie on one partner, pick
+    one H-bond docking pair `(A index, B index)` placing the untouched
+    catalyst partner beside a reacting acceptor on the substrate."""
+    touched = {label for change in changes for label, _idx in change["atoms"]}
+    if len(touched) != 1 or len(symmetry.partners) != 2:
+        return []
+    sub_label = next(iter(touched))
+    cat_label = next(lbl for lbl in symmetry.partners if lbl != sub_label)
+    cat = symmetry.partners[cat_label]
+    sub = symmetry.partners[sub_label]
+
+    # Pick catalyst's first protic H (bonded to O/N/S), else first O/N/S, else 0.
+    cat_el = cat["elements"]
+    cat_adj: dict[int, list[int]] = {i: [] for i in range(len(cat_el))}
+    for first, second in cat["bonds"]:
+        cat_adj[first].append(second)
+        cat_adj[second].append(first)
+    cat_atom = next(
+        (nb for i, el in enumerate(cat_el) if el in _HBOND_ELEMENTS
+         for nb in cat_adj[i] if cat_el[nb] == "H"),
+        next((i for i, el in enumerate(cat_el) if el in _HBOND_ELEMENTS), 0),
+    )
+
+    # Pick substrate's reacting acceptor: prefer a terminal O/N/S bonded to a
+    # changed atom (e.g. carbonyl O), else a heteroatom in `changes`, else first.
+    sub_el = sub["elements"]
+    sub_adj: dict[int, list[int]] = {i: [] for i in range(len(sub_el))}
+    for first, second in sub["bonds"]:
+        sub_adj[first].append(second)
+        sub_adj[second].append(first)
+    changed_atoms = sorted({idx for change in changes
+                            for lbl, idx in change["atoms"] if lbl == sub_label})
+    sub_atom = next(
+        (nb for idx in changed_atoms for nb in sub_adj[idx]
+         if sub_el[nb] in _HBOND_ELEMENTS and len(sub_adj[nb]) == 1),
+        next((idx for idx in changed_atoms if sub_el[idx] in _HBOND_ELEMENTS),
+             changed_atoms[0]),
+    )
+    pair = (cat_atom, sub_atom) if cat_label == "A" else (sub_atom, cat_atom)
+    return [pair]
+
+
+def docking_pairs(symmetry: Symmetry, changes: list) -> list:
+    """Cross-partner atom pairs `(A index, B index)` used to dock the partners:
+    the forming cross-partner bonds, or a Spectator H-bond anchor when all
+    changes lie on one partner."""
+    pairs = forming_pairs(changes)
+    return pairs if pairs else _spectator_anchor(symmetry, changes)
+
+
 # --------------------------------------------------------------------------
 # A start: its name, its record and its build
 # --------------------------------------------------------------------------
@@ -497,7 +551,7 @@ def fit_set(symmetry: Symmetry, a: Conformer, b: Conformer, changes: list,
 
     best = None
     for position, image in enumerate(symmetry.images(changes)):
-        pairs = forming_pairs(image)
+        pairs = docking_pairs(symmetry, image)
         found = aligned.fit(a.atoms, b.atoms, pairs, seed)
         if best is None or found.cost < best[0].cost:
             best = (found, pairs, position, image)
@@ -515,7 +569,7 @@ def build_start(context: BuildContext, task: Task) -> tuple:
     targets = sorted(
         (first, second, aligned.forming_target(
             task.a.atoms[first][0], task.b.atoms[second][0]))
-        for first, second in forming_pairs(task.changes))
+        for first, second in docking_pairs(context.symmetry, task.changes))
     inputs = input_hash(task.a, task.b, targets,
                         (context.solvent, context.charge, context.mult))
     name = start_name(signature, task.a, task.b, inputs)

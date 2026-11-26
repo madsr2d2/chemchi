@@ -282,7 +282,8 @@ def products_for(partners, changes) -> list:
 
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: C901, PLR0912, PLR0913, PLR0915
                    max_changes: int = 5, region=None, product=None, charge=None,
-                   progress=None, pruned=None, unchanged=None):
+                   progress=None, pruned=None, unchanged=None,
+                   catalyst: str | None = None, catalysed: list | None = None):
     """Every distinct Bond-change set the partners may undergo within the
     bounds, ranked fewest changes first. Two partners break ties by symmetry
     class, one molecule by its changed atoms' `(label, index)` order. A set
@@ -471,6 +472,19 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
                                       "products": products})
                     else:
                         found[key] = {"changes": changes, "products": products}
+
+    if not single and product is None and max_form >= 1:
+        from . import catalysis
+
+        cat_label = catalysis.detect_catalyst(partners, explicit=catalyst)
+        if cat_label is not None:
+            cat_entries = catalysis.catalysed_candidates(
+                partners, catalyst_label=cat_label, region=region,
+                existing_keys=set(found.keys()))
+            for index, entry in enumerate(cat_entries):
+                found[f"cat:{index}"] = entry
+                if catalysed is not None:
+                    catalysed.append(cat_label)
 
     if single:
         # No canonical string ranks a one-molecule run: the changed atoms'
