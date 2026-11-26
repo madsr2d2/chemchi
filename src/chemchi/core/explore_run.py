@@ -65,6 +65,7 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
             arm=arm, tree=folder, env=env, document=document,
             plan=plan, binaries=binaries, cores=core_count,
             no_irc=options.no_irc,
+            no_early_stop=options.no_early_stop,
             progress=lambda text: print(text, file=sys.stderr)))
         notes = result["notes"]
     except KeyboardInterrupt:
@@ -85,8 +86,11 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
              f"\u00b7 {scans} grids",
              f"verified: {verified} \u00b7 wrote {folder / 'explore.md'}"]
     lines += [f"note: {note}" for note in notes]
-    return lines, {"scans": scans, "guesses": guesses,
+    extra: dict = {"scans": scans, "guesses": guesses,
                    "saddles": saddles, "verified": verified, "notes": notes}
+    if result.get("early_stopped") is not None:
+        extra["early_stopped"] = result["early_stopped"]
+    return lines, extra
 
 
 def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:

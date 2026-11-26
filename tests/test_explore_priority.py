@@ -1,0 +1,206 @@
+"""Priority-ordered Driver sets and resumable wave-based adaptive early
+stopping (`explore_priority` and `explore_route`)."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.runner import FAILURES, check, run_script, suite_tmpdir
+
+from chemchi.core import explore_priority as expriority
+from chemchi.core import explore_route as exroute
+from chemchi.core.candidates import Candidates, as_candidates
+from chemchi.core.explore_records import Plan, Reference
+from chemchi.core.units import EH_TO_KJ_PER_MOL
+
+
+def _two_partner_doc() -> Candidates:
+    """Minimal synthetic two-partner document with a C=O carbonyl on A and
+    an O-H / C-C scaffold on B so prep cost, neutrality and role matching can
+    all be exercised deterministically."""
+    return as_candidates({
+        "schema": 1,
+        "partners": [
+            {"label": "A", "elements": ["C", "O", "C"],
+             "bonds": [[0, 1], [0, 2]], "smiles": "CC=O"},
+            {"label": "B", "elements": ["O", "H", "C", "C"],
+             "bonds": [[0, 1], [0, 2], [2, 3]], "smiles": "CCO"},
+        ],
+        "candidates": [
+            # c1: nucleophile O(B:0) attacks carbonyl C(A:0), breaks C=O pi (WBO 1.8), neutral product
+            {"rank": 1,
+             "changes": [{"atoms": [["A", 0], ["B", 0]], "kind": "formed"},
+                         {"atoms": [["A", 0], ["A", 1]], "kind": "broken"}],
+             "products": [{"smiles": "CC(O)OCC", "charge": 0, "unpaired": 0}]},
+            # c2: non-role-matched C(A:2)-C(B:3), breaks C-C sigma (WBO 1.0), zwitterionic product
+            {"rank": 2,
+             "changes": [{"atoms": [["A", 2], ["B", 3]], "kind": "formed"},
+                         {"atoms": [["B", 2], ["B", 3]], "kind": "broken"}],
+             "products": [{"smiles": "[CH2+]", "charge": 1, "unpaired": 0},
+                          {"smiles": "[CH2-]", "charge": -1, "unpaired": 0}]},
+            # c3: H transfer O-H(B) -> O(A:1), neutral product
+            {"rank": 3,
+             "changes": [{"atoms": [["B", 1], ["A", 1]], "kind": "formed"},
+                         {"atoms": [["B", 0], ["B", 1]], "kind": "broken"}],
+             "products": [{"smiles": "CC=O", "charge": 0, "unpaired": 0}]},
+        ],
+    })
+
+
+def test_priority_scores_rank_pi_neutral_role_match_above_cc_zwitterion():
+    print("\npriority: pi-reduction + neutral + role-matched outranks C-C sigma + zwitterion")
+    doc = _two_partner_doc()
+    orders = {"A": {(0, 1): 1.85, (0, 2): 1.0}, "B": {(0, 1): 0.92, (0, 2): 0.95, (2, 3): 1.0}}
+    sites = {
+        "A": [{"name": "0", "atoms": [0], "roles": ["electrophile"], "group": "aldehyde"},
+              {"name": "1", "atoms": [1], "roles": ["H acceptor"], "group": "aldehyde"}],
+        "B": [{"name": "0", "atoms": [0], "roles": ["nucleophile", "H acceptor"], "group": "alcohol"}],
+    }
+    ctx = expriority.PriorityContext(orders=orders, shared={}, sites=sites)
+    scores = expriority.priority_scores(doc, [1, 2, 3], ctx)
+    check("role-matched neutral pi-breaking c1 beats C-C zwitterion c2",
+          scores[1] > scores[2], f"{scores}")
+    check("role-matched neutral H-transfer c3 beats C-C zwitterion c2",
+          scores[3] > scores[2], f"{scores}")
+
+
+def test_steric_hinge_ignores_benign_ec_and_penalises_clashing_ec():
+    print("\npriority: steric hinge ignores <=25 kJ/mol and penalises >25 kJ/mol or strained")
+    doc = _two_partner_doc()
+    orders = {"A": {(0, 1): 1.85, (0, 2): 1.0}, "B": {(0, 1): 0.92, (0, 2): 0.95, (2, 3): 1.0}}
+    ref = Reference(schema=1, level="GFN2-xTB", solvent=None, partners=[], energy_eh=-10.0)
+    benign_e = -10.0 + 10.0 / EH_TO_KJ_PER_MOL
+    clash_e = -10.0 + 75.0 / EH_TO_KJ_PER_MOL
+    base = expriority.priority_scores(
+        doc, [1, 2], expriority.PriorityContext(orders=orders, shared={}, sites={}))
+    with_benign = expriority.priority_scores(
+        doc, [1, 2], expriority.PriorityContext(
+            orders=orders, shared={}, sites={},
+            aligned=[{"answer": 1, "energy_eh": benign_e, "strained": False}],
+            reference=ref))
+    with_clash = expriority.priority_scores(
+        doc, [1, 2], expriority.PriorityContext(
+            orders=orders, shared={}, sites={},
+            aligned=[{"answer": 1, "energy_eh": clash_e, "strained": True}],
+            reference=ref))
+    check("benign +10 kJ/mol EC applies zero penalty",
+          abs(with_benign[1] - base[1]) < 1e-9, f"{base} vs {with_benign}")
+    check("clashing +75 kJ/mol strained EC penalises by 0.75 (0.50 clash + 0.25 strained)",
+          abs((base[1] - with_clash[1]) - 0.75) < 1e-6, f"{base} vs {with_clash}")
+
+
+def test_order_grids_groups_starts_of_each_driver_set_in_priority_order():
+    print("\npriority: order_grids places highest-scoring Driver set first and keeps starts grouped")
+    doc = _two_partner_doc()
+    orders = {"A": {(0, 1): 1.85, (0, 2): 1.0}, "B": {(0, 1): 0.92, (0, 2): 0.95, (2, 3): 1.0}}
+    sites = {
+        "A": [{"name": "0", "atoms": [0], "roles": ["electrophile"], "group": "aldehyde"}],
+        "B": [{"name": "0", "atoms": [0], "roles": ["nucleophile"], "group": "alcohol"}],
+    }
+    grids = [
+        {"name": "g2a", "answer": 2},
+        {"name": "g2b", "answer": 2},
+        {"name": "g1a", "answer": 1},
+        {"name": "g1b", "answer": 1},
+    ]
+    ordered = expriority.order_grids(
+        doc, grids, expriority.PriorityContext(orders=orders, shared={}, sites=sites))
+    check("c1's two starts come before c2's two starts",
+          [g["name"] for g in ordered] == ["g1a", "g1b", "g2a", "g2b"],
+          f"{[g['name'] for g in ordered]}")
+
+
+def test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop():
+    print("\nearly stop: stops after dry streak, resets on new low basin, resumes cleanly")
+    n_sets = 30
+    doc = as_candidates({
+        "schema": 1,
+        "partners": [{"label": "A", "elements": ["C", "O"], "bonds": [[0, 1]], "smiles": "C=O"}],
+        "candidates": [{"rank": i, "changes": [], "products": []} for i in range(1, n_sets + 1)],
+    })
+    grids = [{"name": f"g{i}", "folder": f"g{i}", "answer": i, "start": "s1", "axes": [],
+              "atoms": [0, 1], "changes": [], "consequences": []}
+             for i in range(1, n_sets + 1)]
+    plan = Plan(schema=1, solvent=None, ceiling=150.0, starts=1, pool={},
+                poses=[], aligned=[], grids=grids, conformers=None, crest={})
+    arm = exroute.Arm(None, {})
+
+    def _run_synthetic(no_early_stop: bool, hit_at: set[int]) -> exroute.RouteRun:
+        tree = Path(suite_tmpdir_path())
+        inputs = exroute.RouteInputs(
+            arm=arm, tree=tree, env={}, document=doc, plan=plan,
+            binaries={}, cores=4, no_early_stop=no_early_stop)
+        run = exroute.RouteRun(inputs)
+        run.entries = list(grids)
+        ran_waves: list[list[str]] = []
+
+        def fake_wave(wave_entries):
+            ran_waves.append([e["folder"] for e in wave_entries])
+            for e in wave_entries:
+                run.ran_scans.add(e["folder"])
+
+        def fake_new_basins(wave_entries, seen_basins, reactants):
+            hits = 0
+            for e in wave_entries:
+                if e["answer"] in hit_at and e["answer"] not in seen_basins:
+                    seen_basins.append(e["answer"])
+                    hits += 1
+            return hits
+
+        run._run_wave = fake_wave  # type: ignore[method-assign]
+        run._new_low_basins = fake_new_basins  # type: ignore[method-assign]
+        groups = run._driver_groups()
+        if run._use_early_stop(groups):
+            run._run_waves(groups)
+        else:
+            for e in run.entries:
+                run.ran_scans.add(e["folder"])
+        return run
+
+    # Case 1: no hits at all -> floor=10, patience=20, wave=8 -> stops after 3 waves (24 of 30)
+    run_dry = _run_synthetic(no_early_stop=False, hit_at=set())
+    check("stops early at 24 of 30 Driver sets on a dry streak",
+          run_dry.early_stopped is not None
+          and run_dry.early_stopped["ran"] == 24
+          and len(run_dry.ran_scans) == 24,
+          f"{run_dry.early_stopped}, ran={len(run_dry.ran_scans)}")
+    check("records an early-stop note naming --no-early-stop",
+          any("--no-early-stop" in note for note in run_dry.notes),
+          f"{run_dry.notes}")
+
+    # Case 2: a hit in wave 2 (set #12) resets patience -> runs all 30 Driver sets
+    run_hit = _run_synthetic(no_early_stop=False, hit_at={12})
+    check("a new low basin in wave 2 resets patience so remaining waves run",
+          run_hit.early_stopped is None and len(run_hit.ran_scans) == 30,
+          f"{run_hit.early_stopped}, ran={len(run_hit.ran_scans)}")
+
+    # Case 3: --no-early-stop disables wave stopping and runs all 30 Driver sets
+    run_full = _run_synthetic(no_early_stop=True, hit_at=set())
+    check("--no-early-stop runs every planned Driver set",
+          run_full.early_stopped is None and len(run_full.ran_scans) == 30,
+          f"{run_full.early_stopped}, ran={len(run_full.ran_scans)}")
+
+
+def suite_tmpdir_path() -> str:
+    return os.environ.get("TMPDIR", "/tmp")
+
+
+TESTS = [
+    "test_priority_scores_rank_pi_neutral_role_match_above_cc_zwitterion",
+    "test_steric_hinge_ignores_benign_ec_and_penalises_clashing_ec",
+    "test_order_grids_groups_starts_of_each_driver_set_in_priority_order",
+    "test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop",
+]
+SLOW_TESTS: list[str] = []
+BLACK_BOX_TESTS: list[str] = []
+
+
+if __name__ == "__main__":
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
+        code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
+    else:
+        with suite_tmpdir():
+            code = run_script(TESTS, sys.argv[1:], globals(), FAILURES,
+                              SLOW_TESTS)
+    raise SystemExit(code)

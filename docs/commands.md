@@ -1074,8 +1074,9 @@ usage: chemchi explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--status | --plan | --ts] [--all]
                        [--solvent NAME] [--ceiling KJ] [--starts N] [--every-candidate]
                        [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] [--crest-floor N]
-                       [--refresh-crest A|B|all] [--no-irc] [--orca PATH] [--xtb PATH]
-                       [--crest PATH] [--cores N] [--json] [--max-lines N]
+                       [--refresh-crest A|B|all] [--no-irc] [--no-early-stop]
+                       [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
+                       [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -1131,6 +1132,9 @@ options:
                         has only A
   --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
                         its saddles unverified
+  --no-early-stop       with --ts: run every planned grid without adaptive early
+                        stopping (default stops after a dry streak with no new low
+                        first-step basin; rerun with --no-early-stop to finish the rest)
   --orca PATH           the ORCA binary (default: $CHEMCHI_ORCA, or the env file, else
                         orca on PATH)
   --xtb PATH            the xtb binary (default: $CHEMCHI_XTB, or the env file, else xtb

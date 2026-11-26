@@ -24,6 +24,7 @@ from . import explore_route as exroute
 from . import explore_shared as exshared
 from . import explore_status as exstatus
 from . import explore_drivers as exdrivers
+from . import explore_priority as expriority
 from . import explore_kept as exkept, explore_pools as expools
 from . import explore_aligned as explaligned
 from . import pool, runner
@@ -393,23 +394,27 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
 
 
 def _gridded(options: ExploreRequest, folder: Path, document: Candidates,
-             state: _PlanState, notes: list) -> tuple[list, dict]:
-    """The Candidates this plan grids and what the `driver sets` line says:
-    one Candidate per Driver set (ADR 0071), or every Candidate with
+             state: _PlanState, notes: list) -> tuple[list, dict, dict, dict]:
+    """The Candidates this plan grids, what the `driver sets` line says, and
+    the partner bond orders and shared-Driver mapping used to order them: one
+    Candidate per Driver set (ADR 0071), or every Candidate with
     `--every-candidate`."""
     total = len(document.candidates)
     if options.every_candidate:
-        return exkept.chosen(document), {"candidates": total, "gridded": total,
-                                         "same_drivers": 0, "images": 0,
-                                         "every_candidate": True}
+        return (exkept.chosen(document),
+                {"candidates": total, "gridded": total,
+                 "same_drivers": 0, "images": 0, "every_candidate": True},
+                {}, {})
     orders, order_notes = exdrivers.bond_orders(
         state.binaries["xtb"], folder, document, document.solvent, state.env or {})
     notes.extend(order_notes)
     kept, shared = exdrivers.gridded(document, orders)
-    return kept, {"candidates": total, "gridded": len(kept),
-                  "same_drivers": len(shared),
-                  "images": total - len(kept) - len(shared),
-                  "every_candidate": False}
+    return (kept,
+            {"candidates": total, "gridded": len(kept),
+             "same_drivers": len(shared),
+             "images": total - len(kept) - len(shared),
+             "every_candidate": False},
+            orders, shared)
 
 
 def _driver_line(info: dict | None) -> list:
@@ -757,7 +762,8 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             _accepted_searches(_OneCrestPlan(draft, document.solvent, core_count),
                                folder) if pool_source == "crest/A" else [])
         write_candidates(path, document)
-        kept, driver_info["value"] = _gridded(options, folder, document, state, notes)
+        kept, driver_info["value"], orders, shared = _gridded(
+            options, folder, document, state, notes)
         state.kept = kept
         sets = {}
         for candidate in kept:
@@ -776,6 +782,11 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         old = exrecords.read_plan(folder)
         merged, fresh = explanning.replanned_grids(
             old.grids if old else [], grids)
+        if not options.every_candidate:
+            sites = expriority.partner_sites(folder, document)
+            merged = expriority.order_grids(
+                document, merged,
+                expriority.PriorityContext(orders, shared, sites, [], reference))
         exrecords.write_plan(folder, {
             "schema": exshared.PLAN_SCHEMA,
             "solvent": document.solvent,
@@ -1190,7 +1201,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             "solvent": solvent_how},
             _accepted_searches(plan, folder))
         write_candidates(path, document)
-        kept, driver_info["value"] = _gridded(options, folder, document, state, notes)
+        kept, driver_info["value"], orders, shared = _gridded(
+            options, folder, document, state, notes)
         state.kept = kept
         sets = {}
         for candidate in kept:
@@ -1214,6 +1226,13 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         old = exrecords.read_plan(folder)
         merged, fresh = explanning.replanned_grids(
             old.grids if old else [], grids)
+        aligned_entries = [start.entry() for start in built]
+        if not options.every_candidate:
+            sites = expriority.partner_sites(folder, document)
+            merged = expriority.order_grids(
+                document, merged,
+                expriority.PriorityContext(orders, shared, sites,
+                                           aligned_entries, reference))
         exrecords.write_plan(folder, {
             "schema": exshared.PLAN_SCHEMA,
             "solvent": document.solvent,
@@ -1221,7 +1240,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             "starts": starts,
             "pool": partner_pools,
             "poses": [],
-            "aligned": [start.entry() for start in built],
+            "aligned": aligned_entries,
             "grids": merged,
             "conformers": None,
             "crest": crest_records,

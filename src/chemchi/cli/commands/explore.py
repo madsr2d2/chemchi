@@ -105,6 +105,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-irc", action="store_true",
                    help="with --ts: run both OptTS stages and stop at the merge, "
                         "marking its saddles unverified")
+    p.add_argument("--no-early-stop", action="store_true",
+                   help="with --ts: run every planned grid without adaptive early "
+                        "stopping (default stops after a dry streak with no new "
+                        "low first-step basin; rerun with --no-early-stop to "
+                        "finish the rest)")
     p.add_argument("--orca", metavar="PATH",
                    help="the ORCA binary (default: $CHEMCHI_ORCA, or the env "
                         "file, else orca on PATH)")
@@ -132,6 +137,7 @@ def _read(args) -> ExploreRequest:
                              status=args.status, all_rows=args.all,
                              plan=args.plan, push=args.push, ts=args.ts,
                              no_irc=args.no_irc,
+                             no_early_stop=args.no_early_stop,
                              solvent=args.solvent,
                              ceiling=args.ceiling, starts=args.starts,
                              every_candidate=args.every_candidate,

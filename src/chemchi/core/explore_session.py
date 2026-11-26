@@ -42,6 +42,7 @@ class ExploreRequest:
     xtb: str | None
     crest: str | None
     cores: int | None
+    no_early_stop: bool = False
 
 
 def environment(options: ExploreRequest) -> tuple[Path, dict[str, str]]:
