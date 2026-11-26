@@ -29,7 +29,12 @@ from pathlib import Path
 
 from . import explore_drivers as exdrivers
 from . import graph as cgr
-from .candidates import Candidates, as_candidates
+from .candidates import (
+    Candidates,
+    as_candidates,
+    baseline_charge_separation,
+    charge_separation,
+)
 from .explore_records import Reference
 from .geometry import read_xyz
 from .units import EH_TO_KJ_PER_MOL
@@ -134,11 +139,14 @@ def _candidate_prep(candidate: dict, elements: dict[str, list],
     return total
 
 
-def _is_neutral(candidate: dict) -> bool:
+def _is_neutral(candidate: dict, baseline: int = 0) -> bool:
     products = candidate.get("products") or []
-    return bool(products) and all(
-        (prod.get("charge") or 0) == 0 and (prod.get("unpaired") or 0) == 0
-        for prod in products)
+    return (bool(products)
+            and all((prod.get("charge") or 0) == 0
+                    and (prod.get("unpaired") or 0) == 0
+                    for prod in products)
+            and sum(charge_separation(prod.get("smiles") or "")
+                    for prod in products) <= baseline)
 
 
 class _RoleMatcher:
@@ -273,6 +281,7 @@ def priority_scores(document: Candidates | dict, ranks: list[int],
                 for p in document.partners or []}
     matcher = _RoleMatcher(document, context.sites)
 
+    baseline = baseline_charge_separation(document)
     prep_vals: dict[int, float] = {}
     neut_vals: dict[int, float] = {}
     role_vals: dict[int, float] = {}
@@ -280,7 +289,8 @@ def priority_scores(document: Candidates | dict, ranks: list[int],
         prep_vals[rank] = min(
             _candidate_prep(cand, elements, context.orders, strained)
             for cand in group)
-        neut_vals[rank] = 1.0 if any(_is_neutral(cand) for cand in group) else 0.0
+        neut_vals[rank] = (1.0 if any(_is_neutral(cand, baseline)
+                                      for cand in group) else 0.0)
         role_vals[rank] = matcher.share(exdrivers.driver_key(document, by_rank[rank]))
 
     p_prep = _percentile_ranks(prep_vals, higher_is_better=False)

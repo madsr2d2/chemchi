@@ -21,8 +21,9 @@ import tempfile
 from pathlib import Path
 
 from . import bondorders
+from . import explore_kept as exkept
 from . import graph as cgr
-from .candidates import Candidates, as_candidates
+from .candidates import Candidates, as_candidates, candidate_needs_solvent
 from .geometry import read_xyz
 
 # The stage a Candidate with no grid of its own reads when a gridded
@@ -142,17 +143,36 @@ def weakness(candidate: dict, orders: dict) -> float:
     return total
 
 
+def eligible_candidates(document: Candidates | dict) -> tuple[list, int]:
+    """The Candidates eligible to be gridded under the document's solvent, and
+    how many solvent-only zwitterionic Candidates were skipped in gas phase."""
+    document = as_candidates(document)
+    all_candidates = exkept.chosen(document)
+    if document.solvent is not None:
+        return all_candidates, 0
+    kept = []
+    skipped = 0
+    for candidate in all_candidates:
+        if candidate_needs_solvent(document, candidate):
+            skipped += 1
+        else:
+            kept.append(candidate)
+    return kept, skipped
+
+
 def gridded(document: Candidates | dict, orders: dict) -> tuple[list, dict]:
     """The Candidates a plan grids, in document order, and each other
     Candidate that shares a gridded one's Driver set mapped to that one's
-    rank. Symmetry images are neither gridded nor mapped."""
+    rank. Symmetry images and gas-phase zwitterions are neither gridded nor
+    mapped."""
     from ..build import enumeration
 
     document = as_candidates(document)
+    eligible, _skipped = eligible_candidates(document)
     images = enumeration.symmetry_images(document)
     chosen: dict = {}
     shared: dict = {}
-    order = sorted(document.candidates,
+    order = sorted(eligible,
                    key=lambda item: (round(weakness(item, orders), 6), item["rank"]))
     for candidate in order:
         rank = candidate["rank"]
@@ -164,7 +184,7 @@ def gridded(document: Candidates | dict, orders: dict) -> tuple[list, dict]:
         else:
             chosen[key] = rank
     kept = set(chosen.values())
-    return [item for item in document.candidates if item["rank"] in kept], shared
+    return [item for item in eligible if item["rank"] in kept], shared
 
 
 def same_drivers(document: Candidates | dict, gridded_ranks: set) -> dict:

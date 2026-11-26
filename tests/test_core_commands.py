@@ -2215,25 +2215,28 @@ def test_a_given_product_keeps_a_charge_separated_product():
     import tempfile
     from pathlib import Path
 
-    # Hand-worked: water's O0 keeps both H and forms a bond to formaldehyde's
-    # C0 while the carbonyl O1 keeps none, so the product is
-    # [OH2+]-CH2-[O-], a remote charge pair. A free enumeration refuses it;
-    # a given product still finds it (#404).
-    plain = [("formed", ("O", "C"))]
+    # Hand-worked: ethene + ethene forming one C–C bond yields the unstabilised
+    # hydrocarbon zwitterion [CH2+]CC[CH2-]. A free enumeration refuses it;
+    # a given product or mapped reaction still finds it (#404).
+    plain = [("formed", ("C", "C"))]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
-        code, out, err = _propose_enumerate(root, "--product",
-                                            "[OH2+][CH2][O-]")
+        failed = partner_drafts(root, [("A", "C=C"), ("B", "C=C")])
+        code, out, err = _propose_enumerate(
+            root, "--atoms", "a0 a1 b0 b1", "--max-form", "1",
+            "--max-break", "0", "--max-changes", "1",
+            "--product", "[CH2+]CC[CH2-]")
         path = root / "candidates.json"
         given = (json.loads(path.read_text()) if path.is_file() else None)
-        check("--product returns the plain O–C addition",
+        check("--product returns the plain C–C addition",
               failed is None and code == 0 and given is not None
               and _candidate_shapes(given) == [plain] and "pruned:" not in out,
               f"{failed} exit {code} {(out + err).strip()[:300]} "
               f"{_candidate_shapes(given) if given else None}")
 
-        code2, out2, err2 = _propose_enumerate(root)
+        code2, out2, err2 = _propose_enumerate(
+            root, "--atoms", "a0 a1 b0 b1", "--max-form", "1",
+            "--max-break", "0", "--max-changes", "1")
         free = (json.loads(path.read_text())
                 if (root / "candidates.json").is_file() else None)
         check("the free enumeration refuses the same Candidate and says so",
@@ -2243,7 +2246,7 @@ def test_a_given_product_keeps_a_charge_separated_product():
               f"exit {code2} {_candidate_shapes(free) if free else None} "
               f"{(out2 + err2).strip()[:300]}")
 
-        reaction = "[OH2:1].[CH2:2]=[O:3]>>[O+:1][CH2:2][O-:3]"
+        reaction = "[CH2:1]=[CH2:2].[CH2:3]=[CH2:4]>>[CH2+:1][CH2:2][CH2:3][CH2-:4]"
         code3, out3, err3 = _propose_enumerate(root, "--mapped", reaction)
         mapped = (json.loads(path.read_text()) if path.is_file() else None)
         check("--mapped returns it too",

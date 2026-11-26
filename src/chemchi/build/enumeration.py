@@ -35,7 +35,7 @@ from rdkit import Chem, RDLogger
 from rdkit.Chem import rdDetermineBonds
 
 from ..core import bondset, graph as graphs
-from ..core.candidates import charge_separation
+from ..core.candidates import charge_separation, is_stabilised_zwitterion
 from .molecule import supplied_bond_mol
 
 # RDKit's complaints about valence are expected while the enumeration tries
@@ -400,7 +400,10 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
                         if products is None:
                             continue
                         if (sum(charge_separation(item["smiles"])
-                                for item in products) > separation):
+                                for item in products) > separation
+                                and not (formed_count <= 1 and broken_count <= 1
+                                         and is_stabilised_zwitterion(
+                                             products, separation))):
                             if pruned is not None:
                                 if single:
                                     pruned.append(tuple(after))

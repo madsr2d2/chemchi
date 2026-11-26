@@ -398,11 +398,17 @@ def _gridded(options: ExploreRequest, folder: Path, document: Candidates,
     """The Candidates this plan grids, what the `driver sets` line says, and
     the partner bond orders and shared-Driver mapping used to order them: one
     Candidate per Driver set (ADR 0071), or every Candidate with
-    `--every-candidate`."""
+    `--every-candidate`. In gas phase, solvent-only zwitterionic Candidates are
+    skipped before gridding."""
     total = len(document.candidates)
+    eligible, skipped = exdrivers.eligible_candidates(document)
+    if skipped:
+        notes.append(
+            f"gas phase: skipped {skipped} zwitterionic Candidate"
+            f"{'s' if skipped != 1 else ''} (kept with --solvent)")
     if options.every_candidate:
-        return (exkept.chosen(document),
-                {"candidates": total, "gridded": total,
+        return (eligible,
+                {"candidates": total, "gridded": len(eligible),
                  "same_drivers": 0, "images": 0, "every_candidate": True},
                 {}, {})
     orders, order_notes = exdrivers.bond_orders(
@@ -412,7 +418,7 @@ def _gridded(options: ExploreRequest, folder: Path, document: Candidates,
     return (kept,
             {"candidates": total, "gridded": len(kept),
              "same_drivers": len(shared),
-             "images": total - len(kept) - len(shared),
+             "images": len(eligible) - len(kept) - len(shared),
              "every_candidate": False},
             orders, shared)
 
