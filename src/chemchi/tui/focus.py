@@ -26,6 +26,8 @@ REDISCOVER = "rediscover"
 REFUSE = "refuse"
 APPLY = "apply"
 
+CANCELLED_MESSAGE = "cancelled because you selected another job"
+
 
 @dataclass(frozen=True)
 class Request:
@@ -56,6 +58,7 @@ class Decision:
     job: object = None
     other: object = None
     hold: str | None = None
+    hold_first: str | None = None
     scan: bool = False
     beside_label: str | None = None
 
@@ -96,48 +99,120 @@ def _found(jobs: Sequence, path: Path | None):
     return next((j for j in jobs if j.file.resolve() == path), None)
 
 
-def decide(request: Request, jobs: Sequence, *, waited: float,
-           rescanned: bool, scanning: bool) -> Decision:
-    """What to do with `request` now. `waited` is the time since the request
-    was taken (excluding time spent while a scan pass was in flight),
-    `rescanned` whether its one rediscovery has been asked for, and
-    `scanning` whether a scan pass is running.
+def elapsed(doc: dict, now: float, *, first_pass: bool = False) -> float:
+    """How long `doc` has waited against its one absolute deadline.
 
-    A job the scan has given only the cheap status is found all the same:
-    selecting it makes it the opened Job, which is read in full. While a scan
-    pass is running, an absent or unread job waits for that pass to finish
-    instead of expiring or spending its rediscovery early. Once no pass is in
-    flight, a job not seen yet asks for one rediscovery, so a draft input can
-    be found, and is refused after `FOCUS_WAIT_S`. A pair waits for both jobs;
-    the second counts as opened while the pair lasts, so the scan reads it in
-    full, and the pair is drawn only once both are parsed."""
-    job = _found(jobs, request.path)
-    other = _found(jobs, request.beside_path)
+    While the startup first pass is still running (`first_pass=True`), the
+    deadline has not started yet so a request queued during a long initial
+    scan is not lost. Once live, `_since` is set once and never reset across
+    state transitions."""
+    if first_pass:
+        doc["_since"] = now
+        return 0.0
+    since = doc.get("_since")
+    if since is None:
+        doc["_since"] = now
+        return 0.0
+    return max(0.0, now - since)
+
+
+def beside_label_for(doc: dict, jobs: Sequence) -> str | None:
+    """The second job's label for a pair request, or None when not a pair or
+    not yet in `jobs`."""
+    beside = doc.get("beside")
+    if not isinstance(beside, dict) or not beside.get("file"):
+        return None
+    other = _found(jobs, Path(str(beside["file"])).resolve())
+    return None if other is None else other.label
+
+
+def _decide_missing_or_unknown(request: Request, job, other, *,  # noqa: PLR0913
+                               waited: float, rescanned: bool,
+                               first_pass: bool) -> Decision:
     paired = request.beside_path is not None
-    waiting = job is None or not job.status_known or (
-        paired and (other is None or not other.status_known))
-    if waiting:
-        if scanning:
-            return Decision(WAIT)
+    if first_pass:
+        return Decision(WAIT)
+    missing = (request.path if job is None else
+               request.beside_path if (paired and other is None) else None)
+    if missing is not None:
         if waited >= FOCUS_WAIT_S:
-            missing = request.path if job is None else (
-                request.beside_path if other is None else None)
             return Decision(REFUSE, f"{missing} not found under {request.root} "
                                     f"within {FOCUS_WAIT_S:.0f} s")
-        if (job is None or (paired and other is None)) and not rescanned:
+        if not rescanned:
             return Decision(REDISCOVER)
         return Decision(WAIT)
+    unready = request.path if not job.status_known else request.beside_path
+    beside_lbl = (other.label if (paired and job.status_known
+                                  and not other.status_known) else None)
+    if waited >= FOCUS_WAIT_S:
+        return Decision(
+            REFUSE, f"{unready} had no status within {FOCUS_WAIT_S:.0f} s",
+            beside_label=beside_lbl)
+    return Decision(WAIT)
+
+
+def _decide_unread(request: Request, job, other, *,  # noqa: PLR0913
+                   waited: float, scanning: bool, first_ready: bool,
+                   first_pass: bool) -> Decision | None:
     if other is not None and not other.parsed:
-        if scanning:
-            return Decision(WAIT, hold=other.label, scan=False)
+        hold_first = None if first_ready else job.label
+        if first_pass:
+            return Decision(WAIT, hold=other.label, hold_first=hold_first,
+                            scan=False)
         if waited >= FOCUS_WAIT_S:
             return Decision(
                 REFUSE, f"{request.beside_path} was not read within "
                         f"{FOCUS_WAIT_S:.0f} s",
                 hold=other.label, beside_label=other.label)
-        return Decision(WAIT, hold=other.label, scan=True)
-    return Decision(APPLY, job=job, other=other,
-                    hold=other.label if other is not None else None)
+        return Decision(WAIT, hold=other.label, hold_first=hold_first,
+                        scan=not scanning)
+    if not first_ready:
+        hold = other.label if other is not None else None
+        if first_pass:
+            return Decision(WAIT, job=job, other=other, hold=hold,
+                            hold_first=job.label, scan=False)
+        if waited >= FOCUS_WAIT_S:
+            return Decision(
+                REFUSE, f"{request.path} was not read within "
+                        f"{FOCUS_WAIT_S:.0f} s",
+                beside_label=hold)
+        return Decision(WAIT, job=job, other=other, hold=hold,
+                        hold_first=job.label, scan=not scanning)
+    return None
+
+
+def decide(request: Request, jobs: Sequence, *, waited: float,  # noqa: PLR0913
+           rescanned: bool, scanning: bool, first_ready: bool = True,
+           pane_ready: bool = True, first_pass: bool = False) -> Decision:
+    """What to do with `request` now. `waited` is the time since the request
+    was taken against its one absolute `FOCUS_WAIT_S` deadline (never reset
+    across state transitions), `rescanned` whether its one rediscovery has
+    been asked for, `scanning` whether a scan pass is running, `first_ready`
+    whether the target job already has a published snapshot to render,
+    `pane_ready` whether the geometry pane is mounted, and `first_pass`
+    whether the TUI's initial startup scan is still in flight."""
+    job = _found(jobs, request.path)
+    other = _found(jobs, request.beside_path)
+    paired = request.beside_path is not None
+    if (job is None or not job.status_known
+            or (paired and (other is None or not other.status_known))):
+        return _decide_missing_or_unknown(
+            request, job, other, waited=waited, rescanned=rescanned,
+            first_pass=first_pass)
+    unread = _decide_unread(
+        request, job, other, waited=waited, scanning=scanning,
+        first_ready=first_ready, first_pass=first_pass)
+    if unread is not None:
+        return unread
+    hold = other.label if other is not None else None
+    if not pane_ready:
+        if waited >= FOCUS_WAIT_S:
+            return Decision(
+                REFUSE, f"the geometry pane was not ready within "
+                        f"{FOCUS_WAIT_S:.0f} s",
+                beside_label=hold)
+        return Decision(WAIT, job=job, other=other, hold=hold)
+    return Decision(APPLY, job=job, other=other, hold=hold)
 
 
 def picks(request: Request, atom_count: int, *, with_group: bool = True) -> Picks:
@@ -208,3 +283,10 @@ def refusal_notice(doc: dict, text: str) -> str:
     """What the person is told when a request could not be shown."""
     prefix = "draft not shown" if doc.get("_own") else "agent's focus not shown"
     return f"{prefix}: {text}"
+
+
+def cancel_notice(doc: dict) -> str:
+    """What the person is told when their navigation cancels a pending request."""
+    if doc.get("_own"):
+        return f"draft written but not shown: {CANCELLED_MESSAGE}"
+    return f"agent's focus not shown: {CANCELLED_MESSAGE}"

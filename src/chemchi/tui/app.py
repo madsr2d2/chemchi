@@ -2545,6 +2545,53 @@ class JobTree(DataTable):
         ("escape", "clear_sort", "Leave sort"),
     ]
 
+    _user_move = False
+
+    def post_message(self, message) -> bool:
+        """Tag row highlights produced by direct user cursor/click actions so
+        programmatic rebuilds and focus moves never masquerade as user
+        navigation."""
+        if isinstance(message, DataTable.RowHighlighted):
+            message._from_user = self._user_move
+        return super().post_message(message)
+
+    def _run_user_move(self, fn, *args, **kwargs):
+        prev = self._user_move
+        self._user_move = True
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            self._user_move = prev
+
+    def action_cursor_down(self) -> None:
+        self._run_user_move(super().action_cursor_down)
+
+    def action_cursor_up(self) -> None:
+        self._run_user_move(super().action_cursor_up)
+
+    def action_page_down(self) -> None:
+        self._run_user_move(super().action_page_down)
+
+    def action_page_up(self) -> None:
+        self._run_user_move(super().action_page_up)
+
+    def action_scroll_top(self) -> None:
+        self._run_user_move(super().action_scroll_top)
+
+    def action_scroll_bottom(self) -> None:
+        self._run_user_move(super().action_scroll_bottom)
+
+    async def on_event(self, event) -> None:
+        if isinstance(event, Click):
+            prev = self._user_move
+            self._user_move = True
+            try:
+                await super().on_event(event)
+            finally:
+                self._user_move = prev
+            return
+        await super().on_event(event)
+
     def action_focus_search(self) -> None:
         self.app.focus_search()
 
@@ -3026,8 +3073,7 @@ class MonitorApp(App):
         # the main thread; `_first_pass_done` turns True when the first pass
         # ends so the view file can report scanning at start without rewriting
         # on later quiet ticks.
-        self._scan_active = False
-        self._first_pass_done = False
+        self._scan_active = self._first_pass_done = False
         # What `_publish_view` last wrote, without its timestamp: a tick that
         # changed nothing must not rewrite the shared state file.
         self._published: dict | None = None
@@ -3044,6 +3090,12 @@ class MonitorApp(App):
         # The focus request being taken, held while its job is not parsed yet;
         # `_check_focus` owns it from `take_focus` to `_finish_focus`.
         self._pending_focus: dict | None = None
+        # Labels held open strictly for a pending focus request, separate from
+        # `_pair_beside_label` so cancelling a pending focus never drops an
+        # already-shown pair's retention.
+        self._pending_focus_holds: set[str] = set()
+        # Monotonic clock for focus deadlines; tests may supply their own.
+        self._clock = time.monotonic
         # The pair view's second job: while it is named here the scan
         # counts it opened, reads it in full and does not release it.
         self._pair_beside_label: str | None = None
@@ -3390,10 +3442,15 @@ class MonitorApp(App):
             self._sync()
 
     def action_agent_back(self) -> None:
-        """`b`: return to the job, atoms and mode that were on screen before
-        the agent's last `chemchi focus`. One level, by decision."""
+        """`b`: cancel any pending focus request and return to the job, atoms
+        and mode that were on screen before the agent's last completed
+        `chemchi focus`. One level, by decision."""
+        cancelled = self._pending_focus is not None
+        if cancelled:
+            self._cancel_pending_focus()
         if self._back is None:
-            self.notify("nothing to go back to")
+            if not cancelled:
+                self.notify("nothing to go back to")
             return
         label, selection, mode, group = self._back
         try:
@@ -3483,10 +3540,10 @@ class MonitorApp(App):
         if self._pending_focus is not None:
             self.notify("draft written but not shown: an agent's focus request is waiting")
             return
-        now = time.monotonic()
+        now = self._clock()
         request = {
             "id": None, "file": str(inp_path), "atoms": list(atoms),
-            "_since": now, "_checked_at": now, "_waited": 0.0, "_own": True,
+            "_since": now, "_own": True,
         }
         if group is not None:
             request["group"] = sorted(group)
@@ -3525,8 +3582,11 @@ class MonitorApp(App):
         the list -- the cursor, the scroll and the selected job move to the
         first row; leaving the sort keeps the selected job."""
         # A Sort -- by `s`/`a` or a header click -- is the person acting.
+        before = self.selected_label
         self._opening_armed = False
         self._rebuild_rows(to_top=self.jobs_list.cycle_sort(column))
+        if self.selected_label is not None and self.selected_label != before:
+            self._cancel_pending_focus()
 
     def delete_selected(self, row: jobtree.Row | None) -> None:
         """`d`: confirm removing the selected row -- one file, or a folder with
@@ -3639,10 +3699,13 @@ class MonitorApp(App):
             return
         if event.input.value == self.search_query:
             return
+        before = self.selected_label
         self.search_query = event.input.value
         # A Search is the person acting.
         self._opening_armed = False
         self._rebuild_rows()
+        if self.selected_label is not None and self.selected_label != before:
+            self._cancel_pending_focus()
 
     def _select_label(self, label: str) -> None:
         """Show the job someone chose. Choosing one retires the startup opening
@@ -3713,55 +3776,68 @@ class MonitorApp(App):
         if job is not None and not job.parsed and not self._scan_lock.locked():
             self.refresh_all()
 
+    def _cancel_pending_focus(self) -> None:
+        """Cancel a pending own-draft or agent focus because the person
+        deliberately navigated to another job or pressed `b`."""
+        doc = self._pending_focus
+        if doc is None:
+            return
+        beside_label = focus.beside_label_for(doc, self.jobs)
+        self._finish_focus(
+            doc, False, focus.CANCELLED_MESSAGE,
+            beside_label=beside_label, notice=focus.cancel_notice(doc))
+
     def _check_focus(self) -> None:
         """Take an agent's `chemchi focus` request, if one waits, and show it.
         On a timer: the request file is claimed by a rename, so the
         CLI's own wait ends the moment the TUI has taken it, not when the
         person acknowledges it. A request naming a job that is not parsed yet
-        is kept for `focus.FOCUS_WAIT_S` and asks for one rescan, so a draft input the
-        agent has just written can still be shown.
+        is kept for one absolute `focus.FOCUS_WAIT_S` deadline across all
+        pending states (and asks for one rescan for an absent job), so a draft
+        input the agent has just written can still be shown.
 
-        A request with `beside` waits for both jobs the same way: the
-        second counts as opened while the pair lasts, so the scan reads it in
-        full, and the pair is drawn only once both are parsed. The answer
-        echoes the second job's label, so `focus --beside` can tell a TUI
-        that shows pairs from one that would silently show the first job
-        alone."""
-        now = time.monotonic()
-        scanning = self._scan_active or not self._first_pass_done
+        A request with `beside` waits for both jobs the same way: pending
+        targets are held open for the scan without disturbing any already
+        shown pair's retention, and the pair is drawn only once both are
+        parsed. The answer echoes the second job's label, so `focus --beside`
+        can tell a TUI that shows pairs from one that would silently show the
+        first job alone."""
+        now = self._clock()
+        first_pass = not self._first_pass_done
         doc = self._pending_focus
         if doc is None:
             doc = steer.take_focus(os.getpid())
             if doc is None:
                 return
             doc["_since"] = now
-            doc["_checked_at"] = now
-            doc["_waited"] = 0.0
             self._pending_focus = doc
-            # An agent focus wins over the startup opening rule and retires it
-            #: one waiting at startup or arriving during the
-            # first pass.
+            # An agent focus wins over the startup opening rule and retires it:
+            # one waiting at startup or arriving during the first pass.
             self._opening_armed = False
-        else:
-            prev = doc.get("_checked_at", doc.get("_since", now))
-            if not scanning:
-                doc["_waited"] = doc.get("_waited", 0.0) + max(0.0, now - prev)
-            doc["_checked_at"] = now
         request = focus.check(doc, self.root)
         if isinstance(request, str):
             self._finish_focus(doc, False, request)
             return
+        waited = focus.elapsed(doc, now, first_pass=first_pass)
+        try:
+            self.query_one("#geometry")
+            pane_ready = True
+        except NoMatches:
+            pane_ready = False
+        target = next((j for j in self.jobs if j.file.resolve() == request.path), None)
+        first_ready = target is not None and target.snapshot is not None
         decision = focus.decide(
-            request, self.jobs, waited=doc.get("_waited", 0.0),
-            rescanned=bool(doc.get("_rescan")), scanning=scanning)
-        if decision.hold is not None:
-            # The second job counts as opened for as long as the pair view
-            # lasts: the scan reads it in full and never releases it.
-            self._pair_beside_label = decision.hold
+            request, self.jobs, waited=waited,
+            rescanned=bool(doc.get("_rescan")), scanning=self._scan_active,
+            first_ready=first_ready, pane_ready=pane_ready,
+            first_pass=first_pass)
         if decision.kind == focus.REFUSE:
             self._finish_focus(doc, False, decision.message,
                                beside_label=decision.beside_label)
             return
+        self._pending_focus_holds = {
+            label for label in (decision.hold_first, decision.hold)
+            if label is not None}
         if decision.kind == focus.REDISCOVER:
             # A job may have appeared since the last discovery: ask for one,
             # and only one, so a draft input can be found.
@@ -3782,8 +3858,6 @@ class MonitorApp(App):
         try:
             geometry = self.query_one("#geometry")
         except NoMatches:
-            # The pane can be gone while the app shuts down; the request
-            # stays in `_pending_focus` and the next tick retries.
             return
         if "_back" not in doc:
             pair = geometry.session.pair
@@ -3801,9 +3875,6 @@ class MonitorApp(App):
             self._pair_beside_label = None
         self._select_label(job.label)
         if geometry.session.job is not job:
-            # The job has no snapshot yet -- its full read has not been
-            # published -- so the panes were not given it; the next check
-            # retries with the request still pending.
             return
         chart = self.query_one("#chart", ConvergencePlot)
         notes = []
@@ -3815,6 +3886,7 @@ class MonitorApp(App):
             beside_label = None
         else:
             self._focus_pair(geometry, request, (job, other), notes)
+            self._pair_beside_label = other.label
             beside_label = other.label
         message = focus.message(job.label, beside_label, notes)
         self._back = doc["_back"]
@@ -3865,27 +3937,47 @@ class MonitorApp(App):
         geometry.show_job(job, first_point, job.snapshot)
 
     def _finish_focus(self, doc: dict, ok: bool, message: str,
-                      beside_label: str | None = None) -> None:
+                      beside_label: str | None = None,
+                      notice: str | None = None) -> None:
         """Finish one `chemchi focus` request: publish the answer the CLI
         waits for in the view file, warn the person when it could not be
         shown, and let the next request be taken. `focus.answer` says what is
         published and for which requests."""
         self._pending_focus = None
+        self._pending_focus_holds.clear()
         reply = focus.answer(doc, ok, message, beside_label)
         if reply is not None:
             self._last_focus = reply
         if not ok:
-            self.notify(focus.refusal_notice(doc, message), severity="warning",
-                        timeout=8)
-            try:
-                geometry = self.query_one("#geometry")
-            except NoMatches:
-                geometry = None
-            if geometry is not None and geometry.session.pair is None:
-                # A pair request that failed leaves no second job to keep
-                # read.
-                self._pair_beside_label = None
+            self.notify(
+                notice if notice is not None else focus.refusal_notice(doc, message),
+                severity="warning", timeout=8)
         self.update_detail()
+        if reply is not None:
+            self._ensure_focus_receipt_published()
+
+    def _ensure_focus_receipt_published(self) -> None:
+        """Publish `_last_focus` directly when detail could not render or the
+        geometry pane is absent, so `chemchi focus` still receives its
+        terminal receipt without waiting for a render."""
+        if self._exiting or self._last_focus is None:
+            return
+        if (self._published is not None
+                and self._published.get("focus") == self._last_focus):
+            return
+        if self._published is not None:
+            doc = dict(self._published, focus=self._last_focus)
+        else:
+            doc = viewdoc.build(viewdoc.ViewValues(
+                pid=os.getpid(), host=steer.host_name(),
+                root=str(self.root), focus=self._last_focus,
+                scanning=not self._first_pass_done))
+        self._published = viewdoc.without_stamp(doc)
+        doc[viewdoc.STAMP] = time.time()
+        try:
+            steer.write_json(steer.view_path(), doc)
+        except OSError:
+            pass
 
     def _geometry_title(self) -> str:
         """The title names the view -- representation, see-through,
@@ -4132,12 +4224,14 @@ class MonitorApp(App):
                 batch, cheap_batch = [], []
                 last_apply = time.monotonic()
 
-            for job in scan.read_order(jobs, selected):
+            held_labels = frozenset(self._pending_focus_holds)
+            for job in scan.read_order(jobs, selected, held_labels):
                 liveness = live[job.label]
                 choice = scan.choose(
                     job, liveness, full=full, selected=selected,
                     beside_label=self._pair_beside_label, cheap_status=self._cheap,
-                    now=now, quiet_after=self.quiet_after)
+                    now=now, quiet_after=self.quiet_after,
+                    held=self._pending_focus_holds)
                 if choice.kind == scan.SKIP:
                     continue
                 if choice.kind == scan.CHEAP:
@@ -4169,7 +4263,8 @@ class MonitorApp(App):
             # keeps no full state: its cache entry keeps what was
             # read, and the row shows the cheap status from now on.
             for job in scan.to_release(jobs, live, self.selected_label,
-                                       self._pair_beside_label):
+                                       self._pair_beside_label,
+                                       self._pending_focus_holds):
                 self._release(job, offsets)
                 cheap_batch.append(job.label)
             if scan.cache_save_due(self.use_cache, self._last_cache_save,
@@ -4559,6 +4654,8 @@ class MonitorApp(App):
                 and key == self._cursor_key()):
             if self.selected_label != key:
                 self.selected_label = key
+                if getattr(event, "_from_user", False):
+                    self._cancel_pending_focus()
                 job = self.selected_job()
                 if job is not None and not job.parsed:
                     self._ensure_read(job)
@@ -4617,12 +4714,11 @@ class MonitorApp(App):
         if dropped:
             self.notify(edits_dropped_notice(dropped), severity="warning")
         geometry.show_job(job, point, snapshot)
-        # The second job of a pair stays opened while the pair lasts, and an
-        # open pair's request is still pending; otherwise the scan is free to
-        # release it.
+        # The second job of a pair stays opened while the pair lasts;
+        # pending-focus holds live in `_pending_focus_holds` separately.
         if geometry.session.pair is not None:
             self._pair_beside_label = geometry.session.pair.labels[1]
-        elif self._pending_focus is None:
+        else:
             self._pair_beside_label = None
         self._title_geometry(geometry, job, point, chart)
 

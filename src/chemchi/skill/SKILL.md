@@ -182,8 +182,9 @@ before there is any output. It waits up to `--timeout` seconds (default 5) for
 the TUI to take the request; a request it cannot match yet is kept for 10 s
 and one rescan, so a job found a moment later still arrives, and `--timeout 0`
 queues it and returns at once; exit 4 means it was not taken in time and is
-still queued, exit 2 that it could not show it. The person can press `b` to
-go back.
+still queued, exit 2 that it could not show it (including if the person selects
+another job or presses `b` while it waits — their navigation wins). The person
+can press `b` to go back.
 
 ## Read next
 

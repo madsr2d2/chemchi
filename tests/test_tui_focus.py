@@ -114,12 +114,14 @@ def test_a_request_for_a_job_not_yet_seen_waits_then_rediscovers_then_is_refused
         found = [_stub_job(root, "draft", known=False)]
         check("a job found but with no status yet waits, with no rediscovery",
               decide(0.0, False, found).kind == focus.WAIT, "")
-        check("while a scan pass is running an absent job waits instead of "
-              "expiring or spending its rediscovery",
+        check("while the first scan pass is running an absent job waits instead "
+              "of expiring or spending its rediscovery",
               focus.decide(request, jobs, waited=focus.FOCUS_WAIT_S * 5,
-                           rescanned=False, scanning=True).kind == focus.WAIT
+                           rescanned=False, scanning=True,
+                           first_pass=True).kind == focus.WAIT
               and focus.decide(request, jobs, waited=focus.FOCUS_WAIT_S * 5,
-                               rescanned=True, scanning=True).kind == focus.WAIT, "")
+                               rescanned=True, scanning=True,
+                               first_pass=True).kind == focus.WAIT, "")
         ready = decide(0.0, False, [_stub_job(root, "draft", parsed=False)])
         check("a job with a status is shown, parsed or not: the opened job is "
               "read in full by the scan",
@@ -158,9 +160,17 @@ def test_a_pair_request_waits_for_the_second_job():
         check("a scan already running is not asked for again",
               not decide(1.0, unread, scanning=True).scan, "")
         still = decide(focus.FOCUS_WAIT_S * 5, unread, scanning=True)
-        check("a second job unread while a scan runs waits instead of expiring",
-              still.kind == focus.WAIT and still.hold == "second" and not still.scan,
+        check("a second job unread while a normal live scan runs still expires "
+              "at the deadline",
+              still.kind == focus.REFUSE and still.beside_label == "second",
               f"{still}")
+        first_pass_wait = focus.decide(
+            request, unread, waited=focus.FOCUS_WAIT_S * 5,
+            rescanned=False, scanning=True, first_pass=True)
+        check("a second job unread during the startup first pass waits",
+              first_pass_wait.kind == focus.WAIT
+              and first_pass_wait.hold == "second" and not first_pass_wait.scan,
+              f"{first_pass_wait}")
         refused = decide(10.0, unread)
         check("a second job not read within the wait is refused, naming it",
               refused.kind == focus.REFUSE and refused.beside_label == "second"
@@ -235,6 +245,124 @@ def test_a_request_is_answered_unless_it_is_the_tuis_own_draft():
     check("a refusal is worded for an agent's focus or for a draft",
           focus.refusal_notice({}, "no") == "agent's focus not shown: no"
           and focus.refusal_notice({"_own": True}, "no") == "draft not shown: no", "")
+    check("a cancellation notice is worded truthfully for own drafts and agents",
+          focus.cancel_notice({}) == f"agent's focus not shown: {focus.CANCELLED_MESSAGE}"
+          and focus.cancel_notice({"_own": True})
+          == f"draft written but not shown: {focus.CANCELLED_MESSAGE}", "")
+
+
+def test_pending_focus_has_one_absolute_deadline():
+    print("\n#456: one absolute FOCUS_WAIT_S deadline across all pending states "
+          "and state transitions, using a supplied clock")
+    from chemchi.tui import focus
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        req = _request(root, "first")
+        pair_req = _request(root, "first", beside="second")
+        t0 = 100.0
+        limit = focus.FOCUS_WAIT_S
+
+        # 1. Absent -> expires with file + root, not None.
+        doc = {"_since": t0}
+        check("absent: before deadline waits (after rediscovery)",
+              focus.decide(req, [], waited=focus.elapsed(doc, t0 + limit - 0.01),
+                           rescanned=True, scanning=False).kind == focus.WAIT, "")
+        exp_absent = focus.decide(req, [], waited=focus.elapsed(doc, t0 + limit),
+                                  rescanned=True, scanning=False)
+        check("absent: at deadline refuses naming file and root",
+              exp_absent.kind == focus.REFUSE
+              and exp_absent.message == f"{req.path} not found under {root} within 10 s",
+              f"{exp_absent}")
+
+        # 2. Unknown-status -> truthful status message, NEVER 'None not found'.
+        doc = {"_since": t0}
+        unknown = [_stub_job(root, "first", known=False, parsed=False)]
+        check("unknown-status: before deadline waits",
+              focus.decide(req, unknown, waited=focus.elapsed(doc, t0 + limit - 0.01),
+                           rescanned=True, scanning=False).kind == focus.WAIT, "")
+        exp_unk = focus.decide(req, unknown, waited=focus.elapsed(doc, t0 + limit),
+                               rescanned=True, scanning=False)
+        check("unknown-status: at deadline refuses truthfully (not None not found)",
+              exp_unk.kind == focus.REFUSE
+              and "None not found" not in exp_unk.message
+              and str(req.path) in exp_unk.message
+              and "status" in exp_unk.message, f"{exp_unk}")
+
+        # 3. First-unread -> bounded by the same deadline, holds first open.
+        doc = {"_since": t0}
+        unread_first = [_stub_job(root, "first", known=True, parsed=False)]
+        wait_first = focus.decide(req, unread_first,
+                                  waited=focus.elapsed(doc, t0 + limit - 0.01),
+                                  rescanned=True, scanning=False, first_ready=False)
+        check("first-unread: before deadline waits and holds first for full read",
+              wait_first.kind == focus.WAIT and wait_first.hold_first == "first"
+              and wait_first.scan, f"{wait_first}")
+        exp_first = focus.decide(req, unread_first,
+                                 waited=focus.elapsed(doc, t0 + limit),
+                                 rescanned=True, scanning=False, first_ready=False)
+        check("first-unread: at deadline refuses naming first file",
+              exp_first.kind == focus.REFUSE
+              and exp_first.message == f"{req.path} was not read within 10 s",
+              f"{exp_first}")
+
+        # 4. Second-unread -> bounded by the same deadline, echoes beside label.
+        doc = {"_since": t0}
+        unread_second = [_stub_job(root, "first"), _stub_job(root, "second", parsed=False)]
+        check("second-unread: before deadline waits",
+              focus.decide(pair_req, unread_second,
+                           waited=focus.elapsed(doc, t0 + limit - 0.01),
+                           rescanned=True, scanning=False).kind == focus.WAIT, "")
+        exp_second = focus.decide(pair_req, unread_second,
+                                  waited=focus.elapsed(doc, t0 + limit),
+                                  rescanned=True, scanning=False)
+        check("second-unread: at deadline refuses naming second file and beside_label",
+              exp_second.kind == focus.REFUSE
+              and exp_second.beside_label == "second"
+              and exp_second.message == f"{pair_req.beside_path} was not read within 10 s",
+              f"{exp_second}")
+
+        # 5. Unavailable geometry pane -> bounded by the same deadline.
+        doc = {"_since": t0}
+        ready_jobs = [_stub_job(root, "first")]
+        check("missing pane: before deadline waits",
+              focus.decide(req, ready_jobs,
+                           waited=focus.elapsed(doc, t0 + limit - 0.01),
+                           rescanned=True, scanning=False,
+                           pane_ready=False).kind == focus.WAIT, "")
+        exp_pane = focus.decide(req, ready_jobs,
+                                waited=focus.elapsed(doc, t0 + limit),
+                                rescanned=True, scanning=False, pane_ready=False)
+        check("missing pane: at deadline refuses naming geometry pane",
+              exp_pane.kind == focus.REFUSE
+              and "geometry pane" in exp_pane.message, f"{exp_pane}")
+
+        # 6. Transitions across all states never reset `_since`.
+        trans = {"_since": t0}
+        s1 = focus.decide(pair_req, [], waited=focus.elapsed(trans, t0 + 2.0),
+                          rescanned=False, scanning=False)
+        s2 = focus.decide(pair_req, [_stub_job(root, "first", known=False, parsed=False),
+                                     _stub_job(root, "second", known=False, parsed=False)],
+                          waited=focus.elapsed(trans, t0 + 4.0),
+                          rescanned=True, scanning=False)
+        s3 = focus.decide(pair_req, [_stub_job(root, "first", known=True, parsed=False),
+                                     _stub_job(root, "second", known=True, parsed=False)],
+                          waited=focus.elapsed(trans, t0 + 6.0),
+                          rescanned=True, scanning=False, first_ready=False)
+        s4 = focus.decide(pair_req, [_stub_job(root, "first"), _stub_job(root, "second")],
+                          waited=focus.elapsed(trans, t0 + limit - 0.01),
+                          rescanned=True, scanning=False, first_ready=True,
+                          pane_ready=False)
+        s5 = focus.decide(pair_req, [_stub_job(root, "first"), _stub_job(root, "second")],
+                          waited=focus.elapsed(trans, t0 + limit),
+                          rescanned=True, scanning=False, first_ready=True,
+                          pane_ready=False)
+        check("state transitions share the one absolute deadline and never reset it",
+              s1.kind == focus.REDISCOVER and s2.kind == focus.WAIT
+              and s3.kind == focus.WAIT and s4.kind == focus.WAIT
+              and s5.kind == focus.REFUSE and trans["_since"] == t0
+              and s5.beside_label == "second",
+              f"{s1.kind} {s2.kind} {s3.kind} {s4.kind} {s5} since={trans['_since']}")
 
 
 def _values(**given):
@@ -407,6 +535,7 @@ TESTS = [
     "test_a_pair_request_waits_for_the_second_job",
     "test_a_request_asks_for_picks_checked_against_the_geometry",
     "test_a_request_is_answered_unless_it_is_the_tuis_own_draft",
+    "test_pending_focus_has_one_absolute_deadline",
     "test_the_view_document_holds_every_key_and_names_what_is_shown",
     "test_pending_edits_and_a_qm_change_are_published_for_a_single_job_only",
     "test_a_provisional_geometry_has_no_command_standing_for_it",

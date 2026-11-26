@@ -2890,6 +2890,652 @@ def test_view_and_focus_work_during_a_held_first_pass():  # noqa: PLR0915
             else:
                 os.environ["XDG_STATE_HOME"] = saved
 
+
+def test_user_selection_cancels_a_pending_draft_focus():  # noqa: PLR0915
+    print("\n#456: selecting another job cancels a pending own-draft focus; "
+          "stays on user job, preserves draft files and prior receipt, and G refuses")
+    import asyncio
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    from chemchi.core import steer
+    from chemchi.core.job import Job
+    from chemchi.tui import focus as focus_module
+    from chemchi.tui.app import JobTree, MonitorApp
+
+    async def drive(root):  # noqa: PLR0915
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        seen = []
+        real_notify = app.notify
+        app.notify = lambda message, **kw: (seen.append(str(message)), real_notify(message, **kw))[1]
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            table = app.query_one("#job_table", JobTree)
+            await _until(lambda: bool(app.jobs) and all(j.status_known for j in app.jobs),
+                         10, pilot)
+            app._select_label("qmx")
+            await _until(lambda: pane.session.job is not None
+                         and pane.session.job.label == "qmx", 10, pilot)
+            app.open_all_folders()
+            await pilot.pause(0.1)
+            # Record a completed agent receipt before the own-draft focus.
+            prior_receipt = {"id": "prior-agent", "ok": True, "message": "showing qmx"}
+            app._last_focus = prior_receipt
+            app.update_detail()
+
+            # Create a draft on disk and hold its first full read with an Event.
+            draft_dir = root / "qmx_qm"
+            draft_dir.mkdir()
+            draft_inp = draft_dir / "job.inp"
+            draft_inp.write_text((root / "qmx" / "job.inp").read_text())
+            read_started = threading.Event()
+            release_read = threading.Event()
+            draft = Job(draft_dir, "job", root)
+            real_refresh = draft.refresh
+
+            def held_refresh(*args, **kwargs):
+                read_started.set()
+                release_read.wait(30)
+                return real_refresh(*args, **kwargs)
+
+            draft.refresh = held_refresh
+            app.jobs.append(draft)
+            draft.set_cheap(draft.status, draft.liveness, False)
+            app._rebuild_rows()
+            app.show_draft(draft_inp, (0,))
+            await _until(lambda: read_started.is_set(), 5, pilot)
+            check("draft has cheap status and pending own-draft focus waits",
+                  draft.status_known and draft.snapshot is None
+                  and app._pending_focus is not None,
+                  f"{draft.status_known} {draft.snapshot} {app._pending_focus}")
+
+            # Select readable no-QM job 'water' using real keys on JobTree.
+            table.focus()
+            water_row = table.get_row_index("water")
+            steps = water_row - table.cursor_coordinate.row
+            key = "down" if steps > 0 else "up"
+            for _ in range(abs(steps)):
+                await pilot.press(key)
+                await pilot.pause(0.05)
+            await _until(lambda: app.selected_label == "water"
+                         and pane.session.job is not None
+                         and pane.session.job.label == "water", 5, pilot)
+            app._check_focus()
+            check("user key navigation cancels pending draft focus immediately",
+                  app._pending_focus is None
+                  and any(focus_module.CANCELLED_MESSAGE in m
+                          and "draft written but not shown" in m for m in seen),
+                  f"pending={app._pending_focus!r} seen={seen!r}")
+
+            # Release the held read and tick focus again: no pullback.
+            release_read.set()
+            await _until(lambda: draft.snapshot is not None, 5, pilot)
+            app._check_focus()
+            await pilot.pause(0.2)
+            check("after releasing read, row/summary/geometry stay on water, "
+                  "draft files survive and prior agent receipt stays intact",
+                  app.selected_label == "water"
+                  and _cursor_row_key(app) == "water"
+                  and pane.session.job is not None
+                  and pane.session.job.label == "water"
+                  and draft_inp.is_file()
+                  and (steer.read_json(steer.view_path()) or {}).get("focus") == prior_receipt,
+                  f"sel={app.selected_label!r} cursor={_cursor_row_key(app)!r} "
+                  f"pane={pane.session.job} view={(steer.read_json(steer.view_path()) or {}).get('focus')!r}")
+
+            # G on the rendered no-QM water job gives its existing refusal.
+            pane.set_selection((0,))
+            pane.focus()
+            await pilot.press("G")
+            refusal = ("this input has no QMAtoms list: G changes the QM region of a "
+                       "multilayer job")
+            check("G on water gives its existing no-QM refusal",
+                  await _until(lambda: refusal in seen, 5, pilot), f"{seen!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            qmx = root / "qmx"
+            qmx.mkdir(parents=True)
+            atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+            (qmx / "job.inp").write_text(
+                "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
+                "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_user_mouse_selection_cancels_agent_focus_with_a_receipt():  # noqa: PLR0915
+    print("\n#456: mouse selection cancels an agent focus, persists negative receipt "
+          "and CLI exits 2 before read release; late read cannot overwrite it")
+    import asyncio
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    from chemchi.core import steer
+    from chemchi.tui import focus as focus_module
+    from chemchi.tui.app import JobTree, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            table = app.query_one("#job_table", JobTree)
+            await _until(lambda: bool(app.jobs) and all(j.status_known for j in app.jobs),
+                         10, pilot)
+            app._select_label("alpha")
+            await _until(lambda: pane.session.job is not None
+                         and pane.session.job.label == "alpha", 10, pilot)
+            app.open_all_folders()
+            await pilot.pause(0.1)
+
+            # Release 'gamma' and hold its next full read with an Event.
+            gamma = next(j for j in app.jobs if j.label == "gamma")
+            gamma.release()
+            gamma.set_cheap(gamma.status, gamma.liveness, True)
+            read_started = threading.Event()
+            release_read = threading.Event()
+            real_refresh = gamma.refresh
+
+            def held_refresh(*args, **kwargs):
+                read_started.set()
+                release_read.wait(30)
+                return real_refresh(*args, **kwargs)
+
+            gamma.refresh = held_refresh
+
+            # Run the real CLI `chemchi focus gamma` in a background thread so
+            # it writes a real ID-bearing request and waits for the receipt.
+            cli_result = {}
+
+            def run_cli():
+                code, out, err = run_chemchi([
+                    "--root", str(root), "--liveness", "mtime", "--no-cache",
+                    "focus", "gamma", "--timeout", "5", "--json",
+                ])
+                cli_result.update(code=code, out=out, err=err)
+
+            cli_thread = threading.Thread(target=run_cli)
+            cli_thread.start()
+            await _until(lambda: app._pending_focus is not None and read_started.is_set(),
+                         5, pilot)
+            req_id = app._pending_focus["id"]
+
+            # Deliver a real mouse click on row 'beta' in JobTree.
+            # JobTree has a 1-row border and 1-row column header, so row `r`
+            # sits at widget y = 2 + r.
+            beta_row = table.get_row_index("beta")
+            await pilot.click(JobTree, offset=(4, 2 + beta_row))
+            await _until(lambda: app.selected_label == "beta", 5, pilot)
+            cli_thread.join(timeout=5)
+
+            import json
+            view_doc = steer.read_json(steer.view_path()) or {}
+            receipt = view_doc.get("focus") or {}
+            cli_doc = json.loads(cli_result.get("out") or "{}")
+            check("mouse click cancels agent focus with negative receipt before release",
+                  app._pending_focus is None
+                  and receipt.get("id") == req_id
+                  and receipt.get("ok") is False
+                  and receipt.get("message") == focus_module.CANCELLED_MESSAGE,
+                  f"pending={app._pending_focus!r} receipt={receipt!r}")
+            check("CLI sees taken=True, ok=False, exit 2 (not timeout)",
+                  cli_result.get("code") == 2
+                  and cli_doc.get("taken") is True
+                  and cli_doc.get("ok") is False
+                  and cli_doc.get("message") == focus_module.CANCELLED_MESSAGE,
+                  f"{cli_result!r}")
+
+            # Release gamma's read: late read cannot resurrect or overwrite receipt.
+            release_read.set()
+            await _until(lambda: gamma.snapshot is not None, 5, pilot)
+            app._check_focus()
+            await pilot.pause(0.2)
+            after_receipt = (steer.read_json(steer.view_path()) or {}).get("focus") or {}
+            check("no later success overwrites the negative receipt and beta stays shown",
+                  app.selected_label == "beta" and after_receipt == receipt,
+                  f"sel={app.selected_label!r} after={after_receipt!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "alpha")
+            _water_job(root, "beta")
+            _water_job(root, "gamma")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_cancelled_pair_focus_releases_only_pending_retention():  # noqa: PLR0915
+    print("\n#456: cancelling a pending pair focus drops only pending retention, "
+          "preserves beside echo, completed pair/back state, and subsequent requests")
+    import asyncio
+    import tempfile
+    import threading
+    import time as _time
+    from pathlib import Path
+
+    from chemchi.core import steer
+    from chemchi.tui import focus as focus_module
+    from chemchi.tui.app import JobTree, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            table = app.query_one("#job_table", JobTree)
+            await _until(lambda: bool(app.jobs) and all(j.status_known for j in app.jobs),
+                         10, pilot)
+            app._select_label("alpha")
+            await _until(lambda: pane.session.job is not None
+                         and pane.session.job.label == "alpha", 10, pilot)
+            app.open_all_folders()
+            await pilot.pause(0.1)
+
+            # Establish a completed pair (alpha | beta) so `_pair_beside_label`
+            # and `_back` hold completed state.
+            steer.write_json(steer.focus_path(os.getpid()), {
+                "schema": steer.STEER_SCHEMA, "id": "pair-1",
+                "file": str((root / "alpha" / "job.inp").resolve()),
+                "beside": {"file": str((root / "beta" / "job.inp").resolve()), "atoms": []},
+                "point": None, "step": None, "cycle": None, "mode": None,
+                "atoms": [], "group": None, "requested_unix_s": _time.time(),
+            })
+            await _until(lambda: pane.session.pair is not None
+                         and app._pair_beside_label == "beta"
+                         and app._pending_focus is None, 5, pilot)
+            saved_back = app._back
+
+            # Hold delta's read so a second pair request (gamma | delta) waits.
+            delta = next(j for j in app.jobs if j.label == "delta")
+            delta.release()
+            delta.set_cheap(delta.status, delta.liveness, True)
+            read_started = threading.Event()
+            release_read = threading.Event()
+            real_refresh = delta.refresh
+
+            def held_refresh(*args, **kwargs):
+                read_started.set()
+                release_read.wait(30)
+                return real_refresh(*args, **kwargs)
+
+            delta.refresh = held_refresh
+
+            steer.write_json(steer.focus_path(os.getpid()), {
+                "schema": steer.STEER_SCHEMA, "id": "pair-2",
+                "file": str((root / "gamma" / "job.inp").resolve()),
+                "beside": {"file": str((root / "delta" / "job.inp").resolve()), "atoms": []},
+                "point": None, "step": None, "cycle": None, "mode": None,
+                "atoms": [], "group": None, "requested_unix_s": _time.time(),
+            })
+            await _until(lambda: app._pending_focus is not None
+                         and "delta" in app._pending_focus_holds
+                         and read_started.is_set(), 5, pilot)
+            check("while pair-2 waits, pending hold tracks delta while shown pair keeps beta",
+                  "delta" in app._pending_focus_holds
+                  and app._pair_beside_label == "beta"
+                  and pane.session.pair is not None,
+                  f"holds={app._pending_focus_holds!r} beside={app._pair_beside_label!r}")
+
+            # Cancel pair-2 via `_cancel_pending_focus` triggered by user
+            # navigation (pressing `b` cancels pair-2 and returns to saved_back,
+            # or first verify expiry/cancel on shown pair keeps beta):
+            # Test 1: cancel pair-2 by selecting another job via keys (gamma),
+            # wait: first check preserving already-shown pair retention when
+            # pair-2 is cancelled via non-pair-clearing path vs pressing `b`.
+            # Here, hold `_back` check via pressing `b` (cancels pair-2 and
+            # preserves completed back target!):
+            # First test: expire/cancel pair-2 while pair-1 stays shown.
+            app._cancel_pending_focus()
+            receipt = (steer.read_json(steer.view_path()) or {}).get("focus") or {}
+            check("cancelled pair-2 echoes beside=delta, drops pending holds, "
+                  "and keeps already-shown pair beta and completed back target",
+                  app._pending_focus is None
+                  and not app._pending_focus_holds
+                  and app._pair_beside_label == "beta"
+                  and pane.session.pair is not None
+                  and pane.session.pair.labels == ("alpha", "beta")
+                  and app._back == saved_back
+                  and receipt.get("id") == "pair-2"
+                  and receipt.get("ok") is False
+                  and receipt.get("beside") == "delta"
+                  and receipt.get("message") == focus_module.CANCELLED_MESSAGE,
+                  f"holds={app._pending_focus_holds!r} beside={app._pair_beside_label!r} "
+                  f"back={app._back!r} receipt={receipt!r}")
+
+            # Release delta's read: no late pair-2 application.
+            release_read.set()
+            await pilot.pause(0.3)
+            app._check_focus()
+            check("releasing delta's read does not apply cancelled pair-2",
+                  pane.session.pair is not None
+                  and pane.session.pair.labels == ("alpha", "beta"),
+                  f"{pane.session.pair}")
+
+            # Subsequent focus request works normally.
+            table.focus()
+            steer.write_json(steer.focus_path(os.getpid()), {
+                "schema": steer.STEER_SCHEMA, "id": "after-pair-cancel",
+                "file": str((root / "gamma" / "job.inp").resolve()),
+                "point": None, "step": None, "cycle": None, "mode": None,
+                "atoms": [], "group": None, "requested_unix_s": _time.time(),
+            })
+            ok_next = await _until(
+                lambda: app.selected_label == "gamma"
+                and (steer.read_json(steer.view_path()) or {}).get("focus", {}).get("id")
+                == "after-pair-cancel"
+                and (steer.read_json(steer.view_path()) or {}).get("focus", {}).get("ok") is True,
+                5, pilot)
+            check("subsequent focus request succeeds normally", ok_next,
+                  f"sel={app.selected_label!r} view={(steer.read_json(steer.view_path()) or {}).get('focus')!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for name in ("alpha", "beta", "gamma", "delta"):
+                _water_job(root, name)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_focus_receipts_do_not_wait_for_a_render():  # noqa: PLR0915
+    print("\n#456: cancellation and expiry receipts publish even when detail cannot "
+          "render or the geometry pane is absent")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from chemchi.core import steer
+    from chemchi.tui import focus as focus_module
+    from chemchi.tui.app import JobTree, MonitorApp
+
+    async def drive(root):
+        now = [1000.0]
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        app._clock = lambda: now[0]
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table", JobTree)
+            await _until(lambda: bool(app.jobs) and all(j.status_known for j in app.jobs)
+                         and app._first_pass_done, 10, pilot)
+            app._select_label("alpha")
+            await _until(lambda: app.query_one("#geometry").session.job is not None
+                         and app.query_one("#geometry").session.job.label == "alpha",
+                         10, pilot)
+            app.open_all_folders()
+            await pilot.pause(0.1)
+            # Remove the geometry pane so detail cannot render.
+            await app.query_one("#geometry").remove()
+            await pilot.pause(0.1)
+
+            # 1. Expiry with geometry pane absent still publishes receipt.
+            #    Focus 'alpha' (already parsed with a snapshot) so only
+            #    pane_ready=False holds it back.
+            steer.write_json(steer.focus_path(os.getpid()), {
+                "schema": steer.STEER_SCHEMA, "id": "exp-no-pane",
+                "file": str((root / "alpha" / "job.inp").resolve()),
+                "point": None, "step": None, "cycle": None, "mode": None,
+                "atoms": [], "group": None, "requested_unix_s": _time.time(),
+            })
+            app._check_focus()
+            check("with geometry pane absent, request waits before deadline",
+                  app._pending_focus is not None, "")
+            now[0] += focus_module.FOCUS_WAIT_S
+            app._check_focus()
+            exp_receipt = (steer.read_json(steer.view_path()) or {}).get("focus") or {}
+            check("expiry publishes receipt without geometry pane",
+                  app._pending_focus is None
+                  and exp_receipt.get("id") == "exp-no-pane"
+                  and exp_receipt.get("ok") is False
+                  and "geometry pane" in (exp_receipt.get("message") or ""),
+                  f"{exp_receipt!r}")
+
+            # 2. Cancellation via real key navigation with geometry pane absent
+            #    still publishes negative receipt.
+            steer.write_json(steer.focus_path(os.getpid()), {
+                "schema": steer.STEER_SCHEMA, "id": "cancel-no-pane",
+                "file": str((root / "beta" / "job.inp").resolve()),
+                "point": None, "step": None, "cycle": None, "mode": None,
+                "atoms": [], "group": None, "requested_unix_s": _time.time(),
+            })
+            app._check_focus()
+            check("second request is pending while pane is absent",
+                  app._pending_focus is not None, "")
+            table.focus()
+            beta_row = table.get_row_index("beta")
+            steps = beta_row - table.cursor_coordinate.row
+            for _ in range(abs(steps)):
+                await pilot.press("down" if steps > 0 else "up")
+                await pilot.pause(0.05)
+            await _until(lambda: app._pending_focus is None, 3, pilot)
+            cancel_receipt = (steer.read_json(steer.view_path()) or {}).get("focus") or {}
+            check("cancellation publishes receipt without geometry pane",
+                  cancel_receipt.get("id") == "cancel-no-pane"
+                  and cancel_receipt.get("ok") is False
+                  and cancel_receipt.get("message") == focus_module.CANCELLED_MESSAGE,
+                  f"{cancel_receipt!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "alpha")
+            _water_job(root, "beta")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_focus_cancellation_distinguishes_user_and_internal_selection():  # noqa: PLR0915
+    print("\n#456: every event-table row: user navigation cancels, internal/nonselecting "
+          "events keep pending")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core import steer
+    from chemchi.tui import focus as focus_module, jobtree
+    from chemchi.tui.app import JobTree, MonitorApp, SearchField
+
+    async def drive(root):  # noqa: PLR0915
+        now = [2000.0]
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        app._clock = lambda: now[0]
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table", JobTree)
+            pane = app.query_one("#geometry")
+            await _until(lambda: bool(app.jobs) and all(j.status_known for j in app.jobs)
+                         and app._first_pass_done, 10, pilot)
+            app._select_label("alpha")
+            await _until(lambda: pane.session.job is not None
+                         and pane.session.job.label == "alpha", 10, pilot)
+            app.open_all_folders()
+            await pilot.pause(0.1)
+
+            def plant_pending(req_id):
+                missing = (root / "never_here" / "job.inp").resolve()
+                app._pending_focus = {
+                    "id": req_id, "file": str(missing), "_since": now[0],
+                    "_rescan": True,
+                }
+
+            # --- Negative cases: MUST keep pending ---
+            plant_pending("neg-1")
+            # 1. Programmatic rebuild & cursor restoration & opening & _show_label.
+            app._rebuild_rows()
+            await pilot.pause(0.1)
+            app._show_label("beta")
+            await pilot.pause(0.1)
+            app._open_at("alpha")
+            await pilot.pause(0.1)
+            app.open_all_folders()
+            await pilot.pause(0.1)
+            check("programmatic rebuild, _show_label and _open_at keep pending",
+                  app._pending_focus is not None and app._pending_focus["id"] == "neg-1",
+                  f"{app._pending_focus!r}")
+
+            # 2. Same-job click on alpha row.
+            alpha_row = table.get_row_index("alpha")
+            await pilot.click(JobTree, offset=(4, 2 + alpha_row))
+            await pilot.pause(0.1)
+            check("same-job mouse click keeps pending",
+                  app._pending_focus is not None and app._pending_focus["id"] == "neg-1",
+                  f"{app._pending_focus!r}")
+
+            # 3. Unrelated keys and geometry picks.
+            pane.focus()
+            await pilot.press("v")
+            await pilot.pause(0.1)
+            await pilot.press("v")
+            await pilot.pause(0.1)
+            await pilot.press("v")
+            await pilot.pause(0.1)
+            pane.set_selection((0,))
+            check("unrelated keys and geometry picks keep pending",
+                  app._pending_focus is not None and app._pending_focus["id"] == "neg-1",
+                  f"{app._pending_focus!r}")
+
+            # 4. Folder-only movement (cursor onto folder row, toggle fold).
+            table.focus()
+            folder_key = next(k.value for k in table.rows if jobtree.is_folder_key(k.value))
+            folder_row = table.get_row_index(folder_key)
+            steps = folder_row - table.cursor_coordinate.row
+            for _ in range(abs(steps)):
+                await pilot.press("down" if steps > 0 else "up")
+                await pilot.pause(0.05)
+            await pilot.press("enter")
+            await pilot.pause(0.1)
+            await pilot.press("enter")
+            await pilot.pause(0.1)
+            check("folder-only cursor movement and fold toggle keep pending",
+                  app._pending_focus is not None and app._pending_focus["id"] == "neg-1",
+                  f"{app._pending_focus!r}")
+
+            # 5. Search that keeps the current job (alpha) selected.
+            await pilot.press("/")
+            await pilot.pause(0.05)
+            search = app.query_one("#search", SearchField)
+            search.value = "a"
+            await pilot.pause(0.15)
+            check("search keeping alpha selected keeps pending",
+                  app.selected_label == "alpha"
+                  and app._pending_focus is not None
+                  and app._pending_focus["id"] == "neg-1",
+                  f"sel={app.selected_label!r} pending={app._pending_focus!r}")
+            await pilot.press("escape")
+            await pilot.pause(0.1)
+
+            # --- Positive cases: MUST cancel once ---
+            # 1. Search that filters out alpha and switches selected job.
+            plant_pending("pos-search")
+            await pilot.press("/")
+            await pilot.pause(0.05)
+            search.value = "beta"
+            await pilot.pause(0.15)
+            check("search that changes selected job cancels pending focus",
+                  app.selected_label == "beta" and app._pending_focus is None
+                  and (steer.read_json(steer.view_path()) or {}).get("focus", {}).get("id")
+                  == "pos-search",
+                  f"sel={app.selected_label!r} pending={app._pending_focus!r}")
+            await pilot.press("escape")
+            await pilot.pause(0.1)
+
+            # 2. Sort that moves selection to another job (top row alpha).
+            plant_pending("pos-sort")
+            table.focus()
+            await pilot.press("a")
+            await pilot.pause(0.15)
+            check("sort that changes selected job cancels pending focus",
+                  app.selected_label == "alpha" and app._pending_focus is None
+                  and (steer.read_json(steer.view_path()) or {}).get("focus", {}).get("id")
+                  == "pos-sort",
+                  f"sel={app.selected_label!r} pending={app._pending_focus!r}")
+            await pilot.press("escape")
+            await pilot.pause(0.1)
+
+            # 3. Keyboard arrow move to another job.
+            plant_pending("pos-key")
+            table.focus()
+            beta_row = table.get_row_index("beta")
+            steps = beta_row - table.cursor_coordinate.row
+            for _ in range(abs(steps)):
+                await pilot.press("down" if steps > 0 else "up")
+                await pilot.pause(0.05)
+            await pilot.pause(0.15)
+            check("keyboard navigation to another job cancels pending focus",
+                  app.selected_label == "beta" and app._pending_focus is None
+                  and (steer.read_json(steer.view_path()) or {}).get("focus", {}).get("id")
+                  == "pos-key",
+                  f"sel={app.selected_label!r} pending={app._pending_focus!r}")
+
+            # 4. Mouse click on another job row.
+            plant_pending("pos-mouse")
+            alpha_row = table.get_row_index("alpha")
+            await pilot.click(JobTree, offset=(4, 2 + alpha_row))
+            await pilot.pause(0.15)
+            check("mouse click on another job cancels pending focus",
+                  app.selected_label == "alpha" and app._pending_focus is None
+                  and (steer.read_json(steer.view_path()) or {}).get("focus", {}).get("id")
+                  == "pos-mouse",
+                  f"sel={app.selected_label!r} pending={app._pending_focus!r}")
+
+            # 5. Pressing `b` cancels even with no established back target.
+            app._back = None
+            plant_pending("pos-b")
+            await pilot.press("b")
+            await pilot.pause(0.15)
+            b_receipt = (steer.read_json(steer.view_path()) or {}).get("focus") or {}
+            check("pressing b with no prior back target still cancels pending focus",
+                  app._pending_focus is None
+                  and b_receipt.get("id") == "pos-b"
+                  and b_receipt.get("ok") is False
+                  and b_receipt.get("message") == focus_module.CANCELLED_MESSAGE,
+                  f"pending={app._pending_focus!r} receipt={b_receipt!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "alpha")
+            _water_job(root, "beta")
+            _water_job(root, "sub/gamma")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -2900,6 +3546,11 @@ TESTS = [
     "test_notifications_are_off_by_default",
     "test_a_waiting_focus_wins_over_the_opening",
     "test_view_and_focus_work_during_a_held_first_pass",
+    "test_user_selection_cancels_a_pending_draft_focus",
+    "test_user_mouse_selection_cancels_agent_focus_with_a_receipt",
+    "test_cancelled_pair_focus_releases_only_pending_retention",
+    "test_focus_receipts_do_not_wait_for_a_render",
+    "test_focus_cancellation_distinguishes_user_and_internal_selection",
     "test_notifications_reach_the_terminal_through_tmux",
     "test_the_view_document_publishes_the_geometry_energy",
     "test_the_view_document_publishes_null_for_an_unknown_energy",

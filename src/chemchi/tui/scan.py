@@ -10,6 +10,7 @@ this module for every decision. Nothing here imports Textual.
 from __future__ import annotations
 
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -142,12 +143,15 @@ def new_and_gone(jobs: list[Job], refs: list, root: Path) -> tuple[list[Job], se
     return new, known - current
 
 
-def read_order(jobs: list[Job], selected: Job | None) -> list[Job]:
-    """The order a pass reads in: the selected job first, so the job being
-    looked at is ready before the rest, then the others by how much each has
-    left to read -- the tree's outputs run from 1 KB to 85 MB, so most rows
-    fill almost at once and the few big ones last."""
-    return sorted(jobs, key=lambda j: (j is not selected, j.pending_bytes()))
+def read_order(jobs: list[Job], selected: Job | None,
+               held: Collection[str] = ()) -> list[Job]:
+    """The order a pass reads in: the selected job and any pending-focus
+    targets first, so the job being looked at or awaited is ready before the
+    rest, then the others by how much each has left to read -- the tree's
+    outputs run from 1 KB to 85 MB, so most rows fill almost at once and the
+    few big ones last."""
+    return sorted(jobs, key=lambda j: (j is not selected and j.label not in held,
+                                       j.pending_bytes()))
 
 
 @dataclass(frozen=True)
@@ -165,25 +169,26 @@ class Choice:
 
 def choose(job: Job, liveness, *, full: bool, selected: Job | None,  # noqa: PLR0913
            beside_label: str | None, cheap_status, now: float,
-           quiet_after: float) -> Choice:
+           quiet_after: float, held: Collection[str] = ()) -> Choice:
     """Decide how a pass reads one job.
 
     A finished, failed or stopped job only changes if it is re-run, so
     between full passes it is not read -- unless its process is back or its
     log moved, which is a re-run. The selected job, the pair view's second
-    job, a job with a live or queued process, and one the last full read left
-    running or queued (read once more after its process goes, so it reaches
-    its final status and raises its job event) are read in full. Any other
-    gets the cheap status, and the full read when the cheap rule cannot answer
-    or answers `RUNNING` under unknown liveness (the full read has the phase,
-    convergence and summary a running job shows)."""
+    job, any pending-focus target held open, a job with a live or queued
+    process, and one the last full read left running or queued (read once more
+    after its process goes, so it reaches its final status and raises its job
+    event) are read in full. Any other gets the cheap status, and the full
+    read when the cheap rule cannot answer or answers `RUNNING` under unknown
+    liveness (the full read has the phase, convergence and summary a running
+    job shows)."""
     if (not full and job.parsed and job.status in TERMINAL
             and not (liveness.alive or liveness.queued)
             and not job.log_moved()):
         return Choice(SKIP)
     was_live = job.parsed and job.status in (Status.RUNNING, Status.QUEUED)
-    if (job is selected or job.label == beside_label or bool(liveness.alive)
-            or liveness.queued or was_live):
+    if (job is selected or job.label == beside_label or job.label in held
+            or bool(liveness.alive) or liveness.queued or was_live):
         return Choice(FULL)
     answer = cheap_status.answer(
         job.state.path, job.state.stem, job.state.program,
@@ -196,17 +201,18 @@ def choose(job: Job, liveness, *, full: bool, selected: Job | None,  # noqa: PLR
 
 
 def to_release(jobs: list[Job], live: dict, selected_label: str | None,
-               beside_label: str | None) -> list[Job]:
+               beside_label: str | None,
+               held: Collection[str] = ()) -> list[Job]:
     """The jobs a pass drops the full state of once it has read: parsed ones
     the person has moved away from, whose process is gone and whose last
     status is not running or queued. The selection can move while a pass
-    runs, so the caller passes the live label, and the pair view's second job
-    counts as opened."""
+    runs, so the caller passes the live label, the pair view's second job
+    counts as opened, and pending-focus targets stay held until resolved."""
     out = []
     for job in jobs:
         liveness = live[job.label]
         if (not job.parsed or job.label == selected_label
-                or job.label == beside_label):
+                or job.label == beside_label or job.label in held):
             continue
         if (liveness.alive or liveness.queued
                 or job.status in (Status.RUNNING, Status.QUEUED)):
