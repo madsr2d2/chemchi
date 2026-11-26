@@ -376,7 +376,7 @@ def test_the_geometry_title_names_the_view_only():
             title = geometry.border_title
             inside = title[title.index("(") + 1:title.index(")")] if "(" in title else title
             check("the pane's title names the view, and nothing says how it is drawn",
-                  title.startswith("geometry (CPK · fog")
+                  title.startswith("geometry (CPK")
                   and not any(name in inside for name in ("text", "kitty", "herdr")),
                   f"{title!r}")
         return seen

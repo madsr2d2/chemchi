@@ -62,28 +62,27 @@ a job restarted some other way, where liveness cannot see it, can read
   job's own folder is open, since the file row below it carries the status.
 
 - **Geometry**: one pane, in text. Each cell is a braille character over a 2x4
-  dot grid, so near atoms hide far ones, the atoms are shaded and distant
-  atoms fade; the low-level (environment) layer fades harder with depth, so
-  its near parts stay bright, and `x` shows the QM region through the
+  dot grid, so near atoms hide far ones, and the atoms are shaded with
+  depth-edge occlusion; `x` shows the QM region through the
   environment. It is ordinary cell updates -- a few tens of KB a frame -- so
   it needs no graphics protocol and works in any terminal, inside tmux and
   over ssh. `v` cycles the representation -- CPK, vdW and wireframe -- and
-  `h` hides hydrogens. Every job opens in CPK with fog on and the atom labels
+  `h` hides hydrogens. Every job opens in CPK with the atom labels
   off, and a multilayer job (QM/MM, QM/XTB, ONIOM) also opens with
-  see-through on; `v`, `f`, `x` and `l` change that until the next job. The
+  see-through on; `v`, `x` and `l` change that until the next job. The
   pane's border title names the representation and what is on --
-  `geometry (CPK · fog · see-through)` -- and never how it is drawn. `i`
+  `geometry (CPK · see-through)` -- and never how it is drawn. `i`
   animates the job's imaginary normal modes, most negative first, and `n`
   steps through its real modes, lowest frequency first; `o` rocks the
   molecule. The pane paces its own frames, reads the depth of Textual's
   terminal writer queue and slows down while it is full, so a slow link
   settles at the rate it can carry. Atoms are depth-ordered shaded balls,
-  filled at every size and shaded in three diffuse steps with a specular
-  highlight, each dot from its own surface normal -- one under a dot across
-  is a single braille dot -- with bonds as braille lines; a cell is one
-  colour -- the mean of its ink snapped to its owner's ladder -- and goes to
-  the atom that owns most of it, so a rim blends its ring and its fill, and
-  fog fades by depth in three steps. The drawing is corrected for the
+  filled at every size and shaded continuously with Blinn-Phong diffuse and
+  specular lighting, each dot from its own surface normal -- one under a dot
+  across is a single braille dot -- with CPK bonds as shaded cylinders; a
+  cell is one colour -- the winning owner's diffuse mean and peak-weighted
+  specular -- while keeping all inked dots lit where spheres overlap. The
+  drawing is corrected for the
   terminal's cell shape, so the molecule keeps its proportions in any font.
   The pane draws the bond orders ORCA and xtb print -- dashed for a weak
   bond, two lines for a double, three for a triple -- for the geometry on
@@ -132,7 +131,7 @@ a job restarted some other way, where liveness cannot see it, can read
   the geometry pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=`
   zoom unless the newest edit is live (then they step it), `l` toggles the
   atom labels, off by default (the atoms' index numbers, in both panes), `v`
-  cycles the representation, `f` toggles fog, `x` shows the QM region through
+  cycles the representation, `x` shows the QM region through
   the environment, `i` animates the job's imaginary normal
   modes, `n` steps through its real modes, lowest frequency first, `s` picks
   atoms by number (up to four, as the labels show them; the pane title gives

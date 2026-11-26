@@ -898,7 +898,7 @@ def test_the_text_palette_never_swallows_a_colour():
     from rich.color import ColorType
 
     from chemchi.core.geometry import (
-        ELEMENT_COLORS, FOG, HOST_FOG, HOST_FOG_POWER, element_color,
+        ELEMENT_COLORS, element_color,
     )
     from chemchi.shared import geometry_text
     from chemchi.tui.app import TextGeometry, pickable_themes
@@ -918,10 +918,7 @@ def test_the_text_palette_never_swallows_a_colour():
                 elements = list(ELEMENT_COLORS) + ["Xx"]
                 for element in elements:
                     base = element_color(element, background)
-                    for amount in (FOG / 6.0, FOG / 2.0, FOG * 5.0 / 6.0,
-                                   HOST_FOG * (1.0 / 6.0) ** HOST_FOG_POWER,
-                                   HOST_FOG * 0.5 ** HOST_FOG_POWER,
-                                   HOST_FOG * (5.0 / 6.0) ** HOST_FOG_POWER):
+                    for amount in (0.0, 0.25, 0.5, 0.7):
                         lit = geometry_text._mix(base, background, amount)
                         for rgb in tone_ramp(lit):
                             checked += 1

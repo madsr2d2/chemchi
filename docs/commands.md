@@ -1419,9 +1419,8 @@ options:
 usage: chemchi snapshot [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [-o FILE]
                         [--representation {cpk,vdw,wireframe}] [--size COLSxROWS]
-                        [--elev DEG] [--azim DEG] [--no-labels] [--no-fog]
-                        [--see-through] [--point N] [--mode N] [--phase DEG]
-                        [--distances]
+                        [--elev DEG] [--azim DEG] [--no-labels] [--see-through]
+                        [--point N] [--mode N] [--phase DEG] [--distances]
                         JOB
 
 render a job's geometry as text (needs the tui extra)
@@ -1448,7 +1447,6 @@ options:
   --elev DEG            elevation angle (default: 20)
   --azim DEG            azimuth angle (default: -60)
   --no-labels           omit the atom index labels
-  --no-fog              do not fade distant atoms
   --see-through         show the QM region through the environment where the environment
                         covers it
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-

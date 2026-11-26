@@ -103,7 +103,7 @@ def test_text_draws_the_environment_as_thin_desaturated_bonds():
              ("O", 0.0, 4.0, 1.4), ("O", 0.0, 4.0, 2.8),     # an environment bond
              ("O", 0.0, -4.0, 0.0)]                          # environment, alone
     qm = {1, 2}
-    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    view = View(elev=0, azim=0, show_labels=False)
     frame = geometry_text.render_dots(atoms, 30, 15, view, qm)
 
     zero_screen = (int(frame.projected[0][0]), int(frame.projected[0][1]))
@@ -172,7 +172,7 @@ def test_vdw_keeps_the_environment_in_text():
 
     def environment_dots(representation):
         view = View(elev=90, azim=0, representation=representation,
-                    show_labels=False, fog=False)
+                    show_labels=False)
         frame = geometry_text.render_dots(atoms, *cells, view, qm)
         return (frame, sum(1 for k in range(len(frame.owner))
                            if frame.owner[k] in (2, 3, 4) and frame.ink[k]))
@@ -257,7 +257,7 @@ def test_text_see_through_ghosts_the_environment():
     atoms = [("C", -2.0, 0.0, 0.0),            # QM, behind the host bond
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]  # the host bond in front
     qm = {0}
-    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    view = View(elev=0, azim=0, show_labels=False)
     solid = geometry_text.render_dots(atoms, 50, 25, view, qm)
     cx, cy = int(round(solid.projected[0][0])), int(round(solid.projected[0][1]))
     depth, ink, colour, owner = solid.dot_at(cx, cy)
@@ -266,7 +266,7 @@ def test_text_see_through_ghosts_the_environment():
 
     ghosted = geometry_text.render_dots(atoms, 50, 25,
                                         View(elev=0, azim=0, show_labels=False,
-                                             fog=False, see_through=True), qm)
+                                             see_through=True), qm)
     _depth, ink, colour, owner = ghosted.dot_at(cx, cy)
     host = geometry_text._desaturate(element_color("O", view.background))
     qm_only = geometry_text.render_dots(atoms, 50, 25, view, {0, 1, 2})
@@ -364,9 +364,9 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
 
     atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.0, 0.96, 0.0),      # the QM pair
              ("C", 5.0, 0.0, 0.0), ("C", 5.0, 1.4, 0.0)]        # an environment pair
-    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    view = View(elev=0, azim=0, show_labels=False)
     measured = geometry_text.render_dots(
-        atoms, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+        atoms, *cells, View(elev=0, azim=0, show_labels=False,
                             show_distances=True), {0, 1})
     digits, glyphs = label(measured, 0, 1)
     check("the QM O-H distance is written at the pair's midpoint cell, two decimals",
@@ -385,7 +385,7 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
           f"midpoint {col}, start {start}, glyphs {measured.glyphs}")
     env = geometry_text.render_dots(
         [("O", 0.0, 0.0, 0.0), ("C", 5.0, 0.0, 0.0), ("C", 5.0, 1.4, 0.0)],
-        *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+        *cells, View(elev=0, azim=0, show_labels=False,
                      show_distances=True), {0})
     check("an environment pair draws no distance",
           not any(chars.isdigit() for chars, _style, _depth in env.glyphs.values()),
@@ -397,13 +397,13 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
 
     pair = [("H", 0.0, 0.0, 0.0), ("H", 0.0, 0.70, 0.0)]
     shown = geometry_text.render_dots(
-        pair, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+        pair, *cells, View(elev=0, azim=0, show_labels=False,
                            show_distances=True), {0, 1})
     check("a QM H-H pair draws its distance when the hydrogens are shown",
           label(shown, 0, 1)[0] == "0.70", f"{shown.glyphs}")
 
     hidden = geometry_text.render_dots(
-        pair, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+        pair, *cells, View(elev=0, azim=0, show_labels=False,
                            show_hydrogens=False, show_distances=True), {0, 1})
     check("a pair with show_hydrogens off draws no distance",
           not any(chars.isdigit() for chars, _style, _depth in hidden.glyphs.values()),
@@ -412,7 +412,7 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
     # Occlusion: a much nearer, larger vdW ball covers atoms behind it.
     def vdw(pair_atoms):
         return geometry_text.render_dots(
-            pair_atoms, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+            pair_atoms, *cells, View(elev=0, azim=0, show_labels=False,
                                      see_through=False, show_distances=True,
                                      representation="vdw"))
 
@@ -470,10 +470,10 @@ def test_a_pick_ring_leaves_the_owner_map_alone():
     atoms = [("C", -2.0, 0.0, 0.0),   # 0: the picked atom, at the back
              ("O", 2.0, 0.0, 0.62)]   # 1: nearer, under the pick's ring
     cells = (40, 20)
-    plain_view = View(elev=0, azim=0, show_labels=False, fog=False)
+    plain_view = View(elev=0, azim=0, show_labels=False)
     plain = geometry_text.render_dots(atoms, *cells, plain_view)
     picked = geometry_text.render_dots(
-        atoms, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+        atoms, *cells, View(elev=0, azim=0, show_labels=False,
                             selected=(0,)))
     changed = [((col, row),
                 geometry_text.atom_at(plain, (col, row), cells),
@@ -488,7 +488,7 @@ def test_a_pick_ring_leaves_the_owner_map_alone():
               for k in range(len(picked.owner))))
 
     grouped = geometry_text.render_dots(
-        atoms, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+        atoms, *cells, View(elev=0, azim=0, show_labels=False,
                             group=frozenset({0, 1})))
     changed_owners = [(k, grouped.owner[k], plain.owner[k])
                       for k in range(len(plain.owner))
@@ -554,7 +554,7 @@ def test_the_group_tints_an_environment_atoms_bonds():
 
     atoms = [("C", 0.0, 0.0, 0.0), ("O", 0.0, 3.0, 0.0), ("O", 0.0, 4.4, 0.0)]
     qm = {0}
-    view = View(elev=0, azim=0, show_labels=False, fog=False, group=frozenset({1}))
+    view = View(elev=0, azim=0, show_labels=False, group=frozenset({1}))
     frame = geometry_text.render_dots(atoms, 50, 25, view, qm)
     colours = {frame.colour[k] for k in range(len(frame.owner))
                if frame.owner[k] == 1 and frame.ink[k]}
@@ -576,7 +576,7 @@ def test_the_group_tints_once_with_see_through():
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]  # the host bond
     qm = {0}
     for see_through in (False, True):
-        base = dict(elev=0, azim=0, show_labels=False, fog=False,
+        base = dict(elev=0, azim=0, show_labels=False,
                     see_through=see_through)
         plain = geometry_text.render_dots(atoms, 50, 25, View(**base), qm)
         for member in (0, 1):
@@ -650,7 +650,7 @@ def test_the_text_palette_is_one_shared_contrast_rule():
     atoms = [(element, 5.0 * math.cos(2 * math.pi * k / len(elements)),
               5.0 * math.sin(2 * math.pi * k / len(elements)), 0.0)
              for k, element in enumerate(elements)]
-    view = View(fog=False, show_labels=False, background=(240, 240, 240))
+    view = View(show_labels=False, background=(240, 240, 240))
     cells = (40, 20)
     frame = geometry_text.render_dots(atoms, cells[0], cells[1], view)
     for i, element in enumerate(elements):
@@ -692,7 +692,7 @@ def test_bond_orders_draw_the_lines_the_reading_names():
     from chemchi.shared import geometry_text
 
     atoms = [("C", 0.0, -0.8, 0.0), ("O", 0.0, 0.8, 0.0)]
-    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    view = View(elev=0, azim=0, show_labels=False)
 
     def orders(value, covered=(0, 1)):
         return BondOrders("Mayer", {} if value is None else {(0, 1): value}, frozenset(covered))
@@ -708,25 +708,39 @@ def test_bond_orders_draw_the_lines_the_reading_names():
     double = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(2.0))
     mx = int((single.projected[0][0] + single.projected[1][0]) / 2)
     my = int((single.projected[0][1] + single.projected[1][1]) / 2)
-    wire_view = View(elev=0, azim=0, show_labels=False, fog=False,
+    wire_view = View(elev=0, azim=0, show_labels=False,
                      representation="wireframe")
     wire_single = geometry_text.render_dots(atoms, 40, 20, wire_view)
     wire_double = geometry_text.render_dots(atoms, 40, 20, wire_view,
                                             bond_orders=orders(2.0))
-    check("text: a 2.0 order draws two separate lines (gap at +1, second line at +2), "
-          "while 1.0 draws a single solid cylinder in CPK and leaves +2 empty in wireframe",
-          double.dot_at(mx, my)[1] != 0
-          and double.dot_at(mx, my + 1)[1] == 0
-          and double.dot_at(mx, my + 2)[1] != 0
-          and single.dot_at(mx, my + 1)[1] != 0
+    dbl_sep = max(geometry_text._BOND_DOUBLE_SEP_ANG * double.scale,
+                  max(geometry_text._BOND_MIN_MULTI_DOTS,
+                      geometry_text._BOND_DOUBLE_RADIUS_ANG * double.scale)
+                  + geometry_text._BOND_MULTI_GAP_HALF)
+    dbl_off = int(round(dbl_sep))
+    check("text: in CPK a 2.0 order draws two symmetric shaded cylinders straddling a "
+          "center gap, 1.0 draws one centered cylinder, and wireframe draws lines",
+          double.dot_at(mx, my)[1] == 0
+          and double.dot_at(mx, my - dbl_off)[1] != 0
+          and double.dot_at(mx, my + dbl_off)[1] != 0
+          and double.dot_at(mx, my + dbl_off + 1)[1] != 0
+          and single.dot_at(mx, my)[1] != 0
           and wire_double.dot_at(mx, my + 2)[1] != 0
           and wire_single.dot_at(mx, my + 2)[1] == 0,
-          f"{double.dot_at(mx, my + 1)} {double.dot_at(mx, my + 2)} {single.dot_at(mx, my + 1)}")
+          f"mid={double.dot_at(mx, my)} -{dbl_off}={double.dot_at(mx, my - dbl_off)} "
+          f"+{dbl_off}={double.dot_at(mx, my + dbl_off)}")
 
     triple = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(3.0))
-    check("text: 3.0 sets both perpendicular offsets",
-          triple.dot_at(mx, my + 2)[1] != 0 and triple.dot_at(mx, my - 2)[1] != 0,
-          f"{triple.dot_at(mx, my + 2)} {triple.dot_at(mx, my - 2)}")
+    tri_br = max(geometry_text._BOND_MIN_MULTI_DOTS,
+                 geometry_text._BOND_TRIPLE_RADIUS_ANG * triple.scale)
+    tri_off = int(round(max(geometry_text._BOND_TRIPLE_SEP_ANG * triple.scale,
+                            2.0 * tri_br + 1.0)))
+    check("text: 3.0 draws three parallel shaded cylinders (center and both sides)",
+          triple.dot_at(mx, my)[1] != 0
+          and triple.dot_at(mx, my + tri_off)[1] != 0
+          and triple.dot_at(mx, my - tri_off)[1] != 0,
+          f"mid={triple.dot_at(mx, my)} +{tri_off}={triple.dot_at(mx, my + tri_off)} "
+          f"-{tri_off}={triple.dot_at(mx, my - tri_off)}")
 
     def axis_dots(frame):
         return sum(1 for x, y in _bresenham(int(frame.projected[0][0]), int(frame.projected[0][1]),
@@ -735,20 +749,20 @@ def test_bond_orders_draw_the_lines_the_reading_names():
 
     solid, dashed = axis_dots(single), axis_dots(
         geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(0.3)))
-    check("text: 0.3 and a covered pair the block omits draw a dashed axis, fewer dots than 1.0",
+    check("text: 0.3 and a covered pair the block omits draw a dashed cylinder, fewer dots than 1.0",
           dashed < solid
           and axis_dots(geometry_text.render_dots(atoms, 40, 20, view,
                                                   bond_orders=orders(0.0))) == dashed,
           f"solid {solid}, dashed {dashed}")
 
     aromatic = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(1.5))
-    line = list(_bresenham(int(aromatic.projected[0][0]), my + 2,
-                           int(aromatic.projected[1][0]), my + 2))
+    line = list(_bresenham(int(aromatic.projected[0][0]), my + dbl_off,
+                           int(aromatic.projected[1][0]), my + dbl_off))
     aromatic_dots = sum(1 for x, y in line if aromatic.dot_at(x, y)[1])
-    solid_line = sum(1 for x, y in _bresenham(int(double.projected[0][0]), my + 2,
-                                              int(double.projected[1][0]), my + 2)
+    solid_line = sum(1 for x, y in _bresenham(int(double.projected[0][0]), my + dbl_off,
+                                              int(double.projected[1][0]), my + dbl_off)
                      if double.dot_at(x, y)[1])
-    check("text: 1.5 draws one solid line and one dashed, the dashed line sparser",
+    check("text: 1.5 draws one solid cylinder and one dashed cylinder, the dashed one sparser",
           aromatic_dots > 0 and aromatic_dots < solid_line,
           f"{aromatic_dots} vs {solid_line}")
 
@@ -890,7 +904,7 @@ def test_a_label_never_writes_over_a_picks_number():
     from chemchi.shared import geometry_text
 
     cells = (60, 30)
-    view = View(elev=0, azim=0, show_labels=True, fog=False, selected=(12,))
+    view = View(elev=0, azim=0, show_labels=True, selected=(12,))
     # Twelve carbons spread out below, so the pick has a two-digit number;
     # atom 12 at the origin and atom 13 one cell to its right.
     placed = None
@@ -933,7 +947,7 @@ def test_a_glyph_outside_the_pane_is_not_written():
     cells = (30, 12)
     atoms = [("C", 1.5 * k, 1.5 * k, 0.0) for k in range(-6, 7)]
     for azim in (0, 90):
-        view = View(elev=0, azim=azim, show_labels=False, fog=False, zoom=3.0,
+        view = View(elev=0, azim=azim, show_labels=False, zoom=3.0,
                     selected=(12,))
         text = geometry_text.render(atoms, *cells, view).plain
         lines = text.split("\n")
@@ -947,7 +961,7 @@ def test_a_glyph_outside_the_pane_is_not_written():
     for tenth in range(80, 200):
         candidate = tenth / 100.0
         frame = geometry_text.render_dots(
-            line, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+            line, *cells, View(elev=0, azim=0, show_labels=False,
                                zoom=candidate, selected=(12,)))
         if int(frame.projected[12][0]) // 2 == cells[0] - 1:
             zoom = candidate
@@ -956,7 +970,7 @@ def test_a_glyph_outside_the_pane_is_not_written():
           f"{zoom}")
     if zoom is not None:
         text = geometry_text.render(
-            line, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+            line, *cells, View(elev=0, azim=0, show_labels=False,
                                zoom=zoom, selected=(12,))).plain
         rows = text.split("\n")
         row = int(frame.projected[12][1]) // 4
@@ -1070,19 +1084,23 @@ def test_front_to_back_and_atom_before_bond_occlusion():
                     (False, None, frozenset()),
                     (False, {0, 1}, frozenset({near})),
                     (True, {0, 1}, frozenset({near}))):
-                view = View(elev=0, azim=0, show_labels=False, fog=False,
+                view = View(elev=0, azim=0, show_labels=False,
                             representation=rep, see_through=see_through, group=grp)
                 _check_occlusion_pair(atoms, near, view, qm)
 
     pair = [("C", 0.0, -0.75, 0.0), ("C", 0.0, 0.75, 0.0)]
     orders = BondOrders("Mayer", {(0, 1): 2.0}, frozenset({0, 1}))
     for view, label in (
-            (View(elev=0, azim=0, show_labels=False, fog=False, representation="cpk"),
+            (View(elev=0, azim=0, show_labels=False, representation="cpk"),
              "cpk"),
-            (View(elev=0, azim=0, show_labels=False, fog=False, representation="cpk",
+            (View(elev=0, azim=0, show_labels=False, representation="cpk",
                   group=frozenset({0})), "cpk group")):
         frame = geometry_text.render_dots(pair, 40, 20, view, bond_orders=orders)
         r = atom_radius("C", "cpk", True) * frame.scale
+        # A shaded 3D cylinder meets the sphere at its outer 1-dot ring (which
+        # sits at the sphere's centre depth); strictly inside the sphere body no
+        # stick dot can win depth.
+        inner_r = r - 1.0
         buried_sticks = []
         for idx in (0, 1):
             cxi = int(round(frame.projected[idx][0]))
@@ -1091,19 +1109,25 @@ def test_front_to_back_and_atom_before_bond_occlusion():
                 if not frame.ink[k]:
                     continue
                 d = math.hypot(k % frame.dots_w - cxi, k // frame.dots_w - cyi)
-                if d <= r and frame.dots.kind[k] == geometry_text._STICK:
+                if d <= inner_r and frame.dots.kind[k] == geometry_text._STICK:
                     buried_sticks.append((idx, k % frame.dots_w, k // frame.dots_w, d))
         check(f"{label}: no buried stick dots inside endpoint spheres",
               not buried_sticks, f"{buried_sticks[:5]}")
         mx = int((frame.projected[0][0] + frame.projected[1][0]) / 2)
         my = int((frame.projected[0][1] + frame.projected[1][1]) / 2)
-        check(f"{label}: double-bond sticks still draw outside spheres",
-              frame.dot_at(mx, my)[1] != 0 and frame.dot_at(mx, my + 2)[1] != 0,
-              f"{frame.dot_at(mx, my)} {frame.dot_at(mx, my + 2)}")
+        dbl_off = int(round(max(
+            geometry_text._BOND_DOUBLE_SEP_ANG * frame.scale,
+            max(geometry_text._BOND_MIN_MULTI_DOTS,
+                geometry_text._BOND_DOUBLE_RADIUS_ANG * frame.scale)
+            + geometry_text._BOND_MULTI_GAP_HALF)))
+        check(f"{label}: double-bond cylinders still draw outside spheres",
+              frame.dot_at(mx, my - dbl_off)[1] != 0
+              and frame.dot_at(mx, my + dbl_off)[1] != 0,
+              f"{frame.dot_at(mx, my - dbl_off)} {frame.dot_at(mx, my + dbl_off)}")
 
     wire_frame = geometry_text.render_dots(
         pair, 40, 20,
-        View(elev=0, azim=0, show_labels=False, fog=False, representation="wireframe"),
+        View(elev=0, azim=0, show_labels=False, representation="wireframe"),
         bond_orders=orders)
     mx = int((wire_frame.projected[0][0] + wire_frame.projected[1][0]) / 2)
     my = int((wire_frame.projected[0][1] + wire_frame.projected[1][1]) / 2)
@@ -1136,7 +1160,7 @@ def test_front_to_back_eliminates_occluded_overwrites():
             calls.clear()
             frame = geometry_text.render_dots(
                 concentric, 40, 20,
-                View(elev=0, azim=0, show_labels=False, fog=False, representation=rep))
+                View(elev=0, azim=0, show_labels=False, representation=rep))
             check(f"{rep} concentric spheres trigger 0 _refresh_cell calls",
                   len(calls) == 0 and frame is not None, f"{len(calls)} calls")
             cx = int(round(frame.projected[4][0]))
@@ -1147,7 +1171,7 @@ def test_front_to_back_eliminates_occluded_overwrites():
         calls.clear()
         geometry_text.render_dots(
             bonded_pair, 40, 20,
-            View(elev=0, azim=0, show_labels=False, fog=False, representation="cpk"))
+            View(elev=0, azim=0, show_labels=False, representation="cpk"))
         check("cpk bonded pair triggers 0 _refresh_cell calls when atoms draw before bonds",
               len(calls) == 0, f"{len(calls)} calls")
     finally:

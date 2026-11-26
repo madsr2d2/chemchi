@@ -1112,6 +1112,7 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
     print("\norders come from the shown point, fall back to the first printed "
           "geometry while following, and are read once per point")
     import asyncio
+    import math
     import tempfile
     import time as _time
     from pathlib import Path
@@ -1157,15 +1158,27 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
                 plain = geometry_text.render_dots(
                     atoms, width, height, view, pane.session.qm_region(job),
                     pane._bonds_for(atoms))
-                mx = int((frame.projected[0][0] + frame.projected[1][0]) / 2)
-                my = int((frame.projected[0][1] + frame.projected[1][1]) / 2)
-                check("(a) the text pane draws the double's two parallel lines",
+                x0, y0 = frame.projected[0][0], frame.projected[0][1]
+                x1, y1 = frame.projected[1][0], frame.projected[1][1]
+                mx, my = int(round((x0 + x1) / 2)), int(round((y0 + y1) / 2))
+                aspect = pane._dot_aspect()
+                dx, dy_log = x1 - x0, (y1 - y0) / aspect
+                seg = math.hypot(dx, dy_log) or 1.0
+                perpx, perpy = -dy_log / seg, dx / seg
+                sep = max(geometry_text._BOND_DOUBLE_SEP_ANG * frame.scale,
+                          max(geometry_text._BOND_MIN_MULTI_DOTS,
+                              geometry_text._BOND_DOUBLE_RADIUS_ANG * frame.scale)
+                          + geometry_text._BOND_MULTI_GAP_HALF)
+                ax, ay = int(round(mx - perpx * sep)), int(round(my - perpy * sep * aspect))
+                bx, by = int(round(mx + perpx * sep)), int(round(my + perpy * sep * aspect))
+                check("(a) the text pane draws the double's two parallel shaded cylinders",
                       frame.to_text() != plain.to_text()
-                      and frame.dot_at(mx, my)[1] != 0
-                      and frame.dot_at(mx, my + 1)[1] == 0
-                      and frame.dot_at(mx, my + 2)[1] != 0
-                      and plain.dot_at(mx, my + 1)[1] != 0,
-                      f"{frame.dot_at(mx, my + 1)} {frame.dot_at(mx, my + 2)} {plain.dot_at(mx, my + 1)}")
+                      and frame.dot_at(mx, my)[1] == 0
+                      and frame.dot_at(ax, ay)[1] != 0
+                      and frame.dot_at(bx, by)[1] != 0
+                      and plain.dot_at(mx, my)[1] != 0,
+                      f"mid={frame.dot_at(mx, my)} a={frame.dot_at(ax, ay)} "
+                      f"b={frame.dot_at(bx, by)} plain={plain.dot_at(mx, my)}")
 
                 before = len(counted)
                 pane.focus()
@@ -1270,60 +1283,6 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
         _orders_job(root)
         _orders_mode_job(root)
         asyncio.run(drive(root))
-
-
-def test_text_fog_mixes_only_the_far_third():
-    print("\ntext fog mixes smoothly by depth toward the background, and nothing is dim")
-    import math
-    from chemchi.core.geometry import FOG, View
-    from chemchi.shared import geometry_text
-
-    # Depths (eye on +x) are the x coordinates: -3 far, 0 middle, +3 near.
-    atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]
-    view = View(elev=0, azim=0, show_labels=False)
-    frame = geometry_text.render_dots(atoms, 30, 15, view)
-    clear_frame = geometry_text.render_dots(
-        atoms, 30, 15, View(elev=0, azim=0, show_labels=False, fog=False))
-    centre = (0.0, 0.0, 0.0)
-    radius = max(math.dist(a[1:], centre) for a in atoms)
-    near, far = radius + 0.5, -(radius + 0.5)
-    for i, element in enumerate(("N", "O", "S")):
-        t = (near - frame.projected[i][2]) / (near - far)
-        amt = FOG * (t ** geometry_text._FOG_POWER)
-        got = _text_dot_colour(frame, i)
-        unfogged = _text_dot_colour(clear_frame, i)
-        want = geometry_text._mix(unfogged, view.background, amt)
-        check(f"the {element} takes smooth depth fog ({amt:.2f}) toward background (+/-1)",
-              max(abs(a - b) for a, b in zip(got, want)) <= 1, f"{got} vs {want}")
-
-    text = geometry_text.render(atoms, 30, 15, view)
-    check("no span carries dim, with fog on",
-          all(not (span.style and span.style.dim) for span in text.spans))
-    clear = geometry_text.render(atoms, 30, 15, View(elev=0, azim=0, fog=False))
-    check("no span carries dim, with fog off",
-          all(not (span.style and span.style.dim) for span in clear.spans))
-
-
-def test_text_fog_holds_still_under_rotation():
-    print("\ntext fog mixes a cell by its depth, not by the frame's own depth range")
-    from chemchi.core.geometry import View
-    from chemchi.shared import geometry_text
-
-    # The sulfur sits at depth 0 from both views (eye on +x, then on -x).
-    # The carbons put the frame's own depth range at [-1, 3] from the first
-    # and [-3, 1] from the second, whose far thirds start at +0.33 and -1.67:
-    # read off those, the sulfur was dimmed from one side and not the other.
-    atoms = [("S", 0.0, 0.0, 2.0), ("C", 3.0, 2.5, 0.0), ("C", -1.0, -2.5, 0.0),
-             ("C", -1.0, 2.5, -1.0), ("C", -1.0, -2.5, -1.0)]
-
-    def sulfur_colour(azim):
-        frame = geometry_text.render_dots(atoms, 40, 20,
-                                          View(elev=0, azim=azim, show_labels=False))
-        return _text_dot_colour(frame, 0)
-
-    front, back = sulfur_colour(0), sulfur_colour(180)
-    check("a fixed-depth cell keeps its colour from both sides", front == back,
-          f"{front} vs {back}")
 
 
 def test_the_chart_arrows_follow_the_plotted_x():
@@ -4507,8 +4466,6 @@ TESTS = [
     "test_the_pane_opens_with_every_hydrogen_shown",
     "test_the_pane_draws_bond_orders_from_the_shown_point",
     "test_a_scrubbed_cycle_without_coordinates_draws_the_borrowed_cycles_orders",
-    "test_text_fog_mixes_only_the_far_third",
-    "test_text_fog_holds_still_under_rotation",
     "test_the_chart_arrows_follow_the_plotted_x",
     "test_the_border_carries_the_drawn_scans_geometry_energy",
     "test_the_border_quotes_a_borrowed_cycles_geometry_energy",

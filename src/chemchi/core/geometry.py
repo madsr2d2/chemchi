@@ -99,7 +99,7 @@ DEFAULT_VDW_RADIUS = 1.70
 
 # The geometry pane's shared visual facts: one assignment each, read by the
 # text renderer (`shared/geometry_text.py`) and by `chemchi snapshot`, so the pane
-# and a saved structure cannot drift into different colours, radii or fog.
+# and a saved structure cannot drift into different colours or radii.
 BALL_SCALE = 0.28                     # ball radius = BALL_SCALE * vdW radius
 BALL_BOND_RGB = (184, 184, 184)       # CPK bonds: light grey
 LABEL_RGB = (255, 255, 255)
@@ -108,9 +108,6 @@ SELECTION_RING_SCALE = 1.4            # a pick's ring, as a multiple of the ball
 GROUP_RGB = (230, 60, 230)
 GROUP_TINT = 0.55
 ENV_DESATURATE = 0.5                  # mix environment colours halfway to grey
-FOG = 0.6                             # how far the farthest dot fades to the view's background
-HOST_FOG = 0.85                       # how far the farthest host dot fades to the view's background
-HOST_FOG_POWER = 2.0                  # the host fade grows as t**2, so the near host stays bright
 SEE_THROUGH_ALPHA = 0.3               # the host layer's opacity when see-through ghosts it
 DISTANCE_RGB = (255, 224, 102)        # the label `--distances` draws on a QM-QM bond
 WIREFRAME_ATOM_RADIUS = 0.12          # the ball an unbonded wireframe atom keeps
@@ -167,7 +164,6 @@ class View:
     zoom: float = 1.0
     pan: tuple[float, float, float] = (0.0, 0.0, 0.0)
     representation: str = "cpk"
-    fog: bool = True
     show_labels: bool = True
     show_distances: bool = False
     show_hydrogens: bool = True
@@ -179,8 +175,7 @@ class View:
     # The renderer draws it tinted; unlike the picks it is never ringed.
     group: frozenset = frozenset()
     # The pane's background as (r, g, b), the theme's `surface`; the
-    # renderer paints and fogs toward it and darkens its element greys on a
-    # light one.
+    # renderer paints against it and darkens its element greys on a light one.
     background: tuple = (30, 30, 30)
     # The number an atom is labelled with, keyed by its index in the atom
     # list, or None to label each atom with that index as every single job

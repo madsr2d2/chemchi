@@ -608,7 +608,6 @@ GEOMETRY_BINDINGS = [
     ("up", "rotate_up", "Tilt +"),
     ("down", "rotate_down", "Tilt -"),
     ("l", "toggle_labels", "Labels"),
-    ("f", "toggle_fog", "Fog"),
     ("x", "toggle_see_through", "See-through"),
     ("i", "cycle_modes", "Modes"),
     ("n", "cycle_real_modes", "Real modes"),
@@ -866,7 +865,6 @@ class RotatableGeometryImage(Widget):
         # Atom labels: the atom's index number. Off shows the bare structure.
         self.show_labels = False
         self.representation = "cpk"
-        self.fog = True
         self.see_through = False
         self.zoom = 1.0
         self.pan: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -908,11 +906,10 @@ class RotatableGeometryImage(Widget):
         self._input = Coalescer(self, COALESCE_S, self._on_change)
 
     def _apply_display_defaults(self, job: Job | None) -> None:
-        """Every job opens with CPK and fog; a multilayer job also
-        opens with see-through on. The person's `v`, `f` and `x` last until
-        the next job change."""
+        """Every job opens in CPK; a multilayer job also opens with
+        see-through on. The person's `v` and `x` last until the next job
+        change."""
         self.representation = "cpk"
-        self.fog = True
         self.see_through = is_multilayer(job)
         self.show_labels = False
 
@@ -923,7 +920,7 @@ class RotatableGeometryImage(Widget):
         """The shared view description every render call takes."""
         try:
             # The pane's background is the theme's surface, so the
-            # renderer paints and fogs toward it and picks its greys from it.
+            # renderer paints against it and picks its greys from it.
             background = Color.parse(self.app.theme_variables["surface"]).rgb
         except Exception:
             # No app or no surface yet: the historical dark grey.
@@ -931,7 +928,7 @@ class RotatableGeometryImage(Widget):
         pair = self.session.pair
         return View(
             elev=self.elev, azim=self.azim + self._rock_offset, zoom=self.zoom,
-            pan=self.pan, representation=self.representation, fog=self.fog,
+            pan=self.pan, representation=self.representation,
             show_labels=self.show_labels, show_distances=self.show_distances,
             show_hydrogens=self._show_hydrogens(), see_through=self.see_through,
             selected=self.session.picks, group=self.session.group, background=background,
@@ -1039,12 +1036,6 @@ class RotatableGeometryImage(Widget):
         self.show_labels = not self.show_labels
         self._input.request()
 
-    def action_toggle_fog(self) -> None:
-        self.fog = not self.fog
-        self._input.request()
-        # The pane title names the fog state, so it has to be rebuilt too.
-        self.app.update_detail()
-
     def action_toggle_see_through(self) -> None:
         self.see_through = not self.see_through
         self._input.request()
@@ -1092,7 +1083,7 @@ class RotatableGeometryImage(Widget):
         self.app.update_detail()
 
     def action_reset_view(self) -> None:
-        """Back to the opening view. Representation, fog, labels and hydrogens
+        """Back to the opening view. Representation, labels and hydrogens
         are left as the person set them; only the camera and the helpers are
         reset."""
         self.elev, self.azim, self.zoom = 20.0, -60.0, 1.0
@@ -2663,7 +2654,6 @@ KEY_PANEL = {
         ("v", ("next_representation",), "CPK · vdW · wire"),
         ("l", ("toggle_labels",), "labels"),
         ("h", ("toggle_hydrogens",), "hydrogens"),
-        ("f", ("toggle_fog",), "fog"),
         ("x", ("toggle_see_through",), "see-through"),
         ("i n", ("cycle_modes", "cycle_real_modes"), "imaginary / real modes"),
     ),
@@ -3879,15 +3869,13 @@ class MonitorApp(App):
         self.update_detail()
 
     def _geometry_title(self) -> str:
-        """The title names the view -- representation, fog, see-through,
+        """The title names the view -- representation, see-through,
         the mode -- and nothing about how it is drawn."""
         try:
             geometry = self.query_one("#geometry")
         except NoMatches:
             return "geometry"
         parts = [REPRESENTATION_NAMES[geometry.representation]]
-        if geometry.fog:
-            parts.append("fog")
         if geometry.see_through:
             parts.append("see-through")
         if geometry.mode_label:

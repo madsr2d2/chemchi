@@ -25,7 +25,7 @@ HELP = "render a job's geometry as text (needs the tui extra)"
 EXAMPLE = "chemchi snapshot opt/ts -o view.txt"
 
 # The cap is about the dot count, not the cells: `render_dots` builds 2*cols
-# by 4*rows dots in nine Python lists, so an unchecked `--size
+# by 4*rows dots in several Python lists, so an unchecked `--size
 # 100000x100000` dies out of memory instead of saying the size is a usage
 # error. 256 a side is 512x1024 dots (~524k, some 50 MB), far beyond any pane
 # and still safe; 4096 a side would be ~134M dots and gigabytes.
@@ -45,7 +45,6 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--azim", type=float, default=-60, metavar="DEG",
                    help="azimuth angle (default: %(default)s)")
     p.add_argument("--no-labels", action="store_true", help="omit the atom index labels")
-    p.add_argument("--no-fog", action="store_true", help="do not fade distant atoms")
     p.add_argument("--see-through", action="store_true",
                    help="show the QM region through the environment where the environment covers it")
     geometry_address(p, order=("point",))
@@ -73,7 +72,6 @@ class SnapshotRequest:
     elev: float
     azim: float
     no_labels: bool
-    no_fog: bool
     see_through: bool
     distances: bool
 
@@ -106,7 +104,6 @@ def _read(args, job: Job) -> SnapshotRequest:
         elev=args.elev,
         azim=args.azim,
         no_labels=args.no_labels,
-        no_fog=args.no_fog,
         see_through=args.see_through,
         distances=args.distances,
     )
@@ -181,7 +178,7 @@ def draw_snapshot(request: SnapshotRequest) -> SnapshotAnswer:  # noqa: C901, PL
         return SnapshotAnswer(code=EXIT_USAGE,
                               error="snapshot needs the tui extra: pip install 'chemchi[tui]'")
     view = View(elev=request.elev, azim=request.azim, representation=request.representation,
-                fog=not request.no_fog, see_through=request.see_through,
+                see_through=request.see_through,
                 show_distances=request.distances, show_labels=not request.no_labels)
     truecolour = _tty_truecolour() if request.colour else False
     rendered = geometry_text.render(atoms, size[0], size[1], view,

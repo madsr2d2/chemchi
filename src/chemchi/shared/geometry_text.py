@@ -7,27 +7,27 @@ link carries text, in tmux, screen, mosh, a plain xterm, or an ssh session
 through anything that strips escapes.
 
 Same camera as `core.geometry` describes (`camera_basis`), the same bond
-rule, the same radii, colours, contrast rule, fog amounts, light and shading
+rule, the same radii, colours, contrast rule, light and shading
 terms (`core.geometry`) and the same framing sphere, so the pane and a
 `snapshot` of the same view show the same bonds, the same way up, in the
 same place and lit the same. Orthographic, framed on the circumscribed
 sphere, so no rotation pushes an atom out of the pane.
 
 Each cell is a 2x4 grid of braille dots. A dot carries a depth, diffuse
-colour, specular weight and fog amount, and a nearer dot replaces a farther
+colour and specular weight, and a nearer dot replaces a farther
 one, so an atom's filled sphere hides what lies behind it; with see-through
 on, the environment layer is a second buffer composited under the QM one,
 ghosted toward whatever lies behind it. Every atom is a filled ball --
 shaded continuously with Blinn-Phong diffuse and specular lighting, subtle
-Fresnel silhouette rim darkening, smooth depth fog, and depth-edge ambient
+Fresnel silhouette rim darkening, and depth-edge ambient
 occlusion where a nearer atom overlaps a farther one -- however small it is
 drawn: an atom under a dot across is that one dot, never a glyph, so the
-pane draws no character that is not a label. In CPK, single QM-QM bonds
-render as watertight shaded half-coloured cylinders when wide enough on
-screen, and crisp Bresenham lines otherwise (including double, triple,
-aromatic and dashed bond orders). The dot buffer is `render_dots`' `Frame`:
-`render` only turns it into cells, and the pane's click reads the same
-buffer's owner map.
+pane draws no character that is not a label. In CPK, QM-QM bonds of every
+order (single, double, triple, aromatic and dashed) render as watertight
+shaded half-coloured cylinders when wide enough on screen, and crisp
+Bresenham lines otherwise (including wireframe and environment sticks). The
+dot buffer is `render_dots`' `Frame`: `render` only turns it into cells, and
+the pane's click reads the same buffer's owner map.
 
 A cell is one character and so one colour, which eight dots cannot always
 agree on. `_resolve_cells` settles it: all inked dots in the cell stay lit so
@@ -59,12 +59,12 @@ from rich.text import Text
 from ..core.bondorders import DASHED, SOLID, lines as order_lines, order as order_value
 # The lighting terms and every colour are the shared drawing facts
 # (`core.geometry`): sphere shading reads LIGHT, AMBIENT, DIFFUSE, SPECULAR,
-# SHININESS and HALF_VECTOR from there, and labels/picks/fog use the shared
+# SHININESS and HALF_VECTOR from there, and labels/picks use the shared
 # constants directly.
 from ..core.geometry import (
     AMBIENT, BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, DIFFUSE, DISTANCE_RGB,
     ENV_DESATURATE,
-    FOG, GROUP_RGB, GROUP_TINT, HALF_VECTOR, HOST_FOG, HOST_FOG_POWER, LABEL_RGB,
+    GROUP_RGB, GROUP_TINT, HALF_VECTOR, LABEL_RGB,
     LIGHT, REPRESENTATIONS, SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE,
     SHININESS, SPECULAR, VDW_RADII, View, atom_radius, bonds, camera_basis,
     camera_forward, dot, element_color,
@@ -86,10 +86,19 @@ _RIM_MIN = 0.72
 _SPEC_BOOST = 1.25
 _SPEC_CAP = 0.72
 _SPEC_SHININESS_SCALE = 0.55
-_FOG_POWER = 1.15
 _BOND_MIX = 0.22
 _BOND_RADIUS_ANG = 0.11
+_BOND_WEAK_RADIUS_ANG = 0.085
+_BOND_DOUBLE_RADIUS_ANG = 0.068
+_BOND_TRIPLE_RADIUS_ANG = 0.055
+_BOND_DOUBLE_SEP_ANG = 0.115
+_BOND_TRIPLE_SEP_ANG = 0.165
 _BOND_MIN_CYL_DOTS = 0.75
+_BOND_MIN_MULTI_DOTS = 0.58
+_BOND_MULTI_GAP_HALF = 0.85
+_BOND_DASH_PERIOD_ANG = 0.28
+_BOND_DASH_MIN_DOTS = 3.2
+_BOND_DASH_DUTY = 0.5
 _AO_STRENGTH = 0.42
 _AO_THRESH_FRAC = 0.06
 _AO_FULL_FRAC = 0.25
@@ -281,11 +290,11 @@ _RING, _FILL, _STICK = 1, 2, 3
 
 
 class _Dots:
-    """One layer's braille dots: nearest depth, braille bit, fogged diffuse
-    colour, specular weight, fog amount, owner, kind and drawer."""
+    """One layer's braille dots: nearest depth, braille bit, diffuse
+    colour, specular weight, owner, kind and drawer."""
 
     __slots__ = ("depth", "ink", "colour", "owner", "ink_depth", "under", "cells",
-                 "kind", "drawn_by", "spec", "fog", "min_row", "max_row")
+                 "kind", "drawn_by", "spec", "min_row", "max_row")
 
     def __init__(self, size: int, cells=None):
         self.depth = [-math.inf] * size
@@ -298,7 +307,6 @@ class _Dots:
         self.kind = [0] * size
         self.drawn_by: list = [None] * size
         self.spec = [0.0] * size
-        self.fog = [0.0] * size
         self.min_row: int | None = None
         self.max_row: int | None = None
 
@@ -328,7 +336,6 @@ class _Dots:
         self.kind[d0:d1] = [0] * d_count
         self.drawn_by[d0:d1] = [None] * d_count
         self.spec[d0:d1] = [0.0] * d_count
-        self.fog[d0:d1] = [0.0] * d_count
         if self.cells is not None:
             c0 = r0 * width
             c1 = (r1 + 1) * width
@@ -341,8 +348,7 @@ class _Dots:
 
     def plot(self, dots_w: int, dots_h: int, dx: int, dy: int, depth: float,  # noqa: PLR0913
              colour, owner, ink: bool = True, under=None, owns: bool = True,
-             kind: int = 0, drawn_by=None, spec: float = 0.0,
-             fog: float = 0.0) -> None:
+             kind: int = 0, drawn_by=None, spec: float = 0.0) -> None:
         """Ink or clear the dot at `(dx, dy)`, nearer ink winning."""
         if not (0 <= dx < dots_w and 0 <= dy < dots_h):
             return
@@ -370,7 +376,6 @@ class _Dots:
             self.kind[k] = kind
             self.drawn_by[k] = actual
             self.spec[k] = spec
-            self.fog[k] = fog
             return
         previous = self.ink_depth[k]
         self.ink[k] = 0
@@ -380,7 +385,6 @@ class _Dots:
         self.kind[k] = 0
         self.drawn_by[k] = None
         self.spec[k] = 0.0
-        self.fog[k] = 0.0
         if self.cells is not None and previous != -math.inf:
             bits, ink_depth, _cell_colour = self.cells
             width = dots_w // 2
@@ -431,9 +435,9 @@ def _apply_depth_ao(dots: _Dots, dots_w: int, dots_h: int, span_depth: float) ->
                 under_buf[k] = darkened
 
 
-def _cell_final_colour(sr: float, sg: float, sb: float, sf: float,  # noqa: PLR0913
+def _cell_final_colour(sr: float, sg: float, sb: float,  # noqa: PLR0913
                        sum_spec: float, max_spec: float, cnt: int,
-                       background, truecolour: bool, col: int, row: int,
+                       truecolour: bool, col: int, row: int,
                        is_stick_only: bool, is_foreign: bool) -> tuple[int, int, int]:
     """Combine a cell's diffuse mean and peak-weighted specular into its final
     output RGB, applying step-8 quantisation in truecolour mode or hue-safe
@@ -444,15 +448,11 @@ def _cell_final_colour(sr: float, sg: float, sb: float, sf: float,  # noqa: PLR0
     mb = sb * inv_cnt
     if max_spec > 0.01 and not is_foreign:
         eff_spec = 0.72 * max_spec + 0.28 * (sum_spec * inv_cnt)
-        mf = sf * inv_cnt
-        u_f = 1.0 - mf
-        wr = 255.0 * u_f + background[0] * mf
-        wg = 255.0 * u_f + background[1] * mf
-        wb = 255.0 * u_f + background[2] * mf
         u_s = 1.0 - eff_spec
-        mr = mr * u_s + wr * eff_spec
-        mg = mg * u_s + wg * eff_spec
-        mb = mb * u_s + wb * eff_spec
+        w = 255.0 * eff_spec
+        mr = mr * u_s + w
+        mg = mg * u_s + w
+        mb = mb * u_s + w
     if is_foreign or is_stick_only:
         if truecolour:
             return (
@@ -472,7 +472,7 @@ def _cell_final_colour(sr: float, sg: float, sb: float, sf: float,  # noqa: PLR0
 
 
 def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912, PLR0915
-                   background, truecolour: bool = True) -> None:
+                   truecolour: bool = True) -> None:
     """Resolve each inked cell's colour from its majority owner's dots (diffuse
     mean plus peak-weighted specular highlight).
 
@@ -490,7 +490,6 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
     dots_colour = dots.colour
     dots_drawn_by = dots.drawn_by
     dots_spec = dots.spec
-    dots_fog = dots.fog
     for row in range(dots.min_row, dots.max_row + 1):
         row_base = row * width
         y0_base = row * 4 * dots_w
@@ -501,7 +500,7 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
             base0 = y0_base + col * 2
             winner = None
             contested = False
-            sr = sg = sb = sf = sum_spec = max_spec = 0.0
+            sr = sg = sb = sum_spec = max_spec = 0.0
             cnt = 0
             nonstick = False
             foreign = False
@@ -518,7 +517,6 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
                     sr += c[0]
                     sg += c[1]
                     sb += c[2]
-                    sf += dots_fog[k]
                     sp = dots_spec[k]
                     sum_spec += sp
                     if sp > max_spec:
@@ -540,7 +538,6 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
                     sr += c[0]
                     sg += c[1]
                     sb += c[2]
-                    sf += dots_fog[k1]
                     sp = dots_spec[k1]
                     sum_spec += sp
                     if sp > max_spec:
@@ -571,7 +568,7 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
                 if not inked:
                     continue
                 winner = max(counts, key=lambda o: (counts[o], nearest[o]))
-                sr = sg = sb = sf = sum_spec = max_spec = 0.0
+                sr = sg = sb = sum_spec = max_spec = 0.0
                 cnt = 0
                 nonstick = False
                 foreign = False
@@ -581,7 +578,6 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
                         sr += c[0]
                         sg += c[1]
                         sb += c[2]
-                        sf += dots_fog[k]
                         sp = dots_spec[k]
                         sum_spec += sp
                         if sp > max_spec:
@@ -595,8 +591,8 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int,  # noqa: C901, PLR0912,
                 cell_colour[cell] = None
                 continue
             cell_colour[cell] = _cell_final_colour(
-                sr, sg, sb, sf, sum_spec, max_spec, cnt,
-                background, truecolour, col, row, not nonstick, foreign)
+                sr, sg, sb, sum_spec, max_spec, cnt,
+                truecolour, col, row, not nonstick, foreign)
 
 
 def _resolve_picks(dots: _Dots, dots_w: int, width: int, cells, ring_dots) -> None:
@@ -623,7 +619,6 @@ def _resolve_picks(dots: _Dots, dots_w: int, width: int, cells, ring_dots) -> No
                     dots.kind[k] = 0
                     dots.drawn_by[k] = None
                     dots.spec[k] = 0.0
-                    dots.fog[k] = 0.0
         bits[cell] = keep
         ink_depth[cell] = math.inf if keep else -math.inf
         cell_colour[cell] = SELECTION_RGB if keep else None
@@ -940,7 +935,6 @@ def _compose(dots_w: int, out: _Dots, qm: _Dots, env: _Dots,
                 out.kind[k] = env.kind[k]
                 out.drawn_by[k] = env.drawn_by[k]
                 out.spec[k] = 0.0
-                out.fog[k] = env.fog[k]
             else:
                 out.depth[k] = qm_depth
                 out.owner[k] = qm.owner[k]
@@ -951,7 +945,6 @@ def _compose(dots_w: int, out: _Dots, qm: _Dots, env: _Dots,
                 out.kind[k] = qm.kind[k]
                 out.drawn_by[k] = qm.drawn_by[k]
                 out.spec[k] = qm.spec[k]
-                out.fog[k] = qm.fog[k]
         if row_inked:
             out.touch_row(dy >> 2)
 
@@ -959,8 +952,8 @@ def _compose(dots_w: int, out: _Dots, qm: _Dots, env: _Dots,
 def _bond_cylinder(layer: _Dots, dots_w: int, dots_h: int, width: int,  # noqa: C901, PLR0912, PLR0913, PLR0915
                    x0f: float, y0f: float, x1f: float, y1f: float,
                    z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int,
-                   bond_r_ang: float, scale: float, dot_aspect: float,
-                   fog_amt_fn, background) -> None:
+                   bond_r_ang: float, br: float, dot_aspect: float,
+                   scale: float, dashed: bool = False) -> None:
     """Watertight inverse-mapped shaded cylindrical bond in dot space."""
     inv_aspect = 1.0 / dot_aspect
     dx = x1f - x0f
@@ -972,7 +965,6 @@ def _bond_cylinder(layer: _Dots, dots_w: int, dots_h: int, width: int,  # noqa: 
     inv_len = 1.0 / seg_len
     ux, uy = dx * inv_len, dy_log * inv_len
     perpx, perpy = -uy, ux
-    br = bond_r_ang * scale
     inv_br = 1.0 / br
     pad_x = int(math.ceil(br)) + 1
     pad_y = int(math.ceil(br * dot_aspect)) + 1
@@ -990,15 +982,15 @@ def _bond_cylinder(layer: _Dots, dots_w: int, dots_h: int, width: int,  # noqa: 
     kind_buf = layer.kind
     drawn_by_buf = layer.drawn_by
     spec_buf = layer.spec
-    fog_buf = layer.fog
     live = layer.cells is not None
     if live:
         cell_bits, cell_depth, cell_colour = layer.cells
-    bg0, bg1, bg2 = background
     ra0, ra1, ra2 = rgb_a
     rb0, rb1, rb2 = rgb_b
     dz = z1 - z0
     half_len = 0.5 * seg_len
+    dash_period = max(_BOND_DASH_MIN_DOTS, _BOND_DASH_PERIOD_ANG * scale) if dashed else 0.0
+    half_dash = 0.5 * dash_period * _BOND_DASH_DUTY
     for yy in range(by0, by1 + 1):
         ry_log = (yy - y0f) * inv_aspect
         ry_cell_log = ((yy & ~3) + 1.5 - y0f) * inv_aspect
@@ -1013,6 +1005,10 @@ def _bond_cylinder(layer: _Dots, dots_w: int, dots_h: int, width: int,  # noqa: 
             proj = rx * ux + ry_log * uy
             if proj < 0.0 or proj > seg_len:
                 continue
+            if dashed:
+                phase = ((proj - half_len + 0.5 * dash_period) % dash_period) - 0.5 * dash_period
+                if abs(phase) > half_dash:
+                    continue
             perp = rx * perpx + ry_log * perpy
             if abs(perp) > br:
                 continue
@@ -1039,12 +1035,7 @@ def _bond_cylinder(layer: _Dots, dots_w: int, dots_h: int, width: int,  # noqa: 
                 dg = 255.0
             if db > 255.0:
                 db = 255.0
-            fa = fog_amt_fn(z, True)
-            if fa > 0.0:
-                u = 1.0 - fa
-                col = (dr * u + bg0 * fa, dg * u + bg1 * fa, db * u + bg2 * fa)
-            else:
-                col = (dr, dg, db)
+            col = (dr, dg, db)
             depth_buf[k] = z
             owner_buf[k] = owner
             drawn_by_buf[k] = owner
@@ -1055,7 +1046,6 @@ def _bond_cylinder(layer: _Dots, dots_w: int, dots_h: int, width: int,  # noqa: 
             under_buf[k] = col
             kind_buf[k] = _STICK
             spec_buf[k] = spec_w * 0.35
-            fog_buf[k] = fa
             if live:
                 cell = cell_row + (xx >> 1)
                 cell_bits[cell] |= bit
@@ -1064,6 +1054,48 @@ def _bond_cylinder(layer: _Dots, dots_w: int, dots_h: int, width: int,  # noqa: 
                     cell_colour[cell] = col
         if row_inked:
             layer.touch_row(cell_row_idx)
+
+
+def _bond_cylinders(layer: _Dots, dots_w: int, dots_h: int, width: int,  # noqa: PLR0913
+                    x0f: float, y0f: float, x1f: float, y1f: float,
+                    z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int,
+                    scale: float, dot_aspect: float, drawing) -> None:
+    """Draw one or more parallel shaded cylinders for a CPK QM-QM bond."""
+    count = len(drawing)
+    if count == 1:
+        r_ang = _BOND_WEAK_RADIUS_ANG if drawing[0] == DASHED else _BOND_RADIUS_ANG
+        br = max(_BOND_MIN_MULTI_DOTS, r_ang * scale)
+        _bond_cylinder(
+            layer, dots_w, dots_h, width,
+            x0f, y0f, x1f, y1f, z0, z1, rgb_a, rgb_b, owner_a, owner_b,
+            r_ang, br, dot_aspect, scale, drawing[0] == DASHED,
+        )
+        return
+    dx = x1f - x0f
+    dy_log = (y1f - y0f) / dot_aspect
+    seg_len = math.hypot(dx, dy_log)
+    if seg_len <= 1e-6:
+        return
+    perpx, perpy = -dy_log / seg_len, dx / seg_len
+    if count == 2:
+        r_ang = _BOND_DOUBLE_RADIUS_ANG
+        br = max(_BOND_MIN_MULTI_DOTS, r_ang * scale)
+        sep = max(_BOND_DOUBLE_SEP_ANG * scale, br + _BOND_MULTI_GAP_HALF)
+        offsets: tuple[float, ...] = (-sep, sep)
+    else:
+        r_ang = _BOND_TRIPLE_RADIUS_ANG
+        br = max(_BOND_MIN_MULTI_DOTS, r_ang * scale)
+        sep = max(_BOND_TRIPLE_SEP_ANG * scale, 2.0 * br + 1.0)
+        offsets = (-sep, 0.0, sep)
+    for kind, off in zip(drawing, offsets):
+        ox = perpx * off
+        oy = perpy * off * dot_aspect
+        _bond_cylinder(
+            layer, dots_w, dots_h, width,
+            x0f + ox, y0f + oy, x1f + ox, y1f + oy, z0, z1,
+            rgb_a, rgb_b, owner_a, owner_b,
+            r_ang, br, dot_aspect, scale, kind == DASHED,
+        )
 
 
 def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
@@ -1090,7 +1122,6 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     is_qm = [(i in qm_atom_indices) if multilayer else True for i in range(n)]
     visible = [view.show_hydrogens or el != "H" for el, *_ in atoms]
     background = view.background
-    bg0, bg1, bg2 = background
     group = frozenset(i for i in view.group if 0 <= i < n)
     picked = frozenset(i for i in view.selected if 0 <= i < n)
 
@@ -1136,24 +1167,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                       truecolour=truecolour)
         frame.background = background
 
-    mid_depth = -(view.pan[0] * forward[0] + view.pan[1] * forward[1]
-                  + view.pan[2] * forward[2])
-    near, far = mid_depth + (radius + pad), mid_depth - (radius + pad)
-    span_depth = near - far
-
-    def fog_amount(depth: float, qm: bool) -> float:
-        if not view.fog or span_depth <= 1e-9:
-            return 0.0
-        t = (near - depth) / span_depth
-        if t <= 0.0:
-            return 0.0
-        if t >= 1.0:
-            t = 1.0
-        return FOG * (t ** _FOG_POWER) if qm else HOST_FOG * (t ** HOST_FOG_POWER)
-
-    def fogged(rgb, depth: float, qm: bool):
-        amount = fog_amount(depth, qm)
-        return _mix(rgb, background, amount)
+    span_depth = 2.0 * (radius + pad)
 
     see_through = bool(view.see_through and multilayer)
     if see_through:
@@ -1181,9 +1195,6 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             continue
         R = r * scale
         base_r, base_g, base_b = element_rgb(element)
-        atom_fog = fog_amount(atom_depth, True)
-        u_fog = 1.0 - atom_fog
-        f_bg0, f_bg1, f_bg2 = bg0 * atom_fog, bg1 * atom_fog, bg2 * atom_fog
         _radius, reach, rows = _disc(int(round(R * 10.0)), dot_aspect)
         reach_y = int(math.ceil(_radius * dot_aspect))
         cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
@@ -1192,7 +1203,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             ink_buf, ink_depth = qm_dots.ink, qm_dots.ink_depth
             colour_buf, under_buf = qm_dots.colour, qm_dots.under
             kind_buf, drawn_by_buf = qm_dots.kind, qm_dots.drawn_by
-            spec_buf, fog_buf = qm_dots.spec, qm_dots.fog
+            spec_buf = qm_dots.spec
             cell_bits, cell_depth, cell_colour = (
                 frame.cell_bits, frame.cell_depth, frame.cell_colour)
             for dy, inside, ring in rows:
@@ -1231,7 +1242,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                             dg = 255.0
                         if db > 255.0:
                             db = 255.0
-                        col = (dr * u_fog + f_bg0, dg * u_fog + f_bg1, db * u_fog + f_bg2)
+                        col = (dr, dg, db)
                         bit = row_bits[xx & 1]
                         ink_buf[k] = bit
                         ink_depth[k] = z
@@ -1239,7 +1250,6 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                         under_buf[k] = col
                         kind_buf[k] = _FILL
                         spec_buf[k] = spec_w
-                        fog_buf[k] = atom_fog
                         cell_bits[cell] |= bit
                         if z >= cell_depth[cell]:
                             cell_depth[cell] = z
@@ -1262,7 +1272,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                             dg = 255.0
                         if db > 255.0:
                             db = 255.0
-                        col = (dr * u_fog + f_bg0, dg * u_fog + f_bg1, db * u_fog + f_bg2)
+                        col = (dr, dg, db)
                         bit = row_bits[xx & 1]
                         ink_buf[k] = bit
                         ink_depth[k] = atom_depth
@@ -1270,7 +1280,6 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                         under_buf[k] = col
                         kind_buf[k] = _RING
                         spec_buf[k] = spec_w
-                        fog_buf[k] = atom_fog
                         cell_bits[cell] |= bit
                         if atom_depth >= cell_depth[cell]:
                             cell_depth[cell] = atom_depth
@@ -1283,19 +1292,17 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 if not 0 <= yy < dots_h:
                     continue
                 for dx, factor, diff_scale, spec_w in inside:
-                    dr = min(255.0, base_r * diff_scale)
-                    dg = min(255.0, base_g * diff_scale)
-                    db = min(255.0, base_b * diff_scale)
-                    col = (dr * u_fog + f_bg0, dg * u_fog + f_bg1, db * u_fog + f_bg2)
+                    col = (min(255.0, base_r * diff_scale),
+                           min(255.0, base_g * diff_scale),
+                           min(255.0, base_b * diff_scale))
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth + r * factor,
-                                 col, i, kind=_FILL, spec=spec_w, fog=atom_fog)
+                                 col, i, kind=_FILL, spec=spec_w)
                 for dx, diff_scale, spec_w in ring:
-                    dr = min(255.0, base_r * diff_scale)
-                    dg = min(255.0, base_g * diff_scale)
-                    db = min(255.0, base_b * diff_scale)
-                    col = (dr * u_fog + f_bg0, dg * u_fog + f_bg1, db * u_fog + f_bg2)
+                    col = (min(255.0, base_r * diff_scale),
+                           min(255.0, base_g * diff_scale),
+                           min(255.0, base_b * diff_scale))
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth,
-                                 col, i, kind=_RING, spec=spec_w, fog=atom_fog)
+                                 col, i, kind=_RING, spec=spec_w)
 
     if representation != "vdw":
         use_cyl = _BOND_RADIUS_ANG * scale >= _BOND_MIN_CYL_DOTS
@@ -1307,15 +1314,14 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             if qm_bond and representation == "cpk":
                 colours = (_mix(element_rgb(atoms[i][0]), BALL_BOND_RGB, _BOND_MIX),
                            _mix(element_rgb(atoms[j][0]), BALL_BOND_RGB, _BOND_MIX))
-                if use_cyl and drawing == (SOLID,):
-                    _bond_cylinder(
+                if use_cyl:
+                    _bond_cylinders(
                         qm_dots, dots_w, dots_h, width,
                         projected[i][0], projected[i][1],
                         projected[j][0], projected[j][1],
                         projected[i][2], projected[j][2],
                         colours[0], colours[1], i, j,
-                        _BOND_RADIUS_ANG, scale, dot_aspect,
-                        fog_amount, background,
+                        scale, dot_aspect, drawing,
                     )
                     continue
             elif qm_bond:
@@ -1326,8 +1332,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             target = qm_dots if qm_bond else env_dots
             _bond(target, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
                   int(projected[j][0]), int(projected[j][1]), projected[i][2],
-                  projected[j][2], colours[0], colours[1], i, j, qm_bond, fogged,
-                  fog_amount, drawing)
+                  projected[j][2], colours[0], colours[1], i, j, drawing)
     else:
         for i, j in pairs:
             if not (visible[i] and visible[j]) or (is_qm[i] and is_qm[j]):
@@ -1337,8 +1342,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             drawing = order_lines(order_value(bond_orders, i, j))
             _bond(env_dots, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
                   int(projected[j][0]), int(projected[j][1]), projected[i][2],
-                  projected[j][2], colours[0], colours[1], i, j, False, fogged,
-                  fog_amount, drawing)
+                  projected[j][2], colours[0], colours[1], i, j, drawing)
 
     if see_through:
         _compose(dots_w, frame.dots, qm_dots, env_dots, background)
@@ -1349,7 +1353,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     if see_through:
         _build_cells(frame.dots, dots_w, width)
 
-    _resolve_cells(frame.dots, dots_w, width, background, truecolour=truecolour)
+    _resolve_cells(frame.dots, dots_w, width, truecolour=truecolour)
     if frame.dots.min_row is not None and frame.dots.max_row is not None:
         frame.active_rows = (frame.dots.min_row, frame.dots.max_row)
 
@@ -1462,8 +1466,8 @@ def render(  # noqa: PLR0913
 
 
 def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,  # noqa: PLR0913
-          z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
-          fogged, fog_amt_fn, drawing=(SOLID,)) -> None:
+          z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int,
+          drawing=(SOLID,)) -> None:
     """One Bresenham line per line the order's drawing names."""
     dx, dy = x1 - x0, y1 - y0
     length = math.hypot(dx, dy) or 1.0
@@ -1475,12 +1479,12 @@ def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1:
     for kind, offset in zip(drawing, offsets):
         ox, oy = int(round(perp[0] * offset)), int(round(perp[1] * offset))
         _line(layer, dots_w, dots_h, x0 + ox, y0 + oy, x1 + ox, y1 + oy, z0, z1,
-              rgb_a, rgb_b, owner_a, owner_b, qm, fogged, fog_amt_fn, kind == DASHED)
+              rgb_a, rgb_b, owner_a, owner_b, kind == DASHED)
 
 
 def _line(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,  # noqa: PLR0913
-          z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
-          fogged, fog_amt_fn, dashed: bool) -> None:
+          z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int,
+          dashed: bool) -> None:
     dx, dy = abs(x1 - x0), -abs(y1 - y0)
     sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
     steps = max(abs(x1 - x0), abs(y1 - y0))
@@ -1491,13 +1495,13 @@ def _line(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1:
             t = i / steps if steps else 0.0
             depth = z0 + (z1 - z0) * t
             if t <= 0.5:
-                colour = fogged(rgb_a, depth, qm)
+                colour = rgb_a
                 owner = owner_a
             else:
-                colour = fogged(rgb_b, depth, qm)
+                colour = rgb_b
                 owner = owner_b
             layer.plot(dots_w, dots_h, x0, y0, depth, colour, owner,
-                       kind=_STICK, fog=fog_amt_fn(depth, qm))
+                       kind=_STICK)
         if x0 == x1 and y0 == y1:
             return
         e2 = 2 * err

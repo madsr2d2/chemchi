@@ -1562,11 +1562,11 @@ def test_each_job_opens_in_its_defaults():
             # Qmx carries only an input, but its `%qmmm` block makes it
             # multilayer.
             await show(qmx_job)
-            check("the multilayer job opens CPK, fog and see-through",
-                  pane.representation == "cpk" and pane.fog is True
+            check("the multilayer job opens CPK and see-through",
+                  pane.representation == "cpk"
                   and pane.see_through is True
                   and "see-through" in pane.border_title,
-                  f"{pane.representation} {pane.fog} {pane.see_through} {pane.border_title!r}")
+                  f"{pane.representation} {pane.see_through} {pane.border_title!r}")
 
             check("the multilayer job opens with atom labels off", pane.show_labels is False,
                   f"{pane.show_labels}")
@@ -1581,10 +1581,10 @@ def test_each_job_opens_in_its_defaults():
                   f"{pane.see_through} {pane.representation}")
 
             await show(water_job)
-            check("the single-level job opens CPK and fog, without see-through",
-                  pane.representation == "cpk" and pane.fog is True
+            check("the single-level job opens CPK without see-through",
+                  pane.representation == "cpk"
                   and pane.see_through is False,
-                  f"{pane.representation} {pane.fog} {pane.see_through} {pane.border_title!r}")
+                  f"{pane.representation} {pane.see_through} {pane.border_title!r}")
 
             check("the single-level job opens with atom labels off again", pane.show_labels is False,
                   f"{pane.show_labels}")
