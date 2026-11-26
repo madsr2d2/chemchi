@@ -1,5 +1,5 @@
 """What `chemchi describe` and the chain's reactivity read take from a molecule:
-its reaction sites, their flags and pairs, and its flexibility.
+its reaction sites, their flags, and its flexibility.
 
 A reaction site is one symmetry class -- the graph orbit the enumeration
 already uses -- that holds at least one role. It is named by its lowest atom and
@@ -10,12 +10,6 @@ The patterns are the table so the skill and the tests can name roles, never
 patterns, and a role's environment phrase says what the atom looks like. An
 atom with two roles is found once per role; a role found by two patterns keeps
 the first pattern's phrase.
-
-Candidate forming pairs come from the same reachability rule as before: within
-`PAIR_CUTOFF_A`, at most `PAIR_CAP` per group, each class pair once at its
-shortest. A pair whose atoms share a bonded neighbour would close a
-three-membered ring: it goes to its own block, unranked, with a kind phrase and
-`distance_informative: false`.
 
 The nucleophile split follows the protomer the geometry describes, not the
 solution it came from: a **strong** nucleophile can act as drawn (a carbanion,
@@ -35,8 +29,6 @@ reactivity read import this module, which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations
 
-import math
-
 from dataclasses import dataclass
 from typing import Callable
 
@@ -44,19 +36,10 @@ from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 
 from ..core.graph import graph as labelled_graph, orbits
-from ..core.pairs import PAIR_CAP, PAIR_CUTOFF_A
 
-# The order the roles are reported in, and the Fukui index each role ranks by.
+# The order the roles are reported in.
 ROLE_ORDER = ("strong nucleophile", "weak nucleophile", "electrophile",
               "H donor", "H acceptor", "radical")
-ROLE_INDEX = {
-    "strong nucleophile": "f_minus",
-    "weak nucleophile": "f_minus",
-    "electrophile": "f_plus",
-    "H donor": "f_minus",
-    "H acceptor": "f_minus",
-    "radical": "f_zero",
-}
 
 
 @dataclass(frozen=True)
@@ -304,17 +287,6 @@ def agrees_with_geometry(mol: Chem.Mol, atoms: list, bonds) -> tuple[bool, str]:
     return True, ""
 
 
-# The ring a pair closes when its atoms share a bonded neighbour.
-THREE_MEMBERED = 3
-
-PAIR_GROUPS = (
-    ("nucleophile -> electrophile",
-     frozenset({"strong nucleophile", "weak nucleophile"}),
-     frozenset({"electrophile"})),
-    ("H donor -> H acceptor", frozenset({"H donor"}), frozenset({"H acceptor"})),
-)
-NUCLEOPHILES = frozenset({"strong nucleophile", "weak nucleophile"})
-
 # The catalogue groups whose reaction opens the ring: a site in one of them
 # names every heavy atom of the group, not only its own, as a region atom.
 RING_OPENING_GROUPS = frozenset({
@@ -330,8 +302,6 @@ class Reactivity:
     sites: list | None
     role_atoms: list
     no_role: list | None
-    pairs: list
-    three_membered: list
     why: dict
 
 
@@ -341,6 +311,14 @@ def _class_of(atoms: list, bond_list: list[tuple[int, int]]) -> dict[int, int]:
     `classes` do."""
     return dict(enumerate(orbits(labelled_graph(
         [atom[0] for atom in atoms], [(i, j, "") for i, j in bond_list]))))
+
+
+def _neighbours(bond_list: list[tuple[int, int]], count: int) -> dict[int, list[int]]:
+    adjacency: dict[int, list[int]] = {index: [] for index in range(count)}
+    for first, second in bond_list:
+        adjacency[first].append(second)
+        adjacency[second].append(first)
+    return adjacency
 
 
 def _hydrogen_on_atoms(by_class: dict[int, dict], class_atoms: dict[int, list[int]],
@@ -378,23 +356,10 @@ def _region_atoms(name: int, class_atoms: dict[int, list[int]], atoms: list,
     return sorted(region)
 
 
-def _fukui_index(found: dict, classes: dict[int, int], roles_here: list[str],
-                 name: int, fukui: dict | None) -> dict | None:
-    """The site's highest index for its first role, or None without `--fukui`."""
-    if fukui is None:
-        return None
-    primary = roles_here[0]
-    values = fukui[ROLE_INDEX[primary]]
-    primary_atoms = [atom for (atom, found_role) in found
-                     if found_role == primary and classes[atom] == name]
-    return {"role": primary, "index": max(values[atom] for atom in primary_atoms)}
-
-
 def _site_flags(roles_here: list[str], atoms_of_class: set[int],
-                on_atoms: set[int], index: dict | None) -> list[dict]:
-    """The weak-nucleophile, H-acceptor-only and non-positive-index flags. The
-    weak flag names its role and is left off an atom whose hydrogen can leave
-    as an H donor."""
+                on_atoms: set[int]) -> list[dict]:
+    """The weak-nucleophile and H-acceptor-only flags. The weak flag names its
+    role and is left off an atom whose hydrogen can leave as an H donor."""
     flags = []
     if ("weak nucleophile" in roles_here
             and "strong nucleophile" not in roles_here
@@ -407,20 +372,14 @@ def _site_flags(roles_here: list[str], atoms_of_class: set[int],
         flags.append({"name": "H acceptor only",
                       "reason": "it accepts a hydrogen bond and has no "
                                 "other role"})
-    if index is not None and index["index"] <= 0:
-        flags.append({"name": "Fukui index ≤ 0",
-                      "reason": f"its {_index_name(index['role'])} is "
-                                f"{index['index']:.3f}, so it is not a site"})
     return flags
 
 
 def _site_documents(found: dict, classes: dict[int, int], atoms: list,  # noqa: PLR0913
                     charges: dict[int, int], groups: list[dict],
-                    bond_list: list[tuple[int, int]],
-                    fukui: dict | None) -> list[dict]:
+                    bond_list: list[tuple[int, int]]) -> list[dict]:
     """One site per class holding a role: its atoms, roles and environments,
-    catalogue group, formal charge, Fukui index, on atom, region atoms and
-    flags."""
+    catalogue group, formal charge, on atom, region atoms and flags."""
     group_of = {}
     for group in groups:
         for atom in group["atoms"]:
@@ -440,7 +399,6 @@ def _site_documents(found: dict, classes: dict[int, int], atoms: list,  # noqa: 
         match = next((group_of[atom] for atom in sorted(class_atoms[name])
                       if atom in group_of), None)
         group = match["name"] if match is not None else None
-        index = _fukui_index(found, classes, roles_here, name, fukui)
         sites.append({
             "name": name,
             "atoms": sorted(class_atoms[name]),
@@ -451,212 +409,30 @@ def _site_documents(found: dict, classes: dict[int, int], atoms: list,  # noqa: 
             "on": on_by_class.get(name),
             "region_atoms": _region_atoms(name, class_atoms, atoms, match,
                                           on_by_class),
-            "fukui": index,
-            "flags": _site_flags(roles_here, set(class_atoms[name]),
-                                 on_atoms, index),
+            "flags": _site_flags(roles_here, set(class_atoms[name]), on_atoms),
         })
     return sites
 
 
-def _index_name(role: str) -> str:
-    return {"f_minus": "f(-)", "f_plus": "f(+)", "f_zero": "f(0)"}[ROLE_INDEX[role]]
-
-
 def _role_rows(found: dict, classes: dict[int, int], atoms: list,
-               charges: dict[int, int], fukui: dict | None) -> list[dict]:
-    """Every atom-role pair, by role in ROLE_ORDER and, with indices, ranked
-    inside its role. A non-positive index is no site: it sorts last with no
-    rank and the value kept."""
+               charges: dict[int, int]) -> list[dict]:
+    """Every atom-role pair, by role in ROLE_ORDER."""
     rows = []
     for role in ROLE_ORDER:
         members = sorted((atom, environment) for (atom, found_role), environment
                          in found.items() if found_role == role)
-        if fukui is None:
-            for atom, environment in members:
-                rows.append(_role_row(atom, role, environment, atoms, classes,
-                                      charges, None, None))
-            continue
-        values = fukui[ROLE_INDEX[role]]
-        real = sorted((item for item in members if values[item[0]] > 0),
-                      key=lambda item: (-values[item[0]], item[0]))
-        absent = sorted((item for item in members if values[item[0]] <= 0),
-                        key=lambda item: item[0])
-        for rank, (atom, environment) in enumerate(real, 1):
-            rows.append(_role_row(atom, role, environment, atoms, classes,
-                                  charges, values[atom], rank))
-        for atom, environment in absent:
-            rows.append(_role_row(atom, role, environment, atoms, classes,
-                                  charges, values[atom], None))
+        for atom, environment in members:
+            rows.append({"atom": atom, "element": atoms[atom][0], "role": role,
+                         "environment": environment, "class": classes[atom],
+                         "charge": charges.get(atom)})
     return rows
 
 
-def _role_row(atom: int, role: str, environment: str, atoms: list,  # noqa: PLR0913
-              classes: dict[int, int], charges: dict[int, int],
-              index, rank) -> dict:
-    return {"atom": atom, "element": atoms[atom][0], "role": role,
-            "environment": environment, "class": classes[atom],
-            "charge": charges.get(atom), "index": index, "rank": rank}
-
-
-def _neighbours(bond_list: list[tuple[int, int]], count: int) -> dict[int, list[int]]:
-    adjacency: dict[int, list[int]] = {index: [] for index in range(count)}
-    for first, second in bond_list:
-        adjacency[first].append(second)
-        adjacency[second].append(first)
-    return adjacency
-
-
-def _ring_size(adjacency: dict[int, list[int]], first: int,
-               second: int) -> int | None:
-    """The number of atoms on the shortest path between `first` and `second`
-    in the bond graph -- the ring a formed bond would close -- or None when
-    the two are in different fragments."""
-    previous: dict[int, int | None] = {first: None}
-    queue = [first]
-    while queue:
-        node = queue.pop(0)
-        if node == second:
-            break
-        for neighbour in adjacency.get(node, ()):
-            if neighbour not in previous:
-                previous[neighbour] = node
-                queue.append(neighbour)
-    if second not in previous:
-        return None
-    size = 0
-    at: int | None = second
-    while at is not None:
-        size += 1
-        at = previous[at]
-    return size
-
-
-def _role_environments(found: dict, first: int, first_roles: frozenset,
-                       second: int, second_roles: frozenset) -> tuple[str, str]:
-    def choose(atom: int, wanted: frozenset) -> str:
-        for role in ROLE_ORDER:
-            if role in wanted and (atom, role) in found:
-                return found[(atom, role)]
-        return ""
-    return choose(first, first_roles), choose(second, second_roles)
-
-
-def _kind_phrase(found: dict, group: str, first: int, second: int,  # noqa: PLR0913
-                 first_roles: frozenset, second_roles: frozenset,
-                 shared: int, elements: dict[int, str]) -> str:
-    """The 3-membered pair's phrase from its two environments and the atom
-    they share, with the closure's kind."""
-    first_environment, second_environment = _role_environments(
-        found, first, first_roles, second, second_roles)
-    kind = ("dioxirane-type" if group == "nucleophile -> electrophile"
-            and elements[first] == "O" and elements[second] == "O"
-            else "1,2-H shift" if group == "H donor -> H acceptor"
-            else "three-membered ring")
-    return (f"{first_environment} → {second_environment} on the same "
-            f"{elements[shared]} ({kind})")
-
-
-def _pair_candidates(found: dict, atoms: list, adjacency: dict[int, list[int]],
-                     classes: dict[int, int], bonded: set) -> list[dict]:
-    """Every candidate pair between a role-bearing class and a role-bearing
-    class, within the cutoff, with the ring it would close."""
-    by_atom: dict[int, set[str]] = {}
-    for atom, role in found:
-        by_atom.setdefault(atom, set()).add(role)
-    candidates = []
-    for group, first_roles, second_roles in PAIR_GROUPS:
-        first_atoms = sorted(atom for atom, roles in by_atom.items()
-                             if roles & first_roles)
-        second_atoms = sorted(atom for atom, roles in by_atom.items()
-                              if roles & second_roles)
-        for first in first_atoms:
-            for second in second_atoms:
-                if first == second or tuple(sorted((first, second))) in bonded:
-                    continue
-                distance = math.dist(atoms[first][1:], atoms[second][1:])
-                if distance > PAIR_CUTOFF_A:
-                    continue
-                candidates.append({
-                    "group": group,
-                    "first": first, "second": second,
-                    "sites": [classes[first], classes[second]],
-                    "distance_a": distance,
-                    "ring_size": _ring_size(adjacency, first, second),
-                    "first_roles": first_roles, "second_roles": second_roles,
-                })
-    return candidates
-
-
-def _shortest_per_class(candidates: list[dict]) -> list[dict]:
-    """One entry per (group, class pair): the shortest, then the lowest atom
-    numbers, so an equivalent atom never adds a second row."""
-    best: dict[tuple, dict] = {}
-    for entry in candidates:
-        key = (entry["group"], tuple(sorted(entry["sites"])))
-        order = (entry["distance_a"], entry["first"], entry["second"])
-        if key not in best or order < (best[key]["distance_a"],
-                                       best[key]["first"], best[key]["second"]):
-            best[key] = entry
-    return list(best.values())
-
-
-def _pair_document(entry: dict, atoms: list, found: dict,  # noqa: PLR0913
-                   elements: dict[int, str], adjacency: dict[int, list[int]],
-                   three: bool) -> dict:
-    shared = sorted(set(adjacency[entry["first"]])
-                    & set(adjacency[entry["second"]]))
-    document = {
-        "group": entry["group"],
-        "first": [entry["first"], atoms[entry["first"]][0]],
-        "second": [entry["second"], atoms[entry["second"]][0]],
-        "sites": entry["sites"],
-        "distance_a": entry["distance_a"],
-        "ring_size": entry["ring_size"],
-        "distance_informative": not three,
-        "kind": None,
-    }
-    if three and shared:
-        document["kind"] = _kind_phrase(
-            found, entry["group"], entry["first"], entry["second"],
-            entry["first_roles"], entry["second_roles"], shared[0], elements)
-    return document
-
-
-def _pairs(found: dict, atoms: list, bond_list: list[tuple[int, int]],
-           classes: dict[int, int]) -> tuple[list[dict], list[dict]]:
-    """The regular pair block and the 3-membered block. Both are collapsed to
-    the shortest pair of each class pair; only the regular block is capped,
-    per group, and the 3-membered block is never ranked by distance."""
-    adjacency = _neighbours(bond_list, len(atoms))
-    bonded = {tuple(sorted(pair)) for pair in bond_list}
-    elements = {index: atom[0] for index, atom in enumerate(atoms)}
-    candidates = _shortest_per_class(
-        _pair_candidates(found, atoms, adjacency, classes, bonded))
-    regular = [entry for entry in candidates
-               if entry["ring_size"] != THREE_MEMBERED]
-    three = [entry for entry in candidates
-             if entry["ring_size"] == THREE_MEMBERED]
-    kept = []
-    for group, _first_roles, _second_roles in PAIR_GROUPS:
-        members = sorted((entry for entry in regular if entry["group"] == group),
-                         key=lambda entry: (entry["distance_a"],
-                                            entry["first"], entry["second"]))
-        kept += members[:PAIR_CAP]
-    kept.sort(key=lambda entry: (entry["distance_a"],
-                                 entry["first"], entry["second"]))
-    three.sort(key=lambda entry: (entry["first"], entry["second"]))
-    return ([_pair_document(entry, atoms, found, elements, adjacency, three=False)
-             for entry in kept],
-            [_pair_document(entry, atoms, found, elements, adjacency, three=True)
-             for entry in three])
-
-
-def analyse(molecule: Chem.Mol, atoms: list, bond_list: list[tuple[int, int]],  # noqa: PLR0913
-            groups: list[dict], *, fukui: dict | None = None,
-            pairs: bool = False) -> Reactivity:
-    """The reactivity fields for one molecule: its sites and per-atom rows,
-    its heavy atoms with no role, and -- when asked -- its candidate pairs.
-    `groups` is the catalogue's matches over the same molecule."""
+def analyse(molecule: Chem.Mol, atoms: list, bond_list: list[tuple[int, int]],
+            groups: list[dict]) -> Reactivity:
+    """The reactivity fields for one molecule: its sites, per-atom rows and
+    heavy atoms with no role. `groups` is the catalogue's matches over the same
+    molecule."""
     found = roles(molecule)
     if not found:
         # No role means no site and no row to label, so the orbit search --
@@ -664,19 +440,15 @@ def analyse(molecule: Chem.Mol, atoms: list, bond_list: list[tuple[int, int]],  
         return Reactivity(sites=[], role_atoms=[],
                           no_role=[index for index, atom in enumerate(atoms)
                                    if atom[0] != "H"],
-                          pairs=[], three_membered=[], why={})
+                          why={})
     classes = _class_of(atoms, bond_list)
     charges = {atom.GetIdx(): atom.GetFormalCharge() for atom in molecule.GetAtoms()}
-    sites = _site_documents(found, classes, atoms, charges, groups, bond_list,
-                            fukui)
-    rows = _role_rows(found, classes, atoms, charges, fukui)
+    sites = _site_documents(found, classes, atoms, charges, groups, bond_list)
+    rows = _role_rows(found, classes, atoms, charges)
     role_classes = {classes[atom] for atom, _role in found}
     no_role = sorted(index for index, atom in enumerate(atoms)
                      if atom[0] != "H" and classes[index] not in role_classes)
-    regular, three = (_pairs(found, atoms, bond_list, classes)
-                      if pairs else ([], []))
-    return Reactivity(sites=sites, role_atoms=rows, no_role=no_role,
-                      pairs=regular, three_membered=three, why={})
+    return Reactivity(sites=sites, role_atoms=rows, no_role=no_role, why={})
 
 
 def site_counts(sites: list[dict]) -> dict[str, int]:

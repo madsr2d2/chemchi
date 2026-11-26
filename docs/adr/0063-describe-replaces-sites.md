@@ -32,3 +32,10 @@ neighbour closes a three-membered ring and goes to its own unranked block with
 its kind phrase. The exploration chain calls the same reactivity read
 in-process with Fukui off and reads `flexibility.rigid`, so the route's
 flexibility answer does not move.
+
+(Amended 2026-11-26: `--fukui`, `--xtb`, and `--pairs` — together with
+`core/pairs.py` and the `fukui`/`pairs`/`three_membered` report fields — were
+removed once `chemchi explore` moved to Driver-set coordinate grids and no
+longer relied on manual Fukui or pair tables. `chemchi describe` now runs zero
+external binaries and retains its structure report, `--smarts`, and `--ref`
+verdicts.)

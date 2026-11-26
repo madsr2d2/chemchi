@@ -16,18 +16,13 @@ from __future__ import annotations
 
 import math
 import re
-import subprocess
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 from . import barrier as barriermath
-from . import atomorder, bondorders, bondset, commandjob, cresttoml, draft, diff, edit, explore_records
+from . import atomorder, bondorders, bondset, commandjob, cresttoml, diff, edit, explore_records
 from . import graph, legacy, paths, rings, selection, vibrations
-from .pairs import PAIR_CUTOFF_A
-from . import runner
-from .envfile import root_environment
 from .errors import UsageError
 from .geometry import FileGeometry, bonds
 from .job import Job
@@ -1047,16 +1042,6 @@ def read_barrier(request: BarrierRequest) -> BarrierAnswer:
 
 # --- reactivity -------------------------------------------------------------
 
-# The one limit on the xtb calculation, as a module constant so a test can
-# lower it in-process and reach the timeout it promises.
-FUKUI_TIMEOUT_S = 30.0
-
-# The rows of xtb's Fukui block: the 1-based atom index joined to its element,
-# then f(+), f(-) and f(0). The header row and the closing dashed line do not
-# match.
-_FUKUI_ROW_RE = re.compile(
-    r"^\s*(\d+)\s*([A-Za-z]{1,2})\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$")
-
 # A `new: smiles …` Provenance line, which `new --smiles` writes and a draft
 # copies. SMILES carry no spaces.
 _NEW_SMILES_RE = re.compile(rf"^#\s*{legacy.ANY_NAME} new:\s*smiles\s+(\S+)",
@@ -1077,18 +1062,14 @@ LoadJob = Callable[[str, tuple[str, ...]], Job]
 
 @dataclass(frozen=True)
 class ReactivityRequest:
-    """The chain's reactivity read: the job, its geometry address, the folder
-    and environment an xtb is resolved in, and the loader a Provenance lineage
-    is followed with."""
+    """The chain's reactivity read: the job, its geometry address, and the
+    loader a Provenance lineage is followed with."""
     job: Job
     root: Path
     environment: dict[str, str]
     load: LoadJob | None = None
     where: Address = Address()
     point: Any = None
-    fukui: bool = False
-    pairs: bool = False
-    xtb: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1157,87 +1138,6 @@ def provenance_smiles(job: Job, load: LoadJob, warnings: list) -> str | None:
         job = loaded
 
 
-def _fukui_values(root: Path, environment: dict[str, str], xtb: str | None,  # noqa: PLR0913
-                  atoms: list, charge: int | None, mult: int | None,
-                  warnings: list) -> dict | None:
-    """The GFN2 condensed Fukui indices, or None with a warning saying why.
-    xtb runs on the geometry in a temporary folder, gas phase, and stops after
-    FUKUI_TIMEOUT_S."""
-    if charge is None or mult is None:
-        warnings.append("the job's charge and multiplicity are not known: no Fukui indices")
-        return None
-    env_path, env = root_environment(root, dict(environment))
-    try:
-        binary = runner.find_program("xtb", explicit=xtb, env=env,
-                                     env_file=env_path)
-    except (runner.RunError, OSError) as exc:
-        warnings.append(f"xtb is not available ({exc}): no Fukui indices")
-        return None
-    with tempfile.TemporaryDirectory(prefix="chemchi_fukui_") as scratch:
-        geometry = Path(scratch) / "geometry.xyz"
-        geometry.write_text(draft.xyz_text(atoms, "chemchi describe"))
-        command = [str(binary), geometry.name, "--gfn", "2", "--vfukui",
-                   "--chrg", str(charge), "--uhf", str(mult - 1)]
-        try:
-            done = subprocess.run(command, cwd=scratch, stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True,
-                                  timeout=FUKUI_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            warnings.append(f"xtb did not finish within {FUKUI_TIMEOUT_S:g} s: "
-                            "no Fukui indices")
-            return None
-        except OSError as exc:
-            warnings.append(f"xtb could not be started ({exc}): no Fukui indices")
-            return None
-    if done.returncode != 0:
-        warnings.append(f"xtb exited with status {done.returncode}: no Fukui indices")
-        return None
-    parsed = parse_fukui(done.stdout)
-    if parsed is None:
-        warnings.append("xtb printed no Fukui block: no Fukui indices")
-        return None
-    f_plus, f_minus, f_zero = parsed
-    if len(f_plus) != len(atoms):
-        warnings.append(f"xtb printed {len(f_plus)} Fukui values for {len(atoms)} atoms: "
-                        "no Fukui indices")
-        return None
-    return {"method": "GFN2", "f_plus": f_plus, "f_minus": f_minus, "f_zero": f_zero}
-
-
-def parse_fukui(text: str) -> tuple[tuple, tuple, tuple] | None:
-    """xtb's Fukui block as three lists in atom order, or None when there is
-    no block. The block starts at `Fukui functions:` and ends at its dashed
-    line; the rows are 1-based, so index N is list position N-1."""
-    lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines)
-                  if line.strip().startswith("Fukui functions:")), None)
-    if start is None:
-        return None
-    rows: dict[int, tuple] = {}
-    for line in lines[start + 1:]:
-        stripped = line.strip()
-        if stripped and set(stripped) <= {"-"}:
-            break
-        match = _FUKUI_ROW_RE.match(line)
-        if match is not None:
-            rows[int(match.group(1)) - 1] = tuple(float(match.group(i))
-                                                  for i in (3, 4, 5))
-    if not rows:
-        return None
-    count = max(rows) + 1
-    if set(rows) != set(range(count)):
-        return None
-    return (tuple(rows[i][0] for i in range(count)),
-            tuple(rows[i][1] for i in range(count)),
-            tuple(rows[i][2] for i in range(count)))
-
-
-def _index_label(role: str) -> str:
-    from ..build.reactivity import ROLE_INDEX
-
-    return {"f_minus": "f(-)", "f_plus": "f(+)", "f_zero": "f(0)"}[ROLE_INDEX[role]]
-
-
 def _flexibility_line(flex: dict) -> str:
     rotatable = flex["rotatable_bonds"]
     bonds_text = f"{rotatable} rotatable bond{'s' if rotatable != 1 else ''}"
@@ -1250,41 +1150,26 @@ def _flexibility_line(flex: dict) -> str:
     return f"rigid: {'yes' if flex['rigid'] else 'no'} · {bonds_text} · {ring_text}"
 
 
-def _provenance_line(bonds_from: str | None, fukui: dict | None) -> str:
-    """The one line saying which method, phase and geometry the indices
-    belong to, and where the bonds came from. No indices, or a calculation
-    that failed, says they were not computed."""
-    method = ("GFN2 gas phase, this geometry" if fukui is not None
-              else "not computed")
-    return f"fukui: {method} · bonds: {bonds_from or 'none'}"
-
-
 def _site_line(site: dict, ref_of: dict, elements: dict) -> str:
     atoms = _atoms_text(site["atoms"], ref_of, elements)
     roles = ", ".join(f"{role} ({environment})" for role, environment
                       in zip(site["roles"], site["environments"]))
     group = site["group"] if site["group"] is not None else "none"
-    if site["fukui"] is None:
-        index = "null"
-    else:
-        index = f"{_index_label(site['fukui']['role'])} {site['fukui']['index']:.3f}"
     on = "null" if site["on"] is None else str(site["on"])
     region = _atoms_text(site["region_atoms"], ref_of, elements)
     return (f"  site {site['name']}  atoms {atoms}  roles {roles}  "
             f"group {group}  charge {site['charge']}  on {on}  "
-            f"region_atoms {region}  fukui {index}")
+            f"region_atoms {region}")
 
 
 def _reactivity_lines(document: dict, ref_of: dict | None = None,
                       elements: dict | None = None) -> list[str]:
-    """The reactivity section: the sites, the heavy atoms with no role, the
-    flexibility, the Fukui provenance and the candidate pairs. With a
-    reference, every atom named also shows its reference number."""
+    """The reactivity section: the sites, the heavy atoms with no role and
+    the flexibility. With a reference, every atom named also shows its
+    reference number."""
     ref_of = ref_of or {}
     elements = elements or {}
     why = document.get("why") or {}
-    bonds_from = (document.get("bonds_from")
-                  or (document.get("perception") or {}).get("bond_orders"))
     lines = []
     sites = document["sites"]
     if sites is None:
@@ -1307,58 +1192,12 @@ def _reactivity_lines(document: dict, ref_of: dict | None = None,
         lines.append(f"no role  {count} heavy atom{'s' if count != 1 else ''}: {atoms}")
     flex = document.get("flexibility")
     lines.append(f"flexibility  {_flexibility_line(flex) if flex is not None else 'null'}")
-    lines.append(_provenance_line(bonds_from, document.get("fukui")))
-    pairs = document.get("pairs") or []
-    three = document.get("three_membered") or []
-    if pairs or three:
-        lines += _pair_lines(pairs, three, ref_of, elements)
-    return lines
-
-
-def _pair_atom(atom: list, ref_of: dict, elements: dict) -> str:
-    """One end of a pair: its element and index, with its reference number
-    when a map is given (a pair keeps the element beside the index, which a
-    site's atom list does not)."""
-    if not ref_of:
-        return f"{atom[0]} {atom[1]}"
-    return _atom_label(atom[0], ref_of, elements)
-
-
-def _pair_text(entry: dict, ref_of: dict, elements: dict) -> str:
-    ring = (f"{entry['ring_size']}-membered" if entry["ring_size"] is not None
-            else "no ring")
-    first = _pair_atom(entry["first"], ref_of, elements)
-    second = _pair_atom(entry["second"], ref_of, elements)
-    line = (f"    {first} -> {second}  "
-            f"{entry['distance_a']:.2f} A  {ring}")
-    if entry["kind"] is not None:
-        line += f"  {entry['kind']}"
-    return line
-
-
-def _pair_lines(pairs: list[dict], three: list[dict], ref_of: dict,
-                elements: dict) -> list[str]:
-    """The opt-in pair block: the ranked pairs by group, then the 3-membered
-    block unranked, each pair with its distance and the ring it would close."""
-    lines = [f"forming pairs within {PAIR_CUTOFF_A:g} Å"]
-    for group in ("nucleophile -> electrophile", "H donor -> H acceptor"):
-        members = [entry for entry in pairs if entry["group"] == group]
-        if not members:
-            continue
-        lines.append(f"  {group}")
-        lines += [_pair_text(entry, ref_of, elements) for entry in members]
-    if three:
-        lines.append("  3-membered closures (not ranked by distance)")
-        lines += [_pair_text(entry, ref_of, elements) for entry in three]
-    if len(lines) == 1:
-        lines.append("  none")
     return lines
 
 
 def read_reactivity(request: ReactivityRequest) -> ReactivityAnswer:
-    """The chain's reactivity read: the flexibility, sites, per-atom rows and
-    optionally the candidate pairs, at the charge the job's input states. No
-    engine runs."""
+    """The chain's reactivity read: the flexibility, sites and per-atom rows,
+    at the charge the job's input states. No engine runs."""
     from .describe import ChargeFlags, resolve_charge
 
     job = request.job
@@ -1369,18 +1208,11 @@ def read_reactivity(request: ReactivityRequest) -> ReactivityAnswer:
         job, atoms, ChargeFlags(), warnings)
     smiles_text = (provenance_smiles(job, request.load, warnings)
                    if request.load is not None else None)
-    fukui = (_fukui_values(request.root, request.environment, request.xtb,
-                           atoms, charge, mult, warnings)
-             if request.fukui else None)
 
     from ..build import structure as chemistry
 
-    facts = chemistry.reactivity(atoms, charge, smiles_text, warnings,
-                                 fukui=fukui, pairs=request.pairs)
+    facts = chemistry.reactivity(atoms, charge, smiles_text, warnings)
     fields = facts.document
-    if fukui is None:
-        facts.why["fukui"] = ("not requested" if not request.fukui
-                              else "xtb did not give the indices")
     bonds_from = fields["perception"]["bond_orders"]
     document = {
         "job": job.label,
@@ -1396,9 +1228,6 @@ def read_reactivity(request: ReactivityRequest) -> ReactivityAnswer:
         "no_role": fields["no_role"],
         "site_counts": fields["site_counts"],
         "flexibility": fields["flexibility"],
-        "fukui": fields["fukui"],
-        "pairs": fields["pairs"],
-        "three_membered": fields["three_membered"],
         "why": facts.why,
         "warnings": warnings,
     }
@@ -1428,9 +1257,6 @@ class DescribeRequest:
     smarts: tuple[str, ...] = ()
     root: Path | None = None
     environment: dict = field(default_factory=dict)
-    fukui: bool = False
-    pairs: bool = False
-    xtb: str | None = None
     ensemble: list | None = None
     ensemble_file: str | None = None
     ref: str | None = None
@@ -1951,8 +1777,7 @@ def read_ensemble(request: DescribeRequest) -> DescribeAnswer:
         try:
             facts = chemistry.constitution(
                 atoms, charge, None, local,
-                chemistry.AnalysisOptions(smarts=request.smarts, reactivity=True,
-                                          pairs=request.pairs))
+                chemistry.AnalysisOptions(smarts=request.smarts, reactivity=True))
         except ValueError as exc:
             raise UsageError(f"--smarts {exc}") from None
         fields = facts.document
@@ -1985,8 +1810,7 @@ def read_ensemble(request: DescribeRequest) -> DescribeAnswer:
 
     representative = groups[0]
     fields = representative["fields"]
-    why = {"fukui": "not computed for an ensemble",
-           "mapping": "an ensemble carries one verdict per group",
+    why = {"mapping": "an ensemble carries one verdict per group",
            "diff": "an ensemble carries one verdict per group"}
     if request.ref is not None:
         why["verdict"] = "an ensemble carries one verdict per group"
@@ -2019,9 +1843,6 @@ def read_ensemble(request: DescribeRequest) -> DescribeAnswer:
         "role_atoms": fields["role_atoms"],
         "no_role": fields["no_role"],
         "site_counts": fields["site_counts"],
-        "fukui": None,
-        "pairs": fields["pairs"],
-        "three_membered": fields["three_membered"],
         "perception": fields["perception"],
         "reference": reference,
         "mapping": None,
@@ -2064,23 +1885,16 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
     smiles_text = None
     if request.job is not None and request.load is not None:
         smiles_text = provenance_smiles(request.job, request.load, warnings)
-    fukui = (_fukui_values(request.root, request.environment, request.xtb,
-                           request.atoms, charge, mult, warnings)
-             if request.fukui and request.root is not None else None)
 
     from ..build import structure as chemistry
 
     try:
         facts = chemistry.constitution(
             request.atoms, charge, smiles_text, warnings,
-            chemistry.AnalysisOptions(smarts=request.smarts, reactivity=True,
-                                      fukui=fukui, pairs=request.pairs))
+            chemistry.AnalysisOptions(smarts=request.smarts, reactivity=True))
     except ValueError as exc:
         raise UsageError(f"--smarts {exc}") from None
     fields = facts.document
-    if fukui is None:
-        facts.why["fukui"] = ("not computed: --fukui is off" if not request.fukui
-                              else "xtb did not give the indices")
     reference = mapping_document = diff_document = verdict = None
     if request.ref is not None:
         ref_facts, resolved, ref_warnings = _read_reference(request)
@@ -2129,9 +1943,6 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "role_atoms": fields["role_atoms"],
         "no_role": fields["no_role"],
         "site_counts": fields["site_counts"],
-        "fukui": fields["fukui"],
-        "pairs": fields["pairs"],
-        "three_membered": fields["three_membered"],
         "perception": fields["perception"],
         "reference": reference,
         "mapping": mapping_document,

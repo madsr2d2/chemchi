@@ -19,7 +19,6 @@ from ...core.geometry import read_structure, structure_suffix
 from ...core.job import Job
 from ...core.parser import Program
 from ...core.points import requested_point
-from ...core.pairs import PAIR_CAP, PAIR_CUTOFF_A
 from ...core.reads import (
     DescribeRequest,
     crest_ensemble,
@@ -53,15 +52,6 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--smarts", action="append", default=[], metavar="PATTERN",
                    help="also match this SMARTS against the structure; repeat it to "
                         "check several motifs")
-    p.add_argument("--fukui", action="store_true",
-                   help="also run xtb (GFN2) for each site's condensed Fukui index")
-    p.add_argument("--xtb", metavar="PATH",
-                   help="the xtb binary --fukui runs (default: $CHEMCHI_XTB, or the "
-                        "env file, else xtb on PATH)")
-    p.add_argument("--pairs", action="store_true",
-                   help=f"also list candidate forming pairs between sites within "
-                        f"{PAIR_CUTOFF_A:g} Å (at most {PAIR_CAP} per group), with "
-                        "the ring a formed bond would close")
     p.add_argument("--ref", metavar="REF",
                    help="a second structure to compare with: a job, a job file, "
                         "(part of) a label, or an .xyz file")
@@ -155,8 +145,7 @@ def _read(args, job: Job | None) -> DescribeRequest:
                            where=read_address(args), point=point, product=product,
                            charge=args.charge, mult=args.mult, load=load,
                            smarts=tuple(args.smarts), root=opts.root,
-                           environment=dict(os.environ), fukui=args.fukui,
-                           pairs=args.pairs, xtb=args.xtb,
+                           environment=dict(os.environ),
                            ensemble=frames, ensemble_file=ensemble_file,
                            ref=ref, ref_atoms=ref_atoms,
                            ref_job=ref_job, ref_where=read_address(args, "ref"),
@@ -173,7 +162,7 @@ def handler(args: argparse.Namespace, job: Job | None) -> Result:
     """What one structure is: its formula, fragments, rings, SMILES, InChIKeys,
     stereocentres, objective primitives and reaction sites, the perception
     route and the warnings, at a charge the flag, the job's input or a CREST
-    runtype states. No engine runs unless --fukui asks xtb."""
+    runtype states. No chemistry engine runs."""
     request = _read(args, job)
     return _render(read_describe(request))
 

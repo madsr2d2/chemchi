@@ -61,23 +61,18 @@ class Constitution:
 @dataclass(frozen=True)
 class AnalysisOptions:
     """What beyond the constitution the caller asks the one perception for:
-    the caller's SMARTS, the reactivity fields, the Fukui indices to attach,
-    and whether the candidate pairs are wanted."""
+    the caller's SMARTS and the reactivity fields."""
 
     smarts: tuple[str, ...] = ()
     reactivity: bool = False
-    fukui: dict | None = None
-    pairs: bool = False
 
 
-def _reactivity_fields(molecule: Chem.Mol | None, atoms: list,  # noqa: PLR0913
+def _reactivity_fields(molecule: Chem.Mol | None, atoms: list,
                        bond_list: list[tuple[int, int]], groups: list[dict] | None,
-                       options: AnalysisOptions, why: dict[str, str]) -> dict:
+                       why: dict[str, str]) -> dict:
     """The reactivity fields, or the null block with a `why` when the bond
-    orders failed. The roles and sites need a perceived molecule; the Fukui
-    table does not, so it is kept either way."""
-    found = (analyse(molecule, atoms, bond_list, groups or (), fukui=options.fukui,
-                     pairs=options.pairs)
+    orders failed."""
+    found = (analyse(molecule, atoms, bond_list, groups or ())
              if molecule is not None and groups is not None
              else None)
     block = {
@@ -86,9 +81,6 @@ def _reactivity_fields(molecule: Chem.Mol | None, atoms: list,  # noqa: PLR0913
         "sites": found.sites if found is not None else None,
         "role_atoms": found.role_atoms if found is not None else [],
         "no_role": found.no_role if found is not None else None,
-        "pairs": found.pairs if found is not None else [],
-        "three_membered": found.three_membered if found is not None else [],
-        "fukui": options.fukui,
         "site_counts": (site_counts(found.sites)
                         if found is not None else None),
     }
@@ -99,8 +91,6 @@ def _reactivity_fields(molecule: Chem.Mol | None, atoms: list,  # noqa: PLR0913
         why["role_atoms"] = reason
         why["no_role"] = reason
         why["flexibility"] = reason
-    if options.fukui is None:
-        why.setdefault("fukui", "not computed: --fukui is off")
     return block
 
 
@@ -477,7 +467,7 @@ def constitution(atoms: list, charge: int, smiles_text: str | None = None,
     if options.reactivity:
         result.document.update(_reactivity_fields(
             molecule if ordered else None, atoms, bond_list,
-            result.document["groups"] if ordered else None, options, result.why))
+            result.document["groups"] if ordered else None, result.why))
     warnings.extend(_geometry_warnings(atoms, bond_list, molecule, ordered))
     warnings.extend(_charge_warnings(molecule, atoms))
     return result
@@ -578,17 +568,14 @@ def extra_matches(mol: Chem.Mol, patterns: tuple[str, ...]) -> list[dict]:
     return found
 
 
-def reactivity(atoms: list, charge: int, smiles_text: str | None,  # noqa: PLR0913
-               warnings: list[str], *, fukui: dict | None = None,
-               pairs: bool = False) -> Constitution:
+def reactivity(atoms: list, charge: int, smiles_text: str | None,
+               warnings: list[str]) -> Constitution:
     """The reactivity read the chain calls in-process: the flexibility, sites,
-    per-atom rows, no-role atoms and optionally the candidate pairs, from one
-    perception and no constitution fields the chain does not read."""
+    per-atom rows and no-role atoms, from one perception and no constitution
+    fields the chain does not read."""
     result = constitution(atoms, charge, smiles_text, warnings,
-                          AnalysisOptions(reactivity=True, fukui=fukui,
-                                          pairs=pairs))
+                          AnalysisOptions(reactivity=True))
     wanted = ("atom_count", "bonds", "perception", "flexibility", "sites",
-              "role_atoms", "no_role", "pairs", "three_membered", "fukui",
-              "site_counts")
+              "role_atoms", "no_role", "site_counts")
     result.document = {name: result.document[name] for name in wanted}
     return result

@@ -962,8 +962,7 @@ options:
 ```
 usage: chemchi describe [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [--point N | --step S]
-                        [--charge N] [--mult M] [--smarts PATTERN] [--fukui]
-                        [--xtb PATH] [--pairs] [--ref REF]
+                        [--charge N] [--mult M] [--smarts PATTERN] [--ref REF]
                         [--ref-point N | --ref-step S] [--ref-charge N] [--ref-mult M]
                         [--json] [--max-lines N]
                         TARGET
@@ -996,11 +995,6 @@ options:
                         otherwise, then one assumed from the electron count)
   --smarts PATTERN      also match this SMARTS against the structure; repeat it to check
                         several motifs
-  --fukui               also run xtb (GFN2) for each site's condensed Fukui index
-  --xtb PATH            the xtb binary --fukui runs (default: $CHEMCHI_XTB, or the env
-                        file, else xtb on PATH)
-  --pairs               also list candidate forming pairs between sites within 4.5 Å (at
-                        most 12 per group), with the ring a formed bond would close
   --ref REF             a second structure to compare with: a job, a job file, (part of)
                         a label, or an .xyz file
   --ref-point N         a point on an IRC or NEB path, a CREST ensemble or an ORCA-

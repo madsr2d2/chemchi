@@ -26,7 +26,6 @@ inside it, where `FOLDER` is `.`; the reference below owns each rule in full.
 ```sh sequence
 mkdir -p REACTION/partners && cd REACTION
 chemchi new --smiles 'SMILES' --no-focus --draft partners/A
-chemchi describe partners/A
 chemchi propose partners/A --enumerate --atoms ...
 chemchi explore FOLDER --plan --solvent NAME
 chemchi explore FOLDER --ts
@@ -37,8 +36,6 @@ chemchi explore FOLDER --status
 mkdir -p REACTION/partners && cd REACTION
 chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A
 chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B
-chemchi describe partners/PARTNER_A
-chemchi describe partners/PARTNER_B
 chemchi propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...
 chemchi explore FOLDER --plan --solvent NAME
 chemchi explore FOLDER --ts
@@ -139,17 +136,19 @@ nothing run between them: no `ls`, no `connectivity`, no reading back what you w
 The structures only need to be recognisable; the conformer search comes later.
 
 For one molecule there is one partner, A, and one draft: write its SMILES yourself, with
-no atom-map numbers, run the short path's `new` and `describe` lines, then `chemchi focus
-partners/A`. The rules below apply to it.
+no atom-map numbers, run the short path's `new` line, then `chemchi focus partners/A`.
+The rules below apply to it.
 
 **Turn 1: show.** Write each partner's SMILES yourself, one molecule each, with no
 atom-map numbers. The SMILES is where your choices live: the protonation state at the
 project's conditions, the tautomer, and the stereochemistry the person named or the
 common form. Use a job in the root instead only when the person points at one. Then run
 one command line:
-`mkdir -p PARTNER_A-PARTNER_B/partners && cd PARTNER_A-PARTNER_B && chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A && chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B && chemchi describe partners/PARTNER_A && chemchi describe partners/PARTNER_B; chemchi focus partners/PARTNER_A --beside partners/PARTNER_B`. `chemchi focus` comes last, after a `;`, so the structures are
-described even when there is no TUI. Run every later command from inside
-`PARTNER_A-PARTNER_B`.
+`mkdir -p PARTNER_A-PARTNER_B/partners && cd PARTNER_A-PARTNER_B && chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A && chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B; chemchi focus partners/PARTNER_A --beside partners/PARTNER_B`. `chemchi focus` comes last, after a `;`, so the drafts are
+written even when there is no TUI. Run every later command from inside
+`PARTNER_A-PARTNER_B`. Run `chemchi describe partners/PARTNER` only when you need atom
+numbers or `region_atoms` to scope `--atoms` on a large molecule (`explore --plan` reads
+flexibility and site roles internally).
 
 `chemchi new` embeds the SMILES with RDKit, cleans it with MMFF and takes the charge and
 multiplicity from it. It refuses an unassigned stereocentre; assign one and say which.
@@ -159,8 +158,7 @@ message, as for a multiplicity that is not the one you meant. Never write coordi
 yourself. A partner a SMILES describes badly (a metal complex, a macrocycle whose ring
 shape matters) comes from a structure file the person gives, with `chemchi new FILE
 --charge C --mult M --draft partners/PARTNER`. These two drafts are the only files
-written before the first consent, and they are never run; `chemchi describe JOB --fukui`'s xtb
-calculation is analysis, not a job.
+written before the first consent, and they are never run.
 
 **Turn 2: choose the reacting sites and propose the Search region.** Choosing the
 sites is the agent's real choice; there is no separate "reacting pair" input. Read each

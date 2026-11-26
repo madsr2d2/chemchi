@@ -4985,41 +4985,6 @@ def _count_passes(app):
     return passes
 
 
-@contextlib.contextmanager
-def _fake_xtb_on_path(binary_dir, values=None, fail=False, hang=False):
-    """The stand-in xtb first on PATH, with the Fukui values or failure the
-    test sets. `values` is the atom-order `[f_plus, f_minus, f_zero]` list the
-    stand-in prints; every environment variable touched is restored."""
-    import json
-
-    fake = _fake_program(binary_dir, "xtb")
-    keys = ("PATH", "CHEMCHI_XTB", "CHEMCHI_FAKE_FUKUI",
-            "CHEMCHI_FAKE_XTB_FAIL", "CHEMCHI_FAKE_XTB_HANG")
-    saved = {key: os.environ.get(key) for key in keys}
-    os.environ["PATH"] = os.pathsep.join([str(fake.parent), saved["PATH"] or ""])
-    os.environ.pop("CHEMCHI_XTB", None)
-    if values is None:
-        os.environ.pop("CHEMCHI_FAKE_FUKUI", None)
-    else:
-        os.environ["CHEMCHI_FAKE_FUKUI"] = json.dumps(values)
-    if fail:
-        os.environ["CHEMCHI_FAKE_XTB_FAIL"] = "1"
-    else:
-        os.environ.pop("CHEMCHI_FAKE_XTB_FAIL", None)
-    if hang:
-        os.environ["CHEMCHI_FAKE_XTB_HANG"] = "1"
-    else:
-        os.environ.pop("CHEMCHI_FAKE_XTB_HANG", None)
-    try:
-        yield fake
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
-
-
 def bench_irc10(root, name, distances, pair=(0, 5)):
     """A finished IRC over the ten-atom pair system: the pair's distance at
     the trajectory's ends is the test's (atom `pair[1]` moves)."""

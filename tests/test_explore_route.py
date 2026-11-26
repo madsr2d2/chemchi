@@ -2985,8 +2985,9 @@ def test_explore_md_runs_its_partners_line():
             check(f"{name}: charge 0 and multiplicity 1",
                   re.search(r"^\* xyzfile 0 1 ", inp_text, re.M) is not None,
                   inp_text[:200])
-        check("the output holds both sites listings, although focus exited 2",
-              "H donor" in output and "electrophile" in output, output[-600:])
+        check("the output writes both partner drafts, although focus exited 2",
+              "wrote job partners/benzyl_alcohol" in output
+              and "wrote job partners/dmdo" in output, output[-600:])
 
 
 def test_the_old_class_route_is_gone():

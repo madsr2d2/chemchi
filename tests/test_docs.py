@@ -1551,13 +1551,13 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
           not wrong, f"{wrong}")
 
     # The extractor is pinned directly too: no command's answer shows how its
-    # span was split, and the turn-1 line is the one span that carries five.
+    # span was split, and the turn-1 line carries three chained commands.
     turn_one = next(span for span in re.findall(r"`([^`]+)`", _skill_prose(skillcheck.files()["explore.md"]))
                     if "mkdir -p PARTNER_A-PARTNER_B" in span)
     turn_one_commands = _skill_inline_commands(f"`{turn_one}`")
-    check("the extractor splits explore.md's turn-1 line into its five commands",
+    check("the extractor splits explore.md's turn-1 line into its three commands",
           [command.split()[0] for command in turn_one_commands]
-          == ["new", "new", "describe", "describe", "focus"],
+          == ["new", "new", "focus"],
           f"{turn_one_commands}")
     redirected = _skill_inline_commands(
         "`mkdir -p out && chemchi show JOB > geometry.xyz; chemchi tail JOB --grep REGEX`")
@@ -3858,10 +3858,11 @@ def test_describe_is_registered_after_connectivity_and_named_in_the_skill():
           "chemchi describe" in body and len(body.splitlines()) <= 285,
           f"{len(body.splitlines())} lines; named={'chemchi describe' in body}")
     manual = _doc("docs/commands.md")
-    check("the manual pastes the describe --help block with its reactivity flags",
-          "### `chemchi describe`" in manual and "--fukui" in manual
-          and "--pairs" in manual and "--point N | --step S" in manual,
-          "the manual's describe block is missing")
+    check("the manual pastes the describe --help block without removed flags",
+          "### `chemchi describe`" in manual and "--ref REF" in manual
+          and "--point N | --step S" in manual
+          and "--fukui" not in manual and "--pairs" not in manual,
+          "the manual's describe block is missing or stale")
 
 
 def test_the_docs_describe_the_coordinate_grid():
