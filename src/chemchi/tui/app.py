@@ -3022,6 +3022,12 @@ class MonitorApp(App):
         # outlast one on a big tree, and two of them would be mutating the
         # same JobState objects from two threads.
         self._scan_lock = threading.Lock()
+        # True while a scan pass is running until its final batch is applied on
+        # the main thread; `_first_pass_done` turns True when the first pass
+        # ends so the view file can report scanning at start without rewriting
+        # on later quiet ticks.
+        self._scan_active = False
+        self._first_pass_done = False
         # What `_publish_view` last wrote, without its timestamp: a tick that
         # changed nothing must not rewrite the shared state file.
         self._published: dict | None = None
@@ -3280,6 +3286,9 @@ class MonitorApp(App):
             self._fit_terminal_height(self.size.height)
 
         table.focus()
+        # Publish immediately with `scanning: True` so `chemchi view` and
+        # `chemchi focus` see a live TUI even before a long first pass ends.
+        self._publish_view(None, None)
         self.refresh_all()
         self.set_interval(REFRESH_SECONDS, self.refresh_all)
         self.set_interval(FOCUS_CHECK_S, self._check_focus)
@@ -3474,9 +3483,10 @@ class MonitorApp(App):
         if self._pending_focus is not None:
             self.notify("draft written but not shown: an agent's focus request is waiting")
             return
+        now = time.monotonic()
         request = {
             "id": None, "file": str(inp_path), "atoms": list(atoms),
-            "_since": time.monotonic(), "_own": True,
+            "_since": now, "_checked_at": now, "_waited": 0.0, "_own": True,
         }
         if group is not None:
             request["group"] = sorted(group)
@@ -3717,24 +3727,33 @@ class MonitorApp(App):
         echoes the second job's label, so `focus --beside` can tell a TUI
         that shows pairs from one that would silently show the first job
         alone."""
+        now = time.monotonic()
+        scanning = self._scan_active or not self._first_pass_done
         doc = self._pending_focus
         if doc is None:
             doc = steer.take_focus(os.getpid())
             if doc is None:
                 return
-            doc["_since"] = time.monotonic()
+            doc["_since"] = now
+            doc["_checked_at"] = now
+            doc["_waited"] = 0.0
             self._pending_focus = doc
             # An agent focus wins over the startup opening rule and retires it
             #: one waiting at startup or arriving during the
             # first pass.
             self._opening_armed = False
+        else:
+            prev = doc.get("_checked_at", doc.get("_since", now))
+            if not scanning:
+                doc["_waited"] = doc.get("_waited", 0.0) + max(0.0, now - prev)
+            doc["_checked_at"] = now
         request = focus.check(doc, self.root)
         if isinstance(request, str):
             self._finish_focus(doc, False, request)
             return
         decision = focus.decide(
-            request, self.jobs, waited=time.monotonic() - doc["_since"],
-            rescanned=bool(doc.get("_rescan")), scanning=self._scan_lock.locked())
+            request, self.jobs, waited=doc.get("_waited", 0.0),
+            rescanned=bool(doc.get("_rescan")), scanning=scanning)
         if decision.hold is not None:
             # The second job counts as opened for as long as the pair view
             # lasts: the scan reads it in full and never releases it.
@@ -4051,6 +4070,7 @@ class MonitorApp(App):
         the main thread to apply."""
         if not self._scan_lock.acquire(blocking=False):
             return  # a previous scan is still going; this tick can be skipped
+        self._scan_active = True
         started = time.monotonic()
         # Whether this pass may end the startup opening rule on a remote root
         #: decided here, when the pass starts, so a pass already
@@ -4059,6 +4079,7 @@ class MonitorApp(App):
         after_first_sync = self._first_sync_ended
         discover_s: float | None = None
         read: list[tuple[str, float]] = []
+        completed = False
         try:
             offsets = self.call_from_thread(self.jobs_list.offsets)
             jobs = list(self.jobs)
@@ -4162,7 +4183,10 @@ class MonitorApp(App):
                 self._first_save_done = True
             self._publish_scan(started, full, discover_s, read)
             self.call_from_thread(self._apply_offsets, dict(offsets))
+            completed = True
         finally:
+            if not completed:
+                self._scan_active = False
             self._scan_lock.release()
         self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full,
                               after_first_sync)
@@ -4434,6 +4458,9 @@ class MonitorApp(App):
         raised = self.jobs_list.apply_scan(batch, cheap)
         if raised:
             self._pending_events.extend(raised)
+        if final:
+            self._scan_active = False
+            self._first_pass_done = True
         if self._closed:
             return
         try:
@@ -4478,22 +4505,28 @@ class MonitorApp(App):
         self._follow_opening()
         self.update_detail()
         self._finish_pending_back()
-        if final and self._pending_events:
+        if final:
+            self._finish_scan_apply(full, after_first_sync)
+        if self._pending_focus is not None:
+            self._check_focus()
+
+    def _finish_scan_apply(self, full: bool, after_first_sync: bool) -> None:
+        """Announce a completed pass's events and retire the startup opening
+        rule when the pass qualifies."""
+        if self._pending_events:
             announced, self._pending_events = self._pending_events, []
             self._announce(announced)
-        if final:
-            # The startup opening rule retires for the rest of the session.
-            # A local root retires it at the end of the
-            # first full pass that held a Job. A remote root retires it at
-            # the end of the first pass that starts after the first sync has
-            # ended, whether that sync succeeded or failed: a pass over a
-            # still-empty, partly synced or stale mirror must not end it, or
-            # a Job the sync brings later would never win. `after_first_sync`
-            # is decided on the scan worker when the pass starts, so a pass
-            # already running when the sync ends does not count.
-            if scan.opening_retired(after_first_sync, self.mirror is not None,
-                                    full, bool(self.jobs)):
-                self._opening_armed = False
+        # The startup opening rule retires for the rest of the session.
+        # A local root retires it at the end of the first full pass that held
+        # a Job. A remote root retires it at the end of the first pass that
+        # starts after the first sync has ended, whether that sync succeeded
+        # or failed: a pass over a still-empty, partly synced or stale mirror
+        # must not end it, or a Job the sync brings later would never win.
+        # `after_first_sync` is decided on the scan worker when the pass
+        # starts, so a pass already running when the sync ends does not count.
+        if scan.opening_retired(after_first_sync, self.mirror is not None,
+                                full, bool(self.jobs)):
+            self._opening_armed = False
 
     def _apply_offsets(self, offsets: dict) -> None:
         """Record the cache offset each Job was last written at or restored
@@ -4619,6 +4652,8 @@ class MonitorApp(App):
         the document is built from them in `viewdoc`, which also compares it
         with the last one written: a tick that changed nothing must not
         rewrite the file."""
+        if self._exiting:
+            return
         try:
             chart = self.query_one("#chart", ConvergencePlot)
             geometry = self.query_one("#geometry")
@@ -4631,6 +4666,7 @@ class MonitorApp(App):
             "pid": os.getpid(), "host": steer.host_name(), "root": str(self.root),
             "focus": self._last_focus, "pair": session.pair,
             "actions": tuple(edit.action for edit in session.edits),
+            "scanning": not self._first_pass_done,
         }
         if job is None:
             values = viewdoc.ViewValues(**common)

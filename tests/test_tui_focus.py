@@ -24,8 +24,8 @@ FOCUS_MODULES = ("chemchi.tui.focus", "chemchi.tui.viewdoc")
 
 # The keys of a view document, as the view tests and `chemchi view` read them.
 VIEW_KEYS = {
-    "schema", "pid", "host", "root", "job", "geometry", "mode", "selection",
-    "measurement", "group", "as_xyz", "as_select", "atoms_shown",
+    "schema", "pid", "host", "root", "scanning", "job", "geometry", "mode",
+    "selection", "measurement", "group", "as_xyz", "as_select", "atoms_shown",
     "selection_atoms", "as_measure", "as_edit", "as_build", "selection_note",
     "draft", "qm_change", "as_derive", "beside", "picks", "focus",
 }
@@ -114,6 +114,12 @@ def test_a_request_for_a_job_not_yet_seen_waits_then_rediscovers_then_is_refused
         found = [_stub_job(root, "draft", known=False)]
         check("a job found but with no status yet waits, with no rediscovery",
               decide(0.0, False, found).kind == focus.WAIT, "")
+        check("while a scan pass is running an absent job waits instead of "
+              "expiring or spending its rediscovery",
+              focus.decide(request, jobs, waited=focus.FOCUS_WAIT_S * 5,
+                           rescanned=False, scanning=True).kind == focus.WAIT
+              and focus.decide(request, jobs, waited=focus.FOCUS_WAIT_S * 5,
+                               rescanned=True, scanning=True).kind == focus.WAIT, "")
         ready = decide(0.0, False, [_stub_job(root, "draft", parsed=False)])
         check("a job with a status is shown, parsed or not: the opened job is "
               "read in full by the scan",
@@ -151,6 +157,10 @@ def test_a_pair_request_waits_for_the_second_job():
               f"{waiting}")
         check("a scan already running is not asked for again",
               not decide(1.0, unread, scanning=True).scan, "")
+        still = decide(focus.FOCUS_WAIT_S * 5, unread, scanning=True)
+        check("a second job unread while a scan runs waits instead of expiring",
+              still.kind == focus.WAIT and still.hold == "second" and not still.scan,
+              f"{still}")
         refused = decide(10.0, unread)
         check("a second job not read within the wait is refused, naming it",
               refused.kind == focus.REFUSE and refused.beside_label == "second"
@@ -248,9 +258,15 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
     empty = viewdoc.build(_values())
     check("with nothing shown the document still has every key",
           set(empty) == VIEW_KEYS and empty["job"] is None
+          and empty["scanning"] is False
           and empty["geometry"] is None and empty["selection"] == []
           and empty["pid"] == 42 and empty["root"] == "/r" and empty["host"] == "h"
           and empty["schema"] == 1, f"{sorted(set(empty) ^ VIEW_KEYS)}")
+    scanning_doc = viewdoc.build(_values(scanning=True))
+    check("a scanning view document differs from an idle one",
+          scanning_doc["scanning"] is True
+          and not viewdoc.unchanged(scanning_doc, viewdoc.without_stamp(empty)),
+          f"{scanning_doc['scanning']}")
 
     doc = viewdoc.build(_values(
         job_label="water", job_file="/r/water/job.inp", atoms=RIGHT_ANGLE,

@@ -90,8 +90,10 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
     mirror = remote.Mirror.containing(doc["root"])
     if mirror is not None:
         where = f"{mirror.spec} (mirrored at {doc['root']})"
+    scanning = bool(doc.get("scanning"))
     lines = [f"TUI pid {doc['pid']} on {doc['host']}, watching {where}, "
-             f"last change {format_age(age)} ago"]
+             f"last change {format_age(age)} ago"
+             + (" (scanning)" if scanning else "")]
     job = doc.get("job")
     if job is None:
         lines.append("job        none")

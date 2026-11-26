@@ -2766,6 +2766,130 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0
             else:
                 os.environ["XDG_STATE_HOME"] = saved
 
+
+def test_view_and_focus_work_during_a_held_first_pass():  # noqa: PLR0915
+    print("\n#496: view sees a scanning TUI at start, focus survives a long pass, "
+          "and an absent job still expires")
+    import asyncio
+    import json
+    import tempfile
+    import threading
+    import time as _time
+    from pathlib import Path
+
+    from chemchi.core import steer
+    from chemchi.tui import focus as focus_module, scan as scan_module
+    from chemchi.tui.app import MonitorApp
+
+    async def drive(root):
+        cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
+                                      "--no-cache", *a])
+        reached = threading.Event()
+        release = threading.Event()
+        real_full_discovery = scan_module.full_discovery
+
+        def held_discovery(r, exclude):
+            if not reached.is_set():
+                reached.set()
+                release.wait(60)
+            return real_full_discovery(r, exclude)
+
+        real_wait = focus_module.FOCUS_WAIT_S
+        focus_module.FOCUS_WAIT_S = 0.3
+        scan_module.full_discovery = held_discovery
+        try:
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                check("the first pass reaches full_discovery and holds",
+                      await _until(reached.is_set, 5, pilot), "")
+                # Before discovery finishes, view already sees a live TUI in
+                # scanning state rather than refusing with "no chemchi TUI".
+                code, out, err = cli("view")
+                check("view sees the TUI while the first pass is held and says scanning",
+                      code == 0 and f"TUI pid {os.getpid()}" in out
+                      and "(scanning)" in out and "job        none" in out,
+                      f"{code} {out!r} {err!r}")
+                code_j, out_j, err_j = cli("view", "--json")
+                doc_j = json.loads(out_j) if code_j == 0 else {}
+                check("view --json reports scanning=True and job=None",
+                      code_j == 0 and doc_j.get("scanning") is True
+                      and doc_j.get("job") is None, f"{code_j} {doc_j!r} {err_j!r}")
+
+                # Queue a focus request while the first pass is still held,
+                # then wait longer than FOCUS_WAIT_S across multiple focus
+                # ticks and extra refresh triggers.
+                code_f, out_f, err_f = cli("focus", "opt_done", "--timeout", "0")
+                check("focus queues against the scanning TUI",
+                      code_f == 0 and "queued for the TUI" in out_f,
+                      f"{code_f} {out_f!r} {err_f!r}")
+                claimed = await _until(
+                    lambda: not steer.focus_path(os.getpid()).exists(), 3, pilot)
+                check("the TUI claims the request during the held first pass",
+                      claimed, "")
+                for _ in range(3):
+                    app.refresh_all()
+                    await pilot.pause(0.2)
+                pending = app._pending_focus
+                view_mid = steer.read_json(steer.view_path()) or {}
+                check("after waiting past FOCUS_WAIT_S while scanning, the request "
+                      "is still pending and not refused",
+                      pending is not None and view_mid.get("focus") is None,
+                      f"pending={pending!r} focus={view_mid.get('focus')!r}")
+
+                # Release the first pass: it finishes, clears scanning, and
+                # takes the pending focus.
+                release.set()
+                applied = await _until(
+                    lambda: app.selected_label == "opt_done"
+                    and (steer.read_json(steer.view_path()) or {}).get("scanning") is False
+                    and isinstance((steer.read_json(steer.view_path()) or {}).get("focus"), dict)
+                    and (steer.read_json(steer.view_path()) or {})["focus"].get("ok") is True,
+                    8, pilot)
+                check("when the first pass ends, scanning clears and the focus is applied",
+                      applied, f"sel={app.selected_label!r} view={steer.read_json(steer.view_path())!r}")
+                code2, out2, err2 = cli("view")
+                check("once live, view prints without (scanning) and names opt_done",
+                      code2 == 0 and "(scanning)" not in out2
+                      and "opt_done" in out2, f"{code2} {out2!r} {err2!r}")
+
+                # A request for a job that never appears still expires after
+                # FOCUS_WAIT_S and one rediscovery.
+                missing = (root / "ghost" / "job.inp").resolve()
+                steer.write_json(steer.focus_path(os.getpid()), {
+                    "schema": steer.STEER_SCHEMA, "id": "ghost-req",
+                    "file": str(missing), "point": None, "step": None,
+                    "cycle": None, "mode": None, "atoms": [], "group": None,
+                    "requested_unix_s": _time.time(),
+                })
+                expired = await _until(
+                    lambda: isinstance((steer.read_json(steer.view_path()) or {}).get("focus"), dict)
+                    and (steer.read_json(steer.view_path()) or {})["focus"].get("id") == "ghost-req",
+                    5, pilot)
+                reply = (steer.read_json(steer.view_path()) or {}).get("focus") or {}
+                check("a request for an absent job still expires with a refusal",
+                      expired and reply.get("ok") is False
+                      and "not found under" in (reply.get("message") or ""),
+                      f"{reply!r}")
+        finally:
+            release.set()
+            scan_module.full_discovery = real_full_discovery
+            focus_module.FOCUS_WAIT_S = real_wait
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "opt_done")
+            _water_job(root, "other")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -2775,6 +2899,7 @@ TESTS = [
     "test_a_maximized_pane_carries_the_status_line",
     "test_notifications_are_off_by_default",
     "test_a_waiting_focus_wins_over_the_opening",
+    "test_view_and_focus_work_during_a_held_first_pass",
     "test_notifications_reach_the_terminal_through_tmux",
     "test_the_view_document_publishes_the_geometry_energy",
     "test_the_view_document_publishes_null_for_an_unknown_energy",

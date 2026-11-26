@@ -51,6 +51,7 @@ class ViewValues:
     qm_change: tuple | None = None
     mode: dict | None = None
     pick_problem: Callable | None = None
+    scanning: bool = False
 
 
 def _skeleton(values: ViewValues) -> dict:
@@ -60,6 +61,7 @@ def _skeleton(values: ViewValues) -> dict:
         "pid": values.pid,
         "host": values.host,
         "root": values.root,
+        "scanning": values.scanning,
         "job": None,
         "geometry": None,
         "mode": None,

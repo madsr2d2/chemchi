@@ -99,23 +99,26 @@ def _found(jobs: Sequence, path: Path | None):
 def decide(request: Request, jobs: Sequence, *, waited: float,
            rescanned: bool, scanning: bool) -> Decision:
     """What to do with `request` now. `waited` is the time since the request
-    was taken, `rescanned` whether its one rediscovery has been asked for, and
-    `scanning` whether a scan pass is running (a running one is not asked for
-    again).
+    was taken (excluding time spent while a scan pass was in flight),
+    `rescanned` whether its one rediscovery has been asked for, and
+    `scanning` whether a scan pass is running.
 
     A job the scan has given only the cheap status is found all the same:
-    selecting it makes it the opened Job, which is read in full. A job not
-    seen yet waits, and asks for one rediscovery, so a draft input can be
-    found. A pair waits for both jobs; the second counts as opened while the
-    pair lasts, so the scan reads it in full, and the pair is drawn only once
-    both are parsed."""
+    selecting it makes it the opened Job, which is read in full. While a scan
+    pass is running, an absent or unread job waits for that pass to finish
+    instead of expiring or spending its rediscovery early. Once no pass is in
+    flight, a job not seen yet asks for one rediscovery, so a draft input can
+    be found, and is refused after `FOCUS_WAIT_S`. A pair waits for both jobs;
+    the second counts as opened while the pair lasts, so the scan reads it in
+    full, and the pair is drawn only once both are parsed."""
     job = _found(jobs, request.path)
     other = _found(jobs, request.beside_path)
     paired = request.beside_path is not None
-    waiting = job is None or not job.status_known
-    if paired:
-        waiting = waiting or other is None or not other.status_known
+    waiting = job is None or not job.status_known or (
+        paired and (other is None or not other.status_known))
     if waiting:
+        if scanning:
+            return Decision(WAIT)
         if waited >= FOCUS_WAIT_S:
             missing = request.path if job is None else (
                 request.beside_path if other is None else None)
@@ -125,12 +128,14 @@ def decide(request: Request, jobs: Sequence, *, waited: float,
             return Decision(REDISCOVER)
         return Decision(WAIT)
     if other is not None and not other.parsed:
+        if scanning:
+            return Decision(WAIT, hold=other.label, scan=False)
         if waited >= FOCUS_WAIT_S:
             return Decision(
                 REFUSE, f"{request.beside_path} was not read within "
                         f"{FOCUS_WAIT_S:.0f} s",
                 hold=other.label, beside_label=other.label)
-        return Decision(WAIT, hold=other.label, scan=not scanning)
+        return Decision(WAIT, hold=other.label, scan=True)
     return Decision(APPLY, job=job, other=other,
                     hold=other.label if other is not None else None)
 
