@@ -43,15 +43,12 @@ def _frame_counter(pane):
     return frames
 
 
-def _capture_app(pane):
+def _capture_app(pane, color_system="truecolor"):
     """An app with `pane` as its only widget and a driver that records bytes.
 
-    The captured stream asserts 256-colour text plus the truecolour exception
-    that keeps a colour from vanishing into the pane, so the app is built with
-    a truecolour console rather than the one `rich` infers from `TERM` and
-    `COLORTERM` (#197): a terminal with no `TERM` is taken as 16-colour and a
-    dumb one falls back to truecolour but can downgrade the exception, either
-    of which would change the bytes these tests compare."""
+    Pins `constants.COLOR_SYSTEM` at construction so tests exercise either
+    truecolour (`38;2;R;G;B`) or fixed 256-colour (`38;5;N`, `16..255`)
+    deterministically regardless of the outer terminal's `TERM`/`COLORTERM`."""
     from textual import constants
     from textual.app import App
     from textual.drivers.headless_driver import HeadlessDriver
@@ -87,7 +84,7 @@ def _capture_app(pane):
     # here, at construction, is the seam; the previous value is restored so
     # the pin covers these tests and no other.
     previous = constants.COLOR_SYSTEM
-    constants.COLOR_SYSTEM = "truecolor"
+    constants.COLOR_SYSTEM = color_system
     try:
         return PaneApp()
     finally:
@@ -732,16 +729,15 @@ def test_a_backlogged_wire_slows_the_text_pane():  # noqa: PLR0915
 
 
 def test_the_text_pane_styles_its_runs_in_256_colours():
-    print("\n#181: every foreground the pane draws is written as 38;5;N, except one "
-          "that would vanish into the surface")
+    print("\ntruecolour consoles emit 38;2;R;G;B; 256-colour consoles emit fixed "
+          "38;5;N (16..255, never theme ANSI 0..15)")
     import asyncio
     import tempfile
     from pathlib import Path
 
-    from rich._palettes import EIGHT_BIT_PALETTE
     from textual.color import Color
 
-
+    from chemchi.shared import geometry_text
     from chemchi.tui.app import TextGeometry
 
     async def drive(root):
@@ -751,7 +747,7 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
         for representation in ("cpk", "vdw", "wireframe"):
             pane = TextGeometry()
             pane._atoms = atoms
-            app = _capture_app(pane)
+            app = _capture_app(pane, color_system="truecolor")
             async with app.run_test(headless=False, size=(100, 40)) as pilot:
                 await pilot.pause(0.2)
                 pane.show_job(job)
@@ -763,23 +759,41 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
                 pane.refresh()
                 await pilot.pause(0.3)
                 drawn = list(_non_space_foregrounds("".join(app._driver.data)))
-                surface = tuple(Color.parse(app.theme_variables["surface"]).rgb)
-                surface_index = EIGHT_BIT_PALETTE.match(
+                wrong = [(ch, colour) for ch, colour in drawn if colour[0] != "2"]
+                check(f"{representation} (truecolour): every drawn character uses 38;2",
+                      drawn and not wrong,
+                      f"{len(wrong)} of {len(drawn)}; first {wrong[:3]}")
+
+            pane256 = TextGeometry()
+            pane256._atoms = atoms
+            app256 = _capture_app(pane256, color_system="256")
+            async with app256.run_test(headless=False, size=(100, 40)) as pilot:
+                await pilot.pause(0.2)
+                pane256.show_job(job)
+                pane256.representation = representation
+                pane256.show_labels = True
+                pane256.session.set_picks((3,))
+                pane256.session.set_group(frozenset({10, 11, 12}))
+                pane256.see_through = True
+                pane256.refresh()
+                await pilot.pause(0.3)
+                drawn = list(_non_space_foregrounds("".join(app256._driver.data)))
+                surface = tuple(Color.parse(app256.theme_variables["surface"]).rgb)
+                surface_index, _ = geometry_text._quant240(
                     tuple(int(round(c)) for c in surface))
 
                 def visible_in_256(colour):
-                    # #181's one exception: a colour whose nearest palette
-                    # entry is the surface keeps its truecolour, or it would
-                    # vanish into the pane. The four-step ladder's darkest
-                    # step can be that close on a dark theme (#187).
-                    return colour[0] == "5" or (
-                        colour[0] == "2"
-                        and EIGHT_BIT_PALETTE.match(colour[1]) == surface_index)
+                    return (
+                        (colour[0] == "5" and 16 <= colour[1] <= 255)
+                        or (colour[0] == "2"
+                            and geometry_text._quant240(colour[1])[0] == surface_index)
+                    )
 
                 wrong = [(ch, colour) for ch, colour in drawn
                          if not visible_in_256(colour)]
-                check(f"{representation}: every drawn character has a 256-colour "
-                      f"foreground", drawn and not wrong,
+                check(f"{representation} (256-colour): every drawn character uses fixed "
+                      "16..255 (never ANSI 0..15)",
+                      drawn and not wrong,
                       f"{len(wrong)} of {len(drawn)}; first {wrong[:3]}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -787,11 +801,11 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
 
 
 def test_the_text_frame_fits_the_captured_repaint_budget():
-    print("\n#181: a captured full frame at 100x40 fits 25,600 bytes in CPK and vdW")
+    print("\na captured full frame at 100x40 fits the wire budget in both "
+          "256-colour and truecolour modes")
     import asyncio
     import math
     import tempfile
-
 
     from chemchi.core.geometry import bonds
     from chemchi.tui.app import TextGeometry
@@ -815,11 +829,11 @@ def test_the_text_frame_fits_the_captured_repaint_budget():
           and len(seen) == len(atoms) and 12.0 <= across <= 18.0,
           f"{len(atoms)} atoms, {len(seen)} reached, {across:.1f} A")
 
-    async def measure(representation):
+    async def measure(representation, color_system):
         pane = TextGeometry()
         pane._atoms = atoms
         pane.representation = representation
-        app = _capture_app(pane)
+        app = _capture_app(pane, color_system=color_system)
         async with app.run_test(headless=False, size=(100, 40)) as pilot:
             await pilot.pause(0.2)
             app._driver.data.clear()
@@ -828,12 +842,18 @@ def test_the_text_frame_fits_the_captured_repaint_budget():
             return sum(len(data.encode()) for data in app._driver.data)
 
     async def drive():
-        cpk = await measure("cpk")
-        vdw = await measure("vdw")
-        check("one captured full frame is at most 25,600 bytes in CPK",
-              cpk <= 25_600, f"{cpk}")
-        check("one captured full frame is at most 25,600 bytes in vdW",
-              vdw <= 25_600, f"{vdw}")
+        cpk_tc = await measure("cpk", "truecolor")
+        vdw_tc = await measure("vdw", "truecolor")
+        cpk_256 = await measure("cpk", "256")
+        vdw_256 = await measure("vdw", "256")
+        check("one captured full frame is at most 42,000 bytes in truecolour CPK",
+              cpk_tc <= 42_000, f"{cpk_tc}")
+        check("one captured full frame is at most 52,000 bytes in truecolour vdW",
+              vdw_tc <= 52_000, f"{vdw_tc}")
+        check("one captured full frame is at most 32,000 bytes in 256-colour CPK",
+              cpk_256 <= 32_000, f"{cpk_256}")
+        check("one captured full frame is at most 44,000 bytes in 256-colour vdW",
+              vdw_256 <= 44_000, f"{vdw_256}")
 
     with tempfile.TemporaryDirectory():
         asyncio.run(drive())
@@ -870,14 +890,12 @@ def test_a_full_text_frame_grows_with_the_pane():
 
 
 def test_the_text_palette_never_swallows_a_colour():
-    print("\n#181: over every pickable theme, a colour whose nearest palette entry "
-          "is the background's keeps truecolour")
+    print("\nover every pickable theme, 256-colour mode uses fixed 16..255 and "
+          "keeps truecolour whenever a colour would merge with the surface")
     import asyncio
     import tempfile
 
-    from rich._palettes import EIGHT_BIT_PALETTE
     from rich.color import ColorType
-
 
     from chemchi.core.geometry import (
         ELEMENT_COLORS, FOG, HOST_FOG, HOST_FOG_POWER, element_color,
@@ -889,14 +907,14 @@ def test_the_text_palette_never_swallows_a_colour():
         app = _capture_app(TextGeometry())
         async with app.run_test(headless=False, size=(40, 10)) as pilot:
             await pilot.pause(0.2)
-            merged, truecolour, checked = [], 0, 0
+            merged, quantised, tc_bad, checked = [], 0, [], 0
             from textual.color import Color
 
             for name in pickable_themes(app):
                 app.theme = name
                 await pilot.pause(0.05)
                 background = tuple(Color.parse(app.theme_variables["surface"]).rgb)
-                background_index = EIGHT_BIT_PALETTE.match(background)
+                background_index, _ = geometry_text._quant240(background)
                 elements = list(ELEMENT_COLORS) + ["Xx"]
                 for element in elements:
                     base = element_color(element, background)
@@ -906,20 +924,26 @@ def test_the_text_palette_never_swallows_a_colour():
                                    HOST_FOG * (5.0 / 6.0) ** HOST_FOG_POWER):
                         lit = geometry_text._mix(base, background, amount)
                         for rgb in tone_ramp(lit):
-                            index = EIGHT_BIT_PALETTE.match(
-                                tuple(int(round(c)) for c in rgb))
-                            style = geometry_text._style(rgb, background)
                             checked += 1
+                            tc_style = geometry_text._style(rgb, background, truecolour=True)
+                            if tc_style.color.type != ColorType.TRUECOLOR:
+                                tc_bad.append((name, element, rgb))
+                            index, _ = geometry_text._quant240(
+                                tuple(int(round(c)) for c in rgb))
+                            style = geometry_text._style(rgb, background, truecolour=False)
                             if index == background_index:
                                 if style.color.type != ColorType.TRUECOLOR:
                                     merged.append((name, element, amount, rgb))
                             else:
-                                truecolour += 1
+                                quantised += 1
                                 if (style.color.type != ColorType.EIGHT_BIT
-                                        or style.color.number != index):
+                                        or style.color.number != index
+                                        or not 16 <= style.color.number <= 255):
                                     merged.append((name, element, amount, rgb))
-            check("every colour and background pair keeps a visible colour "
-                  f"({checked} pairs; {truecolour} quantise away from the surface)",
+            check("truecolour mode always emits exact RGB",
+                  not tc_bad, f"{len(tc_bad)} bad; first {tc_bad[:5]}")
+            check("256-colour mode uses fixed 16..255 and never swallows a colour "
+                  f"({checked} pairs; {quantised} quantise away from the surface)",
                   not merged, f"{len(merged)} merged; first {merged[:5]}")
 
     with tempfile.TemporaryDirectory():

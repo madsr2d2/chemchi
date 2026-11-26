@@ -7,6 +7,7 @@ import argparse
 
 import io
 import math
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -111,13 +112,19 @@ def _read(args, job: Job) -> SnapshotRequest:
     )
 
 
-def _coloured(text, cols: int) -> str:
-    """`text` as the terminal receives it: 256-colour SGR and no wrapping.
-    The handler appends the one closing newline to either form."""
+def _tty_truecolour() -> bool:
+    """Whether the terminal advertises 24-bit colour via COLORTERM."""
+    return os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
+
+
+def _coloured(text, cols: int, truecolour: bool) -> str:
+    """`text` as the terminal receives it: truecolour or 256-colour SGR and
+    no wrapping. The handler appends the one closing newline to either form."""
     from rich.console import Console
 
     stream = io.StringIO()
-    Console(file=stream, color_system="256", force_terminal=True, width=cols,
+    Console(file=stream, color_system="truecolor" if truecolour else "256",
+            force_terminal=True, width=cols,
             highlight=False).print(text, end="", soft_wrap=True)
     return stream.getvalue()
 
@@ -176,13 +183,15 @@ def draw_snapshot(request: SnapshotRequest) -> SnapshotAnswer:  # noqa: C901, PL
     view = View(elev=request.elev, azim=request.azim, representation=request.representation,
                 fog=not request.no_fog, see_through=request.see_through,
                 show_distances=request.distances, show_labels=not request.no_labels)
+    truecolour = _tty_truecolour() if request.colour else False
     rendered = geometry_text.render(atoms, size[0], size[1], view,
-                                    qm_atom_indices=qm_atom_indices)
+                                    qm_atom_indices=qm_atom_indices,
+                                    truecolour=truecolour)
     code = job_exit(job)
     if request.output is None:
         structure = rendered.plain + "\n"
         if request.colour:
-            structure = _coloured(rendered, size[0]) + "\n"
+            structure = _coloured(rendered, size[0], truecolour) + "\n"
         return SnapshotAnswer(text=structure, code=code)
     try:
         with open(request.output, "w", encoding="utf-8") as f:

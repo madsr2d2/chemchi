@@ -174,6 +174,7 @@ MATRIX: dict[str, Entry] = {
                      writer=True,
                      missing=(("water", "no-such-job", "--enumerate", "--out", "set.json"),)),
     "explore": Entry(args=(("reaction", "--status"),)),
+    "campaign": Entry(args=(("init", "camp"),), writer=True),
     "changes": Entry(args=(("opt_done", "ts/final"),
                            ("opt_done", "ts/final", "--against", "missing.json")),
                      missing=(("opt_done", "no-such-job"),)),

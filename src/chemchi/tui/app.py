@@ -2103,6 +2103,15 @@ class TextGeometry(RotatableGeometryImage):
         self._pending = None
         self._held_visual = None
 
+    def _use_truecolour(self) -> bool:
+        """True unless the active console explicitly advertises a non-truecolour
+        system (`256`, `standard`, `windows`)."""
+        try:
+            system = getattr(self.app.console, "color_system", "truecolor")
+        except Exception:
+            return True
+        return system in (None, "truecolor")
+
     def _draw_frame(self, size):
         """Build one frame and the cells `render` will draw for it.
 
@@ -2127,7 +2136,8 @@ class TextGeometry(RotatableGeometryImage):
         frame = geometry_text.render_dots(
             atoms, size.width, size.height, view,
             self.session.qm_region(self.session.job), self._bonds_for(atoms),
-            orders, dot_aspect=self._dot_aspect(), reuse=spare)
+            orders, dot_aspect=self._dot_aspect(), reuse=spare,
+            truecolour=self._use_truecolour())
         if frame is not None:
             self._frame_slots[next_slot] = frame
             self._frame_slot = next_slot

@@ -41,7 +41,7 @@ handful of lines, and no scratch name is printed.
 
 `chemchi describe JOB` is the one structure report: its constitution, named groups and candidate reaction sites, and with `--ref` what changed. Run it first on any new molecule or product, then read (describe.md) for the site classes, the flags, the seven verdicts and the stereo rule.
 
-`chemchi explore FOLDER --plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands, printing only the Candidates with something to report, and `--status --all` prints every row. `chemchi changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
+`chemchi explore FOLDER --plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands (`--all` for every row) and `--species` lists distinct verified species. `chemchi campaign status FOLDER` inspects a multi-step `campaign.toml` over explore folders and state jobs. `chemchi changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the final

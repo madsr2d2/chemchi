@@ -677,38 +677,45 @@ def test_snapshot_prints_a_text_structure():  # noqa: PLR0915
               in done.stdout + done.stderr and "EXIT 2" in done.stdout,
               f"{done.returncode} {(done.stdout + done.stderr)!r}")
 
-        # On a terminal, the same structure in 256 colours.
+        # On a terminal, 256-colour SGR without COLORTERM and truecolour SGR
+        # when COLORTERM advertises 24-bit colour.
         plain = t.run("snapshot", "opt_done")[1]
-        master, slave = pty.openpty()
-        try:
-            child = subprocess.Popen(
-                [sys.executable, "-m", "chemchi", "--root", str(t.root),
-                 "--liveness", "mtime", "snapshot", "opt_done"],
-                stdin=slave, stdout=slave, stderr=subprocess.PIPE,
-                env={key: value
-                     for key, value in child_environment(
-                         TERM="xterm-256color", COLUMNS="120").items()
-                     if not key.startswith("TEXTUAL_")})
-        finally:
-            os.close(slave)
-        chunks = []
-        while True:
+        for label, colorterm, marker in (
+            ("256-colour", "", "\x1b[38;5;"),
+            ("truecolour", "truecolor", "\x1b[38;2;"),
+        ):
+            master, slave = pty.openpty()
             try:
-                data = os.read(master, 65536)
-            except OSError:
-                break
-            if not data:
-                break
-            chunks.append(data)
-        os.close(master)
-        child.wait(timeout=60)
-        coloured = b"".join(chunks).decode("utf-8", "replace")
-        stripped = re.sub(r"\x1b\[[0-9;]*m", "", coloured).replace("\r\n", "\n")
-        check("on a tty it emits 256-colour SGR", "\x1b[38;5;" in coloured,
-              coloured[:80].encode())
-        check("and the same characters as the plain output",
-              child.returncode == 0 and stripped == plain,
-              f"{child.returncode} {stripped[:60]!r} vs {plain[:60]!r}")
+                env = {key: value
+                       for key, value in child_environment(
+                           TERM="xterm-256color", COLUMNS="120").items()
+                       if not key.startswith("TEXTUAL_") and key != "COLORTERM"}
+                if colorterm:
+                    env["COLORTERM"] = colorterm
+                child = subprocess.Popen(
+                    [sys.executable, "-m", "chemchi", "--root", str(t.root),
+                     "--liveness", "mtime", "snapshot", "opt_done"],
+                    stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env)
+            finally:
+                os.close(slave)
+            chunks = []
+            while True:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    break
+                if not data:
+                    break
+                chunks.append(data)
+            os.close(master)
+            child.wait(timeout=60)
+            coloured = b"".join(chunks).decode("utf-8", "replace")
+            stripped = re.sub(r"\x1b\[[0-9;]*m", "", coloured).replace("\r\n", "\n")
+            check(f"on a {label} tty it emits {marker!r} SGR", marker in coloured,
+                  coloured[:80].encode())
+            check(f"({label}) and the same characters as the plain output",
+                  child.returncode == 0 and stripped == plain,
+                  f"{child.returncode} {stripped[:60]!r} vs {plain[:60]!r}")
 
 
 def test_a_text_click_picks_from_the_dot_owner_map():  # noqa: PLR0915
@@ -1152,10 +1159,13 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
                     pane._bonds_for(atoms))
                 mx = int((frame.projected[0][0] + frame.projected[1][0]) / 2)
                 my = int((frame.projected[0][1] + frame.projected[1][1]) / 2)
-                check("(a) the text pane draws the double's second line",
+                check("(a) the text pane draws the double's two parallel lines",
                       frame.to_text() != plain.to_text()
-                      and frame.dot_at(mx, my + 2)[1] != 0 and plain.dot_at(mx, my + 2)[1] == 0,
-                      f"{frame.dot_at(mx, my + 2)} {plain.dot_at(mx, my + 2)}")
+                      and frame.dot_at(mx, my)[1] != 0
+                      and frame.dot_at(mx, my + 1)[1] == 0
+                      and frame.dot_at(mx, my + 2)[1] != 0
+                      and plain.dot_at(mx, my + 1)[1] != 0,
+                      f"{frame.dot_at(mx, my + 1)} {frame.dot_at(mx, my + 2)} {plain.dot_at(mx, my + 1)}")
 
                 before = len(counted)
                 pane.focus()
@@ -1263,19 +1273,27 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
 
 
 def test_text_fog_mixes_only_the_far_third():
-    print("\ntext fog mixes each depth third toward the background, and nothing is dim")
-    from chemchi.core.geometry import FOG, View, element_color
+    print("\ntext fog mixes smoothly by depth toward the background, and nothing is dim")
+    import math
+    from chemchi.core.geometry import FOG, View
     from chemchi.shared import geometry_text
 
     # Depths (eye on +x) are the x coordinates: -3 far, 0 middle, +3 near.
     atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]
     view = View(elev=0, azim=0, show_labels=False)
     frame = geometry_text.render_dots(atoms, 30, 15, view)
-    for i, (element, step) in enumerate([("N", 5 / 6), ("O", 1 / 2), ("S", 1 / 6)]):
+    clear_frame = geometry_text.render_dots(
+        atoms, 30, 15, View(elev=0, azim=0, show_labels=False, fog=False))
+    centre = (0.0, 0.0, 0.0)
+    radius = max(math.dist(a[1:], centre) for a in atoms)
+    near, far = radius + 0.5, -(radius + 0.5)
+    for i, element in enumerate(("N", "O", "S")):
+        t = (near - frame.projected[i][2]) / (near - far)
+        amt = FOG * (t ** geometry_text._FOG_POWER)
         got = _text_dot_colour(frame, i)
-        want = geometry_text._mix(element_color(element, view.background),
-                                  view.background, FOG * step)
-        check(f"the {element} takes the {FOG * step:.2f} mix of its depth third (+/-1)",
+        unfogged = _text_dot_colour(clear_frame, i)
+        want = geometry_text._mix(unfogged, view.background, amt)
+        check(f"the {element} takes smooth depth fog ({amt:.2f}) toward background (+/-1)",
               max(abs(a - b) for a, b in zip(got, want)) <= 1, f"{got} vs {want}")
 
     text = geometry_text.render(atoms, 30, 15, view)

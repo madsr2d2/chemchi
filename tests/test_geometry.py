@@ -26,14 +26,12 @@ from support.fixtures import (
     _irc_frame,
     _neb_frame,
     _session_job,
-    _tone,
     feed_state,
     geometry_fixture,
     irc_tree,
     neb_tree,
     report_job,
     run_chemchi,
-    tone_ramp,
     feed_text,
     in_block,
 )
@@ -271,15 +269,17 @@ def test_text_see_through_ghosts_the_environment():
                                              fog=False, see_through=True), qm)
     _depth, ink, colour, owner = ghosted.dot_at(cx, cy)
     host = geometry_text._desaturate(element_color("O", view.background))
-    # What lies behind is a dot of the QM atom, one of its four shaded tones
-    # (#187), so the ghost mix carries whichever tone is drawn under it.
-    expected = [tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
-                      for h, b in zip(host, tone))
-                for tone in tone_ramp(element_color("C", view.background))]
+    qm_only = geometry_text.render_dots(atoms, 50, 25, view, {0, 1, 2})
+    # Render the QM atom alone at the same framing by passing only atom 0's
+    # dot colour from the continuous sphere shader at the centre normal (0,0,1).
+    diff_scale, _ = geometry_text._shade_factors(0.0, 0.0, 1.0)
+    qm_behind = tuple(min(255.0, c * diff_scale)
+                      for c in element_color("C", view.background))
+    expected = tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
+                     for h, b in zip(host, qm_behind))
     check("with x on the host dot is ghosted toward the QM colour behind it",
-          ink != 0 and any(max(abs(a - b) for a, b in zip(colour, want)) <= 1
-                           for want in expected),
-          f"{colour} vs {expected}")
+          ink != 0 and max(abs(a - b) for a, b in zip(colour, expected)) <= 2,
+          f"{colour} vs {expected} (qm_only={qm_only.dot_at(cx, cy)})")
     check("and the QM atom behind owns the dot, so a click picks it",
           owner == 0 and geometry_text.atom_at(ghosted, (cx // 2, cy // 4), (50, 25)) == 0,
           f"{owner} {geometry_text.atom_at(ghosted, (cx // 2, cy // 4), (50, 25))}")
@@ -644,8 +644,8 @@ def test_the_text_palette_is_one_shared_contrast_rule():
               == tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
               for element, h in (("H", "#FFFFFF"), ("C", "#909090"), ("S", "#FFFF30"))))
 
-    # On a light surface the renderer draws every element in the adjusted
-    # colour, on its four-step ladder.
+    # On a light surface the renderer draws every element continuously shaded
+    # from its adjusted colour, keeping the element's hue ratios.
     elements = ["H", "C", "N", "O", "S", "Cl", "Br", "P"]
     atoms = [(element, 5.0 * math.cos(2 * math.pi * k / len(elements)),
               5.0 * math.sin(2 * math.pi * k / len(elements)), 0.0)
@@ -655,20 +655,28 @@ def test_the_text_palette_is_one_shared_contrast_rule():
     frame = geometry_text.render_dots(atoms, cells[0], cells[1], view)
     for i, element in enumerate(elements):
         own = element_color(element, (240, 240, 240))
-        tones = tone_ramp(own)
-        colours = {frame.colour[k]
-                   for k in _fill_dots(frame, i, geometry_text._RING)}
-        ring_steps = {_tone(c, tones) for c in colours}
-        check(f"{element} on a light surface: ring dots sit on diffuse steps 0..2",
-              bool(colours) and ring_steps.issubset({0, 1, 2}),
-              f"{colours} steps={ring_steps}")
-        brightest = max(colours, key=lambda c: sum(c))
-        off = [_tone(frame.colour[k], tones)
-               for k in _fill_dots(frame, i, geometry_text._FILL)]
-        check(f"{element} on a light surface: its fill shares the four-step ladder",
-              None not in off, f"{sorted(step for step in off if step is not None)}")
-        check(f"{element} on a light surface: brightest ring dot is its adjusted colour",
-              max(abs(a - b) for a, b in zip(brightest, own)) <= 1,
+        ring_cols = [frame.colour[k]
+                     for k in _fill_dots(frame, i, geometry_text._RING)]
+        fill_cols = [frame.colour[k]
+                     for k in _fill_dots(frame, i, geometry_text._FILL)]
+
+        def scaled_from_own(rgb):
+            peak = max(own)
+            ratio = max(rgb) / peak if peak else 0.0
+            return (0.0 < ratio <= 1.0 + 1e-6
+                    and all(abs(c - o * ratio) <= 1e-3 for c, o in zip(rgb, own)))
+
+        check(f"{element} on a light surface: ring dots shade continuously from adjusted colour",
+              bool(ring_cols) and all(scaled_from_own(c) for c in ring_cols)
+              and len(set(ring_cols)) > 1,
+              f"{len(ring_cols)} ring dots")
+        check(f"{element} on a light surface: fill dots shade continuously from adjusted colour",
+              bool(fill_cols) and all(scaled_from_own(c) for c in fill_cols)
+              and len(set(fill_cols)) > 1,
+              f"{len(fill_cols)} fill dots")
+        brightest = max(ring_cols, key=sum)
+        check(f"{element} on a light surface: brightest ring dot is near its adjusted colour",
+              all(0.90 * o - 1.0 <= b <= o + 1.0 for b, o in zip(brightest, own)),
               f"{brightest} vs {own}")
 
     # The public styles the text pane had are no longer its own.
@@ -700,13 +708,20 @@ def test_bond_orders_draw_the_lines_the_reading_names():
     double = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(2.0))
     mx = int((single.projected[0][0] + single.projected[1][0]) / 2)
     my = int((single.projected[0][1] + single.projected[1][1]) / 2)
-    check("text: a 2.0 order sets a dot 2.5 dots perpendicular to the midpoint, "
-          "and 1.0 leaves it empty",
-          double.dot_at(mx, my + 2)[1] != 0
-          and single.dot_at(mx, my + 2)[1] == 0
-          and geometry_text.render_dots(atoms, 40, 20, view,
-                                        bond_orders=orders(1.0)).dot_at(mx, my + 2)[1] == 0,
-          f"{double.dot_at(mx, my + 2)} {single.dot_at(mx, my + 2)}")
+    wire_view = View(elev=0, azim=0, show_labels=False, fog=False,
+                     representation="wireframe")
+    wire_single = geometry_text.render_dots(atoms, 40, 20, wire_view)
+    wire_double = geometry_text.render_dots(atoms, 40, 20, wire_view,
+                                            bond_orders=orders(2.0))
+    check("text: a 2.0 order draws two separate lines (gap at +1, second line at +2), "
+          "while 1.0 draws a single solid cylinder in CPK and leaves +2 empty in wireframe",
+          double.dot_at(mx, my)[1] != 0
+          and double.dot_at(mx, my + 1)[1] == 0
+          and double.dot_at(mx, my + 2)[1] != 0
+          and single.dot_at(mx, my + 1)[1] != 0
+          and wire_double.dot_at(mx, my + 2)[1] != 0
+          and wire_single.dot_at(mx, my + 2)[1] == 0,
+          f"{double.dot_at(mx, my + 1)} {double.dot_at(mx, my + 2)} {single.dot_at(mx, my + 1)}")
 
     triple = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(3.0))
     check("text: 3.0 sets both perpendicular offsets",

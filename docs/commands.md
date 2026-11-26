@@ -62,6 +62,8 @@ positional arguments:
     propose             write a reaction's Bond-change set
     explore             run one tier of a Reaction folder's exploration, or report where
                         it stands
+    campaign            manage a multi-step campaign manifest (campaign.toml) over
+                        explore folders
     changes             the bonds between two jobs' geometries, against a planned set
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
@@ -1140,6 +1142,48 @@ options:
                         crest on PATH)
   --cores N             physical cores to divide between the single-core xtb processes
                         (default: the machine's)
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
+```
+
+### `chemchi campaign`
+
+```
+usage: chemchi campaign [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                        [--quiet-after S] [--no-cache] [--name NAME] [--no-walk]
+                        [--edge KIND] [--from REF] [--to REF] [--job DIR]
+                        [--reason TEXT] [--json] [--max-lines N]
+                        ACTION CAMPAIGN_DIR [MEMBER ...]
+
+manage a multi-step campaign manifest (campaign.toml) over explore folders
+
+example: chemchi campaign status my_campaign
+
+positional arguments:
+  ACTION                campaign action: init, add, or status
+  CAMPAIGN_DIR          the campaign directory holding campaign.toml
+  MEMBER                with add: explore folders or state/supplied job directories to
+                        register
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --name NAME           with init: campaign name (default: directory name)
+  --no-walk             with add: do not walk provenance to pull ancestor folders and
+                        jobs automatically
+  --edge KIND           with add: declare a preparation edge (protonate, deprotonate,
+                        tautomerize, add_partner, drop_fragment, supplied)
+  --from REF            with --edge: parent geometry, job, or JOB:POINT
+  --to REF              with --edge: child geometry, job, or JOB:POINT (default: first
+                        MEMBER)
+  --job DIR             with --edge: state job folder that produced the step
+  --reason TEXT         with --edge: short note describing the preparation
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```

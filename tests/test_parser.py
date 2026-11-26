@@ -25,14 +25,12 @@ from support.fixtures import (
     XTB_OPT_LOG,
     _fill_dots,
     _geometry,
-    _tone,
     feed_state,
     geometry_fixture,
     parser_for,
     job_cycle,
     report_job,
     state_fields,
-    tone_ramp,
     feed_line,
     feed_text,
 )
@@ -1393,13 +1391,17 @@ def test_a_light_background_redraws_the_molecule():
 
     light_frame = geometry_text.render_dots(
         W, 40, 12, View(fog=False, show_labels=False, background=(240, 240, 240)))
-    check("a light background draws H in (112, 112, 112) rather than white",
-          atom_colour(light_frame, 1) == (112, 112, 112)
-          and element_color("H", (240, 240, 240)) == (112, 112, 112))
+    light_h = atom_colour(light_frame, 1)
+    check("a light background draws H near (112, 112, 112) rather than white",
+          all(100 <= c <= 112.5 for c in light_h)
+          and element_color("H", (240, 240, 240)) == (112, 112, 112),
+          f"{light_h}")
 
     dark_frame = geometry_text.render_dots(W, 40, 12, View(fog=False, show_labels=False))
+    dark_h = atom_colour(dark_frame, 1)
     check("the default dark background keeps today's white H",
-          atom_colour(dark_frame, 1) == (255, 255, 255))
+          all(240 <= c <= 255.0 for c in dark_h),
+          f"{dark_h}")
 
 
 def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
@@ -1603,13 +1605,13 @@ def test_text_depth_hides_what_lies_behind():
 
 
 def test_text_cells_keep_one_atom():  # noqa: C901
-    print("\ntext mode: a cell is one colour, so the atom that owns most of it "
-          "keeps it and the other atom's dots in it are left out")
+    print("\ntext mode: contested overlap cells keep all inked dots solid while "
+          "the majority owner supplies the cell colour")
     from chemchi.core.geometry import View, element_color
     from chemchi.shared import geometry_text
 
     def cells(frame):
-        """`{(col, row): ([(owner, colour)], cell colour)}` for inked cells."""
+        """`{(col, row): ([(owner, depth, colour)], cell bits, cell colour)}` for inked cells."""
         out = {}
         for row in range(frame.height):
             for col in range(frame.width):
@@ -1621,39 +1623,50 @@ def test_text_cells_keep_one_atom():  # noqa: C901
                     for dx in range(col * 2, min(col * 2 + 2, frame.dots_w)):
                         k = dy * frame.dots_w + dx
                         if frame.ink[k]:
-                            dots.append((frame.owner[k], frame.colour[k]))
-                out[(col, row)] = (dots, frame.cell_colour[c])
+                            dots.append((frame.owner[k], frame.dots.ink_depth[k], frame.colour[k]))
+                out[(col, row)] = (dots, frame.cell_bits[c], frame.cell_colour[c])
         return out
 
-    def mixed(drawn):
-        return [(col, row) for (col, row), (dots, _colour) in drawn.items()
-                if len({owner for owner, _c in dots}) > 1]
+    def majority_owner(dots):
+        counts: dict[int, int] = {}
+        nearest: dict[int, float] = {}
+        for owner, depth, _c in dots:
+            counts[owner] = counts.get(owner, 0) + 1
+            if depth > nearest.get(owner, -math.inf):
+                nearest[owner] = depth
+        return max(counts, key=lambda o: (counts[o], nearest[o]))
 
-    # An oxygen in front of a carbon, concentric in projection: their rings
-    # land in the same braille cells.
+    # An oxygen in front of a carbon, concentric in projection: overlap cells
+    # stay fully inked (no black cutout ring eaten out of the carbon behind),
+    # and cells dominated by carbon keep carbon's neutral grey.
     view = View(elev=0, azim=0, show_labels=False, fog=False)
     atoms = [("O", 1.0, 0.0, 0.0), ("C", -1.0, 0.0, 0.0)]
-    drawn = cells(geometry_text.render_dots(atoms, 26, 13, view))
-    check("no cell holds dots of two atoms", not mixed(drawn), f"{mixed(drawn)[:5]}")
+    frame = geometry_text.render_dots(atoms, 26, 13, view)
+    drawn = cells(frame)
+    overlap_cells = [(pos, dots, bits) for pos, (dots, bits, _col) in drawn.items()
+                     if len({o for o, _d, _c in dots}) > 1]
+    check("overlap cells keep every inked dot of both spheres (no cutout bites eaten out of the back sphere)",
+          overlap_cells
+          and all(bin(bits).count("1") == len(dots) for _pos, dots, bits in overlap_cells)
+          and any(bits == 0xFF for _pos, _dots, bits in overlap_cells),
+          f"{[(p, b) for p, _d, b in overlap_cells[:5]]}")
 
     carbon = element_color("C", view.background)
-    carbon_tones = tone_ramp(carbon)
-    behind = [colour for dots, colour in drawn.values()
-              if any(owner == 1 for owner, _c in dots)]
-    check("the circle behind keeps its own ladder, never the front atom's",
-          behind and all(_tone(colour, carbon_tones) in (0, 1, 2) for colour in behind)
-          and carbon in behind,
+    behind = [colour for dots, _bits, colour in drawn.values()
+              if majority_owner(dots) == 1]
+    check("cells dominated by the circle behind keep its neutral grey, never the front atom's red",
+          behind
+          and all(max(c) - min(c) <= 8 and max(c) <= carbon[0] + 8 for c in behind)
+          and len(set(behind)) > 1,
           f"{sorted(set(behind))} vs {carbon}")
     kept = {0: 0, 1: 0}
-    for dots, _colour in drawn.values():
-        for owner in {owner for owner, _c in dots}:
-            kept[owner] += 1
-    check("and both atoms keep cells: the loser's dots, not its circle, are lost",
+    for dots, _bits, _colour in drawn.values():
+        kept[majority_owner(dots)] += 1
+    check("and both atoms win cells: neither sphere is lost",
           kept[0] > 0 and kept[1] > 0, f"{kept}")
 
-    # On a real molecule every cell is one atom's, and its colour is on that
-    # owner's four-step ladder (#188). A cell used to keep the colour of a dot
-    # a nearer ball had already erased.
+    # On a real molecule every cell keeps valid step-8 truecolour RGB from its
+    # majority owner.
     atoms = geometry_fixture()
     for representation in ("cpk", "vdw"):
         frame = geometry_text.render_dots(
@@ -1661,22 +1674,12 @@ def test_text_cells_keep_one_atom():  # noqa: C901
                                  representation=representation))
         drawn = cells(frame)
         off = []
-        for (col, row), (dots, colour) in drawn.items():
-            owners = {owner for owner, _c in dots}
-            if len(owners) != 1:
-                continue
-            owner = next(iter(owners))
-            cell = row * frame.width + col
-            ks = _cell_dot_indices(frame, cell)
-            # A bond-only cell keeps the stick's grey (#188), off the ladder.
-            if all(frame.dots.kind[k] == geometry_text._STICK for k in ks):
-                continue
-            tones = tone_ramp(element_color(atoms[owner][0], frame.background))
-            if _tone(colour, tones) is None:
+        for (col, row), (_dots, _bits, colour) in drawn.items():
+            if colour is None or any(ch not in range(0, 256) or (ch % 8 != 0 and ch != 255)
+                                     for ch in colour):
                 off.append((col, row, colour))
-        check(f"{representation}: on 133 atoms every cell holds one atom's dots "
-              f"and a colour on that atom's ladder", not mixed(drawn) and not off,
-              f"{mixed(drawn)[:3]} {off[:3]}")
+        check(f"{representation}: on 133 atoms every cell holds a valid step-8 truecolour RGB",
+              not off, f"{off[:3]}")
 
 
 def test_the_text_fill_inks_every_dot_inside_a_ring():
@@ -1715,7 +1718,8 @@ def test_the_text_fill_inks_every_dot_inside_a_ring():
 
 
 def test_every_fill_dot_sits_on_its_atoms_four_step_ladder():
-    print("\n#187: every inked fill dot is one of its own atom's four tones")
+    print("\nevery inked fill dot is a continuous hue-preserving diffuse shade of its "
+          "owner's element colour, spanning shadow through lit plus specular")
     from chemchi.core.geometry import View, element_color
     from chemchi.shared import geometry_text
 
@@ -1724,25 +1728,36 @@ def test_every_fill_dot_sits_on_its_atoms_four_step_ladder():
         frame = geometry_text.render_dots(
             atoms, 100, 40, View(show_labels=False, fog=False,
                                  representation=representation))
-        off, seen = [], set()
+        off = []
+        has_shadow = has_mid = has_lit = has_spec = False
         for k in range(len(frame.owner)):
             if not frame.ink[k] or frame.dots.kind[k] != geometry_text._FILL:
                 continue
             base = element_color(atoms[frame.owner[k]][0], frame.background)
-            step = _tone(frame.colour[k], tone_ramp(base))
-            if step is None:
-                off.append((frame.owner[k], frame.colour[k]))
+            col = frame.colour[k]
+            peak = max(base)
+            ratio = max(col) / peak if peak else 0.0
+            if not (0.0 < ratio <= 1.0 + 1e-6
+                    and all(abs(c - b * ratio) <= 1e-3 for c, b in zip(col, base))):
+                off.append((frame.owner[k], col, base))
+            if ratio < 0.45:
+                has_shadow = True
+            elif ratio < 0.80:
+                has_mid = True
             else:
-                seen.add(step)
-        check(f"{representation}: every inked fill dot is on its owner's ladder",
+                has_lit = True
+            if frame.dots.spec[k] > 0.25:
+                has_spec = True
+        check(f"{representation}: every inked fill dot preserves its owner's hue",
               not off, f"{len(off)} off; first {off[:2]}")
-        check(f"{representation}: the fixture's balls use all four tones",
-              seen == {0, 1, 2, 3}, f"{sorted(seen)}")
+        check(f"{representation}: the fixture's balls span shadow, mid, lit and specular",
+              has_shadow and has_mid and has_lit and has_spec,
+              f"shadow={has_shadow} mid={has_mid} lit={has_lit} spec={has_spec}")
 
 
 def test_a_fill_dots_tone_follows_its_own_normal():
-    print("\n#187: on a lone ball each dot's tone follows its own surface normal, "
-          "so a ramp runs across the ball and the highlight sits upper left")
+    print("\non a lone ball each dot's shading follows its surface normal, "
+          "running smoothly across the ball with the specular highlight upper left")
     from chemchi.core.geometry import LIGHT, View, atom_radius, element_color
     from chemchi.shared import geometry_text
 
@@ -1759,38 +1774,29 @@ def test_a_fill_dots_tone_follows_its_own_normal():
     check("the lone carbon is at least nine dots across", radius >= 9.0,
           f"{radius:.1f}")
     base = element_color("C", view.background)
-    tones = tone_ramp(base)
+    base_sum = sum(base)
     _inside, ring, (cx, cy) = _fill_disc(frame, 0, radius)
     fill = _fill_dots(frame, 0, geometry_text._FILL)
-    steps = {}
-    off = []
-    for k in fill:
-        steps[k] = _tone(frame.colour[k], tones)
-        if steps[k] is None:
-            off.append((k, frame.colour[k]))
-    check("every inside dot is on the lone atom's ladder", not off,
-          f"{len(off)} off; first {off[:2]}")
-    check("the ball uses three diffuse steps at least",
-          len({steps[k] for k in fill}) >= 3,
-          f"{sorted({steps[k] for k in fill if steps[k] is not None})}")
-    ring_steps = {_tone(frame.colour[k], tones) for k in ring}
-    check("the ring shades across diffuse steps 0..2 with lit side at base",
-          ring and ring_steps.issubset({0, 1, 2}) and 2 in ring_steps and 0 in ring_steps
-          and _tone(base, tones) == 2,
-          f"{sorted(ring_steps)}")
+    luma_ratio = {k: sum(frame.colour[k]) / base_sum for k in fill}
+    out_of_range = [(k, r) for k, r in luma_ratio.items() if not (0.15 <= r <= 1.0 + 1e-6)]
+    check("every inside dot is continuously shaded in [0.15, 1.0] of base",
+          not out_of_range and len({round(r, 3) for r in luma_ratio.values()}) >= 10,
+          f"{len(out_of_range)} out; {len(set(luma_ratio.values()))} levels")
+    ring_ratios = [sum(frame.colour[k]) / base_sum for k in ring]
+    check("the ring shades smoothly with zero specular and wide dynamic range",
+          ring and all(frame.dots.spec[k] == 0.0 for k in ring)
+          and max(ring_ratios) > 0.85 and min(ring_ratios) < 0.45,
+          f"min={min(ring_ratios):.2f} max={max(ring_ratios):.2f}")
 
     x_of = lambda k: k % frame.dots_w - cx
     y_of = lambda k: k // frame.dots_w - cy
     upper = [k for k in fill if x_of(k) <= -0.5 * radius and y_of(k) <= -0.5 * radius]
     lower = [k for k in fill if x_of(k) >= 0.5 * radius and y_of(k) >= 0.5 * radius]
-    mean = lambda group: sum(steps[k] for k in group) / len(group)
+    mean = lambda group: sum(luma_ratio[k] for k in group) / len(group)
     check("the dots nearest the light are brighter than those away from it",
-          upper and lower and mean(upper) - mean(lower) >= 1.0,
+          upper and lower and mean(upper) - mean(lower) >= 0.35,
           f"{mean(upper):.2f} vs {mean(lower):.2f}")
 
-    # One band of equal distance from the centre: every dot there faces the
-    # viewer alike, so what is left is the angle from the light. The mean
-    # tone falls as a dot turns away from it.
     lx, ly = LIGHT[0], -LIGHT[1]
     band = [k for k in fill
             if 0.45 * radius <= math.hypot(x_of(k), y_of(k)) <= 0.9 * radius]
@@ -1802,14 +1808,14 @@ def test_a_fill_dots_tone_follows_its_own_normal():
     means = []
     for low, high in ((0.0, 45.0), (45.0, 90.0), (90.0, 135.0), (135.0, 181.0)):
         group = [k for k in band if low <= angle[k] < high]
-        means.append(sum(steps[k] for k in group) / len(group) if group else None)
-    check("the tones run in order across the ball, from the light away",
+        means.append(sum(luma_ratio[k] for k in group) / len(group) if group else None)
+    check("the shading falls smoothly in order across the ball, from the light away",
           all(value is not None for value in means)
-          and all(a >= b - 0.15 for a, b in zip(means, means[1:]))
-          and means[0] - means[-1] >= 0.75, f"{means}")
+          and all(a >= b - 0.05 for a, b in zip(means, means[1:]))
+          and means[0] - means[-1] >= 0.35, f"{means}")
 
-    specular = [k for k in fill if steps[k] == 3]
-    check("a bright highlight shows, and covers a minority of the fill",
+    specular = [k for k in fill if frame.dots.spec[k] > 0.25]
+    check("a bright specular highlight shows, and covers a minority of the fill",
           specular and len(specular) < len(fill) / 4.0,
           f"{len(specular)} of {len(fill)}")
     check("and it sits in the upper left, where the light reflects",
@@ -1819,8 +1825,8 @@ def test_a_fill_dots_tone_follows_its_own_normal():
 
 
 def test_a_ball_of_four_dots_is_still_shaded():
-    print("\n#187: there is no size threshold: the smallest filled ball is shaded too")
-    from chemchi.core.geometry import View, atom_radius, element_color
+    print("\nthere is no size threshold: the smallest filled ball is shaded too")
+    from chemchi.core.geometry import View, atom_radius
     from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
@@ -1833,30 +1839,30 @@ def test_a_ball_of_four_dots_is_still_shaded():
     radius = atom_radius("C", "cpk", False) * frame.scale
     check("the lone ball is about four dots across", 3.5 <= radius <= 4.5,
           f"{radius:.1f}")
-    tones = tone_ramp(element_color("C", view.background))
-    steps = [_tone(frame.colour[k], tones)
-             for k in _fill_dots(frame, 0, geometry_text._FILL)]
-    check("its fill is drawn from more than one of its tones",
-          None not in steps and len(set(steps)) > 1, f"{steps}")
+    colours = [frame.colour[k]
+               for k in _fill_dots(frame, 0, geometry_text._FILL)]
+    check("its fill is shaded across multiple brightness levels",
+          len(colours) > 1 and len({round(sum(c), 1) for c in colours}) > 3,
+          f"{len(set(colours))} tones")
 
 
 def test_a_ball_at_the_panes_edge_is_shaded_too():
-    print("\n#187: an atom whose disc leaves the pane is shaded by the dot-buffer "
+    print("\nan atom whose disc leaves the pane is shaded by the dot-buffer "
           "path as well as by the inlined one")
-    from chemchi.core.geometry import View, element_color
+    from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, zoom=2.0, show_labels=False, fog=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 8, 4, view)
-    tones = tone_ramp(element_color("C", view.background))
-    steps = [_tone(frame.colour[k], tones)
-             for k in _fill_dots(frame, 0, geometry_text._FILL)]
-    check("the on-screen part of the ball is inked in its four tones",
-          None not in steps and len(set(steps)) > 1, f"{steps}")
+    colours = [frame.colour[k]
+               for k in _fill_dots(frame, 0, geometry_text._FILL)]
+    check("the on-screen part of the ball is continuously shaded",
+          len(colours) > 1 and len({round(sum(c), 1) for c in colours}) > 5,
+          f"{len(set(colours))} tones")
 
 
 def test_a_fogged_ball_fades_and_is_still_shaded():
-    print("\n#187: a distant ball takes the fog and is still shaded from its own "
+    print("\na distant ball takes the fog and is still shaded from its own "
           "fogged colour")
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
@@ -1868,9 +1874,9 @@ def test_a_fogged_ball_fades_and_is_still_shaded():
                  for k in _fill_dots(frame, i, geometry_text._RING)}
              for i in (0, 1)}
     brightest = {i: max(colours, key=sum) for i, colours in rings.items()}
-    check("each ball's ring shades on its own fogged diffuse steps 0..2",
-          all(colours and {_tone(c, tone_ramp(brightest[i])) for c in colours}.issubset({0, 1, 2})
-              for i, colours in rings.items()), f"{rings}")
+    check("each ball's ring shades across multiple levels",
+          all(len(colours) > 3 for colours in rings.values()),
+          f"{ {i: len(c) for i, c in rings.items()} }")
     distant = min((0, 1), key=lambda i: math.dist(
         brightest[i], frame.background))
     base = brightest[distant]
@@ -1878,15 +1884,15 @@ def test_a_fogged_ball_fades_and_is_still_shaded():
           math.dist(base, frame.background)
           < math.dist(brightest[1 - distant], frame.background),
           f"{base} vs {brightest[1 - distant]}")
-    tones = tone_ramp(base)
-    steps = [_tone(frame.colour[k], tones)
-             for k in _fill_dots(frame, distant, geometry_text._FILL)]
-    check("and its fill is still shaded from that fogged colour",
-          None not in steps and len(set(steps)) > 1, f"{steps}")
+    fill_cols = [frame.colour[k]
+                 for k in _fill_dots(frame, distant, geometry_text._FILL)]
+    check("and its fill is still continuously shaded from that fogged colour",
+          len(fill_cols) > 1 and len({round(sum(c), 1) for c in fill_cols}) > 5,
+          f"{len(set(fill_cols))} tones")
 
 
 def test_a_stretched_cell_keeps_the_light_upper_left():
-    print("\n#187: a pane whose dots are not square keeps the light upper left")
+    print("\na pane whose dots are not square keeps the light upper left")
     from chemchi.core.geometry import View, atom_radius, element_color
     from chemchi.shared import geometry_text
 
@@ -1900,9 +1906,9 @@ def test_a_stretched_cell_keeps_the_light_upper_left():
             View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False),
             dot_aspect=aspect)
         radius = atom_radius("C", "cpk", False) * frame.scale
-        tones = tone_ramp(element_color("C", view.background))
+        base_sum = sum(element_color("C", view.background))
         fill = _fill_dots(frame, 0, geometry_text._FILL)
-        steps = {k: _tone(frame.colour[k], tones) for k in fill}
+        ratios = {k: sum(frame.colour[k]) / base_sum for k in fill}
         cx = int(round(frame.projected[0][0]))
         cy = int(round(frame.projected[0][1]))
         x_of = lambda k: k % frame.dots_w - cx
@@ -1911,11 +1917,12 @@ def test_a_stretched_cell_keeps_the_light_upper_left():
                  and y_of(k) <= -0.5 * radius * aspect]
         lower = [k for k in fill if x_of(k) >= 0.5 * radius
                  and y_of(k) >= 0.5 * radius * aspect]
-        mean = lambda group: sum(steps[k] for k in group) / len(group)
-        check(f"dot aspect {aspect}: its fill is on the ladder",
-              None not in steps.values(), f"{sorted(set(steps.values()))}")
+        mean = lambda group: sum(ratios[k] for k in group) / len(group)
+        check(f"dot aspect {aspect}: its fill is continuously shaded",
+              all(0.15 <= r <= 1.0 + 1e-6 for r in ratios.values()),
+              f"min={min(ratios.values()):.2f} max={max(ratios.values()):.2f}")
         check(f"dot aspect {aspect}: the light still falls on the upper left",
-              upper and lower and mean(upper) - mean(lower) >= 1.0,
+              upper and lower and mean(upper) - mean(lower) >= 0.35,
               f"{mean(upper):.2f} vs {mean(lower):.2f}")
 
 
@@ -2051,7 +2058,7 @@ def test_the_text_fill_respects_the_pick_and_the_group():
     print("\n#182: a pick's ring and number stay readable over a fill, and a "
           "group's fill carries its tint")
     from chemchi.core.geometry import (
-        GROUP_RGB, GROUP_TINT, LABEL_RGB, SELECTION_RGB, View, element_color,
+        GROUP_RGB, GROUP_TINT, LABEL_RGB, SELECTION_RGB, View,
     )
     from chemchi.shared import geometry_text
 
@@ -2071,30 +2078,25 @@ def test_the_text_fill_respects_the_pick_and_the_group():
           f"{numbered[:1]}")
 
     group = frozenset({10, 11, 12})
+    plain = geometry_text.render_dots(
+        atoms, 100, 40, View(show_labels=False, fog=False))
     frame = geometry_text.render_dots(
         atoms, 100, 40, View(show_labels=False, group=group, fog=False))
     wrong = []
     for k in range(len(frame.owner)):
         if frame.owner[k] not in group or not frame.ink[k] or frame.dots.kind[k] != geometry_text._FILL:
             continue
-        element = atoms[frame.owner[k]][0]
-        raw = element_color(element, frame.background)
-        # The tint mixes each of the atom's four tones, as it mixes every dot
-        # the group owns (#187).
-        tinted = tuple(geometry_text._mix(tone, GROUP_RGB, GROUP_TINT)
-                       for tone in tone_ramp(raw))
-        if _tone(frame.colour[k], tinted) is None:
-            wrong.append((frame.owner[k], frame.colour[k]))
+        want = geometry_text._mix(plain.colour[k], GROUP_RGB, GROUP_TINT)
+        if max(abs(a - b) for a, b in zip(frame.colour[k], want)) > 1e-6:
+            wrong.append((frame.owner[k], frame.colour[k], want))
     check("a group atom's fill dots carry the group tint", not wrong,
           f"{len(wrong)}; {wrong[:3]}")
 
 
-def test_every_cell_takes_the_ladder_tone_nearest_its_ink():  # noqa: C901
-    print("\n#188: a cell's colour is the mean of its ink, snapped to its "
-          "owner's four-step ladder")
-    from chemchi.core.geometry import (
-        GROUP_RGB, GROUP_TINT, View, element_color,
-    )
+def test_every_cell_takes_the_ladder_tone_nearest_its_ink():
+    print("\nevery cell combines its kept dots' diffuse mean and peak-weighted "
+          "specular into step-8 truecolour (or fixed 16..255 in 256-colour mode)")
+    from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
@@ -2122,73 +2124,83 @@ def test_every_cell_takes_the_ladder_tone_nearest_its_ink():  # noqa: C901
                     if len(owners) != 1:
                         continue
                     owner = next(iter(owners))
-                    # A cell inked only by bond sticks keeps the stick's own
-                    # colour; one holding a dot another atom drew keeps its
-                    # ghosted mix (#188).
-                    if all(frame.dots.kind[k] == geometry_text._STICK for k in dots):
-                        continue
-                    if any(frame.dots.drawn_by[k] != owner for k in dots):
-                        continue
-                    tones = tone_ramp(element_color(atoms[owner][0], frame.background))
-                    if tint is not None and owner in tint:
-                        tones = tuple(geometry_text._mix(tone, GROUP_RGB, GROUP_TINT)
-                                      for tone in tones)
-                    want = _test_dither_snap_expected(
-                        _ink_mean(frame, dots), tones,
-                        cell % frame.width, cell // frame.width)
+                    is_stick_only = all(
+                        frame.dots.kind[k] == geometry_text._STICK for k in dots)
+                    is_foreign = any(
+                        frame.dots.drawn_by[k] != owner for k in dots)
+                    sr = sum(frame.colour[k][0] for k in dots)
+                    sg = sum(frame.colour[k][1] for k in dots)
+                    sb = sum(frame.colour[k][2] for k in dots)
+                    sf = sum(frame.dots.fog[k] for k in dots)
+                    sum_spec = sum(frame.dots.spec[k] for k in dots)
+                    max_spec = max(frame.dots.spec[k] for k in dots)
+                    want = geometry_text._cell_final_colour(
+                        sr, sg, sb, sf, sum_spec, max_spec, len(dots),
+                        frame.background, True, cell % frame.width,
+                        cell // frame.width, is_stick_only, is_foreign)
                     got = frame.cell_colour[cell]
-                    if (got is None or _tone(got, tones) is None
-                            or max(abs(a - b) for a, b in zip(got, want)) > 1e-9):
+                    if got != want:
                         wrong.append((cell, got, want))
                     checked += 1
                 check(f"{representation} at ({elev}, {azim}), see-through "
                       f"{'on' if see_through else 'off'}"
                       f"{', a QM subset' if subset else ''}"
-                      f"{', with a group' if tint else ''}: every cell's colour "
-                      f"is the ladder tone nearest its ink's mean",
+                      f"{', with a group' if tint else ''}: every cell matches "
+                      "diffuse+specular step-8 colour",
                       checked and not wrong,
                       f"{len(wrong)} of {checked}; first {wrong[:3]}")
 
 
 def test_a_ghost_cell_keeps_its_ghosted_mix():
-    print("\n#188: a cell holding a host stick's dot in front of a QM ball keeps "
-          "the unsnapped mean of its ink, so the ghost survives")
-    from chemchi.core.geometry import View, element_color
+    print("\na cell holding a host stick's dot in front of a QM ball keeps "
+          "its ghosted mean without specular overwrite")
+    from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
     scene = [("C", -2.0, 0.0, 0.0),
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]
-    frame = geometry_text.render_dots(
+    frame256 = geometry_text.render_dots(
         scene, 50, 25, View(elev=0, azim=0, show_labels=False, fog=False,
-                            see_through=True), {0})
+                            see_through=True), {0}, truecolour=False)
+    frame_tc = geometry_text.render_dots(
+        scene, 50, 25, View(elev=0, azim=0, show_labels=False, fog=False,
+                            see_through=True), {0}, truecolour=True)
     ghosts = []
-    for cell in range(frame.width * frame.height):
-        if not frame.cell_bits[cell]:
+    for cell in range(frame256.width * frame256.height):
+        if not frame256.cell_bits[cell]:
             continue
-        dots = _cell_dot_indices(frame, cell)
+        dots = _cell_dot_indices(frame256, cell)
         ghost = [k for k in dots
-                 if frame.dots.kind[k] == geometry_text._STICK
-                 and frame.dots.drawn_by[k] in (1, 2) and frame.owner[k] == 0]
+                 if frame256.dots.kind[k] == geometry_text._STICK
+                 and frame256.dots.drawn_by[k] in (1, 2) and frame256.owner[k] == 0]
         behind = [k for k in dots
-                  if frame.dots.kind[k] == geometry_text._RING
-                  and frame.dots.drawn_by[k] == 0 and frame.owner[k] == 0]
+                  if frame256.dots.kind[k] == geometry_text._RING
+                  and frame256.dots.drawn_by[k] == 0 and frame256.owner[k] == 0]
         if ghost and behind:
-            ghosts.append((cell, dots))
-    wrong = [(cell, frame.cell_colour[cell], _ink_mean(frame, dots))
-             for cell, dots in ghosts
-             if frame.cell_colour[cell] != _ink_mean(frame, dots)]
-    check("a host stick crossing a QM ball keeps its cell's unsnapped mean",
-          ghosts and not wrong, f"{len(ghosts)} cells; {wrong[:3]}")
-    tones = tone_ramp(element_color("C", frame.background))
-    snapped = [cell for cell, dots in ghosts
-               if frame.cell_colour[cell] != _nearest_tone(_ink_mean(frame, dots), tones)]
-    check("and that mix is not a ladder tone, so the ghost is not snapped away",
-          ghosts and len(snapped) == len(ghosts), f"{len(snapped)} of {len(ghosts)}")
+            ghosts.append((cell, [k for k in dots if frame256.owner[k] == 0]))
+    wrong256 = [(cell, frame256.cell_colour[cell], _ink_mean(frame256, dots))
+                for cell, dots in ghosts
+                if max(abs(a - b) for a, b in zip(frame256.cell_colour[cell],
+                                                  _ink_mean(frame256, dots))) > 1]
+    check("in 256-colour mode a host stick crossing a QM ball keeps its exact clamped mean",
+          ghosts and not wrong256, f"{len(ghosts)} cells; {wrong256[:3]}")
+    wrong_tc = [(cell, frame_tc.cell_colour[cell], _ink_mean(frame_tc, dots))
+                for cell, dots in ghosts
+                if max(abs(a - b) for a, b in zip(frame_tc.cell_colour[cell],
+                                                  _ink_mean(frame_tc, dots))) > 4]
+    check("in truecolour mode it stays within step-8 rounding of its ghosted mean",
+          ghosts and not wrong_tc, f"{len(ghosts)} cells; {wrong_tc[:3]}")
+    red_tinted = [cell for cell, _dots in ghosts
+                  if frame_tc.cell_colour[cell][0] > frame_tc.cell_colour[cell][1]]
+    check("and the ghost carries the red host oxygen tint over neutral grey carbon",
+          ghosts and len(red_tinted) == len(ghosts),
+          f"{len(red_tinted)} of {len(ghosts)}")
 
 
 def test_a_stick_only_cell_keeps_the_sticks_colour():
-    print("\n#188: a cell whose ink is bond sticks only keeps the stick's own colour")
-    from chemchi.core.geometry import BALL_BOND_RGB, View, element_color
+    print("\nin CPK a single-bond stick-only cell keeps its half-coloured shaded "
+          "cylinder colour")
+    from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
     pair = [("C", 0.0, -0.75, 0.0), ("O", 0.0, 0.75, 0.0)]
@@ -2201,66 +2213,79 @@ def test_a_stick_only_cell_keeps_the_sticks_colour():
         dots = _cell_dot_indices(frame, cell)
         if dots and all(frame.dots.kind[k] == geometry_text._STICK for k in dots):
             sticks.append((cell, dots))
-    wrong = [(cell, frame.cell_colour[cell], _ink_mean(frame, dots))
-             for cell, dots in sticks
-             if frame.cell_colour[cell] != _ink_mean(frame, dots)]
-    check("a bond-only cell keeps the mean of its own stick dots",
-          sticks and not wrong, f"{len(sticks)} cells; {wrong[:3]}")
-    off_ladder = []
+    wrong = []
+    c_half = []
+    o_half = []
     for cell, dots in sticks:
-        owner = frame.owner[next(k for k in dots if frame.owner[k] is not None)]
-        tones = tone_ramp(element_color(pair[owner][0], frame.background))
-        if frame.cell_colour[cell] not in tones:
-            off_ladder.append(cell)
-    check("and it is the stick's grey, not a tone on its owner's ladder",
-          sticks and len(off_ladder) == len(sticks)
-          and frame.cell_colour[sticks[0][0]] == BALL_BOND_RGB,
-          f"{len(off_ladder)} of {len(sticks)}")
+        owner = frame.owner[dots[0]]
+        sr = sum(frame.colour[k][0] for k in dots)
+        sg = sum(frame.colour[k][1] for k in dots)
+        sb = sum(frame.colour[k][2] for k in dots)
+        sf = sum(frame.dots.fog[k] for k in dots)
+        sum_spec = sum(frame.dots.spec[k] for k in dots)
+        max_spec = max(frame.dots.spec[k] for k in dots)
+        want = geometry_text._cell_final_colour(
+            sr, sg, sb, sf, sum_spec, max_spec, len(dots),
+            frame.background, True, cell % frame.width, cell // frame.width,
+            True, False)
+        if frame.cell_colour[cell] != want:
+            wrong.append((cell, frame.cell_colour[cell], want))
+        (c_half if owner == 0 else o_half).append(frame.cell_colour[cell])
+    check("every bond-only cell matches its shaded stick dots",
+          sticks and not wrong, f"{len(sticks)} cells; {wrong[:3]}")
+    check("and the CPK bond is half-coloured (grey on C, reddish on O)",
+          bool(c_half) and bool(o_half)
+          and all(abs(c[0] - c[1]) <= 8 for c in c_half)
+          and all(o[0] > o[1] + 20 for o in o_half),
+          f"C={c_half[:2]} O={o_half[:2]}")
 
 
 def test_text_fog_mixes_by_depth_third():
-    print("\nfog is three bins of the framing sphere, mixing toward the background")
+    print("\nfog fades smoothly with depth across the framing sphere toward the background")
     from chemchi.core.geometry import FOG, HOST_FOG, HOST_FOG_POWER, View, element_color
     from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False)
     atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]
     frame = geometry_text.render_dots(atoms, 30, 15, view)
-
-    def drawn_colour(i):
-        return max((frame.colour[k] for k in range(len(frame.owner))
-                    if frame.owner[k] == i and frame.ink[k]
-                    and frame.dots.kind[k] == geometry_text._RING),
-                   key=sum)
-
-    def expected(element, step, fog=FOG, power=1.0):
-        rgb = element_color(element, view.background)
-        return geometry_text._mix(rgb, view.background, fog * step ** power)
-
-    for i, (element, step) in enumerate([("N", 5 / 6), ("O", 1 / 2), ("S", 1 / 6)]):
-        got, want = drawn_colour(i), expected(element, step)
-        check(f"{element}: mixed {FOG * step:.2f} toward the background",
-              max(abs(g - w) for g, w in zip(got, want)) <= 1, f"{got} vs {want}")
-
     clear = geometry_text.render_dots(atoms, 30, 15, View(elev=0, azim=0, fog=False,
                                                           show_labels=False))
-    clear_ring = max((clear.colour[k] for k in range(len(clear.owner))
-                      if clear.owner[k] == 0 and clear.ink[k]
-                      and clear.dots.kind[k] == geometry_text._RING),
-                     key=sum)
-    check("with fog off nothing is mixed",
-          max(abs(g - w) for g, w in zip(clear_ring, element_color("N", view.background))) == 0)
+
+    def drawn_colour(f, i):
+        return max((f.colour[k] for k in range(len(f.owner))
+                    if f.owner[k] == i and f.ink[k]
+                    and f.dots.kind[k] == geometry_text._RING),
+                   key=sum)
+
+    centre = (0.0, 0.0, 0.0)
+    radius = max(math.dist(a[1:], centre) for a in atoms)
+    near, far = radius + 0.5, -(radius + 0.5)
+    for i, element in enumerate(("N", "O", "S")):
+        t = (near - frame.projected[i][2]) / (near - far)
+        amt = FOG * (t ** geometry_text._FOG_POWER)
+        got = drawn_colour(frame, i)
+        want = geometry_text._mix(drawn_colour(clear, i), view.background, amt)
+        check(f"{element}: mixed {amt:.2f} toward the background",
+              max(abs(g - w) for g, w in zip(got, want)) <= 1, f"{got} vs {want}")
+
+    check("with fog off every dot carries zero fog",
+          all(f == 0.0 for f in clear.dots.fog))
 
     multilayer = [("O", -3.0, 0.7, 0.0), ("O", -3.0, -0.7, 0.0), ("C", 3.0, 0.0, 0.0)]
     frame = geometry_text.render_dots(multilayer, 30, 15, view, {2})
     drawn = {frame.colour[k] for k in range(len(frame.owner))
              if frame.owner[k] in (0, 1) and frame.ink[k]}
     base = geometry_text._desaturate(element_color("O", view.background))
+    m_centre = (sum(a[1] for a in multilayer) / 3.0,
+                sum(a[2] for a in multilayer) / 3.0,
+                sum(a[3] for a in multilayer) / 3.0)
+    m_radius = max(math.dist(a[1:], m_centre) for a in multilayer)
+    m_near, m_far = m_radius + 0.5, -(m_radius + 0.5)
+    t_env = (m_near - frame.projected[0][2]) / (m_near - m_far)
     want = geometry_text._mix(base, view.background,
-                              HOST_FOG * (5 / 6) ** HOST_FOG_POWER)
-    check("an environment bond in the far third takes the host fog",
-          len(drawn) == 1
-          and max(abs(g - w) for g, w in zip(next(iter(drawn)), want)) <= 1,
+                              HOST_FOG * (t_env ** HOST_FOG_POWER))
+    check("an environment bond in the back takes smooth host fog",
+          drawn and max(abs(g - w) for g, w in zip(max(drawn, key=sum), want)) <= 1,
           f"{drawn} vs {want}")
 
     for fog in (True, False):
@@ -2271,8 +2296,8 @@ def test_text_fog_mixes_by_depth_third():
 
 
 def test_lit_atom_ring_shades_by_light_direction():
-    print("\n#578: filled atom 1-dot rings shade by projected light direction (steps 0..2), "
-          "while sub-1-dot specks stay base")
+    print("\nfilled atom 1-dot rings shade continuously by light direction with zero "
+          "specular, while sub-1-dot specks stay base")
     from chemchi.core.geometry import View, atom_radius, element_color
     from chemchi.shared import geometry_text
 
@@ -2286,55 +2311,40 @@ def test_lit_atom_ring_shades_by_light_direction():
     radius = atom_radius("C", "cpk", False) * frame.scale
     check("lone carbon has radius >= 9 dots", radius >= 9.0, f"{radius:.1f}")
     base = element_color("C", view.background)
-    tones = tone_ramp(base)
+    base_sum = sum(base)
     _inside, ring, (cx, cy) = _fill_disc(frame, 0, radius)
-    ring_steps = {k: _tone(frame.colour[k], tones) for k in ring}
-    check("(a) every _RING dot lies on steps {0, 1, 2} (never specular 3)",
-          ring and set(ring_steps.values()).issubset({0, 1, 2}),
-          f"{sorted(set(ring_steps.values()))}")
+    ring_luma = {k: sum(frame.colour[k]) / base_sum for k in ring}
+    check("(a) every _RING dot has zero specular and stays within diffuse range",
+          ring and all(frame.dots.spec[k] == 0.0 and 0.15 <= ring_luma[k] <= 1.0 + 1e-6
+                       for k in ring),
+          f"min={min(ring_luma.values()):.2f} max={max(ring_luma.values()):.2f}")
 
-    upper_left = [ring_steps[k] for k in ring
+    upper_left = [ring_luma[k] for k in ring
                   if (k % frame.dots_w - cx) < -0.3 * radius
                   and (k // frame.dots_w - cy) < -0.3 * radius]
-    lower_right = [ring_steps[k] for k in ring
+    lower_right = [ring_luma[k] for k in ring
                    if (k % frame.dots_w - cx) > 0.3 * radius
                    and (k // frame.dots_w - cy) > 0.3 * radius]
-    check("(b) upper-left ring reaches step 2 and lower-right reaches step 0",
-          upper_left and lower_right and 2 in upper_left and 0 in lower_right
-          and sum(upper_left) / len(upper_left) > sum(lower_right) / len(lower_right),
-          f"ul={upper_left[:5]} lr={lower_right[:5]}")
+    check("(b) upper-left ring is bright and lower-right ring is dark",
+          upper_left and lower_right and max(upper_left) > 0.85
+          and min(lower_right) < 0.40
+          and sum(upper_left) / len(upper_left) > sum(lower_right) / len(lower_right) + 0.35,
+          f"ul={sum(upper_left) / len(upper_left):.2f} lr={sum(lower_right) / len(lower_right):.2f}")
 
     tiny = geometry_text.render_dots(
         [("C", 0.0, 0.0, 0.0)], 2, 1,
         View(elev=0, azim=0, zoom=0.25, show_labels=False, fog=False))
     tiny_colours = [tiny.colour[k] for k in range(len(tiny.owner))
                     if tiny.owner[k] == 0 and tiny.ink[k]]
-    check("(c) sub-1-dot speck retains base step 2",
+    check("(c) sub-1-dot speck retains base colour",
           atom_radius("C", "cpk", False) * tiny.scale < 1.0
           and tiny_colours == [base], f"{tiny_colours}")
 
 
-def _test_dither_snap_expected(mean, tones, col, row):
-    bayer = ((-0.375, 0.125), (0.375, -0.125))
-    scored = sorted(((sum((m - t) ** 2 for m, t in zip(mean, tone)), i)
-                     for i, tone in enumerate(tones)), key=lambda item: item[0])
-    i0, i1 = scored[0][1], scored[1][1]
-    lo_i, hi_i = (i0, i1) if i0 < i1 else (i1, i0)
-    lo, hi = tones[lo_i], tones[hi_i]
-    dx, dy, dz = hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]
-    seg2 = dx * dx + dy * dy + dz * dz
-    if seg2 <= 1e-9:
-        return tones[scored[0][1]]
-    t = ((mean[0] - lo[0]) * dx + (mean[1] - lo[1]) * dy
-         + (mean[2] - lo[2]) * dz) / seg2
-    t = max(0.0, min(1.0, t))
-    return hi if t + bayer[row & 1][col & 1] * 0.5 >= 0.5 else lo
-
-
 def test_cell_space_bayer_dithering_smooths_transitions():
-    print("\n#578: 2x2 cell-space Bayer dithering keeps uniform cells exact, stays on "
-          "the 4-tone ladder, and splits transition bands across parities")
-    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View, atom_radius, element_color
+    print("\ntruecolour cells quantise smoothly to step-8, and 256-colour cells "
+          "use deterministic hue-safe 2x2 Bayer dithering strictly in 16..255")
+    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View, atom_radius
     from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
@@ -2343,62 +2353,61 @@ def test_cell_space_bayer_dithering_smooths_transitions():
     big_view = View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 60, 30, big_view)
     frame_again = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 60, 30, big_view)
-    check("(c) rendering twice is deterministic",
+    check("(a) rendering twice is deterministic",
           frame.cell_colour == frame_again.cell_colour
           and frame.to_text().plain == frame_again.to_text().plain)
 
-    base = element_color("C", view.background)
-    tones = tone_ramp(base)
-    uniform_wrong = []
-    off_ladder = []
-    dither_mismatch = []
-    flipped_to_hi = 0
-    flipped_to_lo = 0
-    for cell in range(frame.width * frame.height):
-        if not frame.cell_bits[cell]:
+    tc_colours = [frame.cell_colour[c] for c in range(frame.width * frame.height)
+                  if frame.cell_bits[c]]
+    check("(b) truecolour cells quantise to step-8 with smooth continuous range",
+          len(set(tc_colours)) >= 12
+          and all(all(ch % 8 == 0 or ch == 255 for ch in col) for col in tc_colours),
+          f"{len(set(tc_colours))} distinct tones")
+
+    frame256 = geometry_text.render_dots(
+        [("C", 0.0, 0.0, 0.0)], 60, 30, big_view, truecolour=False)
+    flipped_hi = flipped_lo = 0
+    bad_idx = []
+    for cell in range(frame256.width * frame256.height):
+        if not frame256.cell_bits[cell]:
             continue
-        dots = _cell_dot_indices(frame, cell)
-        got = frame.cell_colour[cell]
-        step = _tone(got, tones)
-        if step is None:
-            off_ladder.append((cell, got))
-        dot_steps = {_tone(frame.colour[k], tones) for k in dots}
-        if len(dot_steps) == 1:
-            t_idx = next(iter(dot_steps))
-            if t_idx is not None and step != t_idx:
-                uniform_wrong.append((cell, step, t_idx))
-        else:
-            mean = _ink_mean(frame, dots)
-            col, row = cell % frame.width, cell // frame.width
-            want = _test_dither_snap_expected(mean, tones, col, row)
-            if got != want:
-                dither_mismatch.append((cell, col & 1, row & 1, got, want))
-            hard = _nearest_tone(mean, tones)
-            if hard != want:
-                if _tone(want, tones) > _tone(hard, tones):
-                    flipped_to_hi += 1
-                else:
-                    flipped_to_lo += 1
-    check("(a) every cell sits strictly on the 4-tone ladder",
-          not off_ladder, f"{off_ladder[:3]}")
-    check("(b) uniform-tone cells never flip",
-          not uniform_wrong, f"{uniform_wrong[:3]}")
-    check("(c) every cell matches deterministic 2x2 Bayer snap",
-          not dither_mismatch, f"{dither_mismatch[:3]}")
-    check("(c) mid-band transition cells dither both ways across 2x2 parities",
-          flipped_to_hi > 0 and flipped_to_lo > 0,
-          f"hi={flipped_to_hi}, lo={flipped_to_lo}")
+        dots = _cell_dot_indices(frame256, cell)
+        sr = sum(frame256.colour[k][0] for k in dots)
+        sg = sum(frame256.colour[k][1] for k in dots)
+        sb = sum(frame256.colour[k][2] for k in dots)
+        sf = sum(frame256.dots.fog[k] for k in dots)
+        sum_spec = sum(frame256.dots.spec[k] for k in dots)
+        max_spec = max(frame256.dots.spec[k] for k in dots)
+        got = frame256.cell_colour[cell]
+        idx, qrgb = geometry_text._quant240(got)
+        if not (16 <= idx <= 255):
+            bad_idx.append((cell, idx, got))
+        # Compare dithered quantised luminance against undithered quantisation
+        undith = geometry_text._cell_final_colour(
+            sr, sg, sb, sf, sum_spec, max_spec, len(dots),
+            frame256.background, False, 0, 0, True, False)
+        _, q_undith = geometry_text._quant240(undith)
+        if sum(qrgb) > sum(q_undith):
+            flipped_hi += 1
+        elif sum(qrgb) < sum(q_undith):
+            flipped_lo += 1
+    check("(c) 256-colour mode stays strictly in fixed indices 16..255",
+          not bad_idx, f"{bad_idx[:3]}")
+    check("(d) 2x2 Bayer dithering splits transition bands both upward and downward",
+          flipped_hi > 0 and flipped_lo > 0,
+          f"hi={flipped_hi}, lo={flipped_lo}")
 
     grouped = geometry_text.render_dots(
         [("C", 0.0, 0.0, 0.0)], 60, 30,
         View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False,
              group=frozenset({0})))
-    tinted = tuple(geometry_text._mix(tone, GROUP_RGB, GROUP_TINT) for tone in tones)
-    bad_group = [cell for cell in range(grouped.width * grouped.height)
-                 if grouped.cell_bits[cell]
-                 and _tone(grouped.cell_colour[cell], tinted) is None]
-    check("(a) grouped cells sit strictly on the tinted 4-tone ladder",
-          not bad_group, f"{bad_group[:3]}")
+    tinted_cells = [grouped.cell_colour[c] for c in range(grouped.width * grouped.height)
+                    if grouped.cell_bits[c]]
+    check("(e) grouped cells shift toward GROUP_RGB in step-8 truecolour",
+          tinted_cells
+          and all(all(ch % 8 == 0 or ch == 255 for ch in col) for col in tinted_cells)
+          and any(col[0] > col[1] and col[2] > col[1] for col in tinted_cells),
+          f"{tinted_cells[:3]} vs {GROUP_RGB} ({GROUP_TINT})")
 
 
 def test_an_xtb_and_a_crest_report():
