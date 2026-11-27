@@ -19,6 +19,10 @@ from .geometry import bond_limit
 # grid that still reached the saddle in a few OptTS cycles.
 GRID_STEP = 0.15
 
+# A 2D grid runs two-pass coarse-to-fine only when both axes exceed this
+# point count; 1D grids and short axes run uniform GRID_STEP directly.
+COARSE_MIN_POINTS = 5
+
 # How far past the covalent sum the approach axis ends. The bond rule's
 # 1.2 x radii limit is inside this for most heavy pairs, so a driver counts as
 # formed at its axis end whatever its elements are.
@@ -302,6 +306,44 @@ def product_region(axes: list, geometries: list, elements: list) -> list:
     return found
 
 
+def should_use_coarse(axes: list) -> bool:
+    """Whether a grid qualifies for two-pass coarse-to-fine scanning: a 2D
+    grid whose axes are both longer than `COARSE_MIN_POINTS`."""
+    return len(axes) == 2 and all(axis["points"] > COARSE_MIN_POINTS for axis in axes)
+
+
+def coarse_indices(points: int) -> list[int]:
+    """The 0-based fine-grid indices sampled in Pass 1 (every second point,
+    always including the axis end)."""
+    if points <= 2:
+        return list(range(points))
+    indices = list(range(0, points, 2))
+    if indices[-1] != points - 1:
+        indices.append(points - 1)
+    return indices
+
+
+def coarse_axis(axis: dict) -> dict:
+    """A copy of `axis` with its point count reduced to the Pass 1 coarse mesh."""
+    return {**axis, "points": len(coarse_indices(axis["points"]))}
+
+
+def refinement_rows(coarse_rows: list[int], peak_coarse_rows: list[int],
+                    total_rows: int) -> list[int]:
+    """The fine outer-row indices in the ±1 coarse-cell (±0.30 A) band around
+    each viable coarse peak."""
+    needed: set[int] = set()
+    last_c = len(coarse_rows) - 1
+    for cr in peak_coarse_rows:
+        if cr < 0 or cr > last_c:
+            continue
+        lo = coarse_rows[max(0, cr - 1)]
+        hi = coarse_rows[min(last_c, cr + 1)]
+        for row in range(max(0, lo), min(total_rows - 1, hi) + 1):
+            needed.add(row)
+    return sorted(needed)
+
+
 def _neighbours(point: tuple, rows: int, columns: int):
     row, column = point
     for other in ((row - 1, column), (row + 1, column),
@@ -310,35 +352,47 @@ def _neighbours(point: tuple, rows: int, columns: int):
             yield other
 
 
-def bottleneck(energies: list, product: set) -> list | None:
-    """The lowest-maximum path from the start point to the product region over
-    the grid's 4-neighbour graph, as its list of points, or None when no path
-    reaches the region. None entries in `energies` are not computed points and
-    count as above every energy."""
+def _trace_path(parent: dict[tuple[int, int], tuple[int, int] | None],
+                end: tuple[int, int]) -> list[tuple[int, int]]:
+    path: list[tuple[int, int]] = []
+    cur: tuple[int, int] | None = end
+    while cur is not None:
+        path.append(cur)
+        cur = parent[cur]
+    return list(reversed(path))
+
+
+def bottleneck_between(energies: list, starts: set[tuple[int, int]],
+                       targets: set[tuple[int, int]]) -> list | None:
+    """The lowest-maximum path from any point in `starts` to any point in
+    `targets` over the grid's 4-neighbour graph, or None when unreachable.
+    None entries in `energies` count as infinite energy."""
     rows = len(energies)
     columns = len(energies[0]) if rows else 0
-    if not rows or not columns or (0, 0) not in _points_set(rows, columns):
+    if not rows or not columns or not starts or not targets:
         return None
-    start = (0, 0)
+    valid_starts = sorted(starts & _points_set(rows, columns))
+    if not valid_starts:
+        return None
 
-    def energy(point):
+    def energy(point: tuple[int, int]) -> float:
         value = energies[point[0]][point[1]]
         return math.inf if value is None else value
 
     best = [[math.inf] * columns for _ in range(rows)]
-    best[0][0] = energy(start)
-    parent: dict = {start: None}
-    queue = [(best[0][0], start)]
+    parent: dict[tuple[int, int], tuple[int, int] | None] = {}
+    queue: list[tuple[float, tuple[int, int]]] = []
+    for start in valid_starts:
+        val = energy(start)
+        best[start[0]][start[1]] = val
+        parent[start] = None
+        heapq.heappush(queue, (val, start))
     while queue:
         found, point = heapq.heappop(queue)
         if found > best[point[0]][point[1]]:
             continue
-        if point in product:
-            path = []
-            while point is not None:
-                path.append(point)
-                point = parent[point]
-            return list(reversed(path))
+        if point in targets:
+            return _trace_path(parent, point)
         for other in _neighbours(point, rows, columns):
             candidate = max(found, energy(other))
             if candidate < best[other[0]][other[1]]:
@@ -346,6 +400,14 @@ def bottleneck(energies: list, product: set) -> list | None:
                 parent[other] = point
                 heapq.heappush(queue, (candidate, other))
     return None
+
+
+def bottleneck(energies: list, product: set) -> list | None:
+    """The lowest-maximum path from the start point to the product region over
+    the grid's 4-neighbour graph, as its list of points, or None when no path
+    reaches the region. None entries in `energies` are not computed points and
+    count as above every energy."""
+    return bottleneck_between(energies, {(0, 0)}, product)
 
 
 def _points_set(rows: int, columns: int) -> set:
@@ -407,6 +469,56 @@ def guesses(energies: list, product: set, *,
             break
         blocked.add(point)
         blocked.update(_neighbours(point, rows, columns))
+    return found
+
+
+def refined_guesses(sub_matrix: list, sub_product: set,
+                    band: tuple[list[int], int], *,
+                    above: Callable[[float], bool] | None = None,
+                    limit: int = GUESSES_PER_GRID) -> list:
+    """Extract fine-grid TS guesses from a Pass 2 ridge-refinement band
+    (`sub_matrix` corresponding to `band = (row_indices, total_rows)`),
+    mapping each guess point and path back to full-grid `(row, column)`."""
+    row_indices, total_rows = band
+    rows = len(sub_matrix)
+    columns = len(sub_matrix[0]) if rows else 0
+    if not rows or not columns:
+        return []
+    starts = ({(0, 0)} if row_indices[0] == 0
+              else {(0, col) for col in range(columns)
+                    if sub_matrix[0][col] is not None})
+    targets = (set(sub_product) if sub_product
+               else ({(rows - 1, col) for col in range(columns)
+                      if sub_matrix[rows - 1][col] is not None}
+                     if row_indices[-1] < total_rows - 1 else set()))
+    if not starts or not targets:
+        return []
+    found: list[dict] = []
+    blocked: set[tuple[int, int]] = set()
+    seen: set[tuple[int, int]] = set()
+    for _attempt in range(limit):
+        path = bottleneck_between(_blocked(sub_matrix, blocked), starts, targets)
+        if path is None:
+            break
+        top = max(path, key=lambda pt: (
+            math.inf if sub_matrix[pt[0]][pt[1]] is None
+            else sub_matrix[pt[0]][pt[1]], path.index(pt)))
+        mapped = (row_indices[top[0]], top[1])
+        if mapped == (0, 0) or mapped in seen:
+            break
+        seen.add(mapped)
+        energy = sub_matrix[top[0]][top[1]]
+        is_above = bool(above is not None and above(energy))
+        found.append({
+            "point": mapped,
+            "path": [(row_indices[r], c) for r, c in path],
+            "energy": energy,
+            "above_ceiling": is_above,
+        })
+        if is_above:
+            break
+        blocked.add(top)
+        blocked.update(_neighbours(top, rows, columns))
     return found
 
 

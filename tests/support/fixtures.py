@@ -1032,7 +1032,7 @@ if "--version" in args:
     print("   * xtb version 6.7.0 (fake, route)")
     sys.exit(0)
 here = os.path.basename(os.getcwd())
-if here.startswith("row-") or os.path.basename(os.path.dirname(os.getcwd())) != "scans":
+if here.startswith(("row-", "coarse-row-")) or os.path.basename(os.path.dirname(os.getcwd())) != "scans":
     here = os.path.basename(os.path.dirname(os.getcwd()))
 if os.environ.get("ROUTE_SCAN_HANG") == here:
     marker = os.environ.get("ROUTE_SCAN_HANG_MARKER")
@@ -1087,7 +1087,7 @@ if "--input" in args:
         # A grid's long-donor rescan: `<grid>/long-donor[/row-N]`.
         at = parts.index("long-donor")
         here = "/".join(parts[at - 1:])
-    elif here.startswith("row-"):
+    elif here.startswith(("row-", "coarse-row-")):
         here = os.path.basename(os.path.dirname(os.getcwd())) + "/" + here
     elif os.path.basename(os.path.dirname(os.getcwd())) != "scans":
         here = os.path.basename(os.path.dirname(os.getcwd()))
