@@ -110,10 +110,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="with --ts: run both OptTS stages and stop at the merge, "
                         "marking its saddles unverified")
     p.add_argument("--no-early-stop", action="store_true",
-                   help="with --ts: run every planned grid without adaptive early "
-                        "stopping (default stops after a dry streak with no new "
-                        "low first-step basin; rerun with --no-early-stop to "
-                        "finish the rest)")
+                   help="with --ts: run every planned grid and every start "
+                        "without adaptive wave stopping or conditional extra "
+                        "starts (default skips extra starts when start 0 has "
+                        "no peak or lies above the ceiling and stops after a "
+                        "dry streak with no new low first-step basin)")
     p.add_argument("--orca", metavar="PATH",
                    help="the ORCA binary (default: $CHEMCHI_ORCA, or the env "
                         "file, else orca on PATH)")
@@ -178,6 +179,24 @@ def _status_is_finding(row: dict) -> bool:
                                       or row["stage"].startswith(SAME_DRIVERS))
 
 
+def _grid_status_line(grid: dict) -> str:
+    """One grid's text line in `explore --status`."""
+    if grid.get("skipped"):
+        return f"grid {grid['name']}: skipped (start 0 above ceiling or no peak)"
+    if grid.get("guess") is not None:
+        guess = f"guess {grid['guess']}"
+    elif grid.get("above_ceiling"):
+        guess = "stopped early"
+    else:
+        guess = "no peak"
+    above = " \u00b7 above the ceiling" if grid.get("above_ceiling") else ""
+    attempts = (f" \u00b7 {grid['attempts']} attempts"
+                if (grid.get("attempts") or 0) > 1 else "")
+    return (f"grid {grid['name']}: {grid.get('computed', 0)} computed, "
+            f"{grid.get('not_computed', 0)} not computed \u00b7 {guess}"
+            f"{above}{attempts}")
+
+
 def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0912
                   show_all: bool = False,
                   folder=None) -> list:
@@ -230,19 +249,7 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
         lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
                      f"reactions: {counts.get('reactions', 0)}")
         for grid in counts.get("grids") or []:
-            if grid.get("guess") is not None:
-                guess = f"guess {grid['guess']}"
-            elif grid.get("above_ceiling"):
-                guess = "stopped early"
-            else:
-                guess = "no peak"
-            above = " \u00b7 above the ceiling" if grid.get("above_ceiling") else ""
-            attempts = (f" \u00b7 {grid['attempts']} attempts"
-                        if (grid.get("attempts") or 0) > 1 else "")
-            lines.append(
-                f"grid {grid['name']}: {grid.get('computed', 0)} computed, "
-                f"{grid.get('not_computed', 0)} not computed \u00b7 {guess}"
-                f"{above}{attempts}")
+            lines.append(_grid_status_line(grid))
         funnel = counts.get("funnel") or {}
         if funnel:
             lines.append(

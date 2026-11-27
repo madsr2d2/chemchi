@@ -1134,9 +1134,11 @@ options:
                         has only A
   --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
                         its saddles unverified
-  --no-early-stop       with --ts: run every planned grid without adaptive early
-                        stopping (default stops after a dry streak with no new low
-                        first-step basin; rerun with --no-early-stop to finish the rest)
+  --no-early-stop       with --ts: run every planned grid and every start without
+                        adaptive wave stopping or conditional extra starts (default
+                        skips extra starts when start 0 has no peak or lies above the
+                        ceiling and stops after a dry streak with no new low first-step
+                        basin)
   --orca PATH           the ORCA binary (default: $CHEMCHI_ORCA, or the env file, else
                         orca on PATH)
   --xtb PATH            the xtb binary (default: $CHEMCHI_XTB, or the env file, else xtb

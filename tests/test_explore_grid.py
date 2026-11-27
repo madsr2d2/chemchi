@@ -1982,7 +1982,9 @@ def test_the_stopping_row_is_the_third_row():
 
 
 def test_story_six_an_unfinished_second_grid_reads_waiting():
-    print("\nstory 6: two grids, one no peak and one unfinished, read waiting")
+    print("\nstory 6: two grids, one finished and one unfinished, read waiting "
+          "(and start 0 no-peak skips start 1 under a ceiling)")
+    import json
     import tempfile
     from pathlib import Path
 
@@ -1992,21 +1994,48 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
         for other in plan["grids"]:
             if other["answer"] != 1:
                 _finish_scan(folder, other)
-        _finish_scan(folder, first)
+        # When start 0 is still unfinished while start 1 finished, stage waits.
+        _finish_scan(folder, second)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
-        check("one finished grid with no peak and one unfinished reads waiting",
+        check("start 1 finished with start 0 unfinished reads grids waiting",
               code == 0 and stage == "grids waiting",
               f"{code} {stage} {(err or '')[-200:]}")
-        _finish_scan(folder, second)
+        # Once start 0 also finishes with no peak, stage reads no peak.
+        _finish_scan(folder, first)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
         check("both finished with no peak reads no peak",
               code == 0 and stage == "no peak",
+              f"{code} {stage} {(err or '')[-200:]}")
+        # Removing start 1's grid.json leaves start 0 finished as no peak under
+        # a ceiling: #564 marks start 1 skipped so stage still reads no peak.
+        second_name = exshared.scan_folder_name(second)
+        (folder / "scans" / second_name / "grid.json").unlink()
+        code, status, err = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        stage = (status or {}).get("candidates", [{}])[0].get("stage")
+        second_fact = next(
+            (g for g in (status or {}).get("grids") or []
+             if g["name"] == second_name), {})
+        check("start 0 no-peak under a ceiling skips start 1 and reads no peak",
+              code == 0 and stage == "no peak"
+              and second_fact.get("skipped") is True,
+              f"{code} {stage} {second_fact} {(err or '')[-200:]}")
+        # Without a ceiling (--mapped), start 1 is never skipped and waits.
+        plan["ceiling"] = None
+        (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
+        code, status, err = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        stage = (status or {}).get("candidates", [{}])[0].get("stage")
+        check("without a ceiling, an unfinished second grid still reads waiting",
+              code == 0 and stage == "grids waiting",
               f"{code} {stage} {(err or '')[-200:]}")
 
 

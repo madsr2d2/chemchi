@@ -289,15 +289,54 @@ def above_ceiling(tree: Path | str, grids: list, ceiling: float | None,
     return found
 
 
-def grid_facts(tree: Path | str, grids: list) -> list:
+def skipped_extra_grids(tree: Path | str, grids: list,
+                        ceiling: float | None) -> set[str]:
+    """Extra-start grids (start 1+) skipped by conditional starts because their
+    Candidate's first start finished cleanly with no peak or above the ceiling.
+    Returns an empty set when `ceiling` is None; any extra start that already
+    ran (e.g. under `--no-early-stop`) is never marked skipped."""
+    if ceiling is None or not grids:
+        return set()
+    by_answer: dict[int, list[dict]] = {}
+    for grid in grids:
+        answer = grid.get("answer")
+        if answer is None:
+            continue
+        by_answer.setdefault(int(answer), []).append(grid)
+    skipped: set[str] = set()
+    for group in by_answer.values():
+        if len(group) <= 1:
+            continue
+        first_name = scan_folder_name(group[0])
+        first_rec = grid_record(tree, first_name)
+        if first_rec is None or _scan_failed(tree, first_name):
+            continue
+        first_promising = (
+            first_rec.get("guess") is not None
+            and not first_rec.get("above_ceiling")
+            and not _stopped_early(tree, first_name)
+        )
+        if first_promising:
+            continue
+        for extra in group[1:]:
+            extra_name = scan_folder_name(extra)
+            if (not _scan_ended(tree, extra_name)
+                    and not (Path(tree) / "scans" / extra_name / "scan").exists()):
+                skipped.add(extra_name)
+    return skipped
+
+
+def grid_facts(tree: Path | str, grids: list,
+               ceiling: float | None = None) -> list:
     """Each grid's computed and not-computed points, its guess, whether the
     guess is above the ceiling and how many attempts it ran, as `--status`
     reports it."""
+    skipped = skipped_extra_grids(tree, grids, ceiling)
     facts = []
     for grid in grids:
         name = scan_folder_name(grid)
         record = grid_record(tree, name) or {}
-        facts.append({
+        fact = {
             "name": name,
             "computed": record.get("computed", 0),
             "not_computed": record.get("not_computed", 0),
@@ -307,7 +346,10 @@ def grid_facts(tree: Path | str, grids: list) -> list:
             "above_ceiling": bool(record.get("above_ceiling"))
             or _stopped_early(tree, name),
             "attempts": attempt_count(Path(tree) / "scans" / name),
-        })
+        }
+        if name in skipped:
+            fact["skipped"] = True
+        facts.append(fact)
     return facts
 
 
@@ -786,7 +828,7 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
         "solvent": plan.solvent,
     }
     counts["scans"] = counts["plan"]["grids"]
-    counts["grids"] = grid_facts(tree, plan.grids or [])
+    counts["grids"] = grid_facts(tree, plan.grids or [], plan.ceiling)
     if saddles is None:
         saddles = read_saddles(tree, _kept(tree, document, plan))
     counts["saddles"] = saddles
@@ -916,7 +958,8 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                      members: dict,
                      ranks: dict | None = None,
                      marks: dict | None = None,
-                     above: set | None = None) -> dict:
+                     above: set | None = None,
+                     skipped: set | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
@@ -935,6 +978,10 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
         ranks = answer_ranks(document, all_scans, answers)
     scans = [scan for scan in all_scans
              if ranks.get(scan_folder_name(scan)) == rank]
+    if skipped is None:
+        skipped = skipped_extra_grids(tree, all_scans, plan.ceiling)
+    active_scans = [scan for scan in scans
+                    if scan_folder_name(scan) not in skipped]
     guesses = [scan for scan in scans
                if (has_standard_attempt(Path(tree) / "scans"
                                         / scan_folder_name(scan))
@@ -945,7 +992,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
     if not scans:
         stage = "not planned"
     elif not all(_scan_ended(tree, scan_folder_name(scan))
-                 for scan in scans):
+                 for scan in active_scans):
         # A scan not yet ended never started or is in flight: no job died,
         # so a crashed route's scans still wait. A route
         # that is running or stopped keeps precedence over the scan kind.
@@ -957,17 +1004,17 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
         else:
             stage = "grids waiting"
     elif not guesses:
-        failed = [scan for scan in scans
+        failed = [scan for scan in active_scans
                   if _scan_failed(tree, scan_folder_name(scan))]
         # Every grid has ended, so the route's owner no longer decides the
         # stage: a died grid reads as failed whether or not the route runs on.
         # A grid the early stop cut with no guess has its lowest path above
         # the ceiling plus the margin: it is above the ceiling, not a grid
         # that found no peak.
-        ceilinged = (above or set()) | {scan_folder_name(scan) for scan in scans
+        ceilinged = (above or set()) | {scan_folder_name(scan) for scan in active_scans
                              if _stopped_early(tree, scan_folder_name(scan))}
         if ceilinged and all(scan_folder_name(scan) in ceilinged
-                             for scan in scans):
+                             for scan in active_scans):
             stage = "above the ceiling"
         elif failed:
             # A grid whose xtb scan ended in error, or wrote no frame, is a
@@ -1090,10 +1137,11 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
         counts["pool"] = pool_record(tree, source, poses=pool_members)
     counts["saddles"] = [saddle.as_dict()
                          for saddle in counts.get("saddles") or []]
+    skipped = skipped_extra_grids(tree, all_scans, plan.ceiling)
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
-                         members=members, above=above)
+                         members=members, above=above, skipped=skipped)
         for candidate in document.candidates]
     _mark_same_drivers(document, counts["candidates"], set(ranks.values()))
     return counts

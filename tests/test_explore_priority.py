@@ -251,6 +251,125 @@ def test_wave_scopes_long_donor_and_sizes_waves_for_cores():
               len(run.guesses["g1"]) == 2, f"{len(run.guesses['g1'])}")
 
 
+def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides():
+    print("\n#564: conditional extra starts gate on start 0 and --no-early-stop overrides")
+    import json
+    import tempfile
+
+    from chemchi.core import explore_status as exstatus
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        doc = as_candidates({
+            "schema": 1,
+            "partners": [{"label": "A", "elements": ["C", "O"], "bonds": [[0, 1]], "smiles": "C=O"}],
+            "candidates": [{"rank": r, "changes": [], "products": []} for r in (1, 2, 3, 4)],
+        })
+        # 4 Candidates, each with 2 starts:
+        #   c1: start 0 has guess under ceiling -> start 1 runs
+        #   c2: start 0 has no peak -> start 1 skipped
+        #   c3: start 0 is above ceiling -> start 1 skipped
+        #   c4: start 0 failed -> start 1 runs as fallback
+        grids = []
+        for r in (1, 2, 3, 4):
+            for s in (1, 2):
+                name = f"c{r}_s{s}"
+                grids.append({
+                    "name": name, "folder": name, "answer": r, "start": f"s{s}",
+                    "axes": [{"points": 5}], "atoms": [0, 1], "changes": [], "consequences": [],
+                })
+        plan = Plan(schema=8, solvent="water", ceiling=150.0, starts=2, pool={},
+                    poses=[], aligned=[], grids=grids, conformers=None, crest={})
+        outcomes = {
+            "c1_s1": {"guess": [0, 2], "above_ceiling": False, "failed": False},
+            "c2_s1": {"guess": None, "above_ceiling": False, "failed": False},
+            "c3_s1": {"guess": [0, 3], "above_ceiling": True, "failed": False},
+            "c4_s1": {"guess": None, "above_ceiling": False, "failed": True},
+        }
+
+        def make_run(no_early_stop: bool, ceiling: float | None = 150.0) -> exroute.RouteRun:
+            p = Plan(schema=8, solvent="water", ceiling=ceiling, starts=2, pool={},
+                     poses=[], aligned=[], grids=grids, conformers=None, crest={})
+            run = exroute.RouteRun(exroute.RouteInputs(
+                arm=exroute.Arm(None, {}), tree=tree, env={}, document=doc,
+                plan=p, binaries={}, cores=2, no_early_stop=no_early_stop))
+            run.entries = list(grids)
+
+            def fake_grid(entry):
+                name = entry["folder"]
+                out = outcomes.get(name, {"guess": None, "above_ceiling": False, "failed": False})
+                folder = tree / "scans" / name
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "grid.json").write_text(json.dumps({
+                    "schema": 1, "name": name, "start": entry["start"],
+                    "computed": 5, "not_computed": 0,
+                    "e_stop": None, "rows": [],
+                    "guess": out["guess"], "above_ceiling": out["above_ceiling"],
+                    "guesses": [], "failed": out["failed"],
+                    "failure": "xtb died" if out["failed"] else None,
+                }))
+                run.grid_data[name] = {
+                    "computed": 5, "not_computed": 0, "e_stop": None,
+                    "guesses": [], "guess": out["guess"], "path": [],
+                    "above_ceiling": out["above_ceiling"], "failed": out["failed"],
+                }
+
+            run.run_grid = fake_grid  # type: ignore[method-assign]
+            return run
+
+        run = make_run(no_early_stop=False)
+        ran = [e["folder"] for e in run._run_group_grids(run._driver_groups())]
+        run._note_skipped_starts()
+        check("default --ts runs start 1 for promising (c1) and failed (c4) and skips no-peak (c2) and above-ceiling (c3)",
+              set(ran) == {"c1_s1", "c2_s1", "c3_s1", "c4_s1", "c1_s2", "c4_s2"}
+              and run.skipped_extra_starts == 2 and run.total_extra_starts == 4,
+              f"ran={ran} skipped={run.skipped_extra_starts}/{run.total_extra_starts}")
+        check("conditional-starts note names --no-early-stop",
+              any("conditional starts: skipped 2 of 4" in n and "--no-early-stop" in n
+                  for n in run.notes),
+              f"{run.notes}")
+
+        # Status derives skipped extra starts from start 0's grid.json with no fake grid.json.
+        check("skipped extra starts wrote no grid.json",
+              not (tree / "scans" / "c2_s2" / "grid.json").exists()
+              and not (tree / "scans" / "c3_s2" / "grid.json").exists())
+        facts = {f["name"]: f for f in exstatus.grid_facts(tree, grids, 150.0)}
+        check("grid_facts marks c2_s2 and c3_s2 as skipped and leaves others unskipped",
+              facts["c2_s2"].get("skipped") is True
+              and facts["c3_s2"].get("skipped") is True
+              and "skipped" not in facts["c1_s2"]
+              and "skipped" not in facts["c4_s2"],
+              f"{facts}")
+        above = exstatus.above_ceiling(tree, grids, 150.0)
+        skipped = exstatus.skipped_extra_grids(tree, grids, 150.0)
+        row_c2 = exstatus.route_status_row(
+            tree, doc, plan, doc.candidates[1],
+            saddles=[], answers={}, members={}, above=above, skipped=skipped)
+        row_c3 = exstatus.route_status_row(
+            tree, doc, plan, doc.candidates[2],
+            saddles=[], answers={}, members={}, above=above, skipped=skipped)
+        check("skipped Candidates read no peak / above the ceiling instead of grids waiting",
+              row_c2["stage"] == "no peak" and row_c3["stage"] == "above the ceiling",
+              f"c2={row_c2['stage']} c3={row_c3['stage']}")
+
+        # Ceiling=None (--mapped) never skips extra starts.
+        run_no_ceil = make_run(no_early_stop=False, ceiling=None)
+        ran_nc = [e["folder"] for e in run_no_ceil._run_group_grids(run_no_ceil._driver_groups())]
+        check("ceiling=None runs every start unconditionally",
+              len(ran_nc) == 8, f"{ran_nc}")
+
+        # Clean skipped grid.json written by ceiling=None test, then verify --no-early-stop runs them.
+        for name in ("c2_s2", "c3_s2"):
+            (tree / "scans" / name / "grid.json").unlink(missing_ok=True)
+        run_all = make_run(no_early_stop=True)
+        ran_all = [e["folder"] for e in run_all._run_group_grids(run_all._driver_groups())]
+        check("--no-early-stop runs every planned start including previously skipped ones",
+              set(ran_all) == {g["folder"] for g in grids}
+              and (tree / "scans" / "c2_s2" / "grid.json").is_file()
+              and (tree / "scans" / "c3_s2" / "grid.json").is_file(),
+              f"{ran_all}")
+
+
 def suite_tmpdir_path() -> str:
     return os.environ.get("TMPDIR", "/tmp")
 
@@ -261,6 +380,7 @@ TESTS = [
     "test_order_grids_groups_starts_of_each_driver_set_in_priority_order",
     "test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop",
     "test_wave_scopes_long_donor_and_sizes_waves_for_cores",
+    "test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides",
 ]
 SLOW_TESTS: list[str] = []
 BLACK_BOX_TESTS: list[str] = []

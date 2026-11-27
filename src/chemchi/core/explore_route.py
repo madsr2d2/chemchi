@@ -508,6 +508,8 @@ class RouteRun:
         self.ran_scans: set = set()
         self.long_donor_done: set = set()
         self.early_stopped: dict | None = None
+        self.skipped_extra_starts: int = 0
+        self.total_extra_starts: int = 0
 
     def kept_set(self):
         """Every Candidate the document names and every scan the plan lists:
@@ -525,31 +527,86 @@ class RouteRun:
                 groups = self._driver_groups()
                 if self._use_early_stop(groups):
                     self._run_waves(groups)
+                    self._note_skipped_starts()
                     return self.result()
-                self._run_grids(self.entries)
+                self._run_group_grids(groups)
                 self._run_stage_phase(sorted(self.guesses))
                 self._fold_passes()
                 if self.no_irc:
                     self._record_unverified()
+                    self._note_skipped_starts()
                     return self.result()
                 self._run_irc_phase()
                 self._run_unchanged_rounds()
                 self._run_long_donor_phase()
+                self._note_skipped_starts()
                 return self.result()
             finally:
                 self._finish()
 
-    def _driver_groups(self) -> list[list[dict]]:
+    def _driver_groups(self, entries: list[dict] | None = None) -> list[list[dict]]:
         """Planned grids grouped by answering Candidate rank in plan order."""
         groups: dict[int, list[dict]] = {}
         order: list[int] = []
-        for entry in self.entries:
+        for entry in (self.entries if entries is None else entries):
             rank = entry["answer"]
             if rank not in groups:
                 groups[rank] = []
                 order.append(rank)
             groups[rank].append(entry)
         return [groups[rank] for rank in order]
+
+    def _gate_extra_starts(self) -> bool:
+        """Whether extra starts (start 1+) wait on start 0's scan outcome: on
+        whenever a ceiling is set and `--no-early-stop` was not requested."""
+        return not self.no_early_stop and self.plan.ceiling is not None
+
+    def _extra_start_should_run(self, first: dict, extra: dict) -> bool:
+        """Whether an extra start (start 1+) of a Candidate runs after start 0.
+        Runs when start 0 found a guess under the cutoff, when start 0 failed
+        (fallback), or when the extra start already ran in an earlier call."""
+        extra_folder = route_scan_paths(self.tree, extra)
+        if ((extra_folder / "grid.json").is_file()
+                or (extra_folder / "scan").exists()):
+            return True
+        data = self.grid_data.get(first["folder"])
+        if data is None or data.get("failed"):
+            return True
+        return data.get("guess") is not None and not data.get("above_ceiling")
+
+    def _run_group_grids(self, groups: list[list[dict]]) -> list[dict]:
+        """Run the planned grids for `groups`, gating starts 1+ on start 0
+        when conditional starts are active. Returns the entries that ran."""
+        if not self._gate_extra_starts() or all(len(g) <= 1 for g in groups):
+            entries = [entry for group in groups for entry in group]
+            self._run_grids(entries)
+            return entries
+        firsts = [group[0] for group in groups if group]
+        self._run_grids(firsts)
+        if self.stop.is_set():
+            return firsts
+        extras: list[dict] = []
+        for group in groups:
+            if len(group) <= 1:
+                continue
+            first = group[0]
+            for extra in group[1:]:
+                self.total_extra_starts += 1
+                if self._extra_start_should_run(first, extra):
+                    extras.append(extra)
+                else:
+                    self.skipped_extra_starts += 1
+        if extras:
+            self._run_grids(extras)
+        return [*firsts, *extras]
+
+    def _note_skipped_starts(self) -> None:
+        if self.skipped_extra_starts > 0 and not self.stop.is_set():
+            self.notes.append(
+                f"conditional starts: skipped {self.skipped_extra_starts} of "
+                f"{self.total_extra_starts} extra-start grids whose first "
+                "start had no peak or lay above the ceiling — rerun with "
+                "--no-early-stop to run them")
 
     def _use_early_stop(self, groups: list[list[dict]]) -> bool:
         return (not self.no_early_stop and not self.no_irc
@@ -596,8 +653,8 @@ class RouteRun:
                 break
 
     def _run_wave(self, wave_entries: list[dict]) -> None:
-        self._run_grids(wave_entries)
-        wave_names = sorted(entry["folder"] for entry in wave_entries
+        ran_entries = self._run_group_grids(self._driver_groups(wave_entries))
+        wave_names = sorted(entry["folder"] for entry in ran_entries
                             if entry["folder"] in self.guesses)
         wave_set = set(wave_names)
         self._run_stage_phase(wave_names)
@@ -1034,6 +1091,7 @@ class RouteRun:
             "guess": None if first is None else first["point"],
             "path": [] if first is None else first["path"],
             "above_ceiling": bool(first is not None and first["above_ceiling"]),
+            "failed": bool(document.get("failed")),
         }
 
     def _scan_grid(self, grid: dict, folder: Path, axes: list, pose):
