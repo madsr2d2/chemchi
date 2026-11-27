@@ -490,6 +490,24 @@ def _fragment_smiles(molecule: Chem.Mol,
     return [by_atoms.get(tuple(component)) for component in components]
 
 
+def _perceive_molecule(atoms: list, charge: int | None,
+                       smiles_text: str | None = None) -> tuple[Chem.Mol | None, list[tuple[int, int]]]:
+    """Perceive one geometry's bond-ordered RDKit molecule under the package's
+    one bond rule, returning `(molecule, bond_list)` or `(None, bond_list)`
+    when bond-order perception fails or cannot run."""
+    if not atoms:
+        return None, []
+    bond_list = bonds(atoms)
+    if charge is None:
+        return None, bond_list
+    warnings: list[str] = []
+    molecule, bond_orders_source, _route = _molecule(
+        atoms, int(charge), smiles_text, warnings)
+    if bond_orders_source is None or molecule is None:
+        return None, bond_list
+    return molecule, bond_list
+
+
 def species_metadata(atoms: list, charge: int | None,
                      smiles_text: str | None = None) -> dict:
     """Compact chemical metadata for one geometry under the package's one bond
@@ -497,7 +515,7 @@ def species_metadata(atoms: list, charge: int | None,
     fixed-H InChIKey and CIP stereocentres when bond-order perception succeeds.
     Perception failure leaves the connectivity facts intact and sets RDKit
     fields to None without raising."""
-    bond_list = bonds(atoms)
+    molecule, bond_list = _perceive_molecule(atoms, charge, smiles_text)
     components = _components(bond_list, len(atoms))
     fragments = [{"formula": formula(atoms, component),
                   "atom_count": len(component), "smiles": None}
@@ -509,13 +527,9 @@ def species_metadata(atoms: list, charge: int | None,
         "inchikey_fixed_h": None,
         "stereocentres": None,
     }
-    if charge is None or not atoms:
+    if molecule is None:
         return meta
     warnings: list[str] = []
-    molecule, bond_orders_source, _route = _molecule(
-        atoms, int(charge), smiles_text, warnings)
-    if bond_orders_source is None or molecule is None:
-        return meta
     with rdBase.BlockLogs():
         try:
             bare = Chem.RemoveHs(molecule)
@@ -612,6 +626,14 @@ def group_matches(mol: Chem.Mol) -> list[dict]:
     return found
 
 
+def _match_smarts(mol: Chem.Mol, pattern: Chem.Mol) -> list[list[int]]:
+    """Every unique substructure match of `pattern` against `mol`, as sorted
+    0-based atom-index lists."""
+    with rdBase.BlockLogs():
+        return sorted([int(atom) for atom in match]
+                      for match in mol.GetSubstructMatches(pattern, uniquify=True))
+
+
 def extra_matches(mol: Chem.Mol, patterns: tuple[str, ...]) -> list[dict]:
     """The caller's `--smarts` patterns, in the order given, with every match
     and no claim rule: a motif the catalogue does not hold is checked against
@@ -619,10 +641,124 @@ def extra_matches(mol: Chem.Mol, patterns: tuple[str, ...]) -> list[dict]:
     found = []
     for text in patterns:
         pattern = _compile(text)
-        matches = sorted([int(atom) for atom in match]
-                         for match in mol.GetSubstructMatches(pattern, uniquify=True))
-        found.append({"smarts": text, "matches": matches})
+        found.append({"smarts": text, "matches": _match_smarts(mol, pattern)})
     return found
+
+
+MOTIF_YES = "yes"
+MOTIF_NO = "no"
+MOTIF_NOT_SEARCHED = "not searched"
+
+_CATALOGUE_BY_NAME: dict[str, Group] = {row.name.lower(): row for row in CATALOGUE}
+
+
+class MotifError(BuildError):
+    """A Motif query that is neither a catalogue name nor valid SMARTS."""
+
+
+@dataclass(frozen=True)
+class Motif:
+    """A resolved Motif: the caller's query, its catalogue name when resolved
+    from `CATALOGUE`, and the SMARTS string to match."""
+
+    query: str
+    smarts: str
+    catalogue_name: str | None = None
+
+
+@dataclass(frozen=True)
+class MotifMatch:
+    """Result of matching a Motif against one species' perceived geometry.
+
+    `status` is `"yes"`, `"no"`, or `"not searched"` (when bond-order
+    perception failed or no geometry/charge was available). `fragment` names
+    the fragment holding the first match (its canonical SMILES, falling back to
+    its Hill formula), and `fragment_formula` holds its Hill formula. `matches`
+    lists every match as 1-based atom indices into the geometry, and `count` is
+    the number of matches.
+    """
+
+    status: str
+    fragment: str | None = None
+    fragment_formula: str | None = None
+    matches: tuple[tuple[int, ...], ...] = ()
+    count: int = 0
+
+
+def catalogue_names() -> tuple[str, ...]:
+    """Every motif name defined in the `describe` catalogue, in table order."""
+    return tuple(row.name for row in CATALOGUE)
+
+
+def resolve_motif(query: str) -> Motif:
+    """Resolve a Motif query as either a `describe` catalogue name or raw
+    SMARTS. Raises `MotifError` listing the catalogue names otherwise."""
+    stripped = query.strip()
+    row = _CATALOGUE_BY_NAME.get(stripped.lower())
+    if row is not None:
+        return Motif(query=query, smarts=row.smarts, catalogue_name=row.name)
+    if stripped:
+        try:
+            pattern = _compile(stripped)
+        except ValueError:
+            pattern = None
+        if pattern is not None and pattern.GetNumAtoms() > 0:
+            return Motif(query=query, smarts=stripped, catalogue_name=None)
+    names = ", ".join(catalogue_names())
+    raise MotifError(
+        f"{query!r} is neither a catalogue motif nor valid SMARTS; "
+        f"catalogue names: {names}")
+
+
+def _match_fragment(atoms: list, components: list[list[int]],
+                    molecule: Chem.Mol,
+                    match: list[int]) -> tuple[str, str]:
+    """The fragment(s) holding `match` (0-based atom indices): `(name, formula)`
+    where `name` is canonical SMILES when available and Hill formula otherwise."""
+    atom_to_comp = {atom_idx: comp_idx
+                    for comp_idx, comp in enumerate(components)
+                    for atom_idx in comp}
+    touched = sorted({atom_to_comp[atom_idx] for atom_idx in match})
+    with rdBase.BlockLogs():
+        frag_smiles = _fragment_smiles(molecule, components)
+    frag_formulas = [formula(atoms, comp) for comp in components]
+    name = ".".join(frag_smiles[c] or frag_formulas[c] for c in touched)
+    frag_formula = " + ".join(frag_formulas[c] for c in touched)
+    return name, frag_formula
+
+
+def match_motif(atoms: list, charge: int | None, motif: Motif | str,
+                smiles_text: str | None = None) -> MotifMatch:
+    """Match a Motif against one species' geometry using its perceived RDKit
+    molecule and the same SMARTS matcher `describe --smarts` uses.
+
+    There is no connectivity-only fallback: when perception fails or cannot
+    run, the result carries `status == "not searched"`. Match indices are
+    1-based into `atoms`.
+    """
+    resolved = resolve_motif(motif) if isinstance(motif, str) else motif
+    pattern = _compile(resolved.smarts)
+    molecule, bond_list = _perceive_molecule(atoms, charge, smiles_text)
+    if molecule is None:
+        return MotifMatch(status=MOTIF_NOT_SEARCHED)
+    try:
+        raw_matches = _match_smarts(molecule, pattern)
+    except (ValueError, RuntimeError):
+        return MotifMatch(status=MOTIF_NOT_SEARCHED)
+    if not raw_matches:
+        return MotifMatch(status=MOTIF_NO)
+    components = _components(bond_list, len(atoms))
+    frag_name, frag_formula = _match_fragment(
+        atoms, components, molecule, raw_matches[0])
+    matches_1based = tuple(tuple(atom + 1 for atom in match)
+                           for match in raw_matches)
+    return MotifMatch(
+        status=MOTIF_YES,
+        fragment=frag_name,
+        fragment_formula=frag_formula,
+        matches=matches_1based,
+        count=len(matches_1based),
+    )
 
 
 def reactivity(atoms: list, charge: int, smiles_text: str | None,
