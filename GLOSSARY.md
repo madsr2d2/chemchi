@@ -761,3 +761,21 @@ The 1 atm→1 M change of a free-energy difference, `Δn · RT ln(RT/p)`, with
 1 atm plus `RT ln(RT/p)`. Zero for a Barrier height, whose RC, TS and PC are
 one species each; no solvent-concentration term.
 _Avoid_: concentration correction
+
+## Campaigns
+
+**Target**:
+What a campaign is looking for, stored with it: either a motif or one exact
+species. A campaign has at most one Target at a time.
+_Avoid_: goal, query, search
+
+**Motif**:
+A substructure a Target names, as a `describe` catalogue name or a SMARTS,
+matched against a species' perceived structure in any of its fragments and at
+any charge the pattern allows.
+_Avoid_: pattern, fragment, functional group (for a SMARTS the catalogue does not hold)
+
+**Target species**:
+A verified species of a campaign's explore members that its Target picks out:
+it holds the motif, or it is the exact species.
+_Avoid_: hit, match, result
