@@ -1234,26 +1234,23 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
                            _heavy_pair_atoms(2.0)[5:]))
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
-        modes = {name: "last", f"{name}/coarse-row-0": "last",
-                 f"{name}/coarse-row-2": "high", f"{name}/coarse-row-4": "last"}
+        modes = {name: "last", f"{name}/row-0": "last",
+                 f"{name}/row-1": "high", f"{name}/row-2": "last"}
         prepared = root / "prepared"
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
-        coarse_rows = sorted(path.name for path in
-                             (folder / "scans" / name).glob("coarse-row-*"))
-        fine_rows = _row_folders(folder, name)
+        rows = _row_folders(folder, name)
         record = json.loads((folder / "scans" / name / "grid.json").read_text())
         full = math.prod(axis["points"] for axis in grid["axes"])
         print("computed", record["computed"], "of", full, "points in the full grid")
-        check("only the coarse rows up to the stopping row ran, and no fine refinement ran",
-              coarse_rows == ["coarse-row-0", "coarse-row-2"] and not fine_rows,
-              f"coarse={coarse_rows} fine={fine_rows}")
-        c_inner = explore_grid.coarse_axis(grid["axes"][1])["points"]
+        check("only the rows before the stopping row ran",
+              rows == ["row-0", "row-1"], f"{rows}")
+        inner = grid["axes"][1]["points"]
         check("grid.json reports the computed and not-computed points",
-              record["computed"] == 2 * c_inner and record["not_computed"] >= c_inner,
+              record["computed"] == 2 * inner and record["not_computed"] >= inner,
               f"{record['computed']} {record['not_computed']}")
         check("the early stop computed fewer points than the full grid",
               record["computed"] < full,
@@ -1263,8 +1260,8 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
              "explore", str(folder), "--status"])
         facts = (doc or {}).get("grids") or []
         check("--status reports the same counts",
-              code == 0 and facts and facts[0]["computed"] == 2 * c_inner
-              and facts[0]["not_computed"] >= c_inner,
+              code == 0 and facts and facts[0]["computed"] == 2 * inner
+              and facts[0]["not_computed"] >= inner,
               f"{code} {facts} {err[-200:]}")
 
 
@@ -1290,8 +1287,8 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
         path.write_text(json.dumps(document, indent=1) + "\n")
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
-        modes = {name: "last", f"{name}/coarse-row-0": "last",
-                 f"{name}/coarse-row-2": "high", f"{name}/coarse-row-4": "last"}
+        modes = {name: "last", f"{name}/row-0": "last",
+                 f"{name}/row-1": "high", f"{name}/row-2": "last"}
         prepared = root / "prepared"
         calls = root / "route-xtb-calls.log"
         with _route_env(root, folder, prepared, modes):
@@ -1299,24 +1296,23 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
                           "--xtb", str(xtb), "--crest", str(standins["crest"]),
                           "--cores", "1")
         before = [line for line in calls.read_text().splitlines()
-                  if f"scans/{name}/coarse-row-" in line or f"scans/{name}/row-" in line] if calls.is_file() else []
-        coarse_before = sorted(p.name for p in (folder / "scans" / name).glob("coarse-row-*"))
+                  if f"scans/{name}/row-" in line] if calls.is_file() else []
+        rows_before = _row_folders(folder, name)
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(
                 root, folder, "--ts", "--ceiling", "5000",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
         after = [line for line in calls.read_text().splitlines()
-                 if f"scans/{name}/coarse-row-" in line or f"scans/{name}/row-" in line] if calls.is_file() else []
-        coarse_after = sorted(p.name for p in (folder / "scans" / name).glob("coarse-row-*"))
-        fine_after = _row_folders(folder, name)
-        new_coarse = sorted(set(coarse_after) - set(coarse_before))
-        expected_new_coarse = [f"coarse-row-{r}" for r in explore_grid.coarse_indices(grid["axes"][0]["points"])
-                               if f"coarse-row-{r}" not in coarse_before]
+                 if f"scans/{name}/row-" in line] if calls.is_file() else []
+        rows_after = _row_folders(folder, name)
+        new_rows = sorted(set(rows_after) - set(rows_before))
         check("raising the ceiling runs only the rows that were not computed",
-              code == 0 and new_coarse == expected_new_coarse
-              and len(after) - len(before) == len(new_coarse) + len(fine_after),
-              f"{coarse_before} -> {coarse_after} + {fine_after} {len(before)}->{len(after)} "
+              code == 0 and set(new_rows) == {
+                  f"row-{index}"
+                  for index in range(2, grid["axes"][0]["points"])}
+              and len(after) - len(before) == len(new_rows),
+              f"{rows_before} -> {rows_after} {len(before)}->{len(after)} "
               f"{(out + err)[-400:]}")
 
 
@@ -1912,7 +1908,7 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
         name = exshared.scan_folder_name(plan["grids"][0])
-        modes = {name: "last", f"{name}/coarse-row-2": "high"}
+        modes = {name: "last", f"{name}/row-3": "high"}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
@@ -1967,21 +1963,20 @@ def test_the_stopping_row_is_the_third_row():
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
         name = exshared.scan_folder_name(plan["grids"][0])
-        modes = {name: "last", f"{name}/coarse-row-4": "high"}
+        modes = {name: "last", f"{name}/row-2": "high"}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
         rows = sorted(path.name for path in
-                      (folder / "scans" / name).glob("coarse-row-*"))
+                      (folder / "scans" / name).glob("row-*"))
         record = json.loads((folder / "scans" / name / "grid.json").read_text())
-        check("first three coarse rows ran, and no later row",
-              code == 0 and rows == ["coarse-row-0", "coarse-row-2", "coarse-row-4"],
+        check("rows 0, 1 and the stopping row 2 ran, and no later row",
+              code == 0 and rows == ["row-0", "row-1", "row-2"],
               f"{code} {rows} {(out + err)[-300:]}")
-        c_inner = explore_grid.coarse_axis(plan["grids"][0]["axes"][1])["points"]
         check("the counts report the stopped rows",
-              record["computed"] == 3 * c_inner
+              record["computed"] == 3 * plan["grids"][0]["axes"][1]["points"]
               and record["not_computed"] > 0,
               f"{record['computed']} {record['not_computed']}")
 
@@ -2237,11 +2232,8 @@ def test_an_inner_hydrogen_axis_scans_both_bonds_concerted():
         donor_start = math.dist(pose[donor_atoms[0]][1:],
                                 pose[donor_atoms[1]][1:])
         h_end = _covalent("H", "C")
-        coarse_inp = folder / "scans" / name / "coarse-row-0" / "scan.inp"
-        fine_inp = folder / "scans" / name / "row-0" / "scan.inp"
-        row = _read_scan_input(coarse_inp if coarse_inp.is_file() else fine_inp)
-        points = (explore_grid.coarse_axis(grid["axes"][1])["points"]
-                  if coarse_inp.is_file() else grid["axes"][1]["points"])
+        row = _read_scan_input(folder / "scans" / name / "row-0" / "scan.inp")
+        points = grid["axes"][1]["points"]
         check("the grid is a heavy approach axis then a hydrogen axis",
               [axis["kind"] for axis in grid["axes"]] == ["approach", "hydrogen"],
               f"{grid['axes']}")

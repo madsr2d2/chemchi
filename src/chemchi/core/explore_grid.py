@@ -20,8 +20,9 @@ from .geometry import bond_limit
 GRID_STEP = 0.15
 
 # A 2D grid runs two-pass coarse-to-fine only when both axes exceed this
-# point count; 1D grids and short axes run uniform GRID_STEP directly.
-COARSE_MIN_POINTS = 5
+# point count; 1D grids and small 2D grids (<= 7x7) run uniform GRID_STEP
+# directly so viable grids never spend more points than a uniform mesh.
+COARSE_MIN_POINTS = 7
 
 # How far past the covalent sum the approach axis ends. The bond rule's
 # 1.2 x radii limit is inside this for most heavy pairs, so a driver counts as

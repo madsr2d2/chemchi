@@ -13,13 +13,13 @@ def test_coarse_grid_arithmetic_and_short_axis_bypass():
     print("\ncoarse grid: should_use_coarse, coarse_indices, refinement_rows")
     from chemchi.core import explore_grid as eg
 
-    # 1D and short 2D grids bypass coarse-to-fine.
+    # 1D and small 2D grids (<= 7 points on either axis) bypass coarse-to-fine.
     check("1D grid does not use coarse",
           not eg.should_use_coarse([{"points": 12}]), "")
-    check("2D grid with a short axis (<= 5 points) does not use coarse",
-          not eg.should_use_coarse([{"points": 12}, {"points": 5}]), "")
-    check("2D grid with both axes > 5 points uses coarse",
-          eg.should_use_coarse([{"points": 9}, {"points": 7}]), "")
+    check("2D grid with a short axis (<= 7 points) does not use coarse",
+          not eg.should_use_coarse([{"points": 12}, {"points": 7}]), "")
+    check("2D grid with both axes > 7 points uses coarse",
+          eg.should_use_coarse([{"points": 9}, {"points": 8}]), "")
 
     # coarse_indices always includes 0 and points - 1, stepping by 2.
     check("coarse_indices(9) == [0, 2, 4, 6, 8]",

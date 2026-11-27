@@ -164,9 +164,14 @@ def build_layers(camp: Path,
                 "nodes": {},
                 "edges": [],
                 "folders": [],
+                "folder_starts": {},
             }
             layers[lkey] = entry
         entry["folders"].append(member.path)
+        entry["folder_starts"][member.path] = {
+            "species_id": summary["start"]["species_id"],
+            "energy_eh": summary["start"]["energy_eh"],
+        }
         for row in summary["species"]:
             _merge_species_node(entry["nodes"], member.path, row)
         for edge in summary["edges"]:
@@ -398,10 +403,26 @@ def find_layer_routes(layer_graph: dict,
 
 def _resolve_endpoint_layer(camp: Path, ref: str, layers: dict[tuple, dict],
                             folder_to_layer: dict[str, tuple]) -> tuple[dict, tuple | None]:
-    """Inspect `ref` and identify which composition layer it belongs to."""
-    info = cprov.inspect_endpoint(camp, ref)
-    path_part, _point = cmanifest.split_ref(ref)
+    """Inspect `ref` and identify which composition layer it belongs to,
+    reusing already-loaded explore-member start facts when `ref` points
+    directly at an explore folder."""
+    path_part, point = cmanifest.split_ref(ref)
     resolved = (camp / path_part).resolve()
+    if point is None:
+        for folder, lkey in folder_to_layer.items():
+            if resolved == (camp / folder).resolve():
+                lgraph = layers[lkey]
+                layer = lgraph["layer"]
+                fstart = lgraph["folder_starts"][folder]
+                return {
+                    "ref": ref,
+                    "species_id": fstart["species_id"],
+                    "formula": layer["formula"],
+                    "charge": layer["charge"],
+                    "mult": layer["mult"],
+                    "energy_eh": fstart["energy_eh"],
+                }, lkey
+    info = cprov.inspect_endpoint(camp, ref)
     # Direct match by enclosing explore folder.
     for folder, lkey in folder_to_layer.items():
         f_resolved = (camp / folder).resolve()
