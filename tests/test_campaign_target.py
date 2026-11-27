@@ -273,9 +273,77 @@ def test_campaign_target_reports_failed_perception_as_not_searched():
               f"{code} {doc} {err!r}")
 
 
+def test_campaign_status_target_states_and_route_by_species_id():
+    print("\ncampaign status & route: Target line in all three states, and route --to <species id>")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        camp = _ct_build_ammonolysis_campaign(root)
+
+        # State 1: no Target set -> no target line in text, target=None in JSON.
+        c0, d0, e0 = run_json(["--root", str(root), "campaign", "status", str(camp)])
+        c0t, t0, _ = run_chemchi(["--root", str(root), "campaign", "status", str(camp)])
+        check("status with no Target omits target line and sets target=None",
+              c0 == 0 and c0t == 0 and d0["target"] is None
+              and "target:" not in t0, f"{c0} {d0} {t0!r} {e0!r}")
+
+        # State 2: Target set, not reached -> `target: dioxirane — not reached`.
+        run_json(["--root", str(root), "campaign", "target", str(camp), "--motif", "dioxirane"])
+        c1, d1, e1 = run_json(["--root", str(root), "campaign", "status", str(camp)])
+        c1t, t1, _ = run_chemchi(["--root", str(root), "campaign", "status", str(camp)])
+        check("status with unreached Target prints 'target: dioxirane — not reached'",
+              c1 == 0 and c1t == 0
+              and d1["target"] is not None and d1["target"]["reached"] is False
+              and d1["target"]["best_height_kj"] is None
+              and "target: dioxirane \u2014 not reached" in t1,
+              f"{c1} {d1.get('target')} {t1!r} {e1!r}")
+
+        # State 3: Target set, reached -> `target: amide — reached, best 90.0 kJ`.
+        _, doc_amide, _ = run_json(
+            ["--root", str(root), "campaign", "target", str(camp), "--motif", "amide"])
+        best_row = doc_amide["target_species"][0]
+        sp_id = best_row["species_id"]
+        geom_rel = best_row["geometry"]
+
+        c2, d2, e2 = run_json(["--root", str(root), "campaign", "status", str(camp)])
+        c2t, t2, _ = run_chemchi(["--root", str(root), "campaign", "status", str(camp)])
+        check("status with reached Target prints 'target: amide — reached, best 90.0 kJ'",
+              c2 == 0 and c2t == 0
+              and d2["target"] is not None and d2["target"]["reached"] is True
+              and abs(d2["target"]["best_height_kj"] - 90.0) < 0.2
+              and d2["target"]["best_species_id"] == sp_id
+              and "target: amide \u2014 reached, best 90.0 kJ" in t2,
+              f"{c2} {d2.get('target')} {t2!r} {e2!r}")
+
+        # Route by species id matches route by that species' geometry.
+        cr_id, dr_id, er_id = run_json(
+            ["--root", str(root), "campaign", "route", str(camp), "--to", sp_id])
+        cr_gm, dr_gm, er_gm = run_json(
+            ["--root", str(root), "campaign", "route", str(camp),
+             "--to", str((camp / geom_rel).resolve())])
+        check("route --to <species id> gives the exact same routes as --to <geometry>",
+              cr_id == 0 and cr_gm == 0
+              and dr_id["connected"] == dr_gm["connected"] is True
+              and dr_id["routes"] == dr_gm["routes"]
+              and dr_id["target"]["species_id"] == sp_id,
+              f"{cr_id} {er_id!r} vs {cr_gm} {er_gm!r}")
+
+        # Unknown species id and non-existent reference both exit 2 with named errors.
+        cu1, _, eu1 = run_chemchi(
+            ["--root", str(root), "campaign", "route", str(camp),
+             "--to", "sp_0000000000000000"])
+        cu2, _, eu2 = run_chemchi(
+            ["--root", str(root), "campaign", "route", str(camp),
+             "--to", "neither_id_nor_path"])
+        check("unknown species id and bogus ref exit 2 with named errors",
+              cu1 == 2 and "species id not found" in eu1
+              and cu2 == 2 and "endpoint does not exist" in eu2,
+              f"{cu1} {eu1!r} / {cu2} {eu2!r}")
+
+
 BLACK_BOX_TESTS = [
     "test_campaign_target_motif_smiles_stored_nomatch_and_errors",
     "test_campaign_target_reports_failed_perception_as_not_searched",
+    "test_campaign_status_target_states_and_route_by_species_id",
 ]
 
 SLOW_TESTS = []
@@ -283,6 +351,7 @@ SLOW_TESTS = []
 TESTS = [
     "test_campaign_target_motif_smiles_stored_nomatch_and_errors",
     "test_campaign_target_reports_failed_perception_as_not_searched",
+    "test_campaign_status_target_states_and_route_by_species_id",
 ]
 
 

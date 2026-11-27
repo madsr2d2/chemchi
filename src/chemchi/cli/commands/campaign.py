@@ -40,7 +40,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                         "job, or JOB:POINT")
     p.add_argument("--to", dest="to_ref", metavar="REF",
                    help="with add --edge or route: child or target geometry, "
-                        "job, or JOB:POINT")
+                        "job, JOB:POINT, or species id")
     p.add_argument("--job", metavar="DIR",
                    help="with --edge: state job folder that produced the step")
     p.add_argument("--reason", metavar="TEXT", default="",
@@ -166,11 +166,25 @@ def _validate_flags(req: CampaignRequest) -> None:
     validators[req.action](req)
 
 
+def _status_target_line(target: dict | None) -> str | None:
+    if target is None:
+        return None
+    label = target["value"]
+    if not target["reached"]:
+        return f"target: {label} \u2014 not reached"
+    if target["best_height_kj"] is not None:
+        return f"target: {label} \u2014 reached, best {target['best_height_kj']:.1f} kJ"
+    return f"target: {label} \u2014 reached"
+
+
 def _status_lines(doc: dict) -> list[str]:
     lines = [
         f"campaign: {doc['name']} \u00b7 {len(doc['members'])} members \u00b7 "
         f"{len(doc['layers'])} layers \u00b7 {len(doc['prep_edges'])} prep edges"
     ]
+    target_line = _status_target_line(doc.get("target"))
+    if target_line is not None:
+        lines.append(target_line)
     for member in doc["members"]:
         layer = member["layer"]
         charge = "?" if layer["charge"] is None else str(layer["charge"])
@@ -382,6 +396,7 @@ def _run_campaign(req: CampaignRequest) -> CampaignAnswer:
             doc = {"action": "target", **found}
             return CampaignAnswer(document=doc, lines=_target_lines(found))
         status = cprov.campaign_status(req.folder)
+        status["target"] = ctarget.target_status_summary(req.folder)
         doc = {"action": "status", **status}
         return CampaignAnswer(document=doc, lines=_status_lines(status))
     except cmanifest.CampaignError as exc:

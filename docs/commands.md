@@ -1187,8 +1187,8 @@ options:
                         tautomerize, add_partner, drop_fragment, supplied)
   --from REF            with add --edge or route: parent or start geometry, job, or
                         JOB:POINT
-  --to REF              with add --edge or route: child or target geometry, job, or
-                        JOB:POINT
+  --to REF              with add --edge or route: child or target geometry, job,
+                        JOB:POINT, or species id
   --job DIR             with --edge: state job folder that produced the step
   --reason TEXT         with --edge: short note describing the preparation
   --motif MOTIF         with target: Motif to search (describe catalogue name or raw

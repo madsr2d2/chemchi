@@ -199,3 +199,50 @@ def query_campaign_target(campaign_dir: Path | str, *,
         "not_searched_species": not_searched,
         "member_count": len(explore_members),
     }
+
+
+def target_status_summary(campaign_dir: Path | str) -> dict | None:
+    """Compact Target reachability summary for `campaign status`, or None
+    when no Target is stored in `campaign.toml`."""
+    camp = Path(campaign_dir)
+    manifest = cmanifest.read_manifest(camp)
+    if manifest.target is None:
+        return None
+    base: dict = dict(manifest.target.as_dict())
+    try:
+        found = query_campaign_target(camp)
+    except CampaignError:
+        return {
+            **base,
+            "reached": False,
+            "best_height_kj": None,
+            "best_species_id": None,
+            "via_prep": False,
+            "prep_kinds": [],
+            "match_count": 0,
+            "reachable_count": 0,
+        }
+    rows = found["target_species"]
+    reachable = [r for r in rows if r["connected"]]
+    if not reachable:
+        return {
+            **base,
+            "reached": False,
+            "best_height_kj": None,
+            "best_species_id": None,
+            "via_prep": False,
+            "prep_kinds": [],
+            "match_count": len(rows),
+            "reachable_count": 0,
+        }
+    best = reachable[0]
+    return {
+        **base,
+        "reached": True,
+        "best_height_kj": best["route_height_kj"],
+        "best_species_id": best["species_id"],
+        "via_prep": best["via_prep"],
+        "prep_kinds": best["prep_kinds"],
+        "match_count": len(rows),
+        "reachable_count": len(reachable),
+    }

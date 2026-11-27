@@ -10,6 +10,7 @@ tautomer or invent a chemical potential.
 from __future__ import annotations
 
 import heapq
+import re
 from pathlib import Path
 
 from . import campaign_manifest as cmanifest
@@ -22,6 +23,37 @@ from .units import EH_TO_KJ_PER_MOL
 MAX_LAYER_ROUTES = 10
 MAX_ROUTE_STEPS = 12
 MAX_PREP_HOPS = 6
+
+_SPECIES_ID_RE = re.compile(r"^sp_[0-9a-f]{16}$")
+
+
+def _resolve_target_ref(camp: Path, root: Path | str, to_ref: str,
+                        layers: dict[tuple, dict],
+                        folder_to_layer: dict[str, tuple]) -> tuple[str, dict, tuple]:
+    """Resolve `campaign route --to` as either a species id (`sp_<16hex>`) or a
+    geometry/job reference (`PATH[:POINT]`)."""
+    stripped = to_ref.strip()
+    if _SPECIES_ID_RE.match(stripped):
+        for lkey, lgraph in layers.items():
+            node = lgraph["nodes"].get(stripped)
+            if node is not None:
+                return stripped, {
+                    "ref": stripped,
+                    "species_id": stripped,
+                    "formula": node["formula"],
+                    "charge": node["charge"],
+                    "mult": node["mult"],
+                    "energy_eh": node["energy_eh"],
+                }, lkey
+        raise CampaignError(
+            f"{stripped}: species id not found in any explore layer of this campaign")
+    norm_to = cmanifest.relative_ref(camp, to_ref, base=root)
+    tgt_info, tgt_layer = _resolve_endpoint_layer(
+        camp, norm_to, layers, folder_to_layer)
+    if tgt_layer is None or not tgt_info.get("species_id"):
+        raise CampaignError(
+            f"{to_ref}: target does not match any explore layer in this campaign")
+    return norm_to, tgt_info, tgt_layer
 
 
 def _layer_tuple(layer: dict) -> tuple:
@@ -552,12 +584,8 @@ def find_campaign_routes(campaign_dir: Path | str, root: Path | str,
     if not layers:
         raise CampaignError("campaign holds no explore folders to route over")
 
-    norm_to = cmanifest.relative_ref(camp, to_ref, base=root)
-    tgt_info, tgt_layer = _resolve_endpoint_layer(
-        camp, norm_to, layers, folder_to_layer)
-    if tgt_layer is None or not tgt_info.get("species_id"):
-        raise CampaignError(
-            f"{to_ref}: target does not match any explore layer in this campaign")
+    norm_to, tgt_info, tgt_layer = _resolve_target_ref(
+        camp, root, to_ref, layers, folder_to_layer)
 
     transitions = resolve_prep_transitions(
         camp, manifest.prep_edges, layers, folder_to_layer)
