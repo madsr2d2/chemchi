@@ -1313,11 +1313,12 @@ def _build_aligned(document, plan: chain.Plan, kept: list, sets: dict,  # noqa: 
             name, plan.drafts[name], folder, xtb, name in supplied)
         notes.extend(found_notes)
     pairs = explaligned.choose_pairs(conformers["A"], conformers["B"], starts)
+    symmetry = explaligned.Symmetry(document)
     tasks = []
     for candidate in kept:
         if candidate["rank"] not in sets:
             continue
-        if not explaligned.forming_pairs(candidate["changes"]):
+        if not explaligned.docking_pairs(symmetry, candidate["changes"]):
             notes.append(f"c{candidate['rank']}: the set forms no bond "
                          "between the partners, so it has no Aligned EC")
             continue
@@ -1328,7 +1329,7 @@ def _build_aligned(document, plan: chain.Plan, kept: list, sets: dict,  # noqa: 
     context = explaligned.BuildContext(
         folder=folder, xtb=xtb.path, env=env,
         solvent=document.solvent, charge=charge, mult=mult,
-        symmetry=explaligned.Symmetry(document),
+        symmetry=symmetry,
         atoms_a=len(document.partners[0]["elements"]),
         started=state.started)
     built, failures = explaligned.build_starts(context, tasks, core_count)
