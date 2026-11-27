@@ -140,7 +140,25 @@ def _read(args) -> ProposeRequest:
 # --- the partners -----------------------------------------------------------
 
 
-def _partner_document(argument: str, job, label: str, opts, warnings: list) -> dict:
+def _partner_job_label(job, out: str) -> str:
+    """A partner job's path relative to the folder holding `out`. Refuses a
+    partner outside that folder so the written document stays portable and
+    every later tier resolves it from the reaction folder."""
+    doc_dir = Path(out).resolve().parent
+    partner_dir = job.state.path.resolve()
+    try:
+        rel = partner_dir.relative_to(doc_dir)
+    except ValueError:
+        raise UsageError(
+            f"partner job {partner_dir} lies outside the output folder "
+            f"{doc_dir}: place the partner inside {doc_dir} or write --out "
+            "into a folder that contains every partner"
+        ) from None
+    return rel.as_posix()
+
+
+def _partner_document(job, label: str, opts,
+                      warnings: list, out: str) -> dict:
     """One partner as the set file holds it: its elements and bonds in the
     job's own atom order, and the SMILES its lineage was built from."""
     import glob
@@ -149,7 +167,7 @@ def _partner_document(argument: str, job, label: str, opts, warnings: list) -> d
     atoms = point.atoms
     return {
         "label": label,
-        "job": argument,
+        "job": _partner_job_label(job, out),
         "smiles": provenance_smiles(
             job, lambda ref, exclude: load_job(
                 opts, ref, exclude=tuple(glob.escape(name) for name in exclude)),
@@ -1086,8 +1104,8 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
         jobs = [load_job(opts, argument) for argument in flags.partners]
         warnings: list = []
         labels = ("A",) if single else ("A", "B")
-        partners = [_partner_document(argument, job, label, opts, warnings)
-                    for argument, job, label in zip(flags.partners, jobs, labels)]
+        partners = [_partner_document(job, label, opts, warnings, out)
+                    for job, label in zip(jobs, labels)]
         if flags.enumerate:
             prior = _prior_candidates(out)
             catalysed: list = []

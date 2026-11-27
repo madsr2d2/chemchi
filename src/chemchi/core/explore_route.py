@@ -28,7 +28,7 @@ from . import explore_shared as shared
 from .explore_shared import (CoreBudget, ExploreError, Failure, INTERRUPTED,
                              ROUTE_PID, ROUTE_STOPPED, Refused, Stopped,
                              TIMEOUT, TimedOut, USAGE, child_env,
-                             stage_resources)
+                             end_matches_reference_energy, stage_resources)
 from .explore_kept import kept_sets
 from . import explore_aligned as explaligned
 from . import explore_planning as explanning
@@ -619,8 +619,11 @@ class RouteRun:
         reaction, rc, pc = record_reaction(self.tree, record)
         if reaction is None:
             return None
-        rc_first = rc is not None and same_species(rc["species"], reactants)
-        pc_first = pc is not None and same_species(pc["species"], reactants)
+        ref_e = self.reference.energy_eh if self.reference is not None else None
+        rc_first = (rc is not None and same_species(rc["species"], reactants)
+                    and end_matches_reference_energy(record.get("rc_energy_eh"), ref_e))
+        pc_first = (pc is not None and same_species(pc["species"], reactants)
+                    and end_matches_reference_energy(record.get("pc_energy_eh"), ref_e))
         if not (rc_first or pc_first):
             return None
         barrier = record.get("barrier_kj")

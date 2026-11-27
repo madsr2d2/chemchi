@@ -308,7 +308,8 @@ def is_stabilised_zwitterion(products: list, baseline: int = 0) -> bool:
     if baseline == 0:
         return (len(pos) == 1 and len(neg) == 1
                 and len(ok_pos) == 1 and len(ok_neg) == 1)
-    return bool(ok_pos) and bool(ok_neg)
+    return (bool(ok_pos) and bool(ok_neg)
+            and len(ok_pos) == len(pos) and len(ok_neg) == len(neg))
 
 
 def baseline_charge_separation(document: Candidates | dict) -> int:

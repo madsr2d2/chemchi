@@ -2909,6 +2909,29 @@ def test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair():
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
+def test_ts_refuses_pool_on_planned_folder():
+    print("\n#494: explore --ts --pool is refused naming --plan --pool and starts no job")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        source = _finished_supplied_search(root, folder, conformers=2)
+        code, out, err = explore_route(root, folder, "--ts",
+                                       "--pool", f"B={source}")
+        text = out + err
+        check("--ts --pool is refused naming --plan --pool and A=DIR/B=DIR",
+              code == 2 and "--plan --pool" in text and "B=DIR" in text
+              and not (folder / "scans").exists(),
+              f"exit {code} {text}")
+        code2, out2, err2 = explore_route(root, folder, "--status",
+                                          "--pool", f"B={source}")
+        check("--status --pool is refused naming --plan",
+              code2 == 2 and "--pool needs --plan" in (out2 + err2),
+              f"exit {code2} {out2 + err2}")
+
+
 def test_timings_name_every_job():
     print("\n#358: timings.jsonl holds one line per job started, end >= start")
     import json
@@ -4210,6 +4233,7 @@ TESTS = [
     "test_a_supplied_pool_refuses_another_molecule_and_a_search_flag",
     "test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search",
     "test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair",
+    "test_ts_refuses_pool_on_planned_folder",
     "test_timings_name_every_job",
     "test_first_steps_are_counted_apart",
     "test_a_same_graph_reaction_is_counted_and_marked",

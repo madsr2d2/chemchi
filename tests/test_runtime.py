@@ -690,6 +690,45 @@ def test_wait_returns_when_the_job_is_done():
         check("a bad condition is a usage error", code == 2, err)
 
 
+def test_wait_rediscovers_crest_log_and_reports_finished():
+    print("\n#523: wait re-discovers a CREST log written after wait starts and reports finished")
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core.runner import write_pidfile
+
+    with tempfile.TemporaryDirectory(prefix="chemchi_wait_523_") as tmp:
+        root = Path(tmp)
+        job_dir = root / "crest_fast"
+        job_dir.mkdir()
+        (job_dir / "mol.xyz").write_text(WATER_XYZ)
+        (job_dir / "job.toml").write_text('input = "mol.xyz"\nruntype = "imtd-gc"\n')
+        # Launch a short-lived child that sleeps briefly, writes job.out with
+        # CREST's normal termination banner, and exits; record its pidfile so
+        # `wait` starts before `job.out` exists.
+        script = (
+            "import time, pathlib\n"
+            "time.sleep(0.25)\n"
+            f"pathlib.Path({str(job_dir / 'crest_best.xyz')!r}).write_text({WATER_XYZ!r})\n"
+            f"pathlib.Path({str(job_dir / 'job.out')!r}).write_text({CREST_DONE_LOG!r})\n"
+        )
+        proc = subprocess.Popen([sys.executable, "-c", script])
+        try:
+            write_pidfile(job_dir, "job", proc.pid, "crest")
+            code, out, err = run_chemchi([
+                "--root", str(root), "--no-cache",
+                "wait", "crest_fast", "--until", "done",
+                "--interval", "0.1", "--timeout", "5",
+            ])
+        finally:
+            proc.wait(timeout=5)
+        check("wait reports finished with no false no-log or stopped flag",
+              code == 0 and "met --until done (finished)" in out
+              and "no log found" not in out and "stopped" not in out,
+              f"exit {code}\nOUT:\n{out}\nERR:\n{err}")
+
+
 def test_wait_says_what_moved():
     print("\nwait: a timeout says what moved during the wait")
     from dataclasses import replace
@@ -3944,6 +3983,7 @@ TESTS = [
     "test_a_rerun_leaves_existing_pose_numbers",
     "test_a_multilayer_job_uses_the_whole_system",
     "test_wait_returns_when_the_job_is_done",
+    "test_wait_rediscovers_crest_log_and_reports_finished",
     "test_wait_says_what_moved",
     "test_wait_takes_crest_conditions",
     "test_show_and_wait_report_the_phase",

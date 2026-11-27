@@ -350,8 +350,12 @@ def _oriented_end_info(record: dict, rc: dict, pc: dict,
                        start_energy: float | None) -> dict:
     """Orient a verified saddle's RC/PC ends so a first step always starts from
     `start_species`, returning species, energies, barrier, and `.xyz` paths."""
-    rc_is_start = exspecies.same_species(rc["species"], start_species)
-    pc_is_start = exspecies.same_species(pc["species"], start_species)
+    rc_is_start = (exspecies.same_species(rc["species"], start_species)
+                   and exstatus.end_matches_reference_energy(
+                       _finite(record.get("rc_energy_eh")), start_energy))
+    pc_is_start = (exspecies.same_species(pc["species"], start_species)
+                   and exstatus.end_matches_reference_energy(
+                       _finite(record.get("pc_energy_eh")), start_energy))
     reverse = pc_is_start and not rc_is_start
     ends = record.get("ends") or {}
     rc_name = ends.get("pc" if reverse else "rc")

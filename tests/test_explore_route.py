@@ -4063,6 +4063,70 @@ def test_only_a_first_step_prints_a_partners_height():
               barriers == ["+30.0"] * 3, f"{barriers}")
 
 
+def test_an_irc_end_far_below_partners_is_not_a_first_step():
+    print("\n#495: a saddle whose reactant-graph IRC end sits far below the "
+          "separated partners' reference energy is not a first step")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        # Reference separated partners at -75.05 Eh.
+        exrecords.write_reference(folder, exrecords.Reference(
+            schema=1, level="GFN2-xTB", solvent="water",
+            partners=[{"label": "A", "energy_eh": -37.525},
+                      {"label": "B", "energy_eh": -37.525}],
+            energy_eh=-75.05))
+        # p1-0-5: physical RC at -75.055 Eh (-13.1 kJ/mol vs reference) -> first step.
+        r1 = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                           bench_pair_atoms(1.40), energy=-75.035,
+                           height=39.4, barrier=52.5)
+        r1["rc_energy_eh"] = -75.055
+        (folder / "scans" / "p1-0-5" / "saddle.json").write_text(json.dumps(r1))
+        # p2-0-5: RC matches partners' graph but sits at -75.20 Eh (-393.8 kJ/mol
+        # below reference) -> NOT a first step, no height, Not connected.
+        r2 = _route_saddle(folder, "p2-0-5", bench_pair_atoms(2.10),
+                           _hh_pair_atoms(), energy=-75.030,
+                           height=52.5, barrier=446.3)
+        r2["rc_energy_eh"] = -75.20
+        (folder / "scans" / "p2-0-5" / "saddle.json").write_text(json.dumps(r2))
+        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        by_scan = {s.scan: s for s in saddles}
+        m1 = exstatus.route_marks(folder, document, by_scan["p1-0-5"])
+        m2 = exstatus.route_marks(folder, document, by_scan["p2-0-5"])
+        states = exstatus.route_states(folder, document, saddles)
+        check("physical RC within tolerance stays first_step",
+              m1["first_step"] is True and states.get("p1-0-5") == "first",
+              f"{m1} {states}")
+        check("RC hundreds of kJ/mol below reference is not first_step",
+              m2["first_step"] is False and states.get("p2-0-5") == "not connected",
+              f"{m2} {states}")
+        text = exstatus.render_route_table(document, _route_plan(), saddles,
+                                           tree=folder)
+        rows = {}
+        for line in text.splitlines():
+            if line.startswith("| scans/"):
+                cells = [cell.strip() for cell in line.strip("|").split("|")]
+                rows[cells[0]] = cells
+        good = rows.get("scans/p1-0-5/full", [])
+        bogus = rows.get("scans/p2-0-5/full", [])
+        check("table prints height for good first step and blanks height for bogus end",
+              len(good) > 9 and good[3] == "+39.4" and "first step" in good[9]
+              and len(bogus) > 9 and bogus[3] == "" and bogus[4] == "+446.3"
+              and "Not connected" in bogus[9] and "first step" not in bogus[9],
+              f"good={good}\nbogus={bogus}")
+        index = exstatus.ranked_index(
+            folder, document, saddles,
+            {"p1-0-5": m1, "p2-0-5": m2},
+            (_route_plan()["grids"], {}))
+        check("ranked index ranks only the genuine first step",
+              [r["scan"] for r in index["ranked"]] == ["p1-0-5"]
+              and [r["scan"] for r in index["not_connected"]] == ["p2-0-5"],
+              f"{json.dumps(index)}")
+
+
 def test_a_reaction_and_its_reverse_are_one_group():
     print("\n#358: the same reaction read both ways is one table row")
     import tempfile
@@ -6437,6 +6501,7 @@ TESTS = [
     "test_no_irc_then_ts_runs_the_irc",
     "test_ts_then_no_irc_keeps_the_verified_saddle",
     "test_only_a_first_step_prints_a_partners_height",
+    "test_an_irc_end_far_below_partners_is_not_a_first_step",
     "test_a_reaction_and_its_reverse_are_one_group",
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
     "test_a_merged_ts_stays_readable_in_explore_md",

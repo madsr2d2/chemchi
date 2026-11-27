@@ -12,8 +12,31 @@ from typing import Callable, Iterable, Iterator
 
 
 
+from .units import EH_TO_KJ_PER_MOL
+
 # A ceiling and every energy `explore` prints and `candidates.json` stores
 # are kJ/mol.
+
+# Maximum energy deviation (kJ/mol) between a verified saddle's reactant-matching
+# IRC end and the separated partners' reference energy (`reference.json`) for the
+# saddle to count as a `first step`. Across 33 real GFN2-xTB explorations (1,500+
+# verified reactant-matching IRC ends, both 1- and 2-partner, gas and ALPB water),
+# physical encounter complexes lie within [-27, +17] kJ/mol of the separated
+# partners; 80 kJ/mol leaves ample margin for strong ion-dipole complexes and
+# high-energy conformers while excluding non-physical IRC ends hundreds of kJ/mol
+# below the separated partners.
+FIRST_STEP_RC_TOLERANCE_KJ = 80.0
+
+
+def end_matches_reference_energy(end_energy_eh: float | None,
+                                 ref_energy_eh: float | None) -> bool:
+    """Whether an IRC end's energy lies within `FIRST_STEP_RC_TOLERANCE_KJ` of
+    the separated partners' reference energy. Returns True when either energy
+    is unavailable so folders without `reference.json` keep their graph check."""
+    if end_energy_eh is None or ref_energy_eh is None:
+        return True
+    delta_kj = (end_energy_eh - ref_energy_eh) * EH_TO_KJ_PER_MOL
+    return abs(delta_kj) <= FIRST_STEP_RC_TOLERANCE_KJ
 
 # The Energy ceiling's default, in kJ/mol, measured as a TS guess's barrier
 # against `reference.json`. The grid test on the dioxirane insertion measured

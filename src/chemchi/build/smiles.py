@@ -132,6 +132,66 @@ def _refuse_an_atom_map(mol: Chem.Mol) -> None:
                      "carries only the hydrogens written in it, so drop the map")
 
 
+def _ends_unsymmetric(mol_h: Chem.Mol, ranks: list[int], chain: list[int]) -> bool:
+    """Whether both ends of a cumulated double-bond chain hold two distinct
+    substituents (the requirement for axial stereo in an even cumulene)."""
+    for end_idx, inward in ((chain[0], chain[1]), (chain[-1], chain[-2])):
+        subs = [n.GetIdx() for n in mol_h.GetAtomWithIdx(end_idx).GetNeighbors()
+                if n.GetIdx() != inward]
+        if len(subs) != 2 or ranks[subs[0]] == ranks[subs[1]]:
+            return False
+    return True
+
+
+def _walk_double_chain(start: int, nxt: int, internal: set[int],
+                       double_adj: dict[int, list[int]],
+                       visited_edges: set[tuple[int, int]]) -> list[int]:
+    chain = [start, nxt]
+    visited_edges.add((min(start, nxt), max(start, nxt)))
+    while chain[-1] in internal:
+        prev, cur = chain[-2], chain[-1]
+        other = next(n for n in double_adj[cur] if n != prev)
+        edge = (min(cur, other), max(cur, other))
+        if edge in visited_edges:
+            break
+        visited_edges.add(edge)
+        chain.append(other)
+    return chain
+
+
+def _axial_cumulene_atoms(mol: Chem.Mol) -> set[int]:
+    """Atoms belonging to an even-length cumulated double-bond chain (such as an
+    allene `C=C=C`) whose two ends each carry two distinguishable substituents.
+    Computed directly from the bond graph and canonical ranks rather than
+    relying on `FindPotentialStereo` emitting `Bond_Double` for cumulated
+    bonds, which changed across RDKit releases."""
+    mol_h = Chem.AddHs(mol)
+    ranks = list(Chem.CanonicalRankAtoms(mol_h, breakTies=False))
+    double_adj: dict[int, list[int]] = {}
+    for bond in mol.GetBonds():
+        if bond.GetBondType() == Chem.BondType.DOUBLE:
+            u, v = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+            double_adj.setdefault(u, []).append(v)
+            double_adj.setdefault(v, []).append(u)
+    internal = {idx for idx, nbrs in double_adj.items()
+                if len(nbrs) == 2 and mol_h.GetAtomWithIdx(idx).GetDegree() == 2}
+    if not internal:
+        return set()
+    axial: set[int] = set()
+    visited_edges: set[tuple[int, int]] = set()
+    for start, nbrs in double_adj.items():
+        if start in internal:
+            continue
+        for nxt in nbrs:
+            edge = (min(start, nxt), max(start, nxt))
+            if nxt not in internal or edge in visited_edges:
+                continue
+            chain = _walk_double_chain(start, nxt, internal, double_adj, visited_edges)
+            if (len(chain) - 1) % 2 == 0 and _ends_unsymmetric(mol_h, ranks, chain):
+                axial.update(chain)
+    return axial
+
+
 def _stereo(mol: Chem.Mol) -> tuple[list, list, list, list[str]]:  # noqa: C901
     """The assigned stereo, the centres and double bonds to check after the
     embedding, and the axial-stereo warnings.
@@ -148,7 +208,7 @@ def _stereo(mol: Chem.Mol) -> tuple[list, list, list, list[str]]:  # noqa: C901
     entries: list = []
     centres: list = []
     bonds: list = []
-    axial: set[int] = set()
+    axial: set[int] = _axial_cumulene_atoms(mol)
     unassigned: list = []
     for info in Chem.FindPotentialStereo(mol):
         if info.type == Chem.StereoType.Atom_Tetrahedral:
@@ -163,7 +223,6 @@ def _stereo(mol: Chem.Mol) -> tuple[list, list, list, list[str]]:  # noqa: C901
         elif info.type == Chem.StereoType.Bond_Double:
             bond = mol.GetBondWithIdx(info.centeredOn)
             if _cumulated(bond):
-                axial.update((bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()))
                 continue
             if not info.specified:
                 unassigned.append(_bond_name(bond))

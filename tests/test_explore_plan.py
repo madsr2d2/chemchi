@@ -630,13 +630,15 @@ def test_propose_enumerate_lists_water_and_formaldehydes_candidates():
         # forming O0-C0 and H1-O1 while breaking O0-H1 is the addition that
         # moves water's hydrogen to the carbonyl oxygen.
         # The plain O–C addition leaves O+ on water's oxygen and O- on the
-        # carbonyl oxygen, one carbon apart: a remote charge pair, so it is
-        # refused (#404). The xh set moves a proton and is neutral.
+        # carbonyl oxygen: a single-step stabilised heteroatom zwitterion, so
+        # it is kept at enumeration time and gated on solvent at --plan (#573).
+        # Non-stabilised charge-separated sets are still pruned.
         plain = [("formed", ("O", "C"))]
         addition_xh = [("formed", ("O", "C")), ("formed", ("H", "O")),
                        ("broken", ("O", "H"))]
-        check("the plain O–C addition is refused as charge-separated",
-              plain not in shapes and "charge-separated" in out,
+        check("the plain O–C addition is kept as a solvent-gated zwitterion "
+              "while other charge-separated sets are pruned",
+              plain in shapes and "charge-separated" in out,
               f"{shapes} {out!r}")
         check("the addition-xh set is one Candidate", addition_xh in shapes,
               f"{shapes}")
@@ -730,11 +732,11 @@ def test_propose_enumerate_caps_the_total_changes():
               and all(len(candidate["changes"]) <= 2
                       for candidate in document["candidates"]),
               f"{failed or ''} exit {code} {shapes}")
-        check("the three-change addition-xh set is gone and so is the "
-              "charge-separated plain addition",
+        check("the three-change addition-xh set is gone while the one-change "
+              "stabilised zwitterion stays within --max-changes 2",
               addition_xh not in shapes
-              and [("formed", ("O", "C"))] not in shapes
-              and [("formed", ("O", "O")), ("broken", ("C", "O"))] in shapes,
+              and [("formed", ("O", "C"))] in shapes
+              and [("formed", ("H", "O")), ("broken", ("O", "H"))] in shapes,
               f"{shapes}")
 
 
@@ -960,19 +962,20 @@ def test_shared_charge_selection_preserves_multilayer_fallbacks():
     import tempfile
     from pathlib import Path
 
-    # The draft is [O-]CCOOC(=O)C one molecule wide. Hand-worked by the #404
-    # rule (see test_propose_enumerate_refuses_a_charge_separated_product): at
-    # charge 0 the region's adds make no Candidate, at charge -1 the local one
-    # is kept and the remote one is refused.
+    # The draft is [O-]CCOOC(=O)C one molecule wide (see
+    # test_propose_enumerate_refuses_a_charge_separated_product): at charge 0
+    # neither addition sanitises (no pruned line), while at charge -1 both
+    # sanitise and are pruned as charge-separated.
     propose_rows = [
         ("a plain input at charge 0", 0, 1, "",
-         ("candidates: 0 \u00b7 symmetry images: 0",)),
+         ("candidates: 0 \u00b7 symmetry images: 0",
+          "the both-ends rule: a region must hold both atoms of every bond a Candidate forms or breaks")),
         ("a QM/MM input whose total layer is -1", 0, 1,
          "%qmmm\n  Charge_Total -1\n  Mult_Total 1\nend\n",
-         ("candidates: 1 \u00b7 symmetry images: 0", "pruned: 1 charge-separated")),
+         ("candidates: 0 \u00b7 symmetry images: 0", "pruned: 2 charge-separated")),
         ("a multilayer input with no total keeps the document's -1", -1, 1,
          "%qmmm\n  Charge_Medium 0\n  Mult_Medium 1\nend\n",
-         ("candidates: 1 \u00b7 symmetry images: 0", "pruned: 1 charge-separated")),
+         ("candidates: 0 \u00b7 symmetry images: 0", "pruned: 2 charge-separated")),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         for index, (name, charge, mult, block, expected) in enumerate(propose_rows):
@@ -993,12 +996,10 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
 
     # Hand-worked from [O-]CCOOC(=O)C: O0 is the anion, O3-O4 the peroxide.
     # A region over a0 a3 a4 has two non-bonds, O0-O3 and O0-O4. Forming
-    # O0-O3 leaves three bonds on a peroxide oxygen and makes RDKit put a
-    # remote [C-]([O-]) elsewhere to balance the anion: separation 3 against
-    # the partner's 1, so it is refused. Forming O0-O4 gives a local
-    # [C-]-[O+] pair beside an [O-]: separation 1 against the partner's 1,
-    # so it is a Candidate. With a breaking bond, forming O0-O3 or O0-O4 and
-    # breaking O3-O4 is the clean form-and-break product (#404).
+    # O0-O3 puts a carbanion [C-]([O-]) beside [O+], and forming O0-O4 makes a
+    # non-whitelisted [C-]-[O+] bonded ylide: both exceed the partner's charge
+    # separation and are refused (#404, #573). With a breaking bond, forming
+    # O0-O3 or O0-O4 and breaking O3-O4 is the clean form-and-break product.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         failed = _one_partner_draft(root, "[O-]CCOOC(=O)C")
@@ -1008,16 +1009,14 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
         path = root / "candidates.json"
         document = (json.loads(path.read_text()) if path.is_file() else None)
         lines = out.splitlines()
-        check("the remote-charge addition is refused and the local one kept",
+        check("both charge-separated additions are refused",
               failed[0] == 0 and code == 0 and document is not None
-              and len(document["candidates"]) == 1
-              and document["candidates"][0]["changes"][0]["atoms"]
-              == [["A", 0], ["A", 4]],
+              and len(document["candidates"]) == 0,
               f"{failed} exit {code} "
               f"{[(candidate['changes'], candidate['products']) for candidate in (document or {}).get('candidates', [])]}")
-        check("the text prints candidates: 1 and pruned: 1 charge-separated",
-              len(lines) >= 2 and lines[0].startswith("candidates: 1")
-              and lines[1] == "pruned: 1 charge-separated", f"{lines}")
+        check("the text prints candidates: 0 and pruned: 2 charge-separated",
+              len(lines) >= 2 and lines[0].startswith("candidates: 0")
+              and lines[1] == "pruned: 2 charge-separated", f"{lines}")
         check("the refusal count is not written to candidates.json",
               document is not None and "pruned" not in path.read_text(),
               f"{document and list(document)}")
@@ -1038,15 +1037,13 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
                   for candidate in (document or {}).get("candidates", []))
         clean = [("formed", ("O", "O")), ("broken", ("O", "O"))]
         shapes = list(shapes)
-        check("with one breaking bond the clean form-and-break Candidate and "
-              "the local addition are kept, and the O-O swap that gives the "
-              "partners and the remote addition are not",
+        check("with one breaking bond the clean form-and-break Candidate is "
+              "kept, and the O-O swap and charge-separated additions are not",
               failed[0] == 0 and code == 0 and document is not None
-              and len(shapes) == 2 and shapes.count(clean) == 1
-              and [("formed", ("O", "O"))] in shapes,
+              and shapes == [clean],
               f"{failed} exit {code} {shapes}")
-        check("the kept run prints its charge refusal and its no-change set",
-              "pruned: 1 charge-separated" in out
+        check("the kept run prints its charge refusals and its no-change set",
+              "pruned: 2 charge-separated" in out
               and "pruned: 1 no change" in out, f"{out!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1112,7 +1109,7 @@ def test_propose_region_prints_no_total():
                                    resolve=None, enumerate=True, pick=None,
                                    candidates="candidates.json", max_form=2,
                                    max_break=3, max_changes=5, atoms=("a0", "b0"),
-                                   set="set.json", out=None)
+                                   catalyst=None, set="set.json", out=None)
     calls = []
     original = enumeration.enumerate_sets
 
@@ -1122,7 +1119,7 @@ def test_propose_region_prints_no_total():
 
     enumeration.enumerate_sets = counting
     try:
-        document, without_region, pruned, unchanged, widen = (
+        document, without_region, pruned, unchanged, widen, catalysed = (
             propose._enumerated(partners, flags))
     finally:
         enumeration.enumerate_sets = original
@@ -1130,12 +1127,11 @@ def test_propose_region_prints_no_total():
           len(calls) == 1 and calls[0] is not None, f"{calls}")
     check("there is no whole-space count to report", without_region is None,
           f"{without_region}")
-    lines = propose._enumerate_lines(document, without_region, pruned)
-    # The region a0 b0 forms water's O–carbonyl C only: the plain addition's
-    # remote O+/O- pair is refused (#404).
-    check("the text prints the region's count, no total, and the refusal",
-          lines == [f"candidates: {len(document['candidates'])}",
-                    f"pruned: {pruned} charge-separated"],
+    lines = propose._enumerate_lines(document, pruned, unchanged, widen,
+                                     catalysed)
+    check("the text prints the region's count and no whole-space total",
+          lines[0] == f"candidates: {len(document['candidates'])}"
+          and all("with the search region" not in line for line in lines),
           f"{lines}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1146,6 +1142,67 @@ def test_propose_region_prints_no_total():
               failed is None and code == 0
               and "candidates: " in out and "with the search region" not in out,
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_propose_out_records_partner_jobs_relative_to_document_folder():
+    print("\n#493: propose --out records partner jobs relative to the document "
+          "folder and refuses partners outside it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        child = root / "rxn"
+        outside = root / "outside"
+        failed_child = partner_drafts(child, [("A", "O"), ("B", "C=O")])
+        failed_out = partner_drafts(outside, [("A", "O")])
+        check("fixtures built", failed_child is None and failed_out is None,
+              f"{failed_child} {failed_out}")
+
+        # From parent directory with --out rxn/candidates.json
+        code, out, err = run_chemchi([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "propose", str(child / "partners" / "A"),
+            str(child / "partners" / "B"),
+            "--enumerate", "--out", str(child / "candidates.json"),
+        ])
+        doc = (json.loads((child / "candidates.json").read_text())
+               if (child / "candidates.json").is_file() else None)
+        check("parent --out writes partner jobs relative to rxn/",
+              code == 0 and doc is not None
+              and [p["job"] for p in doc["partners"]] == ["partners/A", "partners/B"],
+              f"exit {code} {doc and [p['job'] for p in doc['partners']]} {err}")
+
+        # From parent directory with --mapped --out rxn/set.json
+        code_m, out_m, err_m = run_chemchi([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "propose", str(child / "partners" / "A"),
+            str(child / "partners" / "B"),
+            "--mapped", "[O:1]([H:2])[H:3].[C:4](=[O:5])([H:6])[H:7]>>[H:3][O:1][C:4]([O:5][H:2])([H:6])[H:7]",
+            "--out", str(child / "set.json"),
+        ])
+        set_doc = (json.loads((child / "set.json").read_text())
+                   if (child / "set.json").is_file() else None)
+        check("parent --mapped --out writes partner jobs relative to rxn/",
+              code_m == 0 and set_doc is not None
+              and [p["job"] for p in set_doc["partners"]] == ["partners/A", "partners/B"],
+              f"exit {code_m} {set_doc and [p['job'] for p in set_doc['partners']]} {err_m}")
+
+        # Partner outside rxn/ is refused naming both paths, writing nothing.
+        refused_out = child / "refused.json"
+        code_r, out_r, err_r = run_chemchi([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "propose", str(outside / "partners" / "A"),
+            str(child / "partners" / "B"),
+            "--enumerate", "--out", str(refused_out),
+        ])
+        text_r = out_r + err_r
+        check("partner outside output folder is refused naming both paths",
+              code_r == 2 and not refused_out.exists()
+              and str((outside / "partners" / "A").resolve()) in text_r
+              and str(child.resolve()) in text_r,
+              f"exit {code_r} exists={refused_out.exists()} {text_r}")
 
 
 def test_propose_pick_writes_candidate_n_as_a_set():
@@ -4692,6 +4749,7 @@ TESTS = [
     "test_show_resolves_a_renamed_runs_job_file",
     "test_propose_resolve_refuses_to_overwrite_the_partner_set",
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
+    "test_propose_out_records_partner_jobs_relative_to_document_folder",
 ]
 
 

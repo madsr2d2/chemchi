@@ -330,6 +330,7 @@ def _render(answer: ExploreAnswer) -> Result:
 def _refuse_misplaced(flags: ExploreRequest) -> None:
     """Refuse a flag given to a tier that does not read it."""
     for flag, given in (("--starts", flags.starts is not None),
+                        ("--ceiling", flags.ceiling is not None),
                         ("--refresh-crest", flags.refresh_crest is not None),
                         ("--crest-floor", flags.crest_floor is not None),
                         ("--crest-ok", flags.crest_ok is not None)):
@@ -337,6 +338,17 @@ def _refuse_misplaced(flags: ExploreRequest) -> None:
             raise UsageError(f"{flag} needs --plan or --ts")
     if flags.every_candidate and not flags.plan:
         raise UsageError("--every-candidate needs --plan")
+    if flags.pool:
+        if flags.ts:
+            raise UsageError(
+                "explore --ts: --pool rebuilds the plan; run --plan --pool "
+                "DIR (or A=DIR / B=DIR) first")
+        if not flags.plan:
+            raise UsageError("--pool needs --plan")
+    if flags.no_irc and not flags.ts:
+        raise UsageError("--no-irc needs --ts")
+    if flags.no_early_stop and not flags.ts:
+        raise UsageError("--no-early-stop needs --ts")
 
 
 def _species_answer(folder: Path, document: Candidates) -> ExploreAnswer:

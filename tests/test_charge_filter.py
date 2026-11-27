@@ -73,7 +73,10 @@ def test_charge_separation_whitelists_dative_and_prunes_ylides():
           not is_stabilised_zwitterion([{"smiles": "[CH2+]CC[CH2-]",
                                          "charge": 0, "unpaired": 0}])
           and not is_stabilised_zwitterion([{"smiles": "[H]O[O+]([H])[O-]",
-                                             "charge": 0, "unpaired": 0}]),
+                                             "charge": 0, "unpaired": 0}])
+          and not is_stabilised_zwitterion(
+              [{"smiles": "[H]C([H])([H])[C-]([O-])O[O+]1OC([H])([H])C1([H])[H]",
+                "charge": -1, "unpaired": 0}], baseline=1),
           "expected carbenium/carbanion and water oxide to be rejected")
 
 

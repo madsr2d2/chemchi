@@ -2126,6 +2126,17 @@ def test_new_smiles_refuses_or_warns_on_stereo():
               and "warning:" in out and "axial" in out,
               f"{code} {(out + err)!r}")
 
+        from rdkit import Chem
+        from chemchi.build.smiles import _axial_cumulene_atoms
+
+        check("axial cumulene detection flags chiral allenes without relying on FindPotentialStereo",
+              bool(_axial_cumulene_atoms(Chem.MolFromSmiles("CC=C=CC")))
+              and bool(_axial_cumulene_atoms(Chem.MolFromSmiles("FC(Cl)=C=C(F)Cl")))
+              and not _axial_cumulene_atoms(Chem.MolFromSmiles("O=C=O"))
+              and not _axial_cumulene_atoms(Chem.MolFromSmiles("C=C=C"))
+              and not _axial_cumulene_atoms(Chem.MolFromSmiles("CC=C=C")),
+              "unexpected axial cumulene classification")
+
 
 def test_new_smiles_keeps_the_smiles_atom_order():
     print("\nnew --smiles: the atoms follow the SMILES's order, then the added hydrogens")

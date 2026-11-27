@@ -16,7 +16,7 @@ from typing import cast
 from .cheap import newest_program_age
 from .commandjob import job_file, read_job_file
 from .crestlog import crest_input
-from .discovery import JobRef, relative_label
+from .discovery import JobRef, refs_in, relative_label
 from .dispatch import new_parser
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
 from .liveness import QUIET_AFTER_S, Liveness, resolved
@@ -349,6 +349,21 @@ class Job:
             text += INPUT_TRUNCATED_LINE
         return InputText(title, text, truncated)
 
+    def _discover_log(self) -> None:
+        """Re-check the job's folder for an xtb or CREST log that appeared
+        after the Job was constructed (for example when `wait` started right
+        after `run` launched the process)."""
+        for ref in refs_in(self.state.path, self.state.path):
+            if ref.program != self.state.program or ref.log is None:
+                continue
+            if (ref.stem == self.state.stem
+                    or (self.state.job_stem is not None
+                        and ref.job_stem == self.state.job_stem)
+                    or (self.state.program == Program.CREST
+                        and self.state.job_stem is None)):
+                self.set_log(ref.log)
+                return
+
     def refresh(  # noqa: C901, PLR0912
         self, liveness: Liveness, now: float | None = None, quiet_after: float = QUIET_AFTER_S,
     ) -> None:
@@ -364,6 +379,8 @@ class Job:
             # the two would read STOPPED.
             liveness = resolved(liveness, self.state.path, self.state.stem,
                                 self.state.program)
+            if self.state.program != Program.ORCA and self.state.log_name is None:
+                self._discover_log()
             self._read_input()
             update_job(self.parser)
             # An xtb optimisation's per-cycle geometries live in its

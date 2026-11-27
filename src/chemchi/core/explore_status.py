@@ -18,7 +18,9 @@ from . import explore_ranked as exranked
 from .explore_drivers import SAME_DRIVERS
 from .explore_kept import kept_sets, pool_record
 from .explore_pools import source_poses
-from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS, scan_folder_name
+from .explore_shared import (REMOVED_CHAIN_JOBS,
+                             ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS,
+                             end_matches_reference_energy, scan_folder_name)
 from .candidates import Candidates, as_candidates
 from .explore_document import Document
 from .explore_records import (Plan, Reference, as_plan, record_name, same_saddle,
@@ -42,12 +44,14 @@ def _kept(tree, document, plan):
 
 
 
-def route_marks(tree: Path | str, document: Candidates | dict, record: dict | Document,
+def route_marks(tree: Path | str, document: Candidates | dict, record: dict | Document,  # noqa: PLR0913
                 answers: dict | None = None,
-                members: set | None = None) -> dict:
+                members: set | None = None,
+                reference: Reference | None = None) -> dict:
     """What a saddle's ends say: whether the partners are at one end (a first
-    step), whether its two ends are one bond graph (a same-graph reaction),
-    whether an end lost a lone H, and whether it is the set's own
+    step, matching both bond graph and energy within `FIRST_STEP_RC_TOLERANCE_KJ`
+    of `reference.json`), whether its two ends are one bond graph (a same-graph
+    reaction), whether an end lost a lone H, and whether it is the set's own
     reaction (a hit).
 
     A first step is read from the partners' side: when they sit at the B end
@@ -61,8 +65,12 @@ def route_marks(tree: Path | str, document: Candidates | dict, record: dict | Do
     changes = reaction["changes"]
     no_change = not changes["formed"] and not changes["broken"]
     reactants = reactant_species(document)
-    rc_first = rc is not None and same_species(rc["species"], reactants)
-    pc_first = pc is not None and same_species(pc["species"], reactants)
+    ref = reference if reference is not None else read_reference(tree)
+    ref_e = ref.energy_eh if ref is not None else None
+    rc_first = (rc is not None and same_species(rc["species"], reactants)
+                and end_matches_reference_energy(record.get("rc_energy_eh"), ref_e))
+    pc_first = (pc is not None and same_species(pc["species"], reactants)
+                and end_matches_reference_energy(record.get("pc_energy_eh"), ref_e))
     reverse = pc_first and not rc_first
     shown = reverse_reaction(reaction) if reverse else reaction
     barrier = record.get("barrier_kj")
@@ -87,10 +95,22 @@ def route_marks(tree: Path | str, document: Candidates | dict, record: dict | Do
         "pc_energy_eh": pc_energy,
     }
 
-def _species_node(nodes: list, species) -> int:
-    """The index of a species among a render's nodes, adding it when new."""
-    for index, node in enumerate(nodes):
-        if same_species(species, node):
+def _species_node(nodes: list, species, energy_eh: float | None = None,
+                  ref_energy_eh: float | None = None) -> int:
+    """The index of a species among a render's nodes, adding it when new.
+    Node zero is the physical separated reactants: an end matching node zero
+    by bond graph only maps to node zero when its energy lies within
+    `FIRST_STEP_RC_TOLERANCE_KJ` of `ref_energy_eh`."""
+    if same_species(species, nodes[0]):
+        if end_matches_reference_energy(energy_eh, ref_energy_eh):
+            return 0
+        for index in range(1, len(nodes)):
+            if same_species(species, nodes[index]):
+                return index
+        nodes.append(species)
+        return len(nodes) - 1
+    for index in range(1, len(nodes)):
+        if same_species(species, nodes[index]):
             return index
     nodes.append(species)
     return len(nodes) - 1
@@ -111,7 +131,8 @@ def _reached_nodes(edges: list, count: int) -> list:
                 queue.append(other)
     return reached
 
-def route_states(tree: Path | str, document: Candidates | dict, saddles: list) -> dict:
+def route_states(tree: Path | str, document: Candidates | dict, saddles: list,
+                 reference: Reference | None = None) -> dict:
     """Each verified saddle's connection state, by scan name: `first`,
     `later` or `not connected`. The species graph is the run's own verified
     saddles' IRC ends, with the reactants as node zero; a later step's end is
@@ -119,6 +140,8 @@ def route_states(tree: Path | str, document: Candidates | dict, saddles: list) -
     reached by nothing."""
     document = as_candidates(document)
     saddles = [_plain(record) for record in saddles]
+    ref = reference if reference is not None else read_reference(tree)
+    ref_e = ref.energy_eh if ref is not None else None
     nodes = [reactant_species(document)]
     ends: dict = {}
     edges: list = []
@@ -128,8 +151,10 @@ def route_states(tree: Path | str, document: Candidates | dict, saddles: list) -
         _reaction, rc, pc = record_reaction(tree, record)
         if rc is None or pc is None:
             continue
-        first = _species_node(nodes, rc["species"])
-        second = _species_node(nodes, pc["species"])
+        first = _species_node(nodes, rc["species"],
+                              record.get("rc_energy_eh"), ref_e)
+        second = _species_node(nodes, pc["species"],
+                               record.get("pc_energy_eh"), ref_e)
         ends[record.get("scan")] = (first, second)
         if first != second:
             edges.append((first, second))
