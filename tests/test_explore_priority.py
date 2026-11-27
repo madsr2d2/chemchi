@@ -182,6 +182,75 @@ def test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop()
           f"{run_full.early_stopped}, ran={len(run_full.ran_scans)}")
 
 
+def test_wave_scopes_long_donor_and_sizes_waves_for_cores():
+    print("\nwaves: long-donor never re-runs across waves and wave size scales with cores")
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        n_sets = 100
+        doc = as_candidates({
+            "schema": 1,
+            "partners": [{"label": "A", "elements": ["C", "O"], "bonds": [[0, 1]], "smiles": "C=O"}],
+            "candidates": [{"rank": i, "changes": [], "products": []} for i in range(1, n_sets + 1)],
+        })
+        h_axis = {"begin": 2.4, "end": 1.0, "points": 5,
+                  "donor": {"begin": 1.0, "end": 1.6}}
+        grids = [{"name": f"g{i}", "folder": f"g{i}", "answer": i, "start": "s1",
+                  "axes": [h_axis], "atoms": [0, 1], "changes": [], "consequences": []}
+                 for i in range(1, n_sets + 1)]
+        plan = Plan(schema=1, solvent=None, ceiling=150.0, starts=1, pool={},
+                    poses=[], aligned=[], grids=grids, conformers=None, crest={})
+        run = exroute.RouteRun(exroute.RouteInputs(
+            arm=exroute.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=8, no_early_stop=False))
+        run.entries = list(grids)
+        run.starts = {"s1": exroute.Begin((("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)), "s1")}
+
+        # Wave size on 8 cores with patience=20 caps at patience=20 (3*8=24 -> min(20,24)=20).
+        seen_sizes: list[int] = []
+        orig_wave = run._run_wave
+
+        def record_wave(wave_entries):
+            seen_sizes.append(len(wave_entries))
+
+        run._run_wave = record_wave  # type: ignore[method-assign]
+        run._new_low_basins = lambda *_a: 0  # type: ignore[method-assign]
+        run._run_waves(run._driver_groups())
+        check("wave size scales with cores*3 capped at patience (20 on 8 cores, 100 sets)",
+              seen_sizes and seen_sizes[0] == 20, f"{seen_sizes}")
+
+        # Scoping + idempotency: running long-donor on wave 1 then wave 2 must not
+        # re-enter wave 1's grid or duplicate its long-donor guesses.
+        run._run_wave = orig_wave  # type: ignore[method-assign]
+        ld_calls: list[str] = []
+
+        def fake_scan(grid, folder, axes, pose):
+            ld_calls.append(grid["folder"])
+            return [{"point": (0, 1), "path": [(0, 0), (0, 1)], "energy": -1.0,
+                     "atoms": list(pose.atoms), "barrier": 50.0,
+                     "above_ceiling": False, "base": folder}], {}
+
+        run._scan_grid = fake_scan  # type: ignore[method-assign]
+        run._run_stage_phase = lambda *_a: None  # type: ignore[method-assign]
+        run._fold_passes = lambda: None  # type: ignore[method-assign]
+        run._run_irc_phase = lambda: None  # type: ignore[method-assign]
+        run._run_unchanged_rounds = lambda *_a: None  # type: ignore[method-assign]
+        run.guesses["g1"] = [{"point": (0, 1), "barrier": 50.0, "above_ceiling": False,
+                              "base": tree / "scans" / "g1"}]
+        run.guesses["g2"] = [{"point": (0, 1), "barrier": 50.0, "above_ceiling": False,
+                              "base": tree / "scans" / "g2"}]
+
+        run._run_long_donor_phase(["g1"])
+        run._run_long_donor_phase(["g2"])
+        # Even calling _long_donor_scan directly a second time on g1 is idempotent.
+        run._long_donor_scan("g1")
+        check("wave 2 does not re-enter wave 1's long-donor grid",
+              ld_calls[:2] == ["g1", "g2"], f"{ld_calls}")
+        check("_long_donor_scan replaces prior long-donor guesses without duplicating",
+              len(run.guesses["g1"]) == 2, f"{len(run.guesses['g1'])}")
+
+
 def suite_tmpdir_path() -> str:
     return os.environ.get("TMPDIR", "/tmp")
 
@@ -191,6 +260,7 @@ TESTS = [
     "test_steric_hinge_ignores_benign_ec_and_penalises_clashing_ec",
     "test_order_grids_groups_starts_of_each_driver_set_in_priority_order",
     "test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop",
+    "test_wave_scopes_long_donor_and_sizes_waves_for_cores",
 ]
 SLOW_TESTS: list[str] = []
 BLACK_BOX_TESTS: list[str] = []

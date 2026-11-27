@@ -408,6 +408,7 @@ EARLY_STOP_MIN_FLOOR = 10
 EARLY_STOP_PATIENCE_FRAC = 0.20
 EARLY_STOP_MIN_PATIENCE = 20
 EARLY_STOP_MIN_WAVE = 8
+EARLY_STOP_WAVE_MULTIPLIER = 3
 
 
 @dataclass(frozen=True)
@@ -505,6 +506,7 @@ class RouteRun:
         self.notes: list = []
         self.merged_into: dict = {}
         self.ran_scans: set = set()
+        self.long_donor_done: set = set()
         self.early_stopped: dict | None = None
 
     def kept_set(self):
@@ -563,7 +565,10 @@ class RouteRun:
                        math.ceil(EARLY_STOP_FLOOR_FRAC * total))
         patience = max(EARLY_STOP_MIN_PATIENCE,
                        math.ceil(EARLY_STOP_PATIENCE_FRAC * total))
-        wave_size = max(self.worker_count, EARLY_STOP_MIN_WAVE)
+        wave_size = min(
+            patience,
+            max(self.worker_count * EARLY_STOP_WAVE_MULTIPLIER,
+                EARLY_STOP_MIN_WAVE))
         reactants = reactant_species(self.document)
         seen_basins: list = []
         done_sets = 0
@@ -594,11 +599,12 @@ class RouteRun:
         self._run_grids(wave_entries)
         wave_names = sorted(entry["folder"] for entry in wave_entries
                             if entry["folder"] in self.guesses)
+        wave_set = set(wave_names)
         self._run_stage_phase(wave_names)
         self._fold_passes()
         self._run_irc_phase()
-        self._run_unchanged_rounds()
-        self._run_long_donor_phase()
+        self._run_unchanged_rounds(wave_set)
+        self._run_long_donor_phase(wave_names)
 
     def _low_first_step_graph(self, name: str, reactants):
         """Return the reaction graph when `name` holds a verified first-step
@@ -765,7 +771,7 @@ class RouteRun:
             list(workers.map(
                 lambda rec: self.run_irc(rec, stage_threads, budget), pending))
 
-    def _run_unchanged_rounds(self) -> None:
+    def _run_unchanged_rounds(self, scope: set[str] | None = None) -> None:
         """A saddle that is no find -- its IRC ends are one bond graph
         (ADR 0068), or a gas-phase end is an ion pair (ADR 0070) -- does not
         end its grid: the grids that reached it step that attempt aside and
@@ -773,7 +779,7 @@ class RouteRun:
         those attempts pass, until no grid with a guess left stands on such a
         saddle. A grid with no guess left keeps its saddle."""
         while not self.stop.is_set():
-            names = self._unchanged_grids()
+            names = self._unchanged_grids(scope)
             if not names:
                 return
             for record in self.passes:
@@ -791,14 +797,14 @@ class RouteRun:
             self._fold_passes()
             self._run_irc_phase()
 
-    def _unchanged_grids(self) -> dict:
+    def _unchanged_grids(self, scope: set[str] | None = None) -> dict:
         """The grids whose pass, or the saddle it merged into, is no find,
         each with that saddle's reading, when they still have a guess under
         the ceiling to try."""
         found: dict = {}
         for record in self.passes:
             name = record.scan
-            if name is None:
+            if name is None or (scope is not None and name not in scope):
                 continue
             runnable = [guess for guess in self.guesses.get(name) or []
                         if not guess.get("above_ceiling")]
@@ -808,7 +814,7 @@ class RouteRun:
                 found[name] = reading
         return found
 
-    def _run_long_donor_phase(self) -> None:
+    def _run_long_donor_phase(self, scope: list[str] | None = None) -> None:
         """The donor end that lets donor and acceptor close (ADR 0067) moves
         some guesses past the saddle, where OptTS falls to a minimum. A
         hydrogen grid that had a guess to try and ends with no Found saddle
@@ -816,8 +822,8 @@ class RouteRun:
         guesses run as the grid's next attempts."""
         if self.stop.is_set():
             return
-        names = [name for name in sorted(self.guesses)
-                 if self._wants_long_donor(name)]
+        pool = sorted(self.guesses) if scope is None else sorted(scope)
+        names = [name for name in pool if self._wants_long_donor(name)]
         if not names:
             return
         workers_n = self._configure_scan_pool(
@@ -826,6 +832,8 @@ class RouteRun:
             return
         with ThreadPoolExecutor(max_workers=workers_n) as workers:
             found = list(workers.map(self._long_donor_scan, names))
+        for name in names:
+            self.long_donor_done.add(name)
         names = [name for name, ready in zip(names, found) if ready]
         if not names:
             return
@@ -834,7 +842,7 @@ class RouteRun:
         self._run_stage_phase(names)
         self._fold_passes()
         self._run_irc_phase()
-        self._run_unchanged_rounds()
+        self._run_unchanged_rounds(set(names))
 
     def _long_donor_axes(self, grid: dict) -> list | None:
         """The grid's axes with each donor end at the start's H...acceptor
@@ -850,6 +858,8 @@ class RouteRun:
         return axes if changed else None
 
     def _wants_long_donor(self, name: str) -> bool:
+        if name in self.long_donor_done:
+            return False
         grid = self._entry(name)
         if self._long_donor_axes(grid) is None:
             return False
@@ -866,7 +876,8 @@ class RouteRun:
 
     def _long_donor_scan(self, name: str) -> bool:
         """Scan the long-donor grid, or read the one an earlier run left, and
-        add its guesses after the grid's own. True when one can run."""
+        replace any prior long-donor guesses after the grid's own. True when
+        one can run."""
         grid = self._entry(name)
         pose = self.starts.get(grid["start"])
         axes = self._long_donor_axes(grid)
@@ -883,7 +894,9 @@ class RouteRun:
         if scanned is None:
             return False
         recorded, _document = scanned
-        self.guesses[name] = [*self.guesses.get(name, []), *recorded]
+        own = [guess for guess in self.guesses.get(name, [])
+               if guess.get("base") != folder]
+        self.guesses[name] = [*own, *recorded]
         return any(not guess.get("above_ceiling") for guess in recorded)
 
     def _step_aside_scanned(self, name: str) -> None:
