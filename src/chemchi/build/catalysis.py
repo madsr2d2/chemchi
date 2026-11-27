@@ -291,11 +291,11 @@ def _spectator_accept(substrate: dict, candidate: dict,
 
 def _record_entry(ctx: _Context, seen: set[str], results: list[dict],
                   spec: tuple[list, list, list]) -> None:
-    from . import enumeration
+    from . import enum_core
 
     formed_pairs, broken_pairs, sub_prods = spec
     after = (ctx.before - set(broken_pairs)) | set(formed_pairs)
-    key = enumeration._symmetry_key(ctx.labels, ctx.before, after)
+    key = enum_core._symmetry_key(ctx.labels, ctx.before, after)
     if key in seen:
         return
     seen.add(key)
@@ -305,14 +305,14 @@ def _record_entry(ctx: _Context, seen: set[str], results: list[dict],
 
 def _add_relay(ctx: _Context, sub_region: list, sub_charge: int,
                seen: set[str], results: list[dict]) -> None:
-    from . import enumeration
+    from . import enum_core
 
     shuttles = _relay_shuttles(ctx.catalyst)
     if not shuttles:
         return
-    h_cands = enumeration.enumerate_sets(
+    h_cands = enum_core.enumerate_sets(
         [ctx.substrate], max_form=1, max_break=1, max_changes=2,
-        region=sub_region, charge=sub_charge, catalyst="none")
+        region=sub_region, charge=sub_charge)
     cat_lbl = ctx.catalyst["label"]
     sub_lbl = ctx.substrate["label"]
     for cand in h_cands:
@@ -338,16 +338,16 @@ def _add_relay(ctx: _Context, sub_region: list, sub_charge: int,
 
 def _add_spectator(ctx: _Context, sub_region: list, sub_charge: int,
                    seen: set[str], results: list[dict]) -> None:
-    from . import enumeration
+    from . import enum_core
 
     has_hbond = bool(protic_xh_sites(ctx.catalyst)
                      or any(el in _PROTIC_ELEMENTS
                             for el in ctx.catalyst["elements"]))
     if not has_hbond:
         return
-    spec_cands = enumeration.enumerate_sets(
+    spec_cands = enum_core.enumerate_sets(
         [ctx.substrate], max_form=2, max_break=1, max_changes=3,
-        region=sub_region, charge=sub_charge, catalyst="none")
+        region=sub_region, charge=sub_charge)
     sub_lbl = ctx.substrate["label"]
     for cand in spec_cands:
         if not _spectator_accept(ctx.substrate, cand, ctx.sub_base_sep):
@@ -370,31 +370,31 @@ def catalysed_candidates(partners: list, *, catalyst_label: str,
                          existing_keys: set[str] | None = None) -> list[dict]:
     """Generate Relay and Spectator Catalysed Candidates for a two-partner
     system, deduplicated by full-pair symmetry against `existing_keys`."""
-    from . import enumeration
+    from . import enum_core
 
     catalyst = next(p for p in partners if p["label"] == catalyst_label)
     substrate = next(p for p in partners if p["label"] != catalyst_label)
     sub_region = substrate_reactive_atoms(substrate, region)
     if not sub_region:
         return []
-    sub_charge = enumeration.total_charge([substrate])
-    cat_charge = enumeration.total_charge([catalyst])
-    cat_products = enumeration._products(
+    sub_charge = enum_core.total_charge([substrate])
+    cat_charge = enum_core.total_charge([catalyst])
+    cat_products = enum_core._products(
         catalyst["elements"],
         sorted(tuple(sorted(pair)) for pair in catalyst["bonds"]),
         cat_charge)
     if not cat_products:
         return []
-    sub_base_sep = enumeration._partner_separation(
+    sub_base_sep = enum_core._partner_separation(
         substrate["elements"],
         {tuple(sorted(pair)) for pair in substrate["bonds"]},
         sub_charge)
-    labels, _side_of, before, number = enumeration._side(partners)
+    labels, _side_of, before, number = enum_core._side(partners)
     ctx = _Context(
         partners=partners, catalyst=catalyst, substrate=substrate,
         cat_products=cat_products, sub_base_sep=sub_base_sep,
         labels=labels, before=before, number=number,
-        orbits=enumeration._orbits(partners),
+        orbits=enum_core._orbits(partners),
         names={pos: atom for atom, pos in number.items()},
     )
     seen: set[str] = set(existing_keys or ())

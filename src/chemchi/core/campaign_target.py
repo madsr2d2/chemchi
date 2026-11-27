@@ -121,7 +121,12 @@ def _search_species(camp: Path, layers: dict[tuple, dict],
         layer_dict = lgraph["layer"]
         for sp_id, node in lgraph["nodes"].items():
             if target.kind == "motif":
-                atoms = _read_species_atoms(camp, node.get("geometry"))
+                geom = node.get("geometry")
+                smi = node.get("smiles")
+                if geom and smi and not structure.smiles_matches_motif(smi, compiled["motif"]):
+                    searched += 1
+                    continue
+                atoms = _read_species_atoms(camp, geom)
                 hit = structure.match_motif(atoms, node.get("charge"), compiled["motif"])
                 if hit.status == structure.MOTIF_NOT_SEARCHED:
                     not_searched_species.append(sp_id)

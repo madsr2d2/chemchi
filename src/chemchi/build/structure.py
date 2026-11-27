@@ -761,6 +761,23 @@ def match_motif(atoms: list, charge: int | None, motif: Motif | str,
     )
 
 
+def smiles_matches_motif(smiles: str, motif: Motif | str) -> bool:
+    """Fast SMILES-only pre-filter for `match_motif`: returns True when
+    `smiles` (with explicit hydrogens restored) matches `motif`, or when
+    RDKit cannot parse `smiles` (so the caller falls back to full perception)."""
+    resolved = resolve_motif(motif) if isinstance(motif, str) else motif
+    pattern = _compile(resolved.smarts)
+    with rdBase.BlockLogs():
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            return True
+        mol_h = Chem.AddHs(mol)
+        try:
+            return bool(mol_h.HasSubstructMatch(pattern))
+        except (ValueError, RuntimeError):
+            return True
+
+
 def smiles_species(text: str,
                    mult: int | None = None) -> tuple[list[str], list[tuple[int, int]], int, int, str]:
     """Parse a SMILES into explicit-H connectivity `(elements, bonds, charge,
