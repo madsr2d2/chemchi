@@ -75,6 +75,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--atoms", nargs="+", metavar="ATOM",
                    help="with --enumerate: the Search region, the atoms whose bonds may "
                         "change, each a partner letter and a 0-based atom such as a3 b5")
+    p.add_argument("--all-atoms", action="store_true",
+                   help="with --enumerate: search every atom instead of scoping to "
+                        "describe's reactive sites")
     p.add_argument("--catalyst", metavar="PARTNER",
                    help="with --enumerate on two partners: partner acting as catalyst "
                         "(A, B, or 'none' to disable auto-detection of small protic shuttles)")
@@ -105,6 +108,7 @@ class ProposeRequest:
     catalyst: str | None
     set: str
     out: str | None
+    all_atoms: bool = False
 
     def bounds_supplied(self) -> bool:
         """Whether any bound flag was given, whatever its value."""
@@ -134,7 +138,8 @@ def _read(args) -> ProposeRequest:
                   pick=args.pick, candidates=args.candidates,
                   max_form=args.max_form, max_break=args.max_break,
                   max_changes=args.max_changes, atoms=tuple(args.atoms or ()),
-                  catalyst=args.catalyst, set=args.set, out=args.out)
+                  catalyst=args.catalyst, set=args.set, out=args.out,
+                  all_atoms=bool(args.all_atoms))
 
 
 # --- the partners -----------------------------------------------------------
@@ -821,8 +826,40 @@ def _validate_catalyst(flags: ProposeRequest) -> str | None:
         f"--catalyst: expected A, B or none, got {flags.catalyst!r}")
 
 
+def _default_reactive_region(partners: list, jobs: list) -> tuple | None:
+    """Default reactive Search region across `partners`: each partner's
+    `structure.reactive_region` (role atoms plus 1-bond neighbours), falling
+    back to all atoms on perception failure or empty roles. Returns None when
+    nothing is pruned."""
+    from ...build import structure
+
+    selected: list[tuple[str, int]] = []
+    any_pruned = False
+    for partner, job in zip(partners, jobs):
+        atoms = requested_point(job, Address()).atoms
+        job_charge = _charge_from_input(job)
+        subset = structure.reactive_region(
+            atoms, job_charge, smiles_text=partner.get("smiles"))
+        if subset is None:
+            selected.extend((partner["label"], idx) for idx in range(len(atoms)))
+        else:
+            any_pruned = True
+            selected.extend((partner["label"], idx) for idx in subset)
+    return tuple(selected) if any_pruned else None
+
+
+def _validate_all_atoms(flags: ProposeRequest) -> None:
+    if not flags.all_atoms:
+        return
+    if not flags.enumerate or flags.mapped is not None or flags.product is not None:
+        raise UsageError("--all-atoms applies only to --enumerate")
+    if flags.atoms:
+        raise UsageError("--all-atoms and --atoms cannot be combined")
+
+
 def _enumerated(partners: list, flags: ProposeRequest,
-                progress=None, charge=None
+                progress=None, charge=None,
+                jobs: list | None = None
                 ) -> tuple[dict, int | None, int, int, list[dict], list]:
     """The Candidates document the partners enumerate, the count without the
     Search region, how many sets the charge rule refused, how many were no
@@ -831,7 +868,13 @@ def _enumerated(partners: list, flags: ProposeRequest,
     from ...build import enumeration
 
     catalyst = _validate_catalyst(flags)
-    region = _search_region(partners, flags.atoms)
+    _validate_all_atoms(flags)
+    if flags.atoms:
+        region = _search_region(partners, flags.atoms)
+    elif flags.all_atoms or not jobs:
+        region = None
+    else:
+        region = _default_reactive_region(partners, jobs)
     bounds = _bounds(flags, single=len(partners) == 1)
     if len(partners) == 1 and region is None:
         count = _nonbond_count(partners)
@@ -1052,6 +1095,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
     flags = request
     opts = request.opts
     out = flags.out or ("candidates.json" if flags.enumerate else "set.json")
+    _validate_all_atoms(flags)
     if flags.pick is not None:
         if flags.partners:
             raise UsageError("--pick reads the Candidates file, not partner jobs: "
@@ -1114,6 +1158,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                 print(text, file=sys.stderr)
             if flags.mapped is not None:
                 _validate_catalyst(flags)
+                _validate_all_atoms(flags)
                 if flags.atoms:
                     raise UsageError("--enumerate --mapped is the one Candidate: it "
                                      "takes no Search region")
@@ -1121,6 +1166,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                     _mapped_candidates(partners, flags))
             elif flags.product is not None:
                 _validate_catalyst(flags)
+                _validate_all_atoms(flags)
                 document, without_region, pruned, unchanged, widen = (
                     _product_candidates(partners, flags, progress))
             else:
@@ -1134,7 +1180,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                             "one-molecule enumeration needs the molecule's own "
                             "charge")
                 document, without_region, pruned, unchanged, widen, catalysed = (
-                    _enumerated(partners, flags, progress, charge=charge))
+                    _enumerated(partners, flags, progress, charge=charge, jobs=jobs))
             document["starts"] = 3 if single else 2
             document["consent"] = consent.enumeration(
                 prior, bounds=flags.mapped is not None or flags.bounds_supplied(),
@@ -1142,6 +1188,14 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
             replaced = explore_records.write_candidates(out, document)
             lines = _enumerate_lines(document, pruned, unchanged, widen,
                                      catalysed)
+            if (not flags.atoms and not flags.all_atoms
+                    and document.get("region") is not None):
+                total = sum(len(p.get("elements") or [])
+                            for p in document.get("partners") or [])
+                lines.insert(
+                    1,
+                    f"region: reactive sites ({len(document['region'])}/{total} "
+                    "atoms; pass --all-atoms for full space)")
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
             return ProposeAnswer({"path": out, "replaced": replaced,
                                   "candidates": document, "widen": widen}, lines)

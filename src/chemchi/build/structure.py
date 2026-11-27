@@ -808,6 +808,38 @@ def smiles_species(text: str,
     return elements, bond_pairs, charge, resolved_mult, canonical
 
 
+def reactive_region(atoms: list, charge: int | None,
+                    smiles_text: str | None = None) -> list[int] | None:
+    """Default reactive Search region for one partner: every atom carrying a
+    `describe` role plus its immediate (1-bond) neighbours, so any bond
+    attached to a reactive site can break or form.
+
+    Returns None when bond-order perception fails, when no atom has a role,
+    or when every atom is already included (nothing pruned).
+    """
+    molecule, bond_list = _perceive_molecule(atoms, charge, smiles_text)
+    if molecule is None:
+        return None
+    with rdBase.BlockLogs():
+        try:
+            groups = group_matches(molecule)
+            found = analyse(molecule, atoms, bond_list, groups)
+        except Exception:
+            return None
+    role_indices = {int(entry["atom"]) for entry in found.role_atoms}
+    if not role_indices:
+        return None
+    expanded = set(role_indices)
+    for u, v in bond_list:
+        if u in role_indices:
+            expanded.add(v)
+        if v in role_indices:
+            expanded.add(u)
+    if len(expanded) >= len(atoms):
+        return None
+    return sorted(expanded)
+
+
 def reactivity(atoms: list, charge: int, smiles_text: str | None,
                warnings: list[str]) -> Constitution:
     """The reactivity read the chain calls in-process: the flexibility, sites,

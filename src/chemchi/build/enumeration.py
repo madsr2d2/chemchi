@@ -8,6 +8,7 @@ from __future__ import annotations
 from . import catalysis, enum_core
 from .enum_core import (  # noqa: F401
     _side,
+    _symmetry_key,
     total_charge,
 )
 

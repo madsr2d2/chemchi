@@ -1018,8 +1018,8 @@ usage: chemchi propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--mapped REACTION | --product SMILES | --resolve EC_JOB]
                        [--enumerate] [--pick N] [--candidates FILE] [--max-form N]
                        [--max-break N] [--max-changes N] [--atoms ATOM [ATOM ...]]
-                       [--catalyst PARTNER] [--set FILE] [--out FILE] [--json]
-                       [--max-lines N]
+                       [--all-atoms] [--catalyst PARTNER] [--set FILE] [--out FILE]
+                       [--json] [--max-lines N]
                        [PARTNER ...]
 
 write a reaction's Bond-change set
@@ -1057,6 +1057,8 @@ options:
   --atoms ATOM [ATOM ...]
                         with --enumerate: the Search region, the atoms whose bonds may
                         change, each a partner letter and a 0-based atom such as a3 b5
+  --all-atoms           with --enumerate: search every atom instead of scoping to
+                        describe's reactive sites
   --catalyst PARTNER    with --enumerate on two partners: partner acting as catalyst (A,
                         B, or 'none' to disable auto-detection of small protic shuttles)
   --set FILE            with --resolve: the partner set to resolve (default: set.json)
