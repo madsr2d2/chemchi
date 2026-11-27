@@ -1157,7 +1157,8 @@ options:
 usage: chemchi campaign [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [--name NAME] [--no-walk]
                         [--edge KIND] [--from REF] [--to REF] [--job DIR]
-                        [--reason TEXT] [--json] [--max-lines N]
+                        [--reason TEXT] [--motif MOTIF] [--smiles SMILES] [--mult M]
+                        [--json] [--max-lines N]
                         ACTION CAMPAIGN_DIR [MEMBER ...]
 
 compose explore folders into a multi-step campaign and query minimax routes
@@ -1165,7 +1166,7 @@ compose explore folders into a multi-step campaign and query minimax routes
 example: chemchi campaign status my_campaign
 
 positional arguments:
-  ACTION                campaign action: init, add, status, or route
+  ACTION                campaign action: init, add, status, route, or target
   CAMPAIGN_DIR          the campaign directory holding campaign.toml
   MEMBER                with add: explore folders or state/supplied job directories to
                         register
@@ -1190,6 +1191,10 @@ options:
                         JOB:POINT
   --job DIR             with --edge: state job folder that produced the step
   --reason TEXT         with --edge: short note describing the preparation
+  --motif MOTIF         with target: Motif to search (describe catalogue name or raw
+                        SMARTS)
+  --smiles SMILES       with target: exact species SMILES to search
+  --mult M              with target --smiles: spin multiplicity (default: 1)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```

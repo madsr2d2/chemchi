@@ -1,0 +1,295 @@
+"""`chemchi campaign target`: store a Target (Motif or exact SMILES) in
+`campaign.toml` and list its Target species ranked by minimax route height.
+"""
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.fixtures import run_chemchi, run_json
+from support.runner import FAILURES, check, run_script, suite_tmpdir
+
+_CT_EH_TO_KJ = 2625.4996394798254
+
+
+def _ct_embed_one(smiles: str, seed: int = 7) -> tuple[list[tuple[str, float, float, float]], list[list[int]]]:
+    from rdkit import Chem, rdBase
+    from rdkit.Chem import AllChem
+
+    with rdBase.BlockLogs():
+        mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+        assert AllChem.EmbedMolecule(mol, randomSeed=seed) == 0, f"embed failed: {smiles}"
+        AllChem.MMFFOptimizeMolecule(mol)
+    conf = mol.GetConformer()
+    atoms = [
+        (atom.GetSymbol(), conf.GetAtomPosition(i).x,
+         conf.GetAtomPosition(i).y, conf.GetAtomPosition(i).z)
+        for i, atom in enumerate(mol.GetAtoms())
+    ]
+    bonds = sorted(
+        [min(b.GetBeginAtomIdx(), b.GetEndAtomIdx()),
+         max(b.GetBeginAtomIdx(), b.GetEndAtomIdx())]
+        for b in mol.GetBonds()
+    )
+    return atoms, bonds
+
+
+def _ct_embed_complex(*smiles_parts: str) -> tuple[list[tuple[str, float, float, float]], list[list[int]]]:
+    """Embed one or more molecules separated along +x so each is its own fragment."""
+    all_atoms: list[tuple[str, float, float, float]] = []
+    all_bonds: list[list[int]] = []
+    offset = 0
+    for idx, smi in enumerate(smiles_parts):
+        atoms, bonds = _ct_embed_one(smi, seed=7 + idx)
+        shift = idx * 6.0
+        all_atoms.extend((el, x + shift, y, z) for el, x, y, z in atoms)
+        all_bonds.extend([u + offset, v + offset] for u, v in bonds)
+        offset += len(atoms)
+    return all_atoms, all_bonds
+
+
+def _ct_write_xyz(path: Path, atoms: list, comment: str = "energy: -10.0") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"{len(atoms)}\n{comment}\n"
+        + "\n".join(f"{el} {x:.6f} {y:.6f} {z:.6f}" for el, x, y, z in atoms)
+        + "\n")
+
+
+def _ct_explore(folder: Path, partners: list[tuple[str, list, list[list[int]]]], *,
+                charge: int = 0, ref_energy: float = -20.0) -> Path:
+    solvent = "water"
+    folder = Path(folder)
+    partner_docs = []
+    ref_partners = []
+    for idx, (label, atoms, bonds) in enumerate(partners):
+        pdir = folder / "partners" / label
+        pdir.mkdir(parents=True, exist_ok=True)
+        p_charge = charge if idx == 0 else 0
+        _ct_write_xyz(pdir / "job.xyz", atoms,
+                      comment=f"energy: {ref_energy / len(partners):.6f}")
+        (pdir / "job.inp").write_text(f"! XTB Opt\n* xyzfile {p_charge} 1 job.xyz\n")
+        partner_docs.append({
+            "label": label, "job": f"partners/{label}",
+            "elements": [a[0] for a in atoms],
+            "bonds": bonds,
+        })
+        ref_partners.append({
+            "label": label, "job": "conf", "source": "conf",
+            "energy_eh": ref_energy / len(partners),
+        })
+    cand = {
+        "schema": 5,
+        "partners": partner_docs,
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+        "region": None, "source": {"kind": "enumerated"},
+        "solvent": solvent, "ceiling": 150.0, "starts": 1,
+        "candidates": [{"rank": 1, "changes": [], "products": []}],
+    }
+    (folder / "candidates.json").write_text(json.dumps(cand, indent=1) + "\n")
+    plan = {
+        "schema": 8, "solvent": solvent, "ceiling": 150.0, "starts": 1,
+        "pool": {}, "poses": [], "aligned": [], "grids": [],
+        "conformers": 1, "crest": {},
+    }
+    (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
+    ref = {
+        "schema": 1, "level": "GFN2-xTB", "solvent": solvent,
+        "partners": ref_partners,
+        "energy_eh": ref_energy,
+    }
+    (folder / "reference.json").write_text(json.dumps(ref, indent=1) + "\n")
+    return folder
+
+
+def _ct_saddle(tree: Path, scan: str, rc: list, pc: list,
+               height: float) -> None:
+    """Write a minimal verified `saddle.json` and its IRC end geometries
+    without importing package internals (for black-box conformance)."""
+    irc_dir = tree / "scans" / scan / "irc"
+    _ct_write_xyz(irc_dir / "minF.xtbopt.xyz", rc, "energy: -20.0 gnorm: 0.001")
+    _ct_write_xyz(irc_dir / "minB.xtbopt.xyz", pc, "energy: -20.0 gnorm: 0.001")
+    record = {
+        "scan": scan, "kind": "grid", "answer": 1,
+        "job": f"scans/{scan}/full",
+        "energy_eh": -20.0 + height / _CT_EH_TO_KJ,
+        "imaginary": -460.0, "imaginary_modes": [-460.0],
+        "height_kj": height, "verified": True, "no_irc": False,
+        "reaction": {"formed": [["C", "N"]], "broken": [["C", "O"]]},
+        "ends": {"rc": f"scans/{scan}/irc/minF.xtbopt",
+                 "pc": f"scans/{scan}/irc/minB.xtbopt"},
+        "rc_energy_eh": -20.0, "pc_energy_eh": -20.0, "barrier_kj": height,
+    }
+    (tree / "scans" / scan / "saddle.json").write_text(
+        json.dumps(record, indent=1) + "\n")
+
+
+def _ct_build_ammonolysis_campaign(root: Path) -> Path:
+    """Build a synthetic methyl-formate + ammonia (C2H7NO2) campaign:
+      start: COC=O + N  (methyl formate + ammonia)
+      s_add (+90 kJ): COC=O . N -> COC(N)O  (tetrahedral intermediate)
+      s_elim (+75 kJ): COC(N)O -> NC=O . CO  (formamide + methanol; amide, reachable at +90 kJ)
+      s_unconn (+50 kJ): CC(=O)N . O -> CC(=O)O . N  (acetamide + water; amide, unreachable)
+    """
+    mf_atoms, mf_bonds = _ct_embed_one("COC=O", seed=7)
+    nh3_atoms, nh3_bonds = _ct_embed_one("N", seed=8)
+    start_atoms = mf_atoms + [(el, x + 6.0, y, z) for el, x, y, z in nh3_atoms]
+    ti_atoms, _ = _ct_embed_complex("COC(N)O")
+    prod_atoms, _ = _ct_embed_complex("NC=O", "CO")
+    acet_atoms, _ = _ct_embed_complex("CC(=O)N", "O")
+    acid_atoms, _ = _ct_embed_complex("CC(=O)O", "N")
+
+    e0 = -20.000000
+    f1 = _ct_explore(
+        root / "ammonolysis",
+        [("A", mf_atoms, mf_bonds), ("B", nh3_atoms, nh3_bonds)],
+        charge=0, ref_energy=e0)
+    _ct_saddle(f1, "s_add", start_atoms, ti_atoms, 90.0)
+    _ct_saddle(f1, "s_elim", ti_atoms, prod_atoms, 75.0)
+    _ct_saddle(f1, "s_unconn", acet_atoms, acid_atoms, 50.0)
+
+    camp = root / "camp"
+    code_i, _, err_i = run_json(["--root", str(root), "campaign", "init", str(camp)])
+    assert code_i == 0, err_i
+    code_a, _, err_a = run_json(["--root", str(root), "campaign", "add", str(camp), str(f1)])
+    assert code_a == 0, err_a
+    return camp
+
+
+def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
+    print("\ncampaign target: motif, --smiles, no match, stored re-query, and no-target error")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        camp = _ct_build_ammonolysis_campaign(root)
+
+        # 1. No Target set yet -> named error.
+        code_none, out_none, err_none = run_chemchi(
+            ["--root", str(root), "campaign", "target", str(camp)])
+        check("querying with no stored Target exits 2 naming the missing Target",
+              code_none == 2 and "no Target is set" in (out_none + err_none),
+              f"{code_none} {(out_none + err_none)!r}")
+
+        # 2. Motif query: --motif amide ranks reachable formamide+methanol first
+        #    at +90.0 kJ/mol and unreachable acetamide+water last as no connected route.
+        code_m, doc_m, err_m = run_json(
+            ["--root", str(root), "campaign", "target", str(camp), "--motif", "amide"])
+        code_mt, txt_m, _ = run_chemchi(
+            ["--root", str(root), "campaign", "target", str(camp)])
+        rows = (doc_m or {}).get("target_species", [])
+        check("motif amide finds two Target species ranked reachable-first then unreachable",
+              code_m == 0 and code_mt == 0 and len(rows) == 2
+              and rows[0]["connected"] is True
+              and abs(rows[0]["route_height_kj"] - 90.0) < 0.2
+              and rows[0]["fragment"] == "NC=O"
+              and rows[0]["match_count"] == 1
+              and len(rows[0]["first_match"]) == 3
+              and len(rows[0]["matches"]) == 1
+              and rows[1]["connected"] is False
+              and rows[1]["route_height_kj"] is None
+              and rows[1]["fragment"] == "CC(N)=O",
+              f"{code_m} {rows} {err_m!r}")
+        check("text output shows route height, fragment, 1-based atoms, no connected route, and footer",
+              "+90.0 kJ/mol" in txt_m and "no connected route" in txt_m
+              and "fragment: NC=O" in txt_m and "searched 5 species (0 not searched)" in txt_m
+              and "1 explore member" in txt_m,
+              f"{txt_m!r}")
+
+        # 3. Stored Target re-queried with no flags returns the exact same result.
+        code_re, doc_re, err_re = run_json(
+            ["--root", str(root), "campaign", "target", str(camp)])
+        check("stored motif Target re-queried with no flags gives identical JSON",
+              code_re == 0 and doc_re == doc_m, f"{code_re} {err_re!r}")
+
+        # 4. Exact --smiles query replaces stored Target and matches by species_id.
+        code_s, doc_s, err_s = run_json(
+            ["--root", str(root), "campaign", "target", str(camp),
+             "--smiles", "NC=O.CO"])
+        s_rows = (doc_s or {}).get("target_species", [])
+        check("--smiles NC=O.CO matches formamide+methanol by species_id at +90.0 kJ/mol",
+              code_s == 0 and len(s_rows) == 1
+              and s_rows[0]["species_id"] == rows[0]["species_id"]
+              and s_rows[0]["connected"] is True
+              and abs(s_rows[0]["route_height_kj"] - 90.0) < 0.2,
+              f"{code_s} {doc_s} {err_s!r}")
+
+        # Re-querying with no flags now uses the stored --smiles Target.
+        code_sre, doc_sre, _ = run_json(
+            ["--root", str(root), "campaign", "target", str(camp)])
+        check("stored --smiles Target replaced the earlier motif Target",
+              code_sre == 0 and doc_sre["target"]["kind"] == "smiles"
+              and doc_sre == doc_s, f"{doc_sre}")
+
+        # 5. No match: --motif dioxirane prints `no verified species matches` with counts.
+        code_nm, doc_nm, err_nm = run_json(
+            ["--root", str(root), "campaign", "target", str(camp), "--motif", "dioxirane"])
+        code_nmt, txt_nm, _ = run_chemchi(
+            ["--root", str(root), "campaign", "target", str(camp)])
+        check("no-match query exits 0, returns empty target_species, and prints counts",
+              code_nm == 0 and code_nmt == 0
+              and doc_nm["target_species"] == []
+              and doc_nm["searched"] == 5 and doc_nm["not_searched"] == 0
+              and doc_nm["member_count"] == 1
+              and "no verified species matches" in txt_nm
+              and "searched 5 species (0 not searched) across 1 explore member" in txt_nm,
+              f"{code_nm} {doc_nm} {txt_nm!r} {err_nm!r}")
+
+        # 6. Invalid motif and invalid SMILES exit 2 without overwriting stored Target.
+        code_bm, _, err_bm = run_chemchi(
+            ["--root", str(root), "campaign", "target", str(camp), "--motif", "not_a_motif"])
+        code_bs, _, err_bs = run_chemchi(
+            ["--root", str(root), "campaign", "target", str(camp), "--smiles", "[invalid"])
+        code_after, doc_after, _ = run_json(
+            ["--root", str(root), "campaign", "target", str(camp)])
+        check("invalid motif lists catalogue names and invalid SMILES is refused",
+              code_bm == 2 and "dioxirane" in err_bm
+              and code_bs == 2 and "not a valid SMILES" in err_bs,
+              f"{code_bm} {err_bm!r} / {code_bs} {err_bs!r}")
+        check("failed queries do not overwrite the stored Target in campaign.toml",
+              code_after == 0 and doc_after["target"]["value"] == "dioxirane",
+              f"{doc_after}")
+
+
+def test_campaign_target_reports_failed_perception_as_not_searched():
+    print("\ncampaign target: species with failed bond-order perception is counted as not searched")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        methane, ch4_bonds = _ct_embed_one("C")
+        # Impossible charge +3 on CH4: DetermineBondOrders fails.
+        f1 = _ct_explore(root / "bad_charge", [("A", methane, ch4_bonds)],
+                         charge=3, ref_energy=-10.0)
+        camp = root / "camp"
+        run_json(["--root", str(root), "campaign", "init", str(camp)])
+        run_json(["--root", str(root), "campaign", "add", str(camp), str(f1)])
+
+        code, doc, err = run_json(
+            ["--root", str(root), "campaign", "target", str(camp), "--motif", "[#6]"])
+        check("failed perception is reported as not_searched, never dropped silently",
+              code == 0 and doc["target_species"] == []
+              and doc["searched"] == 0 and doc["not_searched"] == 1
+              and len(doc["not_searched_species"]) == 1,
+              f"{code} {doc} {err!r}")
+
+
+BLACK_BOX_TESTS = [
+    "test_campaign_target_motif_smiles_stored_nomatch_and_errors",
+    "test_campaign_target_reports_failed_perception_as_not_searched",
+]
+
+SLOW_TESTS = []
+
+TESTS = [
+    "test_campaign_target_motif_smiles_stored_nomatch_and_errors",
+    "test_campaign_target_reports_failed_perception_as_not_searched",
+]
+
+
+if __name__ == "__main__":
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
+        code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
+    else:
+        with suite_tmpdir():
+            code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
+    raise SystemExit(code)

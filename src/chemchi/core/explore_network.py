@@ -405,6 +405,8 @@ def _update_node(nodes: dict, sp_id: str, observation: dict) -> None:
             node["energy_eh"] = energy_eh
             if geometry is not None:
                 node["geometry"] = geometry
+        elif node["geometry"] is None and geometry is not None:
+            node["geometry"] = geometry
     elif node["geometry"] is None and geometry is not None:
         node["geometry"] = geometry
     if barrier_kj is not None:

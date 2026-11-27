@@ -1,0 +1,201 @@
+"""Campaign Target search (`chemchi campaign target`).
+
+Stores or reads the campaign's Target in `campaign.toml` (a Motif or an exact
+SMILES species), searches every verified species across explore members, and
+ranks Target species by minimax route height from the campaign's default start.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..build import BuildError
+from . import campaign_manifest as cmanifest
+from . import campaign_route as croute
+from . import explore_species as exspecies
+from .campaign_manifest import CAMPAIGN_SCHEMA, CampaignError, Target
+from .geometry import read_xyz
+
+
+def _parse_query(motif: str | None, smiles: str | None,
+                 mult: int | None) -> tuple[Target, dict]:
+    """Validate an incoming `--motif` or `--smiles` query before storing it."""
+    from ..build import structure
+
+    if motif is not None:
+        try:
+            resolved = structure.resolve_motif(motif)
+        except structure.MotifError as exc:
+            raise CampaignError(str(exc)) from None
+        return Target(kind="motif", value=motif.strip()), {
+            "motif": resolved,
+            "doc": {
+                "kind": "motif",
+                "value": motif.strip(),
+                "smarts": resolved.smarts,
+                "catalogue_name": resolved.catalogue_name,
+            },
+        }
+    assert smiles is not None
+    try:
+        elements, bonds, charge, resolved_mult, canonical = (
+            structure.smiles_species(smiles, mult=mult))
+    except BuildError as exc:
+        raise CampaignError(str(exc)) from None
+    sp = exspecies.species_of(elements, bonds)
+    assert sp is not None
+    sp_id = exspecies.species_id(sp, charge, resolved_mult)
+    return Target(kind="smiles", value=smiles.strip(), mult=resolved_mult), {
+        "species_id": sp_id,
+        "doc": {
+            "kind": "smiles",
+            "value": smiles.strip(),
+            "mult": resolved_mult,
+            "species_id": sp_id,
+            "canonical_smiles": canonical,
+        },
+    }
+
+
+def _route_summary(layers: dict[tuple, dict], transitions: list[dict],
+                   lkey: tuple, sp_id: str) -> tuple[bool, float | None, bool, list[str]]:
+    """Reachability and minimax route height for one Target species."""
+    routes = croute.route_to_species(layers, transitions, lkey, sp_id)
+    if not routes:
+        return False, None, False, []
+    best = routes[0]
+    via_prep = bool(best["via_prep"])
+    prep_kinds = [str(p["kind"]) for p in best["prep_steps"]]
+    if not via_prep:
+        height = best["headline_kj"]
+    else:
+        segs = best["segments"]
+        height = segs[-1]["max_height_kj"] if segs else None
+    return True, height, via_prep, prep_kinds
+
+
+def _target_row(node: dict, layer_dict: dict, match_info: dict,
+                route_info: tuple[bool, float | None, bool, list[str]]) -> dict:
+    connected, route_height_kj, via_prep, prep_kinds = route_info
+    matches = match_info["matches"]
+    return {
+        "species_id": node["id"],
+        "smiles": node["smiles"],
+        "formula": node["formula"],
+        "charge": node["charge"],
+        "mult": node["mult"],
+        "layer": layer_dict,
+        "folders": list(node["folders"]),
+        "energy_eh": node["energy_eh"],
+        "geometry": node["geometry"],
+        "fragment": match_info["fragment"],
+        "fragment_formula": match_info["fragment_formula"],
+        "first_match": matches[0] if matches else None,
+        "matches": matches,
+        "match_count": match_info["count"],
+        "connected": connected,
+        "route_height_kj": route_height_kj,
+        "via_prep": via_prep,
+        "prep_kinds": prep_kinds,
+    }
+
+
+def _read_species_atoms(camp: Path, rel_geom: str | None) -> list:
+    if not rel_geom:
+        return []
+    try:
+        return read_xyz(camp / rel_geom) or []
+    except (OSError, ValueError):
+        return []
+
+
+def _search_species(camp: Path, layers: dict[tuple, dict],
+                    transitions: list[dict], target: Target,
+                    compiled: dict) -> tuple[list[dict], int, list[str]]:
+    """Search every verified species node across `layers` for `target`."""
+    from ..build import structure
+
+    rows: list[dict] = []
+    searched = 0
+    not_searched_species: list[str] = []
+    for lkey, lgraph in layers.items():
+        layer_dict = lgraph["layer"]
+        for sp_id, node in lgraph["nodes"].items():
+            if target.kind == "motif":
+                atoms = _read_species_atoms(camp, node.get("geometry"))
+                hit = structure.match_motif(atoms, node.get("charge"), compiled["motif"])
+                if hit.status == structure.MOTIF_NOT_SEARCHED:
+                    not_searched_species.append(sp_id)
+                    continue
+                searched += 1
+                if hit.status != structure.MOTIF_YES:
+                    continue
+                match_info = {
+                    "fragment": hit.fragment,
+                    "fragment_formula": hit.fragment_formula,
+                    "matches": [list(m) for m in hit.matches],
+                    "count": hit.count,
+                }
+            else:
+                searched += 1
+                if sp_id != compiled["species_id"]:
+                    continue
+                match_info = {
+                    "fragment": None,
+                    "fragment_formula": None,
+                    "matches": [],
+                    "count": 1,
+                }
+            route_info = _route_summary(layers, transitions, lkey, sp_id)
+            rows.append(_target_row(node, layer_dict, match_info, route_info))
+    rows.sort(key=lambda r: (
+        not r["connected"],
+        r["route_height_kj"] is None,
+        r["route_height_kj"] or 0.0,
+        r["via_prep"],
+        len(r["prep_kinds"]),
+        r["energy_eh"] is None,
+        r["energy_eh"] or 0.0,
+        r["species_id"],
+    ))
+    not_searched_species.sort()
+    return rows, searched, not_searched_species
+
+
+def query_campaign_target(campaign_dir: Path | str, *,
+                          motif: str | None = None,
+                          smiles: str | None = None,
+                          mult: int | None = None) -> dict:
+    """Store (when a query is supplied) and evaluate the campaign's Target
+    across all verified species of its explore members."""
+    camp = Path(campaign_dir)
+    if motif is not None or smiles is not None:
+        target, compiled = _parse_query(motif, smiles, mult)
+        manifest = cmanifest.set_campaign_target(camp, target)
+    else:
+        manifest = cmanifest.read_manifest(camp)
+        if manifest.target is None:
+            raise CampaignError(
+                "no Target is set in campaign.toml; pass --motif or --smiles")
+        target = manifest.target
+        if target.kind == "motif":
+            _, compiled = _parse_query(target.value, None, None)
+        else:
+            _, compiled = _parse_query(None, target.value, target.mult)
+
+    explore_members = [m for m in manifest.members if m.kind == "explore"]
+    layers, folder_to_layer = croute.build_layers(camp, manifest.members)
+    transitions = (croute.resolve_prep_transitions(
+        camp, manifest.prep_edges, layers, folder_to_layer) if layers else [])
+    rows, searched, not_searched = _search_species(
+        camp, layers, transitions, target, compiled)
+    return {
+        "schema": CAMPAIGN_SCHEMA,
+        "name": manifest.name,
+        "folder": str(camp),
+        "target": compiled["doc"],
+        "target_species": rows,
+        "searched": searched,
+        "not_searched": len(not_searched),
+        "not_searched_species": not_searched,
+        "member_count": len(explore_members),
+    }

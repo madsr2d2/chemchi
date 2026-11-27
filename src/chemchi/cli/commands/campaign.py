@@ -10,6 +10,7 @@ from pathlib import Path
 from ...core import campaign_manifest as cmanifest
 from ...core import campaign_provenance as cprov
 from ...core import campaign_route as croute
+from ...core import campaign_target as ctarget
 from ._shared import Answer, Command, Kind, Result, UsageError, output, read_common
 
 NAME = "campaign"
@@ -18,9 +19,9 @@ EXAMPLE = "chemchi campaign status my_campaign"
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument("action", choices=("init", "add", "status", "route"),
+    p.add_argument("action", choices=("init", "add", "status", "route", "target"),
                    metavar="ACTION",
-                   help="campaign action: init, add, status, or route")
+                   help="campaign action: init, add, status, route, or target")
     p.add_argument("folder", metavar="CAMPAIGN_DIR",
                    help="the campaign directory holding campaign.toml")
     p.add_argument("members", nargs="*", metavar="MEMBER",
@@ -44,6 +45,13 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="with --edge: state job folder that produced the step")
     p.add_argument("--reason", metavar="TEXT", default="",
                    help="with --edge: short note describing the preparation")
+    p.add_argument("--motif", metavar="MOTIF",
+                   help="with target: Motif to search (describe catalogue name "
+                        "or raw SMARTS)")
+    p.add_argument("--smiles", metavar="SMILES",
+                   help="with target: exact species SMILES to search")
+    p.add_argument("--mult", type=int, metavar="M",
+                   help="with target --smiles: spin multiplicity (default: 1)")
     output(p)
 
 
@@ -62,6 +70,9 @@ class CampaignRequest:
     to_ref: str | None
     job: str | None
     note: str
+    motif: str | None
+    smiles: str | None
+    mult: int | None
 
 
 @dataclass(frozen=True)
@@ -83,6 +94,9 @@ def _read(args: argparse.Namespace) -> CampaignRequest:
         to_ref=args.to_ref,
         job=args.job,
         note=str(args.reason or ""),
+        motif=args.motif,
+        smiles=args.smiles,
+        mult=args.mult,
     )
 
 
@@ -91,23 +105,30 @@ def _render(answer: CampaignAnswer) -> Result:
                   kind=Kind.CAPPED)
 
 
+def _has_target_flags(req: CampaignRequest) -> bool:
+    return req.motif is not None or req.smiles is not None or req.mult is not None
+
+
 def _validate_init(req: CampaignRequest) -> None:
     if req.members:
         raise UsageError("campaign init takes no MEMBER arguments")
-    if req.edge or req.from_ref or req.to_ref or req.job or req.no_walk:
-        raise UsageError("--edge/--from/--to/--job/--no-walk apply to add")
+    if req.edge or req.from_ref or req.to_ref or req.job or req.no_walk or _has_target_flags(req):
+        raise UsageError("--edge/--from/--to/--job/--no-walk/--motif/--smiles/--mult do not apply to init")
 
 
 def _validate_status(req: CampaignRequest) -> None:
     if req.members:
         raise UsageError("campaign status takes no MEMBER arguments")
-    if req.name or req.edge or req.from_ref or req.to_ref or req.job or req.no_walk:
+    if (req.name or req.edge or req.from_ref or req.to_ref or req.job
+            or req.no_walk or _has_target_flags(req)):
         raise UsageError("campaign status accepts only CAMPAIGN_DIR")
 
 
 def _validate_add(req: CampaignRequest) -> None:
     if req.name:
         raise UsageError("--name applies only to campaign init")
+    if _has_target_flags(req):
+        raise UsageError("--motif/--smiles/--mult apply only to campaign target")
     if (req.from_ref or req.to_ref or req.job or req.note) and not req.edge:
         raise UsageError("--from, --to, --job and --reason require --edge")
 
@@ -117,8 +138,21 @@ def _validate_route(req: CampaignRequest) -> None:
         raise UsageError("campaign route takes no MEMBER arguments")
     if not req.to_ref:
         raise UsageError("campaign route requires --to REF")
-    if req.name or req.edge or req.job or req.note or req.no_walk:
+    if req.name or req.edge or req.job or req.note or req.no_walk or _has_target_flags(req):
         raise UsageError("campaign route accepts only --to and optional --from")
+
+
+def _validate_target(req: CampaignRequest) -> None:
+    if req.members:
+        raise UsageError("campaign target takes no MEMBER arguments")
+    if req.name or req.edge or req.from_ref or req.to_ref or req.job or req.note or req.no_walk:
+        raise UsageError("campaign target accepts only --motif or --smiles [--mult]")
+    if req.motif is not None and req.smiles is not None:
+        raise UsageError("campaign target: --motif and --smiles cannot be combined")
+    if req.mult is not None and req.smiles is None:
+        raise UsageError("campaign target: --mult applies only with --smiles")
+    if req.mult is not None and req.mult < 1:
+        raise UsageError(f"campaign target: --mult must be at least 1, got {req.mult}")
 
 
 def _validate_flags(req: CampaignRequest) -> None:
@@ -127,6 +161,7 @@ def _validate_flags(req: CampaignRequest) -> None:
         "status": _validate_status,
         "add": _validate_add,
         "route": _validate_route,
+        "target": _validate_target,
     }
     validators[req.action](req)
 
@@ -254,6 +289,58 @@ def _route_lines(doc: dict) -> list[str]:
     return lines
 
 
+def _target_route_badge(row: dict) -> str:
+    if not row["connected"]:
+        return "no connected route"
+    height = (f"{row['route_height_kj']:+.1f} kJ/mol"
+              if row["route_height_kj"] is not None else "connected")
+    if row["via_prep"]:
+        kinds = ", ".join(row["prep_kinds"])
+        return f"{height} via {kinds}"
+    return height
+
+
+def _target_lines(doc: dict) -> list[str]:
+    tgt = doc["target"]
+    if tgt["kind"] == "motif":
+        label = f"motif {tgt['value']}"
+    else:
+        label = f"smiles {tgt['value']} (mult {tgt['mult']}, {tgt['species_id']})"
+    lines = [f"campaign {doc['name']}: target {label}"]
+    rows = doc["target_species"]
+    if not rows:
+        lines.append("no verified species matches")
+    for row in rows:
+        layer = row["layer"]
+        charge = "?" if row["charge"] is None else str(row["charge"])
+        mult = "?" if row["mult"] is None else str(row["mult"])
+        solvent = layer["solvent"] or "gas"
+        energy = (f"E={row['energy_eh']:.6f} Eh"
+                  if row["energy_eh"] is not None else "E=?")
+        smiles = row["smiles"] or "?"
+        lines.append(
+            f"  {row['species_id']}  {_target_route_badge(row)}  "
+            f"{row['formula']} ({charge}, {mult})  {smiles}  {energy}")
+        folders = ", ".join(row["folders"])
+        lines.append(
+            f"    layer {layer['formula']} ({charge}, {mult}) \u00b7 "
+            f"{layer['method']} / {solvent}  folders: {folders}  "
+            f"best: {row['geometry'] or '?'}")
+        if row["first_match"] is not None:
+            atoms = ",".join(str(i) for i in row["first_match"])
+            plural = "" if row["match_count"] == 1 else "es"
+            frag = row["fragment"] or row["fragment_formula"] or "?"
+            lines.append(
+                f"    fragment: {frag}  atoms: {atoms}  "
+                f"({row['match_count']} match{plural})")
+    members = doc["member_count"]
+    m_plural = "" if members == 1 else "s"
+    lines.append(
+        f"searched {doc['searched']} species ({doc['not_searched']} not searched) "
+        f"across {members} explore member{m_plural}")
+    return lines
+
+
 def _run_campaign(req: CampaignRequest) -> CampaignAnswer:
     _validate_flags(req)
     try:
@@ -289,6 +376,11 @@ def _run_campaign(req: CampaignRequest) -> CampaignAnswer:
                 req.folder, req.root, req.to_ref, from_ref=req.from_ref)
             doc = {"action": "route", **routed}
             return CampaignAnswer(document=doc, lines=_route_lines(routed))
+        if req.action == "target":
+            found = ctarget.query_campaign_target(
+                req.folder, motif=req.motif, smiles=req.smiles, mult=req.mult)
+            doc = {"action": "target", **found}
+            return CampaignAnswer(document=doc, lines=_target_lines(found))
         status = cprov.campaign_status(req.folder)
         doc = {"action": "status", **status}
         return CampaignAnswer(document=doc, lines=_status_lines(status))

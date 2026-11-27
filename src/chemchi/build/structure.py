@@ -761,6 +761,36 @@ def match_motif(atoms: list, charge: int | None, motif: Motif | str,
     )
 
 
+def smiles_species(text: str,
+                   mult: int | None = None) -> tuple[list[str], list[tuple[int, int]], int, int, str]:
+    """Parse a SMILES into explicit-H connectivity `(elements, bonds, charge,
+    mult, canonical_smiles)` for exact `species_id` matching.
+
+    Charge is the sum of formal charges; multiplicity is 1 unless `mult` is
+    given. Raises `BuildError` when RDKit cannot parse `text`.
+    """
+    stripped = text.strip()
+    if not stripped:
+        raise BuildError(f"{text!r} is not a valid SMILES")
+    with rdBase.BlockLogs():
+        mol = Chem.MolFromSmiles(stripped)
+        if mol is None or mol.GetNumAtoms() == 0:
+            raise BuildError(f"{text!r} is not a valid SMILES")
+        canonical = Chem.MolToSmiles(Chem.RemoveHs(mol))
+        charge = sum(int(atom.GetFormalCharge()) for atom in mol.GetAtoms())
+        mol_h = Chem.AddHs(mol)
+    resolved_mult = 1 if mult is None else int(mult)
+    if resolved_mult < 1:
+        raise BuildError(f"--mult must be at least 1, got {resolved_mult}")
+    elements = [atom.GetSymbol() for atom in mol_h.GetAtoms()]
+    bond_pairs = sorted(
+        (min(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()),
+         max(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()))
+        for bond in mol_h.GetBonds()
+    )
+    return elements, bond_pairs, charge, resolved_mult, canonical
+
+
 def reactivity(atoms: list, charge: int, smiles_text: str | None,
                warnings: list[str]) -> Constitution:
     """The reactivity read the chain calls in-process: the flexibility, sites,

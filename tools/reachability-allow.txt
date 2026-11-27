@@ -2,10 +2,3 @@
 # argparse action, or a name looked up by string. One per line, as
 #   <path under the package's parent>:<name>  # the reason it is unseen
 # An entry the check no longer needs fails it, so this list only shrinks.
-chemchi/build/structure.py:Motif  # campaign target motif matcher, wired when campaign target lands
-chemchi/build/structure.py:MotifError  # campaign target motif matcher, wired when campaign target lands
-chemchi/build/structure.py:MotifMatch  # campaign target motif matcher, wired when campaign target lands
-chemchi/build/structure.py:_match_fragment  # campaign target motif matcher, wired when campaign target lands
-chemchi/build/structure.py:catalogue_names  # campaign target motif matcher, wired when campaign target lands
-chemchi/build/structure.py:match_motif  # campaign target motif matcher, wired when campaign target lands
-chemchi/build/structure.py:resolve_motif  # campaign target motif matcher, wired when campaign target lands

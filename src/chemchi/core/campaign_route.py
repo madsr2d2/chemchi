@@ -98,8 +98,8 @@ def _merge_species_node(nodes: dict[str, dict], folder: str, row: dict) -> None:
             existing["geometry"] = geom
 
 
-def _build_layers(camp: Path,
-                  members: list[Member]) -> tuple[dict[tuple, dict], dict[str, tuple]]:
+def build_layers(camp: Path,
+                 members: list[Member]) -> tuple[dict[tuple, dict], dict[str, tuple]]:
     """Load every explore member's summary, enforce strict level/solvent
     consistency, and compose per-layer species graphs."""
     explore_summaries: list[tuple[Member, dict]] = []
@@ -387,9 +387,9 @@ def _resolve_endpoint_layer(camp: Path, ref: str, layers: dict[tuple, dict],
     return info, None
 
 
-def _resolve_prep_transitions(camp: Path, prep_edges: list[PrepEdge],
-                              layers: dict[tuple, dict],
-                              folder_to_layer: dict[str, tuple]) -> list[dict]:
+def resolve_prep_transitions(camp: Path, prep_edges: list[PrepEdge],
+                             layers: dict[tuple, dict],
+                             folder_to_layer: dict[str, tuple]) -> list[dict]:
     """Resolve every declared preparation edge to its endpoint species,
     energies, and layers."""
     resolved_list: list[dict] = []
@@ -515,6 +515,32 @@ def _format_endpoint_summary(ref: str, info: dict, lkey: tuple | None) -> dict:
     }
 
 
+def route_to_species(layers: dict[tuple, dict],
+                     transitions: list[dict],
+                     target_layer: tuple,
+                     target_species_id: str) -> list[dict]:
+    """Find connected routes from the campaign's default start to
+    `(target_layer, target_species_id)`, cheapest first."""
+    source = _upstream_start(target_layer, layers, transitions)
+    routes: list[dict] = []
+    if source[0] == target_layer:
+        segs = find_layer_routes(
+            layers[target_layer], source[1:], target_species_id)
+        routes = [
+            {
+                "via_prep": False,
+                "headline_kj": seg["max_height_kj"],
+                "segments": [seg],
+                "prep_steps": [],
+            }
+            for seg in segs
+        ]
+    if not routes:
+        routes = _chain_prep_routes(
+            layers, transitions, source, (target_layer, target_species_id))
+    return routes
+
+
 def find_campaign_routes(campaign_dir: Path | str, root: Path | str,
                          to_ref: str,
                          from_ref: str | None = None) -> dict:
@@ -522,7 +548,7 @@ def find_campaign_routes(campaign_dir: Path | str, root: Path | str,
     `from_ref`), strictly read-only."""
     camp = Path(campaign_dir)
     manifest = cmanifest.read_manifest(camp)
-    layers, folder_to_layer = _build_layers(camp, manifest.members)
+    layers, folder_to_layer = build_layers(camp, manifest.members)
     if not layers:
         raise CampaignError("campaign holds no explore folders to route over")
 
@@ -533,7 +559,7 @@ def find_campaign_routes(campaign_dir: Path | str, root: Path | str,
         raise CampaignError(
             f"{to_ref}: target does not match any explore layer in this campaign")
 
-    transitions = _resolve_prep_transitions(
+    transitions = resolve_prep_transitions(
         camp, manifest.prep_edges, layers, folder_to_layer)
 
     if from_ref is not None:

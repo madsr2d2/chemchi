@@ -23,6 +23,7 @@ PREP_KINDS = (
     "protonate", "deprotonate", "tautomerize",
     "add_partner", "drop_fragment", "supplied",
 )
+TARGET_KINDS = ("motif", "smiles")
 
 _POINT_SUFFIX_RE = re.compile(r"^(.*):([0-9]+)$")
 
@@ -66,6 +67,22 @@ class PrepEdge:
         }
 
 
+@dataclass(frozen=True)
+class Target:
+    """The campaign's stored Target: either a Motif (`kind == "motif"`) or an
+    exact species (`kind == "smiles"`, with optional multiplicity)."""
+
+    kind: str
+    value: str
+    mult: int | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        doc: dict[str, object] = {"kind": self.kind, "value": self.value}
+        if self.kind == "smiles":
+            doc["mult"] = self.mult if self.mult is not None else 1
+        return doc
+
+
 @dataclass
 class CampaignManifest:
     """The parsed `campaign.toml` document."""
@@ -74,6 +91,7 @@ class CampaignManifest:
     name: str
     members: list[Member] = field(default_factory=list)
     prep_edges: list[PrepEdge] = field(default_factory=list)
+    target: Target | None = None
 
 
 def manifest_path(campaign_dir: Path | str) -> Path:
@@ -173,6 +191,28 @@ def _parse_prep_edge(entry: object, index: int) -> PrepEdge:
     )
 
 
+def _parse_target(entry: object) -> Target | None:
+    if entry is None:
+        return None
+    if not isinstance(entry, dict):
+        raise CampaignError(f"{MANIFEST_FILE}: target must be a table")
+    kind = entry.get("kind")
+    value = entry.get("value")
+    mult = entry.get("mult")
+    if not isinstance(kind, str) or kind not in TARGET_KINDS:
+        raise CampaignError(
+            f"{MANIFEST_FILE}: target has unknown kind {kind!r} "
+            f"(expected one of {', '.join(TARGET_KINDS)})")
+    if not isinstance(value, str) or not value.strip():
+        raise CampaignError(f"{MANIFEST_FILE}: target lacks a valid value")
+    if mult is not None:
+        if kind != "smiles":
+            raise CampaignError(f"{MANIFEST_FILE}: target mult applies only to smiles targets")
+        if isinstance(mult, bool) or not isinstance(mult, int) or mult < 1:
+            raise CampaignError(f"{MANIFEST_FILE}: target mult must be a positive integer")
+    return Target(kind=kind, value=value.strip(), mult=mult)
+
+
 def read_manifest(campaign_dir: Path | str) -> CampaignManifest:
     """Read and validate `campaign.toml` in `campaign_dir`."""
     path = manifest_path(campaign_dir)
@@ -203,8 +243,9 @@ def read_manifest(campaign_dir: Path | str) -> CampaignManifest:
         raise CampaignError(f"{path}: members and prep_edges must be arrays of tables")
     members = [_parse_member(item, idx) for idx, item in enumerate(raw_members)]
     edges = [_parse_prep_edge(item, idx) for idx, item in enumerate(raw_edges)]
+    target = _parse_target(doc.get("target"))
     return CampaignManifest(schema=CAMPAIGN_SCHEMA, name=name.strip(),
-                            members=members, prep_edges=edges)
+                            members=members, prep_edges=edges, target=target)
 
 
 def _quote(value: str) -> str:
@@ -217,6 +258,16 @@ def render_manifest(manifest: CampaignManifest) -> str:
         f"schema = {manifest.schema}",
         f"name = {_quote(manifest.name)}",
     ]
+    if manifest.target is not None:
+        lines += [
+            "",
+            "[target]",
+            f"kind = {_quote(manifest.target.kind)}",
+            f"value = {_quote(manifest.target.value)}",
+        ]
+        if manifest.target.kind == "smiles":
+            mult_val = manifest.target.mult if manifest.target.mult is not None else 1
+            lines.append(f"mult = {mult_val}")
     for member in manifest.members:
         lines += [
             "",
@@ -253,6 +304,15 @@ def write_manifest(campaign_dir: Path | str, manifest: CampaignManifest) -> Path
         temp.unlink(missing_ok=True)
         raise
     return target
+
+
+def set_campaign_target(campaign_dir: Path | str,
+                        target: Target) -> CampaignManifest:
+    """Atomically store or replace the Target in `campaign.toml`."""
+    manifest = read_manifest(campaign_dir)
+    manifest.target = target
+    write_manifest(campaign_dir, manifest)
+    return manifest
 
 
 def init_campaign(campaign_dir: Path | str,
