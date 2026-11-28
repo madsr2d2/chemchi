@@ -58,7 +58,7 @@ Meanwhile, #595 also listed post-discovery quantitative capabilities (route-leve
   1. **Kinetics**: minimax barrier height (`height_kj`),
   2. **Thermodynamics**: relative stability (`ΔE_kj` vs layer start),
   3. **Compact chemical hints** (by default): spectator fragments present (matching `[conditions].reagents` / solvent) and `describe` activation flags (e.g. `weak-nuc (needs deprot)` in basic medium),
-  4. **Target proximity** (when a Target is stored and not yet reached):
+  4. **Target proximity** (when a Target is stored; amended below):
      - **SMILES Target**: heavy-atom/bond MCS overlap (`e.g. 10/12 bonds`) + exact formula delta (`Δformula: +H2O`, `+H+`, etc.),
      - **Motif Target**: largest connected sub-pattern of the motif already present + its atom indices (ready to pass to `--atoms`).
 - Sorting: `--sort barrier` default (never hiding low-barrier intermediates that rearrange later), with `--sort target` to bubble closest Target precursors to the top.
@@ -72,3 +72,14 @@ Meanwhile, #595 also listed post-discovery quantitative capabilities (route-leve
 - Single-generation and multi-generation exploration share one cohesive mental model (`chemchi pot`) without breaking existing `explore` / `campaign` workflows.
 - The outer-loop agent gets a single, decision-ready view (`pot frontier` + `[conditions]` + `pot check-prep`) instead of eyeballing raw Hartree tables or guessing protonation states from chat history.
 - Wave 2 (route-level DFT refinement and conformer/ΔG node anchoring) stays cleanly decoupled as a follow-up issue.
+
+## Amended 2026-11-28: proximity whether or not the Target is reached
+
+Target proximity is shown whenever a Target is stored. A one-molecule SMILES
+Target is now also found as a fragment of a larger species, so a bimolecular
+layer can reach it early through one costly route; the person still wants the
+other open species ranked against it (the exact Target scoring 1.0, then a
+fragment one dehydration away, then one an oxidation away). Whether the Target
+is reached stays in the frontier's `target` block. SMILES proximity is read on
+the species' best-matching fragment with a bond-order-exact MCS, and its
+`Δformula` is that fragment's.

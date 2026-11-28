@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 
 from . import candidates, explore_kept as exkept, explore_planning as explanning
+from . import explore_quality as exquality
 from . import explore_records as exrecords
 from . import explore_species as exspecies
 from . import explore_status as exstatus
@@ -260,19 +261,23 @@ def _perceive_start_metadata(tree: Path, document: candidates.Candidates,
     }
 
 
-def _adjacency(node_ids: list[str],
-               edges: list[dict]) -> dict[str, list[tuple[str, float | None]]]:
-    adj: dict[str, list[tuple[str, float | None]]] = {nid: [] for nid in node_ids}
-    for edge in edges:
+_Adjacency = dict[str, list[tuple[str, float | None, int]]]
+
+
+def _adjacency(node_ids: list[str], edges: list[dict]) -> _Adjacency:
+    """Each species' neighbours, with the TS height and the index of the
+    edge that joins them."""
+    adj: _Adjacency = {nid: [] for nid in node_ids}
+    for index, edge in enumerate(edges):
         src, dst = edge["rc_species"], edge["pc_species"]
         height = _finite(edge.get("height_kj"))
-        adj.setdefault(src, []).append((dst, height))
-        adj.setdefault(dst, []).append((src, height))
+        adj.setdefault(src, []).append((dst, height, index))
+        adj.setdefault(dst, []).append((src, height, index))
     return adj
 
 
 def _reachable_from(start_id: str, node_ids: list[str],
-                    adj: dict[str, list[tuple[str, float | None]]]) -> dict[str, bool]:
+                    adj: _Adjacency) -> dict[str, bool]:
     reachable: dict[str, bool] = {nid: False for nid in node_ids}
     if start_id not in reachable:
         return reachable
@@ -280,7 +285,7 @@ def _reachable_from(start_id: str, node_ids: list[str],
     queue = [start_id]
     while queue:
         here = queue.pop(0)
-        for nxt, _height in adj.get(here, ()):
+        for nxt, _height, _index in adj.get(here, ()):
             if not reachable.get(nxt, False):
                 reachable[nxt] = True
                 queue.append(nxt)
@@ -289,14 +294,19 @@ def _reachable_from(start_id: str, node_ids: list[str],
 
 def _minimax_heights(start_id: str, node_ids: list[str],
                      edges: list[dict],
-                     has_start_energy: bool) -> tuple[dict[str, bool], dict[str, float | None]]:
-    """Reachability and minimax highest TS above start (in kJ/mol) from
-    `start_id` across verified edges inside this folder."""
+                     has_start_energy: bool) -> tuple[dict[str, bool],
+                                                      dict[str, float | None],
+                                                      dict[str, list[dict]]]:
+    """Reachability, minimax highest TS above start (in kJ/mol) from
+    `start_id` across verified edges inside this folder, and the quality
+    flags of the edges on each species' minimax route, each naming its
+    scan."""
     adj = _adjacency(node_ids, edges)
     reachable = _reachable_from(start_id, node_ids, adj)
     best: dict[str, float | None] = {nid: None for nid in node_ids}
+    via: dict[str, tuple[str, int]] = {}
     if start_id not in reachable:
-        return reachable, best
+        return reachable, best, {}
     if has_start_energy:
         best[start_id] = 0.0
     heap: list[tuple[float, str]] = [(-float("inf"), start_id)]
@@ -305,7 +315,7 @@ def _minimax_heights(start_id: str, node_ids: list[str],
         cost, here = heapq.heappop(heap)
         if cost > seen_best.get(here, float("inf")):
             continue
-        for nxt, height in adj.get(here, ()):
+        for nxt, height, index in adj.get(here, ()):
             if height is None:
                 continue
             cand = height if cost == -float("inf") else max(cost, height)
@@ -313,8 +323,25 @@ def _minimax_heights(start_id: str, node_ids: list[str],
                 seen_best[nxt] = cand
                 if nxt != start_id:
                     best[nxt] = cand
+                    via[nxt] = (here, index)
                 heapq.heappush(heap, (cand, nxt))
-    return reachable, best
+    return reachable, best, {nid: _route_quality(nid, via, edges) for nid in via}
+
+
+def _route_quality(target: str, via: dict[str, tuple[str, int]],
+                   edges: list[dict]) -> list[dict]:
+    """The quality flags along the minimax route `via` holds to `target`,
+    from the start outwards."""
+    flags: list[dict] = []
+    here = target
+    seen: set[str] = set()
+    while here in via and here not in seen:
+        seen.add(here)
+        here, index = via[here]
+        edge = edges[index]
+        flags[:0] = [{**flag, "scan": edge.get("scan")}
+                     for flag in edge.get("quality") or ()]
+    return flags
 
 
 def _start_partners(document: candidates.Candidates,
@@ -483,12 +510,14 @@ def _edge_from_saddle(tree: Path, record: dict, context: dict) -> dict | None:
         },
         "rc_geometry": oriented["rc_geometry"],
         "pc_geometry": oriented["pc_geometry"],
+        "quality": exquality.saddle_quality(tree, record),
     }
 
 
 def _render_species_rows(tree: Path, document: candidates.Candidates,
                          context: dict, reachable: dict,
-                         minimax: dict) -> list[dict]:
+                         routes: tuple[dict, dict]) -> list[dict]:
+    minimax, quality = routes
     charge, mult = context["charge"], context["mult"]
     per_partner = context["per_partner"]
     rows: list[dict] = []
@@ -515,6 +544,7 @@ def _render_species_rows(tree: Path, document: candidates.Candidates,
             "reachable": bool(reachable.get(sp_id, False)),
             "geometry": info["geometry"],
             "saddle_count": info["saddle_count"],
+            "quality": quality.get(sp_id, []),
         })
     rows.sort(key=lambda row: (
         not row["is_start"],
@@ -575,7 +605,7 @@ def build_species_summary(tree: Path | str,
         e["height_kj"] is None, e["height_kj"] or 0.0,
         e["barrier_kj"] is None, e["barrier_kj"] or 0.0,
         e["scan"] or ""))
-    reachable, minimax = _minimax_heights(
+    reachable, minimax, quality = _minimax_heights(
         start_id, list(nodes), edges,
         has_start_energy=start_energy is not None)
     return {
@@ -587,7 +617,7 @@ def build_species_summary(tree: Path | str,
             "partners": _start_partners(document, ref),
         },
         "species": _render_species_rows(tree, document, context, reachable,
-                                        minimax),
+                                        (minimax, quality)),
         "edges": edges,
     }
 
@@ -655,6 +685,13 @@ def _summary_is_fresh(tree: Path, path: Path) -> bool:
     return True
 
 
+def _carries_quality(summary: dict) -> bool:
+    """Whether a stored summary already carries the quality flags; one
+    written before they were read is rebuilt in memory."""
+    return (all("quality" in edge for edge in summary.get("edges") or ())
+            and all("quality" in row for row in summary.get("species") or ()))
+
+
 def species_summary_for(tree: Path | str,
                         document: candidates.Candidates | dict,
                         *, strict: bool = False) -> dict:
@@ -665,7 +702,8 @@ def species_summary_for(tree: Path | str,
     path = species_path(tree)
     if path.is_file():
         stored = read_species_summary(tree, strict=strict)
-        if stored is not None and _summary_is_fresh(tree, path):
+        if (stored is not None and _summary_is_fresh(tree, path)
+                and _carries_quality(stored)):
             return stored
     plan = exrecords.read_plan(tree, strict=strict)
     exrecords.read_reference(tree, strict=strict)

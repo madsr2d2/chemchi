@@ -529,7 +529,11 @@ _Avoid_: free OptTS, second OptTS
 
 **Verified**:
 A saddle whose IRC ran with both ends minimised and identified. It says
-nothing about which reaction it is; the IRC ends do.
+nothing about which reaction it is; the IRC ends do. Nor does it say the IRC
+was sound: an IRC that hit MaxIter (`irc_not_converged`), one that barely left
+the TS before its end was minimised (`irc_short`), and an OptTS converged on
+ORCA's relaxed rule (`ts_relaxed`) leave the saddle verified and are flagged on
+the species its route reaches.
 _Avoid_: confirmed, validated
 
 **Hit**:
@@ -787,7 +791,9 @@ _Avoid_: settings, config, environment
 
 **Target**:
 What a Pot (or campaign) is looking for, stored in its manifest: either a Motif
-or one exact species. A Pot has at most one Target at a time.
+or an exact SMILES. An exact SMILES of one molecule is found as that molecule
+in any fragment of a species; one of several molecules (written with `.`) is
+the whole species. A Pot has at most one Target at a time.
 _Avoid_: goal, query, search
 
 **Motif**:
@@ -798,5 +804,6 @@ _Avoid_: pattern, fragment, functional group (for a SMARTS the catalogue does no
 
 **Target species**:
 A verified species of a Pot's explore members that its Target picks out:
-it holds the motif, or it is the exact species.
+it holds the motif, it holds the one-molecule exact Target as a fragment, or
+it is the exact several-molecule species.
 _Avoid_: hit, match, result

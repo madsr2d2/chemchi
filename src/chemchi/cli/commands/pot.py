@@ -498,7 +498,9 @@ def _frontier_row_lines(row: dict[str, object]) -> list[str]:
     prox = row.get("target_proximity")
     if isinstance(prox, dict):
         if prox.get("kind") == "smiles":
-            notes.append(f"target: {prox['summary']}, \u0394formula: {prox['delta_formula']}")
+            frag = f" ({prox['fragment']})" if prox.get("fragment") else ""
+            notes.append(f"target: {prox['summary']}{frag}, "
+                         f"\u0394formula: {prox['delta_formula']}")
         elif prox.get("kind") == "motif":
             atoms = prox.get("atom_indices") or []
             assert isinstance(atoms, list)
@@ -509,6 +511,7 @@ def _frontier_row_lines(row: dict[str, object]) -> list[str]:
         notes.append(f"geom: {geom}")
     if notes:
         lines.append("    " + " \u00b7 ".join(notes))
+    lines.extend(explore_cmd.quality_lines(row.get("quality")))
     return lines
 
 

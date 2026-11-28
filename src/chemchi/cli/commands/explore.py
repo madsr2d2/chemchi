@@ -312,7 +312,18 @@ def _species_lines(summary: dict) -> list[str]:
         if row["geometry"]:
             parts.append(row["geometry"])
         lines.append("  ".join(parts))
+        lines.extend(quality_lines(row.get("quality")))
     return lines
+
+
+def quality_lines(flags: object) -> list[str]:
+    """One `! code (scan): message` line per quality flag of a TS on a
+    species' route, so a verdict resting on a short or unconverged IRC, or a
+    relaxed OptTS, is read beside the species it reaches."""
+    if not isinstance(flags, list):
+        return []
+    return [f"    ! {flag['code']} ({flag.get('scan') or '?'}): {flag['message']}"
+            for flag in flags if isinstance(flag, dict)]
 
 
 def _ceiling_kj(document: Candidates | dict):

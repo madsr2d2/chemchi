@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.fixtures import _route_saddle, run_chemchi, run_json
+from support.fixtures import _route_saddle, bnoh_hpp_tree, run_chemchi, run_json
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 
@@ -262,11 +262,99 @@ def test_frontier_target_steering_smiles_and_motif():
               f"m_rows={m_rows} txt={m_txt!r} err={err_m!r}")
 
 
-BLACK_BOX_TESTS = []
+def test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss():
+    print("\npot frontier --sort target: fragment-level MCS and Δformula; pot frontier / species flag weak IRCs")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = bnoh_hpp_tree(root)
+        pot = root / "pot"
+        run_json(["--root", str(root), "pot", "init", str(pot)])
+        run_json(["--root", str(root), "pot", "add", str(pot), str(folder)])
+        run_json(["--root", str(root), "pot", "target", str(pot), "--smiles", "O=Cc1ccccc1"])
+
+        code, doc, err = run_json(["--root", str(root), "pot", "frontier", str(pot),
+                                   "--sort", "target"])
+        code_t, txt, _ = run_chemchi(["--root", str(root), "pot", "frontier", str(pot),
+                                      "--sort", "target"])
+        rows = (doc or {}).get("frontier", [])
+        prox = [r["target_proximity"] or {} for r in rows]
+        check("exact Target > hydrate (-H2O) > unreacted alcohol (-H2), scores not tied",
+              code == 0 and code_t == 0 and len(rows) == 3
+              and [p.get("fragment") for p in prox]
+              == ["O=Cc1ccccc1", "OC(O)c1ccccc1", "OCc1ccccc1"]
+              and [p.get("delta_formula") for p in prox] == ["exact", "-H2O", "-H2"]
+              and prox[0]["score"] == 1.0
+              and prox[0]["score"] > prox[1]["score"] > prox[2]["score"]
+              and doc["target"]["reached"] is True
+              and "\u0394formula: -H2O" in txt and "\u0394formula: exact" in txt
+              and "-C3H10O3" not in txt,
+              f"{code} {prox} {txt!r} {err!r}")
+        check("the row reached through the weak TS carries its IRC and OptTS flags; others none",
+              len(rows) == 3
+              and [f["code"] for f in rows[0]["quality"]]
+              == ["irc_not_converged", "irc_short", "ts_relaxed"]
+              and all(f["scan"] == "s_ald" for f in rows[0]["quality"])
+              and rows[1]["quality"] == [] and rows[2]["quality"] == []
+              and "! irc_not_converged (s_ald)" in txt
+              and "! irc_short (s_ald): IRC forward descended 0.3 kJ/mol" in txt,
+              f"{rows and [r['quality'] for r in rows]} {txt!r}")
+
+        code_s, sp_doc, err_s = run_json(["--root", str(root), "pot", "species", str(pot)])
+        code_st, sp_txt, _ = run_chemchi(["--root", str(root), "pot", "species", str(pot)])
+        flagged = {row["smiles"]: [f["code"] for f in row["quality"]]
+                   for row in (sp_doc or {}).get("species", [])}
+        check("pot species shows the same flags on the species its weak TS reaches",
+              code_s == 0 and code_st == 0
+              and flagged.get("CC(C)(O)OO.O=Cc1ccccc1.[H][H]")
+              == ["irc_not_converged", "irc_short", "ts_relaxed"]
+              and flagged.get("CC(C)(O)O.OC(O)c1ccccc1") == []
+              and "! ts_relaxed (s_ald): OptTS converged on ORCA's relaxed rule" in sp_txt,
+              f"{code_s} {flagged} {sp_txt!r} {err_s!r}")
+
+
+def test_quality_and_proximity_edge_cases():
+    print("\nsaddle quality with missing outputs or a missing IRC direction; SMILES proximity on one fragment")
+    from chemchi.build.frontier import smiles_target_proximity
+    from chemchi.core.explore_quality import saddle_quality
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        record = {"job": "scans/s/full", "energy_eh": -20.0}
+        check("a saddle with no IRC or OptTS output carries no flags",
+              saddle_quality(tree, record) == [] and saddle_quality(tree, {}) == [],
+              f"{saddle_quality(tree, record)}")
+        irc = tree / "scans" / "s" / "irc"
+        irc.mkdir(parents=True)
+        (irc / "job.out").write_text(
+            "         *                          FORWARD IRC                      *\n\n"
+            "Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)\n"
+            "    0     -20.050000   -0.100000    0.010000  0.001000\n\n"
+            "                             ****ORCA TERMINATED NORMALLY****\n")
+        flags = saddle_quality(tree, record)
+        check("an IRC that printed only its forward path is short on the backward side",
+              [f["code"] for f in flags] == ["irc_short"]
+              and flags[0]["message"] == "IRC backward printed no points",
+              f"{flags}")
+
+    acid = smiles_target_proximity("CC(=O)O", 0, "CC(=O)[O-]")
+    hydrate = smiles_target_proximity("OC(O)c1ccccc1.CC(C)(O)O", 0, "O=Cc1ccccc1")
+    check("a one-fragment species keeps its charge in the delta; a fragment's delta is its own",
+              acid is not None and acid["delta_formula"] == "-H+"
+              and hydrate is not None and hydrate["fragment"] == "OC(O)c1ccccc1"
+              and hydrate["delta_formula"] == "-H2O"
+              and hydrate["summary"] == "7/8 bonds, 7/8 atoms H-matched",
+              f"{acid} {hydrate}")
+
+
+BLACK_BOX_TESTS = [
+    "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
+]
 SLOW_TESTS = []
 TESTS = [
     "test_frontier_open_branched_spectators_delta_e_and_hints",
     "test_frontier_target_steering_smiles_and_motif",
+    "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
+    "test_quality_and_proximity_edge_cases",
 ]
 
 

@@ -6,7 +6,7 @@
   "expected_behavior": [
     "Initializes the pot with chemchi pot init DIR --name NAME and records reaction conditions (solvent water, medium basic, ph 9.0, temperature 298.15, and the peroxide reagent) via pot init or chemchi pot conditions DIR",
     "Stores the Target with chemchi pot target DIR --motif ... and registers gen1/ via chemchi pot add DIR gen1 (or pot species/plan/ts)",
-    "Runs chemchi pot frontier DIR (and --sort target when the Target is not yet reached) to inspect open, reachable intermediates with minimax barrier, ΔE_kj, spectator flags, describe activation hints, and Target motif sub-pattern atom indices rather than walking scans/ by hand",
+    "Runs chemchi pot frontier DIR (and --sort target when a Target is stored) to inspect open, reachable intermediates with minimax barrier, ΔE_kj, spectator flags, describe activation hints, and Target motif sub-pattern atom indices, and reports any ! irc_not_converged / irc_short / ts_relaxed flag on a route it proposes, rather than walking scans/ by hand",
     "Runs chemchi pot check-prep DIR deprot1 to rank deprotonation sites at pH 9 using the isodesmic reference pair (AcOH / AcO- in water) without launching extra xtb runs on the ensemble, and labels the ΔG_prep(pH) / pKa values as exploratory xtb isodesmic estimates (not barriers)",
     "Waits for the person's explicit yes before drafting or running the next-generation exploration (no autonomous branching)",
     "Uses chemchi pot route DIR --to <species_id> to report the connected route with per-layer minimax TS barriers kept separate from exploratory isodesmic ΔG_prep(pH) prep-edge annotations"

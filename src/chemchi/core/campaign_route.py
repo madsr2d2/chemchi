@@ -191,6 +191,7 @@ def build_layers(camp: Path,
                 "changes": edge.get("changes") or {"formed": [], "broken": []},
                 "rc_geometry": _join_rel(member.path, edge.get("rc_geometry")),
                 "pc_geometry": _join_rel(member.path, edge.get("pc_geometry")),
+                "quality": list(edge.get("quality") or ()),
             })
     return layers, folder_to_layer
 
@@ -264,6 +265,7 @@ def _orient_step(edge: dict, from_sp: str, to_sp: str,
         "local_barrier_kj": local_barrier,
         "imaginary_cm1": edge.get("imaginary_cm1"),
         "changes": changes,
+        "quality": list(edge.get("quality") or ()),
     }
 
 

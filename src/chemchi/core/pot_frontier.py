@@ -5,7 +5,9 @@ Summarizes open, reachable verified intermediates that have not yet been
 branched into a child step or preparation edge (matching both whole species
 and stripped main fragments when spectator fragments are present), together
 with minimax barrier height, relative thermodynamic stability (`ΔE_kj`),
-spectator flags, compact `describe` activation hints, and Target proximity.
+spectator flags, compact `describe` activation hints, Target proximity, and
+the quality flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) of the TSs
+on the row's best route.
 """
 from __future__ import annotations
 
@@ -30,7 +32,6 @@ class _FrontierContext:
     branched_ids: set[str]
     branched_frags: set[str]
     target: Target | None
-    target_reached: bool
     resolved_motif: object | None
 
 
@@ -176,7 +177,7 @@ def _target_proximity(
 ) -> dict[str, object] | None:
     from ..build import frontier as bfrontier
 
-    if ctx.target is None or ctx.target_reached:
+    if ctx.target is None:
         return None
     if ctx.target.kind == "smiles":
         return bfrontier.smiles_target_proximity(
@@ -185,6 +186,14 @@ def _target_proximity(
         return bfrontier.motif_target_proximity(
             atoms, node.get("charge"), ctx.resolved_motif)  # type: ignore[arg-type]
     return None
+
+
+def _route_step_flags(route: dict) -> list[dict]:
+    """The quality flags of every TS on a route, each naming its scan, so a
+    row reached only through an unconverged or barely-moving IRC says so."""
+    return [{**flag, "scan": step.get("scan"), "folder": step.get("folder")}
+            for step in route.get("steps") or ()
+            for flag in step.get("quality") or ()]
 
 
 def _build_row(
@@ -196,6 +205,7 @@ def _build_row(
     from ..build import frontier as bfrontier
 
     is_start = sp_id == lgraph["start_species_id"]
+    quality: list[dict] = []
     if is_start:
         reachable = True
         height_kj: float | None = 0.0
@@ -209,6 +219,8 @@ def _build_row(
         reachable = bool(routes)
         height_kj = (round(float(routes[0]["max_height_kj"]), 1)
                      if routes and routes[0]["max_height_kj"] is not None else None)
+        if routes:
+            quality = _route_step_flags(routes[0])
 
     start_e = lgraph["start_energy_eh"]
     node_e = node.get("energy_eh")
@@ -256,6 +268,7 @@ def _build_row(
         "spectators": spectators,
         "hints": hints,
         "target_proximity": proximity,
+        "quality": quality,
         "layer": lgraph["layer"],
         "folders": list(node["folders"]),
         "geometry": node["geometry"],
@@ -318,7 +331,6 @@ def pot_frontier(
     spectators = _spectator_map(manifest.conditions, layers)
     branched_ids, branched_frags = _collect_branched(layers, transitions, spectators)
     target_summary = ctarget.target_status_summary(pot)
-    target_reached = bool(target_summary and target_summary.get("reached"))
 
     resolved_motif: object | None = None
     if manifest.target is not None and manifest.target.kind == "motif":
@@ -334,7 +346,6 @@ def pot_frontier(
         branched_ids=branched_ids,
         branched_frags=branched_frags,
         target=manifest.target,
-        target_reached=target_reached,
         resolved_motif=resolved_motif,
     )
 

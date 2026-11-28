@@ -50,7 +50,9 @@ If the person names what chemistry they are looking for, record it once in
 - Motif Target: `chemchi pot target DIR --motif NAME` (a `describe` catalogue
   name or raw SMARTS).
 - Exact species Target: `chemchi pot target DIR --smiles SMILES` (with
-  optional `--mult M`).
+  optional `--mult M`). A one-molecule SMILES is also found as a fragment of
+  a bimolecular species or beside a byproduct, and the row names that
+  fragment; a SMILES with `.` must be the whole species.
 - Re-query after each step with `chemchi pot target DIR` to search every
   verified species across all explore layers (IRC ends of verified saddles
   only; never unverified scan endpoints or conformer pools).
@@ -90,12 +92,20 @@ raw Hartree tables or walking `scans/`:
   flags matching `[conditions].reagents` / `solvent`, compact `describe`
   activation hints (such as `weak-nuc (needs deprot)` in basic medium), and
   the best `.xyz` geometry path.
-- When a Target is stored and not yet reached, run
+- When a Target is stored (reached or not), run
   `chemchi pot frontier DIR --sort target` to bubble the closest precursors to
   the top:
-  - **SMILES Target**: heavy-atom/bond MCS overlap and exact `Δformula`.
+  - **SMILES Target**: on each species' best-matching fragment, a
+    bond-order-exact MCS (`7/8 bonds, 7/8 atoms H-matched`: mapped atoms
+    whose hydrogen count is the Target atom's) and that fragment's `Δformula` (`exact`, `-H2O`, ...).
   - **Motif Target**: largest connected sub-pattern present and its 0-based
     atom indices, ready to pass to `propose --atoms`.
+- A `!` line under a row (and under a `pot species` row) flags a TS on its
+  best route: `irc_not_converged` (the IRC hit MaxIter), `irc_short` (a
+  direction descended under 4 kJ/mol before xtb minimised its end) or
+  `ts_relaxed` (OptTS converged on ORCA's relaxed rule). The saddle stays
+  verified; say so when reporting that route, and read its `irc` job
+  before building on it.
 
 ## 5. Check protonation / deprotonation thermodynamics with `pot check-prep`
 

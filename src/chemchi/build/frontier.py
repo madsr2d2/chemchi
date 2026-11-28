@@ -3,12 +3,14 @@
 Keeps all RDKit imports inside `build/` per the package layering rules:
 - compact `describe` role hints conditioned on the pot's acid-base medium,
 - spectator SMILES canonicalization (reagents and common solvents),
-- SMILES Target MCS overlap + exact formula delta,
+- SMILES Target bond-order-exact MCS overlap on the best-matching fragment
+  + that fragment's formula delta,
 - Motif Target largest connected sub-pattern + 0-based atom indices.
 """
 from __future__ import annotations
 
 from collections import Counter, deque
+from dataclasses import dataclass
 
 from rdkit import Chem, rdBase
 from rdkit.Chem import rdFMCS
@@ -159,36 +161,77 @@ def _formula_delta(species_mol: Chem.Mol, species_charge: int | None,
     return ", ".join(parts)
 
 
-def _best_mcs(species_mol: Chem.Mol,
-              target_mol: Chem.Mol) -> tuple[int, int]:
-    """Return `(mcs_atoms, mcs_bonds)` on heavy-atom graphs, checking whole
-    species and individual fragments to pick the strongest overlap."""
+@dataclass(frozen=True)
+class _Overlap:
+    """One fragment's overlap with a SMILES Target: the bond-order-exact MCS
+    size, and how many mapped atoms carry the Target atom's hydrogen count."""
+    fragment: Chem.Mol
+    atoms: int
+    bonds: int
+    h_agree: int
+
+
+def _h_agreement(fragment: Chem.Mol, target: Chem.Mol, smarts: str) -> int:
+    """The most MCS-mapped atoms whose total hydrogen count equals the
+    Target atom's, over the MCS's placements in both. It tells a hydrate
+    (the carbonyl carbon still CH) from an alcohol (CH2) when both share the
+    same bond-order-exact core with an aldehyde."""
+    query = Chem.MolFromSmarts(smarts) if smarts else None
+    if query is None or query.GetNumAtoms() == 0:
+        return 0
+    # A symmetric core (a phenyl ring) places many ways; a few dozen
+    # placements on each side reach the best pairing without a quadratic blowup.
+    frag_hits = fragment.GetSubstructMatches(query, uniquify=False, maxMatches=24)
+    tg_hits = target.GetSubstructMatches(query, uniquify=False, maxMatches=24)
+    best = 0
+    for f_hit in frag_hits:
+        for t_hit in tg_hits:
+            agree = sum(
+                1 for f_idx, t_idx in zip(f_hit, t_hit)
+                if fragment.GetAtomWithIdx(f_idx).GetTotalNumHs()
+                == target.GetAtomWithIdx(t_idx).GetTotalNumHs())
+            best = max(best, agree)
+    return best
+
+
+def _best_mcs(species_mol: Chem.Mol, target_mol: Chem.Mol) -> _Overlap:
+    """The species fragment that overlaps the Target best on heavy-atom
+    graphs: the most bond-order-exact MCS bonds, then the most atoms, then
+    the most hydrogen counts in agreement, then the smallest fragment."""
     t_heavy = Chem.RemoveHs(target_mol)
     s_heavy = Chem.RemoveHs(species_mol)
-    candidates = [s_heavy, *Chem.GetMolFrags(s_heavy, asMols=True)]
-    best = (0, 0)
+    best: _Overlap | None = None
     with rdBase.BlockLogs():
-        for cand in candidates:
+        for cand in Chem.GetMolFrags(s_heavy, asMols=True, sanitizeFrags=False):
             if cand.GetNumAtoms() == 0:
                 continue
             res = rdFMCS.FindMCS(
                 [cand, t_heavy],
-                bondCompare=rdFMCS.BondCompare.CompareAny,
+                bondCompare=rdFMCS.BondCompare.CompareOrderExact,
                 atomCompare=rdFMCS.AtomCompare.CompareElements,
                 ringMatchesRingOnly=False,
                 timeout=2,
             )
-            pair = (int(res.numAtoms), int(res.numBonds))
-            if (pair[1], pair[0]) > (best[1], best[0]):
-                best = pair
-    return best
+            here = _Overlap(cand, int(res.numAtoms), int(res.numBonds),
+                            _h_agreement(cand, t_heavy, res.smartsString))
+            if best is None or _overlap_key(here) > _overlap_key(best):
+                best = here
+    return best if best is not None else _Overlap(s_heavy, 0, 0, 0)
+
+
+def _overlap_key(item: _Overlap) -> tuple[int, int, int, int]:
+    return (item.bonds, item.atoms, item.h_agree, -item.fragment.GetNumAtoms())
 
 
 def smiles_target_proximity(species_smiles: str | None,
                             species_charge: int | None,
                             target_smiles: str) -> dict[str, object] | None:
-    """Heavy-atom/bond RDKit MCS overlap + exact formula delta against a SMILES
-    Target."""
+    """Overlap of a species' best-matching fragment with a SMILES Target: the
+    bond-order-exact heavy-atom MCS, the mapped atoms whose hydrogen count
+    agrees, and the formula delta from that fragment to the Target ("exact"
+    when the fragment is the Target). `score` weighs Target bonds and atoms
+    alike, so the Target itself scores 1.0 and a fragment one dehydration
+    away outranks one an oxidation away."""
     if not species_smiles:
         return None
     with rdBase.BlockLogs():
@@ -199,20 +242,26 @@ def smiles_target_proximity(species_smiles: str | None,
     tg_heavy = Chem.RemoveHs(tg_mol)
     tg_atoms = int(tg_heavy.GetNumAtoms())
     tg_bonds = int(tg_heavy.GetNumBonds())
-    mcs_atoms, mcs_bonds = _best_mcs(sp_mol, tg_mol)
-    if tg_bonds > 0:
-        score = round(min(1.0, mcs_bonds / tg_bonds), 3)
-        summary = f"{mcs_bonds}/{tg_bonds} bonds"
+    overlap = _best_mcs(sp_mol, tg_mol)
+    score = round(min(1.0, (overlap.bonds + overlap.h_agree)
+                      / max(1, tg_bonds + tg_atoms)), 3)
+    summary = (f"{overlap.bonds}/{tg_bonds} bonds, "
+               f"{overlap.h_agree}/{tg_atoms} atoms H-matched")
+    fragment = overlap.fragment
+    single = len(Chem.GetMolFrags(sp_mol)) == 1
+    frag_smiles = canonical_smiles(Chem.MolToSmiles(fragment))
+    if frag_smiles is not None and frag_smiles == canonical_smiles(target_smiles):
+        delta = "exact"
     else:
-        score = round(min(1.0, mcs_atoms / max(1, tg_atoms)), 3)
-        summary = f"{mcs_atoms}/{tg_atoms} atoms"
-    delta = _formula_delta(sp_mol, species_charge, tg_mol)
+        delta = _formula_delta(fragment, species_charge if single else None, tg_mol)
     return {
         "kind": "smiles",
-        "mcs_atoms": mcs_atoms,
+        "fragment": frag_smiles,
+        "mcs_atoms": overlap.atoms,
         "target_atoms": tg_atoms,
-        "mcs_bonds": mcs_bonds,
+        "mcs_bonds": overlap.bonds,
         "target_bonds": tg_bonds,
+        "h_agree_atoms": overlap.h_agree,
         "score": score,
         "summary": summary,
         "delta_formula": delta,

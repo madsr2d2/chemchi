@@ -176,13 +176,14 @@ def same_species(one: Species, other: Species,
                      "and read the two as different")
     return False
 
-def _components(elements, bonds) -> list:
-    """The molecule each connected component of a bond graph is."""
+def component_atoms(elements: list | tuple, bonds: Iterable) -> list[list[int]]:
+    """The sorted atom indices of each connected component of a bond graph,
+    in order of each component's lowest atom."""
     neighbours: dict = {index: set() for index in range(len(elements))}
     for one, other in bonds:
         neighbours[one].add(other)
         neighbours[other].add(one)
-    seen, molecules = set(), []
+    seen, groups = set(), []
     for start in range(len(elements)):
         if start in seen:
             continue
@@ -195,12 +196,22 @@ def _components(elements, bonds) -> list:
                 if other not in seen:
                     seen.add(other)
                     stack.append(other)
-        place = {atom: position for position, atom in enumerate(sorted(component))}
-        labels = [elements[atom] for atom in sorted(component)]
-        found = sorted((place[one], place[other]) for one, other in bonds
-                       if one in place and other in place)
-        molecules.append((tuple(labels), tuple(found)))
-    return molecules
+        groups.append(sorted(component))
+    return groups
+
+def component_molecule(elements: list | tuple, bonds: Iterable,
+                       component: list[int]) -> tuple:
+    """The molecule `(labels, bonds)` one component is, renumbered from 0."""
+    place = {atom: position for position, atom in enumerate(component)}
+    labels = [elements[atom] for atom in component]
+    found = sorted((place[one], place[other]) for one, other in bonds
+                   if one in place and other in place)
+    return tuple(labels), tuple(found)
+
+def _components(elements, bonds) -> list:
+    """The molecule each connected component of a bond graph is."""
+    return [component_molecule(elements, bonds, component)
+            for component in component_atoms(elements, bonds)]
 
 def species_of(elements: list, bonds: list | set) -> Species | None:
     """The species a geometry and its bond graph hold, or None when either

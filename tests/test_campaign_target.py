@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.fixtures import run_chemchi, run_json
+from support.fixtures import bnoh_hpp_tree, run_chemchi, run_json
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 _CT_EH_TO_KJ = 2625.4996394798254
@@ -340,7 +340,45 @@ def test_campaign_status_target_states_and_route_by_species_id():
               f"{cu1} {eu1!r} / {cu2} {eu2!r}")
 
 
+def test_pot_target_smiles_finds_a_one_molecule_target_as_a_fragment():
+    print("\npot target --smiles: a one-molecule Target matches as a fragment of a bimolecular species")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = bnoh_hpp_tree(root)
+        pot = root / "pot"
+        code_i, _, err_i = run_json(["--root", str(root), "pot", "init", str(pot)])
+        code_a, _, err_a = run_json(["--root", str(root), "pot", "add", str(pot), str(folder)])
+        assert code_i == 0 and code_a == 0, (err_i, err_a)
+
+        code, doc, err = run_json(["--root", str(root), "pot", "target", str(pot),
+                                   "--smiles", "O=Cc1ccccc1"])
+        code_t, txt, _ = run_chemchi(["--root", str(root), "pot", "target", str(pot)])
+        rows = (doc or {}).get("target_species", [])
+        check("benzaldehyde is found inside CC(C)(O)OO.O=Cc1ccccc1.[H][H], fragment named",
+              code == 0 and code_t == 0 and len(rows) == 1
+              and rows[0]["smiles"] == "CC(C)(O)OO.O=Cc1ccccc1.[H][H]"
+              and rows[0]["fragment"] == "O=Cc1ccccc1"
+              and rows[0]["fragment_formula"] == "C7H6O"
+              and rows[0]["match_count"] == 1
+              and len(rows[0]["first_match"]) == 14
+              and rows[0]["connected"] is True
+              and abs(rows[0]["route_height_kj"] - 115.0) < 0.2
+              and "fragment: O=Cc1ccccc1" in txt
+              and "no verified species matches" not in txt,
+              f"{code} {rows} {txt!r} {err!r}")
+
+        code_m, doc_m, err_m = run_json(["--root", str(root), "pot", "target", str(pot),
+                                         "--smiles", "O=Cc1ccccc1.[H][H]"])
+        code_3, doc_3, err_3 = run_json(["--root", str(root), "pot", "target", str(pot),
+                                         "--smiles", "O=Cc1ccccc1", "--mult", "3"])
+        check("a multi-fragment Target matches the whole species only, and the mult must agree",
+              code_m == 0 and doc_m["target_species"] == []
+              and code_3 == 0 and doc_3["target_species"] == [],
+              f"{doc_m} {err_m!r} / {doc_3} {err_3!r}")
+
+
 BLACK_BOX_TESTS = [
+    "test_pot_target_smiles_finds_a_one_molecule_target_as_a_fragment",
     "test_campaign_target_motif_smiles_stored_nomatch_and_errors",
     "test_campaign_target_reports_failed_perception_as_not_searched",
     "test_campaign_status_target_states_and_route_by_species_id",
@@ -350,6 +388,7 @@ SLOW_TESTS = []
 
 TESTS = [
     "test_campaign_target_motif_smiles_stored_nomatch_and_errors",
+    "test_pot_target_smiles_finds_a_one_molecule_target_as_a_fragment",
     "test_campaign_target_reports_failed_perception_as_not_searched",
     "test_campaign_status_target_states_and_route_by_species_id",
 ]

@@ -44,8 +44,17 @@ def _parse_query(motif: str | None, smiles: str | None,
     sp = exspecies.species_of(elements, bonds)
     assert sp is not None
     sp_id = exspecies.species_id(sp, charge, resolved_mult)
+    # A one-molecule Target is also found as a fragment of a larger species
+    # (a bimolecular layer, or a product beside its byproduct); a Target that
+    # names several molecules is matched as the whole species only.
+    molecule_key = (exspecies.canonical_molecule_key(*sp.molecules[0])
+                    if len(sp.molecules) == 1 else None)
     return Target(kind="smiles", value=smiles.strip(), mult=resolved_mult), {
         "species_id": sp_id,
+        "molecule_key": molecule_key,
+        "charge": charge,
+        "mult": resolved_mult,
+        "canonical_smiles": canonical,
         "doc": {
             "kind": "smiles",
             "value": smiles.strip(),
@@ -108,6 +117,47 @@ def _read_species_atoms(camp: Path, rel_geom: str | None) -> list:
         return []
 
 
+def _fragment_charge_agrees(node: dict, compiled: dict) -> bool:
+    """Whether a connectivity match carries the Target's charge: the
+    fragment's perceived SMILES equal to the Target's settles it; without
+    one, the species must carry the Target's net charge."""
+    perceived = {frag.get("smiles") for frag in node.get("fragments") or ()}
+    if compiled["canonical_smiles"] in perceived:
+        return True
+    return node.get("charge") == compiled["charge"]
+
+
+def _smiles_fragment_match(camp: Path, node: dict, compiled: dict) -> dict | None:
+    """The fragment of a multi-molecule species that is a one-molecule SMILES
+    Target, by the same connectivity key a species id is built from, or None.
+    Its matches are the fragment's 1-based atom indices, as a Motif's are."""
+    from . import selection
+    from .geometry import bonds
+
+    key = compiled.get("molecule_key")
+    if key is None or node.get("mult") != compiled["mult"]:
+        return None
+    atoms = _read_species_atoms(camp, node.get("geometry"))
+    if not atoms:
+        return None
+    elements = [atom[0] for atom in atoms]
+    pairs = bonds(atoms)
+    labels = sorted(key[0])
+    hits = [component for component in exspecies.component_atoms(elements, pairs)
+            if sorted(elements[atom] for atom in component) == labels
+            and exspecies.canonical_molecule_key(
+                *exspecies.component_molecule(elements, pairs, component)) == key]
+    if not hits or not _fragment_charge_agrees(node, compiled):
+        return None
+    first = hits[0]
+    return {
+        "fragment": compiled["canonical_smiles"],
+        "fragment_formula": selection.formula(atoms, first),
+        "matches": [[atom + 1 for atom in hit] for hit in hits],
+        "count": len(hits),
+    }
+
+
 def _search_species(camp: Path, layers: dict[tuple, dict],
                     transitions: list[dict], target: Target,
                     compiled: dict) -> tuple[list[dict], int, list[str]]:
@@ -142,14 +192,18 @@ def _search_species(camp: Path, layers: dict[tuple, dict],
                 }
             else:
                 searched += 1
-                if sp_id != compiled["species_id"]:
-                    continue
-                match_info = {
-                    "fragment": None,
-                    "fragment_formula": None,
-                    "matches": [],
-                    "count": 1,
-                }
+                if sp_id == compiled["species_id"]:
+                    match_info = {
+                        "fragment": None,
+                        "fragment_formula": None,
+                        "matches": [],
+                        "count": 1,
+                    }
+                else:
+                    found = _smiles_fragment_match(camp, node, compiled)
+                    if found is None:
+                        continue
+                    match_info = found
             route_info = _route_summary(layers, transitions, lkey, sp_id)
             rows.append(_target_row(node, layer_dict, match_info, route_info))
     rows.sort(key=lambda r: (

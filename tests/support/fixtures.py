@@ -5125,3 +5125,140 @@ def old_reaction_folder(root, name="old_folder"):
          "energy_eh": -75.0, "imaginary": -460.0,
          "imaginary_modes": [-460.0], "pairs": [[0, 5]]}) + "\n")
     return folder
+
+
+_BNOH_EH_TO_KJ = 2625.4996394798254
+
+
+def _bnoh_embed(*smiles_parts, spacing=10.0):
+    """RDKit-embedded atoms for one or more molecules, each its own fragment
+    `spacing` Angstrom apart along x, with the explicit-H bond list."""
+    from rdkit import Chem, rdBase
+    from rdkit.Chem import AllChem
+
+    atoms, bonds = [], []
+    for index, smiles in enumerate(smiles_parts):
+        with rdBase.BlockLogs():
+            mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+            assert AllChem.EmbedMolecule(mol, randomSeed=11 + index) == 0, smiles
+            if mol.GetNumAtoms() > 2:
+                AllChem.MMFFOptimizeMolecule(mol)
+        conf = mol.GetConformer()
+        offset = len(atoms)
+        for i, atom in enumerate(mol.GetAtoms()):
+            p = conf.GetAtomPosition(i)
+            atoms.append((atom.GetSymbol(), p.x + index * spacing, p.y, p.z))
+        bonds.extend(sorted([b.GetBeginAtomIdx() + offset, b.GetEndAtomIdx() + offset])
+                     for b in mol.GetBonds())
+    return atoms, bonds
+
+
+def _bnoh_xyz(path, atoms, comment):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{len(atoms)}\n{comment}\n" + "\n".join(
+        f"{el} {x:.6f} {y:.6f} {z:.6f}" for el, x, y, z in atoms) + "\n")
+
+
+def _bnoh_irc_out(ts_energy, forward_kj, backward_kj, maxiter_forward):
+    """A synthetic ORCA IRC output whose forward and backward paths descend
+    `forward_kj` and `backward_kj` below `ts_energy`, three points each."""
+    def block(name, descent_kj, maxiter):
+        rows = []
+        for i in range(3):
+            energy = ts_energy - descent_kj * (i + 1) / 3 / _BNOH_EH_TO_KJ
+            rows.append(f"    {i}     {energy:.6f}   -0.100000    0.010000  0.001000")
+        text = ("         *************************************************************\n"
+                f"         *                          {name} IRC                      *\n"
+                "         *************************************************************\n\n"
+                "Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)\n"
+                "Convergence thresholds                0.002000  0.000500\n"
+                + "\n".join(rows) + "\n\n")
+        if maxiter:
+            text += ("         *  MAXIMUM NUMBER OF ITERATIONS REACHED - STOPPING IRC RUN  *\n\n")
+        return text
+    return (block("FORWARD", forward_kj, maxiter_forward)
+            + block("BACKWARD", backward_kj, False)
+            + "                             ****ORCA TERMINATED NORMALLY****\n")
+
+
+RELAXED_OPTTS_OUT = """
+                    The gradient convergence is overachieved with
+                    reasonable convergence on the next cycle
+                    ***********************HURRAY********************
+                    ***        THE OPTIMIZATION HAS CONVERGED     ***
+                    *************************************************
+                             ****ORCA TERMINATED NORMALLY****
+"""
+
+
+def bnoh_hpp_tree(root):
+    """A synthetic bimolecular explore folder: benzyl alcohol + 2-hydroperoxy-
+    propan-2-ol (C10H16O4, reference -20 Eh) and three verified saddles from
+    the start, each to a multi-fragment species:
+
+      s_ald  (115 kJ): benzaldehyde + the hydroperoxide + H2, its IRC forward
+                       path hit MaxIter after descending 0.3 kJ/mol, and its
+                       OptTS converged on ORCA's relaxed rule;
+      s_hyd  (130 kJ): benzaldehyde hydrate + propane-2,2-diol;
+      s_alc  ( 60 kJ): benzyl alcohol + acetone + H2O2.
+
+    Written from files alone, so a black-box test may read it."""
+    root = Path(root)
+    folder = root / "bnoh-hpp"
+    bnoh, bnoh_bonds = _bnoh_embed("OCc1ccccc1")
+    hpp, hpp_bonds = _bnoh_embed("CC(C)(O)OO")
+    start = bnoh + [(el, x + 10.0, y, z) for el, x, y, z in hpp]
+    partners, ref_partners = [], []
+    for label, atoms, bonds in (("A", bnoh, bnoh_bonds), ("B", hpp, hpp_bonds)):
+        pdir = folder / "partners" / label
+        _bnoh_xyz(pdir / "job.xyz", atoms, "energy: -10.000000")
+        (pdir / "job.inp").write_text("! XTB Opt\n* xyzfile 0 1 job.xyz\n")
+        partners.append({"label": label, "job": f"partners/{label}",
+                         "elements": [a[0] for a in atoms], "bonds": bonds})
+        ref_partners.append({"label": label, "job": "conf", "source": "conf",
+                             "energy_eh": -10.0})
+    (folder / "candidates.json").write_text(json.dumps({
+        "schema": 5, "partners": partners,
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+        "region": None, "source": {"kind": "enumerated"},
+        "solvent": "water", "ceiling": 250.0, "starts": 1,
+        "candidates": [{"rank": 1, "changes": [], "products": []}],
+    }, indent=1) + "\n")
+    (folder / "plan.json").write_text(json.dumps({
+        "schema": 8, "solvent": "water", "ceiling": 250.0, "starts": 1,
+        "pool": {}, "poses": [], "aligned": [], "grids": [],
+        "conformers": 1, "crest": {},
+    }, indent=1) + "\n")
+    (folder / "reference.json").write_text(json.dumps({
+        "schema": 1, "level": "GFN2-xTB", "solvent": "water",
+        "partners": ref_partners, "energy_eh": -20.0,
+    }, indent=1) + "\n")
+    products = {
+        "s_ald": (115.0, ("CC(C)(O)OO", "O=Cc1ccccc1", "[H][H]")),
+        "s_hyd": (130.0, ("CC(C)(O)O", "OC(O)c1ccccc1")),
+        "s_alc": (60.0, ("OCc1ccccc1", "CC(C)=O", "OO")),
+    }
+    for scan, (height, parts) in products.items():
+        product, _ = _bnoh_embed(*parts)
+        irc = folder / "scans" / scan / "irc"
+        _bnoh_xyz(irc / "minF.xtbopt.xyz", start, "energy: -20.0 gnorm: 0.001")
+        _bnoh_xyz(irc / "minB.xtbopt.xyz", product, "energy: -20.01 gnorm: 0.001")
+        ts_energy = -20.0 + height / _BNOH_EH_TO_KJ
+        (folder / "scans" / scan / "saddle.json").write_text(json.dumps({
+            "scan": scan, "kind": "grid", "answer": 1,
+            "job": f"scans/{scan}/full", "energy_eh": ts_energy,
+            "imaginary": -460.0, "imaginary_modes": [-460.0],
+            "height_kj": height, "verified": True, "no_irc": False,
+            "reaction": {"formed": [["H", "H"]], "broken": [["C", "H"]]},
+            "ends": {"rc": f"scans/{scan}/irc/minF.xtbopt",
+                     "pc": f"scans/{scan}/irc/minB.xtbopt"},
+            "rc_energy_eh": -20.0, "pc_energy_eh": -20.01, "barrier_kj": height,
+        }, indent=1) + "\n")
+        short = scan == "s_ald"
+        (irc / "job.out").write_text(_bnoh_irc_out(
+            ts_energy, 0.3 if short else 60.0, 80.0, maxiter_forward=short))
+        if short:
+            full = folder / "scans" / scan / "full"
+            full.mkdir(parents=True, exist_ok=True)
+            (full / "job.out").write_text(RELAXED_OPTTS_OUT)
+    return folder
