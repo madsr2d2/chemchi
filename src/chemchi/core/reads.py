@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 from . import barrier as barriermath
 from . import atomorder, bondorders, bondset, commandjob, cresttoml, diff, edit, explore_records
-from . import graph, legacy, paths, rings, selection, vibrations
+from . import graph, legacy, paths, rings, selection, vibrations, wavefunction
 from .errors import UsageError
 from .geometry import FileGeometry, bonds
 from .job import Job
@@ -81,7 +81,23 @@ def read_show(request: ShowRequest) -> ShowAnswer:
     if xtb is not None:
         document["external_xtb"] = xtb
         lines.append(external_xtb_text(xtb, report.xtbexe_set))
+    found = _wavefunction(job)
+    if found is not None:
+        document["wavefunction"] = wavefunction.document(found)
+        lines.extend(wavefunction.lines(found))
     return ShowAnswer(document=document, lines=lines, bad=_bad(job))
+
+
+def _wavefunction(job: Job) -> wavefunction.Wavefunction | None:
+    """The stability and spin facts of an ORCA job's output when its input is
+    unrestricted, not a singlet or asks for the stability analysis; None for
+    any other job."""
+    from .parser import Program
+
+    if job.state.program != Program.ORCA or not wavefunction.is_open_shell_candidate(job):
+        return None
+    out = job.out_path
+    return None if out is None else wavefunction.read(out)
 
 
 # --- input ------------------------------------------------------------------
@@ -1267,6 +1283,7 @@ class DescribeRequest:
     ref_product: bool = False
     ref_charge: int | None = None
     ref_mult: int | None = None
+    writer: Job | None = None
 
 
 @dataclass(frozen=True)
@@ -1879,8 +1896,15 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
     if request.ensemble_file is not None and request.ensemble is None:
         warnings.append(f"no finished ensemble ({request.ensemble_file}): its "
                         "input geometry is described")
+    charge_job = request.job
+    if charge_job is None and request.charge is None and request.writer is not None:
+        # A structure file a run wrote beside its input is that run's system.
+        charge_job = request.writer
+        warnings.append(f"the charge and multiplicity are those of {request.writer.label}, "
+                        f"the run beside {Path(request.target).name}: pass --charge "
+                        "and --mult if the file is another system")
     charge, mult, charge_source, mult_source = resolve_charge(
-        request.job, request.atoms,
+        charge_job, request.atoms,
         ChargeFlags(request.charge, request.mult, request.product), warnings)
     smiles_text = None
     if request.job is not None and request.load is not None:

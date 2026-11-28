@@ -931,6 +931,43 @@ def test_propose_enumerate_takes_a_search_region():
               region["region"] == [["A", 0], ["B", 0]], f"{region.get('region')}")
 
 
+def test_propose_enumerate_prints_a_short_candidate_table():
+    print("\npropose --enumerate: one line per Candidate, its bond changes and "
+          "heavy-atom product SMILES with their charges, at most ten")
+    import json
+    import re
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = partner_drafts(root, [("A", "OCc1ccccc1"), ("B", "C1OO1")])
+        code, out, err = _propose_enumerate(root)
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else {"candidates": []}
+        rows = [line for line in out.splitlines() if re.match(r"c\d+ ", line)]
+        count = len(document["candidates"])
+        check("one row per Candidate up to ten, ranked from c1",
+              failed is None and code == 0 and count > 10 and len(rows) == 10
+              and rows[0].startswith("c1 ") and rows[9].startswith("c10 "),
+              f"{failed or ''} exit {code} {count} {out!r} {err!r}")
+        check("a row names its changes by partner atom and element, then its products",
+              all(re.match(r"c\d+ +(forms|breaks) [ab]\d+\([A-Z][a-z]?\)-[ab]\d+\([A-Z][a-z]?\).* -> ",
+                           row) for row in rows), "\n".join(rows))
+        check("product SMILES carry no explicit hydrogens but dihydrogen's",
+              rows != [] and all("[H]" not in row.replace("[H][H]", "") for row in rows),
+              "\n".join(rows))
+        check("the rows past ten are counted with the file that holds them",
+              f"{count - 10} more in {path}" in out, out)
+        flagged = all(
+            all(f"({product['charge']:+d})" in row
+                for product in candidate["products"] if product["charge"])
+            and (row.count(" + ") + 1 == len(candidate["products"]))
+            for row, candidate in zip(rows, document["candidates"]))
+        check("each product is listed, a charged one with its charge",
+              rows != [] and flagged, "\n".join(rows))
+
+
 def _charge_input(text, charge, mult, block=""):
     """A one-molecule draft's `* xyzfile` line at another charge, plus the
     multilayer block a row states."""
@@ -4587,6 +4624,7 @@ BLACK_BOX_TESTS = [
     'test_propose_enumerate_counts_h2_and_a_carbene_by_hand',
     'test_propose_enumerate_caps_the_total_changes',
     'test_propose_enumerate_takes_a_search_region',
+    'test_propose_enumerate_prints_a_short_candidate_table',
     'test_propose_region_names_the_atoms_that_widen_it',
     'test_propose_enumerate_drops_a_set_whose_products_are_the_partners',
     'test_propose_enumerate_drops_a_one_molecule_no_change_set',
@@ -4646,6 +4684,7 @@ TESTS = [
     "test_propose_enumerate_counts_h2_and_a_carbene_by_hand",
     "test_propose_enumerate_caps_the_total_changes",
     "test_propose_enumerate_takes_a_search_region",
+    "test_propose_enumerate_prints_a_short_candidate_table",
     "test_propose_region_names_the_atoms_that_widen_it",
     "test_propose_enumerate_drops_a_set_whose_products_are_the_partners",
     "test_propose_enumerate_drops_a_one_molecule_no_change_set",

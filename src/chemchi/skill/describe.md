@@ -6,6 +6,9 @@ structure is: formula, fragments, rings with their atoms, canonical and
 H-explicit SMILES, both InChIKeys, each stereocentre with its CIP label, the
 objective bond and atom primitives, the named groups, and the candidate
 reaction sites. `describe` says what a structure is; `energies` says how much.
+TARGET may be an `.xyz` file: one a run wrote beside its input (`job_trj.xyz`,
+xtb's `minB.xtbopt.xyz`) takes that run's charge and multiplicity and says so;
+any other needs `--charge`.
 
 A group name is a pattern match from a catalogue that is not exhaustive: it
 is evidence, not a verdict, and no group match does not mean no functional

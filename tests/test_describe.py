@@ -17,6 +17,7 @@ from support.runner import (
 )
 from support.fixtures import (
     ACETATE_XYZ,
+    XTB_OPT_LOG,
     _water_job,
     acetate_toml,
     bench_job,
@@ -620,6 +621,36 @@ def test_describe_resolves_the_charge_and_multiplicity():
         check("a bare .xyz with no --charge exits 2 naming the missing charge",
               code == 2 and doc is None and "--charge" in err,
               f"{code} {err!r}")
+
+        # An .xyz a run wrote beside its input (`job_trj.xyz`, xtb's
+        # `minB.xtbopt.xyz`) takes that run's charge and multiplicity.
+        anion = root / "anion"
+        anion.mkdir()
+        (anion / "job.inp").write_text("! B97-3c Opt\n* xyzfile -1 1 job.xyz\n")
+        hydroxide = "2\nOH-\nO 0.0 0.0 0.0\nH 0.97 0.0 0.0\n"
+        (anion / "job.xyz").write_text(hydroxide)
+        (anion / "job_trj.xyz").write_text(hydroxide)
+        code, doc, err = _describe(root, str(anion / "job_trj.xyz"))
+        warnings = " ".join((doc or {}).get("warnings") or [])
+        check("an .xyz beside the run that wrote it takes that run's charge",
+              code == 0 and doc is not None and doc["charge"] == -1 and doc["mult"] == 1
+              and doc["charge_source"] == "job input" and "anion" in warnings,
+              f"{code} {(doc or {}).get('charge')} {(doc or {}).get('charge_source')} "
+              f"{warnings!r} {err!r}")
+
+        # xtb's `minB.xtbopt.xyz` is the run `minB.out`'s, not the folder's
+        # other job: its log says charge -1 and one unpaired electron.
+        xtb = root / "xtbrun"
+        xtb.mkdir()
+        (xtb / "job.inp").write_text("! B97-3c Opt\n* xyzfile 0 1 job.xyz\n")
+        superoxide = "2\nO2-\nO 0.0 0.0 0.0\nO 1.33 0.0 0.0\n"
+        (xtb / "job.xyz").write_text(superoxide)
+        (xtb / "minB.out").write_text(XTB_OPT_LOG)
+        (xtb / "minB.xtbopt.xyz").write_text(superoxide)
+        code, doc, err = _describe(root, str(xtb / "minB.xtbopt.xyz"))
+        check("xtb's minB.xtbopt.xyz takes the charge and spin of minB.out",
+              code == 0 and doc is not None and doc["charge"] == -1 and doc["mult"] == 2,
+              f"{code} {(doc or {}).get('charge')} {(doc or {}).get('mult')} {err!r}")
 
 
 def test_describe_reads_a_crest_runtype_charge():

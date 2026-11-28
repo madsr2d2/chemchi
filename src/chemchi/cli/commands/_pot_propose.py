@@ -954,6 +954,43 @@ def _enumerate_lines(document: dict, pruned: int = 0, unchanged: int = 0,
     return lines
 
 
+# The Candidates `--enumerate` prints a row for; the rest are counted.
+TABLE_ROWS = 10
+
+
+def _product_text(product: dict) -> str:
+    """One product as the table names it: its heavy-atom SMILES, then its
+    charge when it has one and `radical` when it has an unpaired electron."""
+    from ...build.smiles import without_hydrogens
+
+    text = without_hydrogens(product["smiles"])
+    if product.get("charge"):
+        text += f"({product['charge']:+d})"
+    if product.get("unpaired"):
+        text += " radical"
+    return text
+
+
+def candidate_table(document: dict, path: str) -> list[str]:
+    """One line per Candidate, best ranked first and at most `TABLE_ROWS`:
+    its rank, each bond it forms or breaks by partner atom (`a8(H)`, as
+    `--atoms` names it) and its products; the rest are counted, with the file
+    that holds them."""
+    rows = []
+    for item in document["candidates"][:TABLE_ROWS]:
+        changes = " · ".join(
+            f"{bondset.KIND_WORDS.get(change['kind'], change['kind'])} " + "-".join(
+                f"{label.lower()}{index}({bondset.element(document, (label, index))})"
+                for label, index in change["atoms"])
+            for change in item["changes"])
+        products = " + ".join(_product_text(product) for product in item.get("products") or [])
+        rows.append(f"c{item['rank']:<3} {changes} -> {products}")
+    rest = len(document["candidates"]) - len(rows)
+    if rest > 0:
+        rows.append(f"{rest} more in {path}")
+    return rows
+
+
 def _picked(flags: ProposeRequest) -> dict:
     """Candidate N of the Candidates file as an ordinary set."""
     if flags.pick is None:  # `_picked` answers a `--pick` request
@@ -1189,6 +1226,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                     f"region: reactive sites ({len(document['region'])}/{total} "
                     "atoms; pass --all-atoms for full space)")
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
+            lines += candidate_table(document, out)
             return ProposeAnswer({"path": out, "replaced": replaced,
                                   "candidates": document, "widen": widen}, lines)
         _validate_catalyst(flags)

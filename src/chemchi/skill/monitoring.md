@@ -41,6 +41,13 @@ the last stage banner ORCA printed, so a long silent step (a big SCF, a DLPNO
 triples pass) does not look hung. It is omitted when no banner can be read
 or the job has ended.
 
+For an unrestricted job (`UHF`/`UKS`, a multiplicity above 1, or
+`STABPerform` in `%scf`), `chemchi show` adds the wavefunction: the stability
+verdict (`unstable -> stable after restart`, with the restart's energy change
+in kJ/mol and the lowest eigenvalue), `<S**2>` against its ideal value, and
+the five atoms with the largest Mulliken and Loewdin spin populations. Read
+those lines rather than the output file.
+
 For a job that calls an external xtb (`QM/XTB` or `! XTB`), `chemchi show` and
 `chemchi check` print an informational `external xtb …` line. On a job with
 output, `show` says what that run did: `external xtb  this run had XTBEXE set`
@@ -76,9 +83,9 @@ largest (`--top K`, default 8). Use it to say in words what a mode does.
 or dihedral (4, degrees, IUPAC sign) between atoms by ORCA's 0-based numbers
 — the ones the TUI labels — on the latest geometry or on the one `--cycle`,
 `--step` or `--point` names. Use it rather than computing from `chemchi geom`
-output yourself. Measure several at once with `--group 0,1 --group 1,0,2`
-(`--atoms` is the same flag under the name `geom` and `select` use) rather
-than one call per pair: one line each, and a JSON `measurements` list.
+output yourself. Measure several at once with `--atoms 0,1 1,2 1,0,2` (or
+`--group 0,1 --group 1,0,2`) rather than one call per pair: one line each, and
+a JSON `measurements` list. Bare numbers after `--atoms` are one measurement.
 
 `chemchi compare A B` gives the RMSD between two geometries (Å, no alignment),
 the largest per-atom displacement and the atoms that moved most (`--top K`,

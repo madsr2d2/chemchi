@@ -3,7 +3,9 @@
 The command reads its flags into a `DescribeRequest` and renders the answer
 `core.reads.read_describe` builds, so the same function serves an agent and the
 chain. TARGET is a job, part of a job's label, or a `.xyz` file; a structure
-file states no charge of its own, so it needs `--charge`.
+file states no charge of its own, so it takes the charge of the run that wrote
+it beside its input (`job_trj.xyz`, xtb's `minB.xtbopt.xyz`), else needs
+`--charge`.
 
 RDKit is imported only when the structure is read, through `build/`, so the
 CLI still starts without loading it.
@@ -13,12 +15,14 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import re
 from pathlib import Path
 
 from ...core.geometry import read_structure, structure_suffix
 from ...core.job import Job
 from ...core.parser import Program
 from ...core.points import requested_point
+from ...core.resolve import ResolveError
 from ...core.reads import (
     DescribeRequest,
     crest_ensemble,
@@ -45,7 +49,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                      help_map={"step": "scan step (its last cycle)"})
     p.add_argument("--charge", type=int, metavar="N",
                    help="the structure's total charge (a job's input charge is used "
-                        "otherwise; a .xyz file needs this)")
+                        "otherwise, and for a .xyz file the run's beside it that wrote "
+                        "it; any other .xyz file needs this)")
     p.add_argument("--mult", type=int, metavar="M",
                    help="the structure's multiplicity (a job's input multiplicity is "
                         "used otherwise, then one assumed from the electron count)")
@@ -83,6 +88,29 @@ def _target(args) -> tuple[str, list, object | None, bool, list | None, str | No
             raise UsageError(f"{args.job}: describe reads a .xyz structure file")
         return args.job, atoms, None, False, None, None
     raise UsageError(f"{args.job}: no atoms in the structure file")
+
+
+# The ensembles a CREST protomer run writes, whose charge is the input's
+# moved by one.
+_PROTOMER_FILES = ("protonated.xyz", "deprotonated.xyz")
+
+
+def _writer(opts, target: str) -> Job | None:
+    """The run that wrote the structure file `target` beside its input: the
+    job whose stem begins the file's name (`job_trj.xyz` -> `job.inp`,
+    `minB.xtbopt.xyz` -> `minB.out`), else the one job its folder holds, else
+    None."""
+    path = Path(target).expanduser()
+    folder = path.parent
+    stem = re.split(r"[._]", path.name, maxsplit=1)[0]
+    candidates = [file for file in (folder / f"{stem}.inp", folder / f"{stem}.out")
+                  if file.is_file()]
+    for candidate in [*candidates, folder]:
+        try:
+            return load_job(opts, str(candidate))
+        except (ResolveError, UsageError):
+            continue
+    return None
 
 
 def _job_target(args, job: Job) -> tuple[str, list, Job, object, bool,
@@ -136,8 +164,12 @@ def _read(args, job: Job | None) -> DescribeRequest:
     def load(ref: str, exclude: tuple[str, ...]) -> Job:
         return load_job(opts, ref, exclude=tuple(glob.escape(name) for name in exclude))
 
+    writer = None
     if job is None:
         target, atoms, point, product, frames, ensemble_file = _target(args)
+        if args.charge is None:
+            writer = _writer(opts, target)
+            product = writer is not None and Path(target).name in _PROTOMER_FILES
     else:
         target, atoms, job, point, product, frames, ensemble_file = _job_target(args, job)
     ref, ref_atoms, ref_job, ref_point, ref_product = _ref_target(args, opts)
@@ -150,7 +182,8 @@ def _read(args, job: Job | None) -> DescribeRequest:
                            ref=ref, ref_atoms=ref_atoms,
                            ref_job=ref_job, ref_where=read_address(args, "ref"),
                            ref_point=ref_point, ref_product=ref_product,
-                           ref_charge=args.ref_charge, ref_mult=args.ref_mult)
+                           ref_charge=args.ref_charge, ref_mult=args.ref_mult,
+                           writer=writer)
 
 
 def _render(answer) -> Result:

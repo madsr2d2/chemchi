@@ -11,7 +11,7 @@ from ...core.job import Job
 from ...core.reads import MeasureRequest, read_measure
 from ..constants import EXIT_JOB_BAD, EXIT_OK
 from ._shared import (
-    Kind, Command, Result, UsageError, geometry_address, job_argument, output, read_address,
+    AtomValues, Kind, Command, Result, UsageError, geometry_address, job_argument, output, read_address,
 )
 
 NAME = "measure"
@@ -27,15 +27,35 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--group", action="append", default=[], metavar="SPEC",
                    help="one measurement of 2 to 4 comma-separated atoms instead of ATOM; "
                         "repeat it to measure several at once")
-    p.add_argument("--atoms", dest="atoms_spec", action="append", default=[], metavar="SPEC",
-                   help="the same as --group: the atoms as one comma- or space-separated "
-                        "list, as geom and select take them; repeat it to measure several")
+    p.add_argument("--atoms", dest="atoms_spec", action=AtomValues, append=True, nargs="+",
+                   default=[],
+                   metavar="SPEC",
+                   help="the same as --group, comma- or space-separated as geom and select "
+                        "take them; several comma-separated specs measure several at once "
+                        "(--atoms 1,9 9,20 1,9,20), bare numbers are one measurement "
+                        "(--atoms 1 9 20)")
     geometry_address(p)
     output(p, lines=False)
 
 
+def _atoms_specs(values: list[str]) -> list[str]:
+    """One `--atoms`'s values as measurement specs: each value is a spec when
+    any holds a comma, and bare numbers together are one spec. A bare number
+    beside comma specs could be either, so it is refused; a quoted value
+    with spaces in it is a spec of its own."""
+    if len(values) == 1 or not any("," in value for value in values):
+        return [" ".join(values)]
+    bare = [value for value in values if not re.search(r"[,\s]", value)]
+    if bare:
+        raise UsageError(f"--atoms {' '.join(values)}: {bare[0]!r} is ambiguous beside "
+                         "comma-separated specs: write every measurement with commas")
+    return list(values)
+
+
 def _read(args, job: Job) -> MeasureRequest:
-    atoms, group_specs = args.atoms, args.group + args.atoms_spec
+    atoms = args.atoms
+    group_specs = args.group + [spec for values in args.atoms_spec
+                                for spec in _atoms_specs(values)]
     if group_specs:
         if atoms:
             raise UsageError("give the atoms either as arguments or with --atoms/--group, "

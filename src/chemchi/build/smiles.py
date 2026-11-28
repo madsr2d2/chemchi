@@ -383,3 +383,13 @@ def prepare(text: str, charge: int | None, mult: int | None) -> Molecule:
         stereo=stereo,
         warnings=warnings,
     )
+
+
+def without_hydrogens(smiles: str) -> str:
+    """`smiles` canonical with its hydrogens implicit, as a person writes it
+    (`[H]OC([H])([H])[H]` -> `CO`); the text unchanged when RDKit cannot read
+    it."""
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return smiles
+    return Chem.MolToSmiles(Chem.RemoveHs(mol))

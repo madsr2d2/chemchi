@@ -358,8 +358,9 @@ options:
 
 ```
 usage: chemchi measure [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] [--group SPEC] [--atoms SPEC]
-                       [--cycle C] [--step S] [--point N] [--json]
+                       [--quiet-after S] [--no-cache] [--group SPEC]
+                       [--atoms SPEC [SPEC ...]] [--cycle C] [--step S] [--point N]
+                       [--json]
                        JOB [ATOM ...]
 
 the distance, angle or dihedral between 2 to 4 atoms of a geometry
@@ -382,8 +383,11 @@ options:
                         state cache
   --group SPEC          one measurement of 2 to 4 comma-separated atoms instead of ATOM;
                         repeat it to measure several at once
-  --atoms SPEC          the same as --group: the atoms as one comma- or space-separated
-                        list, as geom and select take them; repeat it to measure several
+  --atoms SPEC [SPEC ...]
+                        the same as --group, comma- or space-separated as geom and
+                        select take them; several comma-separated specs measure several
+                        at once (--atoms 1,9 9,20 1,9,20), bare numbers are one
+                        measurement (--atoms 1 9 20)
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
@@ -573,7 +577,8 @@ usage: chemchi derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--threads N] [--charge C] [--mult M] [--md-length PS]
                       [--md-temp K] [--md-method {gfn2,gfn1,gfn0,gfnff}]
                       [--quick-mode {quick,squick,mquick}] [--orca-cmd PATH]
-                      [--orca-input LINE] [--keywords LINE] [--like JOB] [--inhess JOB]
+                      [--orca-input LINE] [--keywords LINE] [--cores N] [--maxcore MB]
+                      [--stability] [--like JOB] [--inhess JOB]
                       [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
                       [--scan-from VALUE] [--neb-ts PRODUCT] [--neb-images N]
                       [--neb-ts-guess FILE] [--irc] [--irc-steps N] [--irc-step-size X]
@@ -634,6 +639,12 @@ options:
                         job.orcatemplate; put PALn and CPCM(...) on it
   --keywords LINE       replace the source's ! lines with this one (e.g. "! B97-3c
                         Freq"); omit to keep the source's
+  --cores N             run on N processes: replaces the input's PALn keyword and %pal
+                        block with %pal nprocs N end
+  --maxcore MB          memory per process in MB: replaces the input's %maxcore
+  --stability           run ORCA's SCF stability analysis, restarting UHF/UKS when it
+                        finds an instability (STABPerform and STABRestartUHFifUnstable
+                        in %scf)
   --like JOB            take the new job's input from JOB, a job of the same system
                         (e.g. a multilayer one), and its geometry from the source
   --inhess JOB          read JOB's <stem>.hess as the initial Hessian (inhess Read);
@@ -989,7 +1000,8 @@ options:
                         the DOCKER pose (1 is the lowest by energy)
   --step S              scan step (its last cycle)
   --charge N            the structure's total charge (a job's input charge is used
-                        otherwise; a .xyz file needs this)
+                        otherwise, and for a .xyz file the run's beside it that wrote
+                        it; any other .xyz file needs this)
   --mult M              the structure's multiplicity (a job's input multiplicity is used
                         otherwise, then one assumed from the electron count)
   --smarts PATTERN      also match this SMARTS against the structure; repeat it to check
@@ -1230,9 +1242,10 @@ options:
 
 ```
 usage: chemchi focus [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                     [--quiet-after S] [--no-cache] [--atoms I,J,…] [--group SPEC]
-                     [--point N] [--step S] [--cycle C] [--mode N] [--beside JOB]
-                     [--beside-atoms J,…] [--timeout S] [--json]
+                     [--quiet-after S] [--no-cache] [--atoms ATOM [ATOM ...]]
+                     [--group SPEC] [--point N] [--step S] [--cycle C] [--mode N]
+                     [--beside JOB] [--beside-atoms ATOM [ATOM ...]] [--timeout S]
+                     [--json]
                      JOB
 
 show a job in the person's chemchi TUI: a geometry, picked atoms, a mode
@@ -1251,8 +1264,9 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --atoms I,J,…         atoms to ring and measure: ORCA's 0-based numbers, comma-
-                        separated, up to 4
+  --atoms ATOM [ATOM ...]
+                        atoms to ring and measure: ORCA's 0-based numbers, comma- or
+                        space-separated, up to 4
   --group SPEC          a group to highlight: ORCA's 0-based numbers and inclusive
                         ranges, e.g. 0:12,15
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
@@ -1263,8 +1277,9 @@ options:
   --cycle C             optimization cycle (within --step for a scan)
   --mode N              animate this normal mode (ORCA's mode number)
   --beside JOB          show a second job in the same pane, side by side: the pair view
-  --beside-atoms J,…    the second job's own atoms to ring and measure: its own 0-based
-                        numbers, comma-separated
+  --beside-atoms ATOM [ATOM ...]
+                        the second job's own atoms to ring and measure: its own 0-based
+                        numbers, comma- or space-separated
   --timeout S           seconds to wait for the TUI to take it; 0 queues it and returns
                         (default: 5.0)
   --json                print one JSON document instead of text

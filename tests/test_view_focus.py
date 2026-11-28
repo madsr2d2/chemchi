@@ -840,6 +840,12 @@ def test_focus_waits_for_the_tui_to_take_it():  # noqa: PLR0915
 
             code, out, err = cli("focus", "water", "--atoms", "0,9")
             bad_atoms = code == 2 and "atom 9 is out of range: the geometry has 3 atoms (0-2)" in err
+            code, out, err = cli("focus", "--atoms", "0,1", "water")
+            bad_atoms = (bad_atoms and code == 2
+                         and "put JOB before --atoms" in err)
+            code, out, err = cli("focus", "water", "--atoms", "0", "9")
+            bad_atoms = (bad_atoms and code == 2
+                         and "atom 9 is out of range: the geometry has 3 atoms (0-2)" in err)
             code, out, err = cli("focus", "water", "--mode", "3")
             no_freq = code == 2 and "this job has no frequency block" in err
             code, out, err = cli("focus", "water", "--step", "1", "--cycle", "1")

@@ -79,7 +79,10 @@ that admits nothing still exits 0 and names the atoms that would widen it.
 breaks 3 bonds. A known product narrows the step: `--product
 'PRODUCT_SMILES'` (two partners) keeps only the Candidates that make it;
 `--mapped REACTION` is the one Candidate. A wider region is a new `pot
-propose`, then `pot plan` again.
+propose`, then `pot plan` again. `--enumerate` prints the ten best-ranked
+Candidates, one line each (`c1 forms a8(H)-b1(O) · breaks a0(O)-a8(H) -> ...`:
+the bond changes, then each product's heavy-atom SMILES with its charge); read
+that table rather than parsing `candidates.json`.
 
 `pot plan` builds the **Start pool** (one molecule: its conformers; two
 partners: each Candidate's Aligned ECs) and plans each Candidate's

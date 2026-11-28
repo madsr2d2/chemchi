@@ -38,6 +38,13 @@ lines (the `# chemchi draft:`, `# chemchi new:` and `# chemchi replace:` lines
 chemchi itself wrote) but not its source's Note, so the source's purpose is
 not this job's; a draft's comments come from `--note` alone.
 
+Set the run's resources and a stability check on the draft itself, never by
+editing `job.inp` afterwards: `--cores N` writes `%pal nprocs N end` (any
+count, replacing a `PALn` keyword and the source's `%pal`), `--maxcore MB`
+writes `%maxcore MB`, and `--stability` sets `STABPerform` and
+`STABRestartUHFifUnstable` in `%scf`, for a radical or a TS that may be an
+open-shell singlet (with a `UKS` level on the `!` line).
+
 A CREST (`job.toml`) or xtb (`job.xtb`) SRC has no ORCA input text to take, so
 deriving an ORCA job from one needs `--keywords` for the `!` line, or `--like`
 an ORCA job of the same system (which brings its `%geom`, `%pal` and the rest).

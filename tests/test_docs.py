@@ -3797,7 +3797,7 @@ def test_the_docs_name_the_pair_view():
     print("\nthe command reference's focus block carries --beside")
     manual = _doc("docs/commands.md")
     check("the manual's focus block carries both pair flags",
-          "--beside JOB" in manual and "--beside-atoms J,…" in manual,
+          "--beside JOB" in manual and "--beside-atoms ATOM" in manual,
           "the focus block is stale")
 
 

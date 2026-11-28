@@ -37,6 +37,7 @@ from support.fixtures import (
     _crest_plan,
     _derive,
     _derive_job,
+    declared_machine,
     _dock_guest,
     _dock_host,
     _explore_entry,
@@ -1339,6 +1340,62 @@ def test_derive_writes_a_single_point():
                                "--draft", str(t.root / "sp_irc"))
         check("--single-point with --irc is refused",
               code == 2 and not (t.root / "sp_irc").exists(), f"{code} {out} {err}")
+
+
+def test_derive_sets_cores_memory_and_a_stability_check():
+    print("\nderive --cores/--maxcore/--stability: the %pal, %maxcore and %scf "
+          "lines written, the source's own replaced, the input checked clean")
+    with _Tree() as t, declared_machine(cpus=16, memory_mb=64_000):
+        src = t.root / "radical"
+        src.mkdir()
+        (src / "job.xyz").write_text(
+            "3\nseed\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n")
+        (src / "job.inp").write_text(
+            "! UKS B97-3c Opt PAL4\n"
+            "%pal nprocs 4 end\n"
+            "%maxcore 1000\n"
+            "%scf\n  MaxIter 200\n  STABPerform false\nend\n"
+            "* xyzfile 0 1 job.xyz\n")
+        (src / "job.out").write_text(_opt(2, [-76.10, -76.12]) + _CONVERGED + "\n"
+                                     + DONE + "\n")
+        draft = t.root / "stab"
+        code, out, err = t.run("derive", "radical", "--single-point",
+                               "--keywords", "! UKS B97-3c", "--cores", "8",
+                               "--maxcore", "3000", "--stability", "--no-focus",
+                               "--draft", str(draft))
+        inp = (draft / "job.inp").read_text() if (draft / "job.inp").is_file() else ""
+        lines = [line.strip() for line in inp.splitlines()]
+        check("exit 0 writes the draft with no check finding",
+              code == 0 and inp and "0 error(s), 0 warning(s)" in out,
+              f"{code} {out!r} {err!r}")
+        check("one %pal line with the asked cores, the source's dropped",
+              lines.count("%pal nprocs 8 end") == 1 and "nprocs 4" not in inp, inp)
+        check("one %maxcore line with the asked memory",
+              lines.count("%maxcore 3000") == 1 and "%maxcore 1000" not in inp, inp)
+        check("the %scf block keeps its own lines and gains the stability check",
+              "MaxIter 200" in lines and "STABPerform true" in lines
+              and "STABRestartUHFifUnstable true" in lines
+              and "STABPerform false" not in lines and inp.count("%scf") == 1, inp)
+        check("the text says what was set",
+              "8 cores" in out and "3000 MB/core" in out and "stability" in out, out)
+        code, check_out, err = t.run("check", str(draft / "job.inp"))
+        check("chemchi check passes the written input",
+              code == 0, f"{code} {check_out!r} {err!r}")
+
+        code, out, err = t.run("derive", "radical", "--cores", "2", "--no-focus",
+                               "--draft", str(t.root / "kept"))
+        written = (t.root / "kept" / "job.inp").read_text() \
+            if (t.root / "kept" / "job.inp").is_file() else ""
+        check("PAL4 on the kept ! line goes, the %pal line takes its place",
+              code == 0 and "PAL4" not in written and "! UKS B97-3c Opt" in written
+              and written.count("%pal") == 1 and "%pal nprocs 2 end" in written,
+              f"{code} {err!r} {written}")
+
+        code, out, err = t.run("derive", "radical", "--cores", "0", "--no-focus",
+                               "--draft", str(t.root / "bad"))
+        check("--cores 0 is refused before anything is written",
+              code == 2 and not (t.root / "bad").exists() and "--cores" in err,
+              f"{code} {out!r} {err!r}")
 
 
 def test_derive_takes_a_crest_source():
@@ -3791,6 +3848,7 @@ BLACK_BOX_TESTS = [
     'test_derive_writes_an_irc_job',
     'test_check_flags_a_docker_input',
     'test_derive_writes_a_single_point',
+    'test_derive_sets_cores_memory_and_a_stability_check',
     'test_derive_takes_a_crest_source',
     'test_derive_rewrites_qm_atoms',
     'test_derive_takes_the_input_of_a_like_job',
@@ -3844,6 +3902,7 @@ TESTS = [
     "test_derive_writes_an_irc_job",
     "test_check_flags_a_docker_input",
     "test_derive_writes_a_single_point",
+    "test_derive_sets_cores_memory_and_a_stability_check",
     "test_derive_takes_a_crest_source",
     "test_derive_rewrites_qm_atoms",
     "test_derive_takes_the_input_of_a_like_job",

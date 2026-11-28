@@ -170,6 +170,19 @@ absent value is `null`. `show --json` carries the full report under
 `crash_lines`, `attention` (a list of `{code, message}`), `program`,
 `conformers`.
 
+Beside `"job"`, `show --json` carries `"wavefunction"` for an ORCA job whose
+input is unrestricted (`UHF`/`UKS`), not a singlet, or sets `STABPerform`,
+when its output prints any of these facts: `stability` (`stable`, `restarted`,
+`lowest_eigenvalue_eh`, `energy_change_kj`: what the restarts changed the SCF
+energy by, `null` without a restart; the whole key `null` when no stability
+analysis ran), `s2` (`expectation`, `ideal`, or `null`) and `spin`, a
+`mulliken` and a `loewdin` list of the five largest `{atom, element, spin}`
+by size. It is outside the report, so the report's schema is unchanged; a
+job without these facts has no `wavefunction` key. `derive --json` carries
+`resources` (`cores`, `maxcore_mb`, `stability`) under `draft` or `replace`
+when `--cores`, `--maxcore` or `--stability` is given, and no such key
+otherwise.
+
 `ls --json` gives `{"schema", "root", "jobs": [...]}`, the same keys
 without `crash_lines` and `criteria`. The report has its own `schema`,
 currently 7, and changing the report's key set bumps it; schema 2 added

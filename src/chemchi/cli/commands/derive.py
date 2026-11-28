@@ -18,6 +18,7 @@ from typing import Callable
 from ...core import bondset, cresttoml, draft, explore_records, paths, runner, selection
 from ...core import commandjob
 from ...core.describe import CREST_PROTOMERS, crest_runtype
+from ...core.draft import Resources
 from ...core.geometry import FileGeometry, measure, read_xyz, read_xyz_frames
 from ...core.job import Job
 from ...core.parser import GeometryPoint
@@ -86,6 +87,15 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--keywords", metavar="LINE",
                    help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
                         "omit to keep the source's")
+    p.add_argument("--cores", type=int, metavar="N",
+                   help="run on N processes: replaces the input's PALn keyword and "
+                        "%%pal block with %%pal nprocs N end")
+    p.add_argument("--maxcore", type=int, metavar="MB",
+                   help="memory per process in MB: replaces the input's %%maxcore")
+    p.add_argument("--stability", action="store_true",
+                   help="run ORCA's SCF stability analysis, restarting UHF/UKS when it "
+                        "finds an instability (STABPerform and STABRestartUHFifUnstable "
+                        "in %%scf)")
     p.add_argument("--like", metavar="JOB",
                    help="take the new job's input from JOB, a job of the same system "
                         "(e.g. a multilayer one), and its geometry from the source")
@@ -193,6 +203,7 @@ class DeriveOrcaRequest:
     source_text: str | None
     own_note: str | None
     whole_system: bool = True
+    resources: Resources | None = None
 
 
 @dataclass
@@ -878,7 +889,19 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
                         after=after, qm_doc=qm_doc, qm_lines=qm_lines,
                         docker=docker, draft=args.draft, replace=args.replace,
                         no_focus=args.no_focus, yes=args.yes, source_text=source_text,
-                        own_note=args.note, whole_system=protomer_delta >= 0)
+                        own_note=args.note, whole_system=protomer_delta >= 0,
+                        resources=_resources(args))
+
+
+def _resources(args) -> Resources | None:
+    """The cores, memory and stability check the flags ask for, or None when
+    they ask for none; a count below 1 is refused."""
+    for value, flag in ((args.cores, "--cores"), (args.maxcore, "--maxcore")):
+        if value is not None and value < 1:
+            raise UsageError(f"{flag} takes 1 or more, got {value}")
+    if args.cores is None and args.maxcore is None and not args.stability:
+        return None
+    return Resources(args.cores, args.maxcore, args.stability)
 
 
 def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
@@ -894,7 +917,8 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
         note = f"{job.label} · {describe_point(point) or 'latest'}"
         try:
             written = draft.write_replace(job, point.atoms, note, keywords=req.keywords,
-                                          inhess=req.inhess, qm_atoms=req.after, scan=req.scan_tuple)
+                                          inhess=req.inhess, qm_atoms=req.after, scan=req.scan_tuple,
+                                          resources=req.resources)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         # A replaced seed queues nothing today, and that stays.
@@ -913,6 +937,7 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
                 "warnings": written.warnings,
                 "inhess": req.inhess_doc,
                 "qm_atoms": req.qm_doc,
+                **({"resources": req.resources.document()} if req.resources is not None else {}),
                 "check": found.document(),
                 "next": rerun_hint(job) if has_out else None,
             },
@@ -920,6 +945,7 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
         text = [f"replaced {job.inp_path.name} "
                 f"(backup {written.backups[0].name}); {len(point.atoms)} atoms"]
         text += req.qm_lines
+        text += [] if req.resources is None else req.resources.lines()
         text += req.scan_lines
         text += req.constraint_lines
         text += [f"warning: {w}" for w in written.warnings]
@@ -946,7 +972,7 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
             charge=None if req.docker is None else req.docker[0],
             mult=None if req.docker is None else req.docker[1], docker=req.docker,
             source_text=req.source_text, own_note=req.own_note,
-            whole_system=req.whole_system)
+            whole_system=req.whole_system, resources=req.resources)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if req.no_focus else draft.FocusIntent()
@@ -964,6 +990,7 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
             "warnings": warnings,
             "inhess": req.inhess_doc,
             "qm_atoms": req.qm_doc,
+            **({"resources": req.resources.document()} if req.resources is not None else {}),
             **({"irc": req.irc_doc} if req.irc_doc is not None else {}),
             **({"neb": req.neb_doc} if req.neb_doc is not None else {}),
             **({"single_point": True} if req.single_point else {}),
@@ -977,6 +1004,7 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
         text.append(f"input of {template.label}, geometry of {job.label} · "
                     f"{describe_point(point) or 'latest'}")
     text += req.qm_lines
+    text += [] if req.resources is None else req.resources.lines()
     text += req.scan_lines
     text += req.constraint_lines
     text += req.irc_lines
@@ -997,10 +1025,12 @@ def _read_crest(args, opts, job, loader) -> DeriveCrestRequest:  # noqa: C901, P
             or args.qm_atoms is not None or args.add_qm is not None \
             or args.remove_qm is not None or args.like is not None \
             or args.irc or args.irc_steps is not None or args.irc_step_size is not None \
-            or args.single_point or args.note is not None or args.neb_ts is not None:
+            or args.single_point or args.note is not None or args.neb_ts is not None \
+            or args.cores is not None or args.maxcore is not None or args.stability:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
                          "--inhess, --like and the QM options are for ORCA inputs, "
-                         "and so are --irc, --neb-ts, --single-point and --note")
+                         "and so are --irc, --neb-ts, --single-point, --note, "
+                         "--cores, --maxcore and --stability (CREST takes --threads)")
     if args.scan_distance is not None or args.scan_angle is not None \
             or args.scan_dihedral is not None or args.scan_from is not None:
         raise UsageError("--crest writes a new CREST job: --scan-distance, --scan-angle, "

@@ -924,6 +924,29 @@ def test_measure_names_the_geometry_it_measured():
                   "angle 1-0-2: 104.5° (H-O-H) · water · cycle 2\n"),
               f"{code} {(out + err)!r}")
 
+        code, out, err = run_chemchi([*argv, "measure", "water", "--atoms", "0,1",
+                                      "1,2", "1,0,2"])
+        check("one --atoms takes several comma-separated specs, one line each",
+              code == 0 and out == (
+                  "distance 0-1: 0.960 Å (O-H) · water · cycle 2\n"
+                  "distance 1-2: 1.518 Å (H-H) · water · cycle 2\n"
+                  "angle 1-0-2: 104.5° (H-O-H) · water · cycle 2\n"),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = run_chemchi([*argv, "measure", "water", "--atoms", "1", "0", "2"])
+        check("bare numbers after one --atoms are one measurement",
+              code == 0 and out == "angle 1-0-2: 104.5° (H-O-H) · water · cycle 2\n",
+              f"{code} {(out + err)!r}")
+
+        code, out, err = run_chemchi([*argv, "measure", "water", "--atoms", "0,1", "2"])
+        check("a bare number beside comma specs is refused as ambiguous",
+              code == 2 and "ambiguous" in err, f"{code} {(out + err)!r}")
+
+        code, out, err = run_chemchi([*argv, "measure", "--atoms", "0,1", "water"])
+        check("JOB after --atoms is refused saying to put it first",
+              code == 2 and "'water' is not an atom number: put JOB before --atoms" in err,
+              f"{code} {(out + err)!r}")
+
         code, out, err = run_chemchi([*argv, "measure", "water", "0", "1", "--group", "1,0,2"])
         check("atoms as arguments and --group together are refused",
               code == 2 and "not both" in err, err)
@@ -943,6 +966,102 @@ def test_measure_names_the_geometry_it_measured():
               and code_j == 0 and doc is not None and doc["kind"] == "distance"
               and doc["value"] == 0.96 and "measurements" not in doc,
               f"{code}/{code_j} {(out + err)!r} {doc} {err_j}")
+
+
+_STABILITY_OUT = """\
+                        ORCA input
+    1    -99.9000000000000000     0.00e+00  4.20e-03  5.09e-02  1.58e-01  0.700   1.1
+    2    -99.9990000000000000    -9.90e-02  3.01e-03  3.11e-02  6.65e-02  0.700   0.9
+Total energy after final integration           :   -100.000000000 Eh
+-------------------------------------------------------------------------------------------
+                               WAVEFUNCTION STABILITY ANALYSIS
+-------------------------------------------------------------------------------------------
+The eigenvalues of the stability matrix:
+   E( 0) =  -0.06000000 Eh
+   E( 1) =   0.04000000 Eh
+The stability analysis indicates that the wavefunction is unstable
+Restart requested: Orbitals will be transformed and reconvergence attempted
+    1    -100.0100000000000000     0.00e+00  2.87e-04  2.89e-03  7.35e-03  0.700   1.2
+Total energy after final integration           :   -100.016000000 Eh
+-------------------------------------------------------------------------------------------
+                               WAVEFUNCTION STABILITY ANALYSIS
+-------------------------------------------------------------------------------------------
+The eigenvalues of the stability matrix:
+   E( 0) =   0.03000000 Eh
+   E( 1) =   0.07000000 Eh
+The stability analysis shows that the wavefunction is stable
+----------------------
+UHF SPIN CONTAMINATION
+----------------------
+Expectation value of <S**2>     :     0.751500
+Ideal value S*(S+1) for S=0.0   :     0.000000
+Deviation                       :     0.751500
+--------------------------------------------
+MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS
+--------------------------------------------
+   0 O :   -0.220000    0.130000
+   1 H :    0.140000    0.450000
+   2 H :    0.080000   -0.740000
+Sum of atomic charges         :    0.0000000
+Sum of atomic spin populations:   -0.1600000
+-------------------------------------------
+LOEWDIN ATOMIC CHARGES AND SPIN POPULATIONS
+-------------------------------------------
+   0 O :   -0.020000    0.140000
+   1 H :    0.090000    0.350000
+   2 H :   -0.070000   -0.600000
+FINAL SINGLE POINT ENERGY      -100.016000000000
+"""
+
+
+def test_show_summarises_the_stability_analysis_and_the_spin():
+    print("\nshow: a stability check's verdict, the restart's energy drop, <S**2> "
+          "and the largest spin populations, in a few lines")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "stab"
+        job.mkdir()
+        (job / "job.xyz").write_text(
+            "3\nseed\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n")
+        (job / "job.inp").write_text(
+            "%scf\n  STABPerform true\n  STABRestartUHFifUnstable true\nend\n"
+            "! UKS B97-3c\n* xyzfile 0 1 job.xyz\n")
+        (job / "job.out").write_text(_STABILITY_OUT + DONE + "\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = run_chemchi([*argv, "show", "stab"])
+        check("the verdict and the restart's energy drop are printed",
+              code == 0 and "stability  unstable -> stable after restart" in out
+              and "-42.0 kJ/mol" in out and "lowest eigenvalue 0.0300 Eh" in out,
+              f"{code} {(out + err)!r}")
+        check("<S**2> is printed against its ideal value",
+              "<S**2> 0.7515 (ideal 0.0000)" in out, out)
+        check("the largest spin populations come first, by size",
+              "spin (Mulliken)  H2 -0.740, H1 +0.450, O0 +0.130" in out
+              and "spin (Loewdin)  H2 -0.600, H1 +0.350, O0 +0.140" in out, out)
+        check("the whole summary is short", len(out.splitlines()) < 25, out)
+
+        code, doc, err = run_json([*argv, "show", "stab"])
+        wave = (doc or {}).get("wavefunction") or {}
+        check("--json carries the same facts under wavefunction",
+              code == 0 and wave.get("stability", {}).get("stable") is True
+              and wave["stability"]["restarted"] is True
+              and wave["stability"]["energy_change_kj"] == -42.008
+              and wave.get("s2") == {"expectation": 0.7515, "ideal": 0.0}
+              and wave["spin"]["mulliken"][0] == {"atom": 2, "element": "H",
+                                                  "spin": -0.74},
+              f"{code} {wave} {err!r}")
+
+        _water_job(root)
+        code, out, err = run_chemchi([*argv, "show", "water"])
+        code_j, doc, err = run_json([*argv, "show", "water"])
+        check("a closed-shell job prints no such lines and no key",
+              code == 0 and "stability" not in out and "<S**2>" not in out
+              and doc is not None and "wavefunction" not in doc,
+              f"{code} {out!r} {doc}")
 
 
 def test_the_bond_cache_holds_the_geometry_it_answers_for():
@@ -4100,6 +4219,7 @@ BLACK_BOX_TESTS = [
     'test_displace_writes_a_displaced_geometry',
     'test_displace_seeds_a_draft_from_another_job',
     'test_measure_names_the_geometry_it_measured',
+    'test_show_summarises_the_stability_analysis_and_the_spin',
     'test_errors_and_show_name_an_iteration_limit_and_a_lost_neb_image',
     'test_tail_grep_searches_the_whole_log',
     'test_input_names_one_frozen_atom',
@@ -4149,6 +4269,7 @@ TESTS = [
     "test_displace_writes_the_file_with_o",
     "test_displace_seeds_a_draft_from_another_job",
     "test_measure_names_the_geometry_it_measured",
+    "test_show_summarises_the_stability_analysis_and_the_spin",
     "test_the_bond_cache_holds_the_geometry_it_answers_for",
     "test_errors_and_show_name_an_iteration_limit_and_a_lost_neb_image",
     "test_tail_grep_searches_the_whole_log",

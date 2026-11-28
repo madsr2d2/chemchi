@@ -14,12 +14,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Protocol, cast
+from typing import Any, Callable, Protocol, cast
 
 from ...core import envfile, jobload, remote
 from ...core.discovery import JobRef
@@ -257,6 +258,36 @@ def output(parser: argparse.ArgumentParser, lines: bool = True) -> None:
     if lines:
         parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES, metavar="N",
                             help="cap on text output lines (default: %(default)s)")
+
+
+# One value of a multi-value `--atoms`: atom numbers and ranges, comma- or
+# space-separated.
+_ATOM_VALUE_RE = re.compile(r"[\d,:\s]+")
+
+
+class AtomValues(argparse.Action):
+    """`--atoms ATOM [ATOM ...]`: several values per use, each made of atom
+    numbers. A flag that takes several values takes every word after it, so
+    a JOB written after it would be read as atoms and argparse would say only
+    that JOB is missing; a value that is not atom numbers is refused here
+    instead, naming the order that works. `append=True` keeps one list per
+    use, for a flag that may be repeated."""
+
+    def __init__(self, *args: Any, append: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.append = append
+
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace,
+                 values: object, option_string: str | None = None) -> None:
+        words = list(values) if isinstance(values, list) else [str(values)]
+        for word in words:
+            if not _ATOM_VALUE_RE.fullmatch(word):
+                raise argparse.ArgumentError(
+                    self, f"{word!r} is not an atom number: put JOB before {option_string}")
+        if self.append:
+            setattr(namespace, self.dest, [*(getattr(namespace, self.dest, None) or []), words])
+        else:
+            setattr(namespace, self.dest, words)
 
 
 def job_argument(parser: argparse.ArgumentParser, many: bool = False) -> None:

@@ -18,7 +18,7 @@ from .cresttoml import FLAGS_PREFIX, MTD_RUNTYPES, ORCA_TEMPLATE
 from .inputcheck import InputCheck, check_input
 from .job import Job
 from .liveness import Liveness
-from .orca_input import COORDS_RE, QMATOMS_RE, initial_hessian
+from .orca_input import COORDS_RE, PAL_RE, QMATOMS_RE, initial_hessian
 from .selection import format_ranges
 
 # The names an input quote: `%moinp "guess.gbw"`, a Hessian, an XTB parameter
@@ -232,6 +232,85 @@ def with_inhess(text: str, hess: str) -> str:
     # Let the caller raise its own `%coords`/no-geometry error on the final
     # text; this only writes the Hessian lines.
     return _before_geometry(text, "%geom\n" + lines + "end\n")
+
+
+@dataclass(frozen=True)
+class Resources:
+    """What a draft's `--cores`, `--maxcore` and `--stability` set: the
+    process count, the memory per process in MB, and whether the SCF runs
+    ORCA's wavefunction stability analysis, restarting UHF/UKS on an
+    instability. None and False leave the input's own settings alone."""
+    cores: int | None = None
+    maxcore: int | None = None
+    stability: bool = False
+
+    def lines(self) -> list[str]:
+        """The text line naming what was set, or none when nothing was."""
+        said = []
+        if self.cores is not None:
+            said.append(f"{self.cores} cores")
+        if self.maxcore is not None:
+            said.append(f"{self.maxcore} MB/core")
+        if self.stability:
+            said.append("SCF stability analysis (UHF restart if unstable)")
+        return [f"resources  {', '.join(said)}"] if said else []
+
+    def document(self) -> dict:
+        return {"cores": self.cores, "maxcore_mb": self.maxcore,
+                "stability": self.stability}
+
+
+_MAXCORE_LINE_RE = re.compile(r"^[ \t]*%maxcore\b[^\n]*\n?", re.IGNORECASE | re.MULTILINE)
+_STAB_LINE_RE = re.compile(r"^[ \t]*(?:STABPerform|STABRestartUHFifUnstable)\b[^\n]*\n?",
+                           re.IGNORECASE | re.MULTILINE)
+_SCF_LINE_RE = re.compile(r"^[ \t]*%scf\b.*$", re.IGNORECASE | re.MULTILINE)
+_STAB_LINES = "  STABPerform true\n  STABRestartUHFifUnstable true\n"
+
+
+def _without_pal_keywords(text: str) -> str:
+    """`text` with every `PALn` keyword taken off its `!` lines; a `!` line
+    left with no keyword goes."""
+    lines = []
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        tokens = stripped[1:].split() if stripped.startswith("!") else []
+        if any(PAL_RE.match(token) for token in tokens):
+            kept = [token for token in tokens if not PAL_RE.match(token)]
+            if not kept:
+                continue
+            line = "! " + " ".join(kept) + "\n"
+        lines.append(line)
+    return "".join(lines)
+
+
+def with_resources(text: str, resources: Resources) -> str:
+    """`text` with the cores, memory and stability check `resources` asks
+    for. Cores replace every `PALn` keyword and `%pal` block with one
+    `%pal nprocs N end`, which takes any count; memory replaces every
+    `%maxcore` line; the stability check sets `STABPerform` and
+    `STABRestartUHFifUnstable` true in the input's `%scf` block, made when
+    there is none. New lines go just before the `*` geometry line. A one-line
+    `%scf ... end` is refused rather than guessed at."""
+    block = ""
+    if resources.cores is not None:
+        text = _remove_block(_without_pal_keywords(text), "pal")
+        block += f"%pal nprocs {resources.cores} end\n"
+    if resources.maxcore is not None:
+        text = _MAXCORE_LINE_RE.sub("", text)
+        block += f"%maxcore {resources.maxcore}\n"
+    if resources.stability:
+        text = _STAB_LINE_RE.sub("", text)
+        m = _SCF_LINE_RE.search(text)
+        if m is None:
+            block += "%scf\n" + _STAB_LINES + "end\n"
+        elif re.search(r"\bend\b", m.group(0), re.IGNORECASE):
+            raise DraftError("the input's %scf block is on one line: write the stability "
+                             "lines by hand")
+        else:
+            line_end = text.find("\n", m.end())
+            text = (f"{text}\n{_STAB_LINES}" if line_end < 0
+                    else text[:line_end + 1] + _STAB_LINES + text[line_end + 1:])
+    return _before_geometry(text, block) if block else text
 
 
 def _scan_number(value: float) -> str:
@@ -561,7 +640,8 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
                 irc: tuple[Path, int, float] | None = None,
                 single_point: bool = False, neb: tuple | None = None,
                 constraints: list | None = None,
-                source_text: str | None = None, own_note: str | None = None) -> Draft:
+                source_text: str | None = None, own_note: str | None = None,
+                resources: Resources | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -610,7 +690,9 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
     leaves the input's `%geom` alone. `source_text` is
     the text to build from instead of reading `job`'s own input -- what `derive`
     passes for a CREST or xtb source, which has no ORCA input to copy; None
-    reads the job's, as every other caller does."""
+    reads the job's, as every other caller does. `resources` sets the cores,
+    memory and stability check (`with_resources`); None leaves the input's
+    own."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -639,6 +721,8 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
     written_text = text if keywords is None else _with_keywords(text, keywords)
     if single_point:
         written_text = with_single_point(written_text)
+    if resources is not None:
+        written_text = with_resources(written_text, resources)
     dropped_scan = False
     dropped_docker = False
     if inhess is not None:
@@ -941,7 +1025,8 @@ def write_crest_job(atoms: list, directory: Path, runtype: str, method: str, not
 def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0913, PLR0915
                   keywords: str | None = None, inhess: Path | None = None,
                   qm_atoms: set | frozenset | None = None,
-                  scan: dict | tuple | None = None) -> Replace:
+                  scan: dict | tuple | None = None,
+                  resources: Resources | None = None) -> Replace:
     """Overwrite the job's own seed in place with the geometry `atoms`.
 
     The input keeps its name and its `* xyzfile` line, and the file that line
@@ -956,7 +1041,9 @@ def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0
     replaces the atoms of the input's first uncommented `QMAtoms { }` list;
     None leaves the list alone. `scan`, a
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
-    removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone."""
+    removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone.
+    `resources` sets the cores, memory and stability check
+    (`with_resources`); None leaves the input's own."""
     if keywords is not None:
         keywords = keywords.strip()
         if not keywords:
@@ -968,6 +1055,8 @@ def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0
         raise DraftError(f"no readable input: {job.inp_path}") from None
 
     written_text = text if keywords is None else _with_keywords(text, keywords)
+    if resources is not None:
+        written_text = with_resources(written_text, resources)
     if inhess is not None:
         written_text = with_inhess(written_text, os.path.relpath(inhess, job.state.path.resolve()))
     if qm_atoms is not None:

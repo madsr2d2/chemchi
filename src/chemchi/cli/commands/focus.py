@@ -12,7 +12,7 @@ from ...core import selection, steer
 from ...core.job import Job
 from ...core.geometry import MAX_PICKED, parse_atom_list
 from ..constants import EXIT_TIMEOUT, EXIT_USAGE
-from ._shared import (Answer, Common, Kind, Command, Result, UsageError, load_job, geometry_address, job_argument, no_tui, output, read_address, read_common)
+from ._shared import (Answer, AtomValues, Common, Kind, Command, Result, UsageError, load_job, geometry_address, job_argument, no_tui, output, read_address, read_common)
 from ...core.points import Address, requested_point
 
 NAME = "focus"
@@ -24,8 +24,9 @@ FOCUS_POLL_S = 0.1
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
-    p.add_argument("--atoms", metavar="I,J,…",
-                   help="atoms to ring and measure: ORCA's 0-based numbers, comma-separated, up to 4")
+    p.add_argument("--atoms", action=AtomValues, nargs="+", metavar="ATOM",
+                   help="atoms to ring and measure: ORCA's 0-based numbers, comma- or "
+                        "space-separated, up to 4")
     p.add_argument("--group", metavar="SPEC",
                    help="a group to highlight: ORCA's 0-based numbers and inclusive ranges, "
                         "e.g. 0:12,15")
@@ -33,9 +34,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--mode", type=int, metavar="N", help="animate this normal mode (ORCA's mode number)")
     p.add_argument("--beside", metavar="JOB",
                    help="show a second job in the same pane, side by side: the pair view")
-    p.add_argument("--beside-atoms", metavar="J,…",
+    p.add_argument("--beside-atoms", action=AtomValues, nargs="+", metavar="ATOM",
                    help="the second job's own atoms to ring and measure: its own "
-                        "0-based numbers, comma-separated")
+                        "0-based numbers, comma- or space-separated")
     p.add_argument("--timeout", type=float, default=5.0, metavar="S",
                    help="seconds to wait for the TUI to take it; 0 queues it and returns "
                         "(default: %(default)s)")
@@ -75,11 +76,11 @@ def _read(args, job: Job) -> FocusRequest:
         job=job,
         opts=read_common(args),
         where=read_address(args),
-        atoms=args.atoms,
+        atoms=None if args.atoms is None else " ".join(args.atoms),
         group=args.group,
         mode=args.mode,
         beside=args.beside,
-        beside_atoms=args.beside_atoms,
+        beside_atoms=None if args.beside_atoms is None else " ".join(args.beside_atoms),
         timeout=args.timeout,
     )
 
