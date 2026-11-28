@@ -4,7 +4,7 @@
 The projection ranks the verified First-step saddles once per scan by their
 stored `E(TS) - reference` height, and sorts every other saddle into the
 array that names why it has no rank. It is pure: it reads the classified
-entries it is given, so `--status` and the table writer build the same
+entries it is given, so `pot status` and the table writer build the same
 document from the same records. The view is that document as `ts/index.json`
 beside one relative symlink `ts/<N>` per ranked saddle, to the stable scan
 folder `../scans/<scan>`; a scan folder is never renamed or written.

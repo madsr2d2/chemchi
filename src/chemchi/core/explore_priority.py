@@ -1,6 +1,6 @@
 """Barrier-priority ordering for a plan's Driver sets.
 
-Each gridded Driver set is ranked before `--ts` runs so the lowest-barrier
+Each gridded Driver set is ranked before `pot ts` runs so the lowest-barrier
 pathways are searched first and adaptive early stopping can exit once
 discoveries dry up.
 

@@ -329,7 +329,7 @@ def skipped_extra_grids(tree: Path | str, grids: list,
 def grid_facts(tree: Path | str, grids: list,
                ceiling: float | None = None) -> list:
     """Each grid's computed and not-computed points, its guess, whether the
-    guess is above the ceiling and how many attempts it ran, as `--status`
+    guess is above the ceiling and how many attempts it ran, as `pot status`
     reports it."""
     skipped = skipped_extra_grids(tree, grids, ceiling)
     facts = []
@@ -433,7 +433,7 @@ def route_index(tree: Path | str, document: Candidates | dict,
 
 def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
                  marks: dict, known: tuple) -> dict:
-    """The ranked index of a route's kept saddles, as `--status` reports its
+    """The ranked index of a route's kept saddles, as `pot status` reports its
     `ranked` and the table writer numbers `ts`: the same projection
     over the same records, read from them and never from the view on disk.
     `known` is the plan's scans and the answers its Candidates gave them."""
@@ -722,9 +722,9 @@ def crest_record(name: str, identity: dict,  # noqa: PLR0913
 
     The identity is the one the plan compared; the conformer count and lowest
     energy come from the search's own `job.out` when no reader is given
-    (`--status`), else from `show crest/<name> --json`; the spread from
+    (`pot status`), else from `show crest/<name> --json`; the spread from
     the ensemble's own frames, and the version from the first `Version` line
-    of `job.out` -- reported, never compared. `strict` is `--status`'s."""
+    of `job.out` -- reported, never compared. `strict` is `pot status`'s."""
     job = f"crest/{name}"
     if reader is None:
         conformers, lowest = _crest_facts(tree, name, strict)
@@ -747,7 +747,7 @@ def crest_record(name: str, identity: dict,  # noqa: PLR0913
 
 def crest_line(name: str, record: dict) -> str:
     """A conformer search in the one shape the plan's reuse line and
-    `--status` share: its state and what it found. A search below a declared
+    `pot status` share: its state and what it found. A search below a declared
     floor says so instead, naming what it found and the floor."""
     if record.get("state") == "below_floor":
         return (f"crest/{name}: below floor · "
@@ -766,7 +766,7 @@ def crest_line(name: str, record: dict) -> str:
 
 def _status_crest(tree, plan: Plan | dict, strict: bool = False) -> dict:
     """The plan's crest records, read again from each search's own `job.out`:
-    `--status` audits what is there now, not a stored summary, and starts no
+    `pot status` audits what is there now, not a stored summary, and starts no
     process. `strict` makes an output that exists but cannot be read a
     named record error."""
     stored = as_plan(plan)
@@ -1071,7 +1071,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
 def read_status(tree: Path | str, document: Candidates | dict, arm: object=None, cores: int = 1,  # noqa: PLR0913
                 records: list | None = None, reader: object=None,
                 *, strict: bool = False) -> dict:
-    """The totals and each Candidate's state `--status` prints, from the
+    """The totals and each Candidate's state `pot status` prints, from the
     route's plan, scans and saddles. A folder with no plan has only the
     Candidates; its rows carry the route's keys with nothing run.
 

@@ -222,7 +222,7 @@ def _plan_from(document: dict) -> Plan:
 
 def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
     """The folder's `plan.json`, or None when it holds none or it does not
-    read as this schema. `--status` reads it strictly."""
+    read as this schema. `pot status` reads it strictly."""
     document = _read_record(tree, plan_path(tree), strict)
     if not isinstance(document, dict):
         return None
@@ -276,8 +276,8 @@ def unsupported_tree(tree: Path | str, *,
     The text names the entry, record or schema; an explore entry adds
     `FRESH_FOLDER` to it.
 
-    `plan_older_ok` admits a plan older than this version, which `--plan`
-    replaces and `--ts` and `--status` name `--plan` for; a newer, wrong or
+    `plan_older_ok` admits a plan older than this version, which `pot plan`
+    replaces and `pot ts` and `pot status` name `pot plan` for; a newer, wrong or
     malformed plan is still refused by every tier."""
     tree = Path(tree)
     dock = tree / "dock"
@@ -325,7 +325,7 @@ def reference_path(tree: Path | str):
 
 def read_reference(tree: Path | str, *, strict: bool = False) -> Reference | None:
     """The folder's `reference.json`, or None when it holds none or cannot
-    be read. `--status` and a re-render only read it; `--status`
+    be read. `pot status` and a re-render only read it; `pot status`
     reads it strictly."""
     data = _read_record(tree, reference_path(tree), strict)
     if not isinstance(data, dict) or data.get("schema") != REFERENCE_SCHEMA \
@@ -410,7 +410,7 @@ def write_provenance(directory: Path, record: Provenance) -> None:
 # The queries over the records
 # --------------------------------------------------------------------------
 def record_name(tree: Path | str, path: Path | str) -> str:
-    """A record's path as `--status` reports it: relative to the route."""
+    """A record's path as `pot status` reports it: relative to the route."""
     try:
         return str(Path(path).relative_to(Path(tree)))
     except ValueError:
@@ -564,7 +564,7 @@ def _saddle_from(document: dict, scan_set=MISSING) -> Saddle:
 
 def read_answers(tree: Path | str, kept: Kept, *, strict: bool = False) -> dict:
     """Every scan folder's `answer.json` whose Candidate is in the kept set,
-    keyed by folder name, read once each. `--status` reads them strictly."""
+    keyed by folder name, read once each. `pot status` reads them strictly."""
     found = {}
     for path in sorted(Path(tree).glob("scans/*/answer.json")):
         document = _read_record(tree, path, strict)
@@ -603,7 +603,7 @@ def read_passes(tree: Path | str, kept: Kept, *,
     """Every gate pass the route recorded that belongs to the kept set, as
     `(scan name, pass record)`. A guess that merged into another Candidate's
     saddle still holds its own pass, which is how a saddle knows every
-    Candidate it belongs to. `--status` reads them strictly."""
+    Candidate it belongs to. `pot status` reads them strictly."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/pass.json")):
         document = _read_record(tree, path, strict)
@@ -623,7 +623,7 @@ def read_passes(tree: Path | str, kept: Kept, *,
 def read_saddles(tree: Path | str, kept: Kept, *, strict: bool = False,
                  answers: dict | None = None) -> list:
     """Every saddle the route finished that belongs to the kept set, from
-    each scan folder's `saddle.json`, ordered by energy. `--status` reads
+    each scan folder's `saddle.json`, ordered by energy. `pot status` reads
     them strictly."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/saddle.json")):

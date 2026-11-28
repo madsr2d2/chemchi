@@ -41,7 +41,7 @@ from .explore_summary import render_summary, write_on_stop
 
 def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
     """The xtb and, when the plan runs a search, CREST a planning tier runs.
-    It starts no ORCA job, so an ORCA need not be installed for `--plan`;
+    It starts no ORCA job, so an ORCA need not be installed for `pot plan`;
     a rigid molecule resolves xtb only, so a host without CREST can
     plan it."""
     env_path, env = environment(options)
@@ -610,7 +610,7 @@ def _opened(state: _PlanState) -> tuple:
 def _plan_session(options: ExploreRequest, folder: Path, cores: int,
                   document: Candidates | dict,
                   prepare):
-    """The wrapper every `--plan` runs in: one arm, one
+    """The wrapper every `pot plan` runs in: one arm, one
     view, the SIGTERM/Ctrl-C handler, and one place where a refused run, a
     timeout, a person's stop and an interrupt are handled. `prepare(state)`
     resolves the binaries the tier needs and may read the drafts to

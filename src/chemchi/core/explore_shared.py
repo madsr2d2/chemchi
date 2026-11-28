@@ -83,8 +83,8 @@ class ExploreError(Exception):
     read, or a job that failed."""
 
 class StatusRecordError(ExploreError):
-    """A route record `--status` cannot read: the file exists but does not
-    parse. Only `--status` is strict; a render and the TUI skip it."""
+    """A route record `pot status` cannot read: the file exists but does not
+    parse. Only `pot status` is strict; a render and the TUI skip it."""
 
 @dataclass(frozen=True)
 class Failure:

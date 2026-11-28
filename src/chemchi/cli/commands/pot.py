@@ -81,7 +81,10 @@ def _add_explore_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--ceiling", type=float, metavar="KJ",
                    help="highest barrier in kJ/mol the search looks for (default: 150)")
     p.add_argument("--starts", type=int, metavar="N",
-                   help="number of starts per Candidate")
+                   help="how many starts each Candidate gets: Aligned ECs from that "
+                        "many conformer pairs of two partners, pool members of one "
+                        "molecule (default: 2, or 3 for one molecule), stored in "
+                        "candidates.json")
     p.add_argument("--crest-ok", action="append", metavar="A|B|all",
                    help="consent to run this conformer search (repeatable)")
     p.add_argument("--crest-floor", type=int, metavar="N",

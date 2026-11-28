@@ -5,8 +5,8 @@ A saddle is verified once its two IRC ends minimise to different species,
 and that verdict stays as it is. An IRC can still have stopped at MaxIter, or
 barely moved off the TS before its ends were handed to xtb, and the OptTS
 can have converged on ORCA's relaxed rule. Each such fact is a flag carried
-on the reaction edge, so `pot frontier`, `pot species` and `explore
---species` show it on the species it leads to.
+on the reaction edge, so `pot frontier` and `pot species` show it on the
+species it leads to.
 """
 from __future__ import annotations
 

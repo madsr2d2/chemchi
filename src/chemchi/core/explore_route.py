@@ -61,7 +61,7 @@ def write_route_pid(tree: Path | str, kind: str = "route") -> None:
 
 def clear_route_pid(tree: Path | str) -> None:
     """Remove the route record, only when it is this process's: a second
-    `--ts` on the folder must not erase the first's."""
+    `pot ts` on the folder must not erase the first's."""
     try:
         fields = route_pid_path(tree).read_text().split()
     except OSError:
@@ -1148,7 +1148,7 @@ class RouteRun:
                 failure = failure or row_failure
             if self.stop.is_set():
                 # A stopped grid writes no record, so it reads as not ended and
-                # the next `--ts` resumes it rather than reading an interrupted
+                # the next `pot ts` resumes it rather than reading an interrupted
                 # scan as a failure.
                 return None
             computed, not_computed = self._count_points(matrix)
@@ -1822,7 +1822,7 @@ class RouteRun:
             # A child the stop raced with is stopped before the command can
             # leave it behind, and every ORCA job this run started is
             # stopped by its folder. The marker is what a later
-            # `--status` reads in place of the route's pid.
+            # `pot status` reads in place of the route's pid.
             write_route_stopped(self.tree)
             chain.stop_children()
             with self.started_lock:
@@ -1900,9 +1900,9 @@ def _run_orca_job(arm: Arm, tree: Path | str, env: dict, job: str | Path,  # noq
     """Start and wait for one route job through the arm's own `chemchi`.
     `(None, started)` when it finished, `(note, started)` when it was refused,
     failed or stopped. `started` is False when this call started nothing, so
-    a resumed `--ts` writes no timing row for a job it did not start. `retry`
+    a resumed `pot ts` writes no timing row for a job it did not start. `retry`
     starts a job whose output ended badly again, keeping the old output: the
-    route retries a failed IRC on the next `--ts`."""
+    route retries a failed IRC on the next `pot ts`."""
     job, tree = str(job), Path(tree)
     view = chain.View(chain.Reader(arm, tree))
     end = chain.job_end(view, job)

@@ -1,5 +1,5 @@
 """The exploration's tier runners: the TS tier, which runs the route and
-rewrites `explore.md` when it ends, and the `--ts` entry that replans first
+rewrites `explore.md` when it ends, and the `pot ts` entry that replans first
 when a flag changes the plan.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from . import explore_route as exroute
 def _route_needs_crest(document: Candidates | dict, plan: Plan | None) -> bool:
     """Whether a conformer search could still run under `plan`: a derived
     partner (neither rigid nor supplied) whose finished search the plan does
-    not record. The plan's own pool sources decide, as `--plan` decided
+    not record. The plan's own pool sources decide, as `pot plan` decided
     which searches exist; a pair plan that names no partner's source keeps
     asking for CREST."""
     document = as_candidates(document)
@@ -123,7 +123,7 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
         if plan is None:
             raise ExploreError("pot ts: the plan could not be written")
     lines, extra = route_tier(options, document, path, plan)
-    # A --ts that replans carries the plan's notes and grids in its JSON.
+    # A pot ts that replans carries the plan's notes and grids in its JSON.
     extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]
     for key in ("consent", "grids", "worst_case_points"):
         if key in plan_extra:
