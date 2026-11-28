@@ -32,7 +32,7 @@ def render_summary(arm: chain.ArmLike | None, folder: Path,  # noqa: PLR0913
     (folder / "explore.md").write_text(
         "# The exploration route\n\n"
         f"Candidates {len(document.candidates)}\n\n"
-        "No plan exists yet. Run `chemchi explore FOLDER --plan --solvent NAME` "
+        "No plan exists yet. Run `chemchi pot plan FOLDER --solvent NAME` "
         "for the pool, reference and plan.\n")
     return exstatus.read_status(folder, document, None, cores=cores)
 

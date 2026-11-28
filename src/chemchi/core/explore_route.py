@@ -472,7 +472,7 @@ class RouteRun:
         self.document = as_candidates(inputs.document)
         plan = as_plan(inputs.plan)
         if plan is None:  # a route reads a plan its caller replanned first
-            raise ExploreError("explore --ts: the plan could not be written")
+            raise ExploreError("pot ts: the plan could not be written")
         self.plan = plan
         self.binaries = inputs.binaries
         self.cores = inputs.cores
@@ -755,7 +755,7 @@ class RouteRun:
             nprocs = _preserved_threads(path)
             if nprocs is not None and nprocs > self.cores:
                 raise ExploreError(
-                    f"explore --ts: {path} requests {nprocs} threads, "
+                    f"pot ts: {path} requests {nprocs} threads, "
                     f"exceeding --cores {self.cores}; rerun with --cores "
                     f"{nprocs} or in a fresh folder")
 
@@ -2019,7 +2019,7 @@ def preexisting_jobs(tree: Path | str) -> set:
     return found
 
 def _refuse(tree, step, done) -> str:
-    """`propose` refused a set: write its message beside the set it could not
+    """`pot propose` refused a set: write its message beside the set it could not
     write, where the table's miss stage reads it."""
     path = Path(tree) / step.out
     text = "" if done is None else (done.stdout + done.stderr).strip()[-300:]
@@ -2096,7 +2096,7 @@ def drive(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: C901
             # tree's, and the run line refuses it.
             if (Path(tree) / job).resolve() not in running_at_start:
                 on_start(job)
-        if verb == "propose":
+        if isinstance(step, chain.Pick):
             done = chain.execute(arm, tree, env, step)
             if done is not None and done.returncode != 0:
                 return Failure("", _refuse(tree, step, done))

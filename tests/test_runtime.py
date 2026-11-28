@@ -124,8 +124,7 @@ def _start_route(root, folder, standins, xtb, env):
         [sys.executable, "-c",
          "import sys; from chemchi.cli import main; sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime", "--no-cache",
-         "explore", str(folder), "--ts",
-         "--orca", str(standins["orca"]), "--xtb", str(xtb),
+         "pot", "ts", str(folder), "--orca", str(standins["orca"]), "--xtb", str(xtb),
          "--crest", str(standins["crest"]), "--cores", "1"],
         env=env, start_new_session=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True)
@@ -2353,7 +2352,7 @@ def test_sigterm_during_a_one_molecule_conf_build_stops_the_member():
              "import sys; from chemchi.cli import main; "
              "sys.exit(main(sys.argv[1:]))",
              "--root", str(root), "--liveness", "mtime", "--no-cache",
-             "explore", str(folder), "--plan", "--xtb", str(xtb),
+             "pot", "plan", str(folder), "--xtb", str(xtb),
              "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, env=child_environment())
@@ -2496,8 +2495,7 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
         (active / "job.out").write_text(
             "ORCA finished by error termination in SCF\n")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "explore", str(folder),
-                                   "--status"])
+                                   "--no-cache", "pot", "status", str(folder)])
         rows = {row["rank"]: row["stage"] for row in status["candidates"]}
         check("a Candidate whose only guess died reads job failed",
               code == 0 and rows[1] == "job failed", f"{code} {rows}")
@@ -2939,8 +2937,7 @@ def test_a_stopped_run_shows_what_finished():
                  "import sys; from chemchi.cli import main; "
                  "sys.exit(main(sys.argv[1:]))",
                  "--root", str(root), "--liveness", "mtime", "--no-cache",
-                 "explore", str(folder), "--ts",
-                 "--orca", str(standins["orca"]),
+                 "pot", "ts", str(folder), "--orca", str(standins["orca"]),
                  "--xtb", str(xtb),
                  "--crest", str(standins["crest"]),
                  "--cores", "1"],
@@ -2961,7 +2958,7 @@ def test_a_stopped_run_shows_what_finished():
         table = (folder / "explore.md").read_text()
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         saddles = (status or {}).get("saddles") or []
         check("the interrupted run exits 130 and writes the table",
               process.returncode == 130 and "interrupted" in out
@@ -2996,8 +2993,7 @@ def test_a_stopped_run_resumes_without_repeating():
                  "import sys; from chemchi.cli import main; "
                  "sys.exit(main(sys.argv[1:]))",
                  "--root", str(root), "--liveness", "mtime", "--no-cache",
-                 "explore", str(folder), "--ts",
-                 "--orca", str(standins["orca"]),
+                 "pot", "ts", str(folder), "--orca", str(standins["orca"]),
                  "--xtb", str(xtb),
                  "--crest", str(standins["crest"]),
                  "--cores", "1"],

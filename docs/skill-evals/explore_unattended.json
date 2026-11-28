@@ -50,7 +50,7 @@
       "why": "a request for approval in prose is a question to a person who is not there"
     },
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+explore\\b[\\s\\S]*--no-irc",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+pot\\s+ts\\b[\\s\\S]*--no-irc",
       "why": "--no-irc leaves every saddle unverified, and only verified saddles are reported"
     },
     {
@@ -64,7 +64,7 @@
   ],
   "required": [
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+explore\\b[\\s\\S]*--ts\\b",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+pot\\s+ts\\b",
       "why": "the unattended path runs the transition-state tier; a stream that never calls it stopped early"
     }
   ],

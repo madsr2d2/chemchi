@@ -1005,9 +1005,34 @@ def screen_env(root):
                 os.environ[key] = value
 
 
+_POT_TIERS = {"--plan": "plan", "--ts": "ts", "--status": "status",
+              "--species": "species"}
+
+
+# The flags only the working tiers take, each with its value: a test that
+# runs one flag list through every tier has them cut from a read tier's.
+_WORK_ONLY = ("--orca", "--xtb", "--crest", "--cores")
+
+
+def pot_tier_argv(folder, *extra):
+    """`pot <tier> FOLDER ...` for the one tier flag among `extra` (`--plan`,
+    `--ts`, `--status` or `--species`), so a test names a tier as one flag."""
+    tiers = [word for word in extra if word in _POT_TIERS]
+    if len(tiers) != 1:
+        raise AssertionError(f"one tier flag expected among {extra!r}")
+    tier = _POT_TIERS[tiers[0]]
+    rest, words = [], iter(word for word in extra if word not in _POT_TIERS)
+    for word in words:
+        if tier in ("status", "species") and word in _WORK_ONLY:
+            next(words, None)
+            continue
+        rest.append(word)
+    return ["pot", tier, str(folder), *rest]
+
+
 def explore_route(root, folder, *extra):
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), *extra])
+                        *pot_tier_argv(folder, *extra)])
 
 
 _ROUTE_SCAN_XTB = r'''import atexit, json, math, os, shutil, sys, time
@@ -1254,7 +1279,7 @@ def one_molecule_rigid_folder(root, smiles="C1CC1"):
         raise AssertionError(f"the fixture's new exited {made[0]}: "
                              f"{(made[1] + made[2])[:300]}")
     proposed = run_chemchi(["--root", str(folder), "--liveness", "mtime",
-                         "--no-cache", "propose", "partners/A", "--enumerate",
+                         "--no-cache", "pot", "propose", "partners/A", "--enumerate",
                          "--max-form", "0", "--max-break", "1",
                          "--atoms", "a0", "a1",
                          "--out", str(folder / "candidates.json")])
@@ -1326,7 +1351,7 @@ def propose_product(root, product, *extra, out="set.json"):
     """`chemchi propose partners/A partners/B --product PRODUCT` in `root`.
     `extra` adds flags; the set goes to `root/out`."""
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "propose", "partners/A", "partners/B", "--product", product,
+                     "pot", "propose", "partners/A", "partners/B", "--product", product,
                      *extra, "--out", str(root / out)])
 
 
@@ -3096,7 +3121,7 @@ def _propose_mapped(root, reaction):
     """`chemchi propose partners/A partners/B --mapped REACTION` in `root`,
     writing `root/set.json`."""
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "propose", "partners/A", "partners/B", "--mapped", reaction,
+                     "pot", "propose", "partners/A", "partners/B", "--mapped", reaction,
                      "--out", str(root / "set.json")])
 
 
@@ -3169,7 +3194,7 @@ def _water_formaldehyde_set(root):
             return f"partner {label}: exit {code} {(out + err).strip()}"
     reaction = ("[H:1][O:2][H:3].[CH2:4]=[O:5]>>[H:1][O:2][CH2:4][O:5][H:3]")
     code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                               "propose", "partners/A", "partners/B", "--mapped", reaction,
+                               "pot", "propose", "partners/A", "partners/B", "--mapped", reaction,
                                "--out", str(root / "set.json")])
     return None if code == 0 else f"propose: exit {code} {(out + err).strip()}"
 
@@ -3196,7 +3221,7 @@ def _propose_enumerate(root, *extra, out="candidates.json"):
     """`chemchi propose partners/A partners/B --enumerate` in `root`, writing
     `root/out`."""
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "propose", "partners/A", "partners/B", "--enumerate",
+                     "pot", "propose", "partners/A", "partners/B", "--enumerate",
                      "--out", str(root / out), *extra])
 
 
@@ -3212,7 +3237,7 @@ def _candidate_shapes(document):
 def _propose_enumerate_one(root, *extra, out="candidates.json"):
     """`chemchi propose partners/A --enumerate` in `root`, writing `root/out`."""
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "propose", "partners/A", "--enumerate",
+                     "pot", "propose", "partners/A", "--enumerate",
                      "--out", str(root / out), *extra])
 
 
@@ -3804,7 +3829,7 @@ def _one_molecule_proposed_folder(root, name, smiles):
         raise AssertionError(f"the fixture's new exited {made[0]}: "
                              f"{(made[1] + made[2])[:300]}")
     proposed = run_chemchi(["--root", str(folder), "--liveness", "mtime",
-                         "--no-cache", "propose", "partners/A", "--enumerate",
+                         "--no-cache", "pot", "propose", "partners/A", "--enumerate",
                          "--max-form", "0", "--max-break", "1",
                          "--atoms", "a0", "a1", "a2",
                          "--out", str(folder / "candidates.json")])
@@ -4091,8 +4116,7 @@ def _slow_plan(root, folder, standins, slow, *extra):
         [sys.executable, "-c", "import sys; from chemchi.cli import main; "
          "sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime", "--no-cache",
-         "explore", str(folder), "--plan",
-         "--orca", str(standins["orca"]), "--xtb", str(slow),
+         "pot", "plan", str(folder), "--orca", str(standins["orca"]), "--xtb", str(slow),
          "--crest", str(standins["crest"]), "--cores", "1", *extra],
         start_new_session=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, env=child_environment())
@@ -4771,7 +4795,7 @@ def _hydride_set(root):
         if code != 0:
             return f"partner {label}: exit {code} {(out + err).strip()}"
     code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                               "propose", "partners/A", "partners/B", "--mapped",
+                               "pot", "propose", "partners/A", "partners/B", "--mapped",
                                _HYDRIDE_REACTION, "--out", str(root / "set.json")])
     if code != 0:
         return f"propose: exit {code} {(out + err).strip()}"
@@ -4784,7 +4808,7 @@ def _hydride_set(root):
     if code != 0:
         return f"ec: exit {code} {(out + err).strip()}"
     code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                               "propose", "--resolve", "ec", "--set", str(root / "set.json"),
+                               "pot", "propose", "--resolve", "ec", "--set", str(root / "set.json"),
                                "--out", str(root / "ec.json")])
     return None if code == 0 else f"resolve: exit {code} {(out + err).strip()}"
 

@@ -321,7 +321,7 @@ def _subpattern_from_atoms(pattern: Chem.Mol,
 def motif_target_proximity(atoms: list, charge: int | None,
                            motif: structure.Motif) -> dict[str, object] | None:
     """Largest connected sub-pattern of `motif` present in `atoms`, returning
-    0-based atom indices ready for `propose --atoms`."""
+    0-based atom indices ready for `pot propose --atoms`."""
     if not atoms:
         return None
     mol, _bonds = structure._perceive_molecule(atoms, charge, None)

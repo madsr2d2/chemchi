@@ -27,7 +27,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("b", metavar="B",
                    help="the job or structure file it ends at: the same system as A")
     p.add_argument("--against", metavar="SET",
-                   help="a set file `propose` wrote (a partner set or an EC's copy): "
+                   help="a set file `pot propose` wrote (a partner set or an EC's copy): "
                         "whether the change is the reaction it plans")
     output(p)
 

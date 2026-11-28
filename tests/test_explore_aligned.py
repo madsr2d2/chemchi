@@ -299,8 +299,7 @@ def _aligned_json_plan(root, folder, standins, xtb):
 
     with _route_env(root, folder, root / "prepared"):
         return run_json(["--root", str(root), "--liveness", "mtime",
-                         "--no-cache", "explore", str(folder), "--plan",
-                         "--solvent", "none", "--orca", str(standins["orca"]),
+                         "--no-cache", "pot", "plan", str(folder), "--solvent", "none", "--orca", str(standins["orca"]),
                          "--xtb", str(xtb), "--crest", str(standins["crest"]),
                          "--cores", "1"])
 
@@ -737,7 +736,7 @@ def test_a_dead_start_build_is_not_a_clean_empty_plan():
                 "--xtb", str(dying), "--crest", str(standins["crest"]),
                 "--cores", "1")
         check("--ts on that folder exits 2 naming --plan, not a clean empty run",
-              t_code == 2 and "--plan --solvent" in (t_out + t_err),
+              t_code == 2 and "pot plan" in (t_out + t_err),
               f"{t_code} {(t_out + t_err)[-300:]}")
         marker.unlink()
         code, out, err, _calls = _aligned_plan(root, folder, standins, dying)
@@ -768,7 +767,7 @@ def test_a_plan_holds_the_folder_and_a_stop_ends_its_builds():
                  "import sys; from chemchi.cli import main; "
                  "sys.exit(main(sys.argv[1:]))",
                  "--root", str(root), "--liveness", "mtime", "--no-cache",
-                 "explore", str(folder), "--plan", "--solvent", "none",
+                 "pot", "plan", str(folder), "--solvent", "none",
                  "--orca", str(standins["orca"]), "--xtb", str(xtb),
                  "--crest", str(standins["crest"]), "--cores", "2"],
                 env=child_environment(), start_new_session=True,
@@ -784,7 +783,7 @@ def test_a_plan_holds_the_folder_and_a_stop_ends_its_builds():
                     "--orca", str(standins["orca"]), "--xtb", str(xtb),
                     "--crest", str(standins["crest"]), "--cores", "1")
                 check("a second --plan refuses while the first builds",
-                      code != 0 and "a --plan is running" in out + err,
+                      code != 0 and "a pot plan is running" in out + err,
                       f"{code} {(out + err)[-300:]}")
                 process.terminate()
                 try:

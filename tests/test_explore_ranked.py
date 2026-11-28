@@ -137,7 +137,7 @@ def _digest(folder):
 
 def _status(root, folder):
     return run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), "--status"])
+                     "pot", "status", str(folder)])
 
 
 def test_ts_one_is_the_lowest_first_step():

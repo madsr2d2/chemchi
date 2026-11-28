@@ -1,7 +1,7 @@
 """The exploration's shared step machinery: the read seam, one run's plan,
 the TS gate and the typed steps a chain runs.
 
-`chemchi explore` drives this module: `Reader` reads a tree by calling each
+`chemchi pot`'s step actions drive this module: `Reader` reads a tree by calling each
 read command's core function in this process (`core.reads`), `Plan` holds a
 run's partners, the conformers to dock and the set's own paths, `gate`
 decides whether a TS is one the route keeps, and `execute` runs a step. A step
@@ -276,12 +276,12 @@ class DeriveCrest(Step):
 
 @dataclass(frozen=True)
 class Pick(Step):
-    """`chemchi propose --pick`: write Candidate `rank`'s partner set into
-    its own folder."""
+    """`chemchi pot propose --pick`: write Candidate `rank`'s partner set
+    into its own folder."""
     rank: int
 
     def words(self) -> list:
-        return ["propose", "--pick", str(self.rank), "--candidates",
+        return ["pot", "propose", "--pick", str(self.rank), "--candidates",
                 "candidates.json", "--out", f"c{self.rank}/set.json"]
 
     @property

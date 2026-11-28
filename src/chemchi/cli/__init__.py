@@ -31,6 +31,15 @@ from .constants import EXIT_INTERRUPTED
 # that value is not mistaken for the first positional word.
 _VALUED_OPTIONS = {"--root", "--liveness", "--quiet-after"}
 
+# Words that name no command but that a stale note or skill may still use for
+# exploration: each is refused with the `pot` action that does its work,
+# rather than read as a TUI root, unless a folder of that name exists.
+_POT_ACTIONS = {
+    "explore": "chemchi pot plan|ts|species|status REACTION_FOLDER",
+    "campaign": "chemchi pot init|add|status|target|route POT_DIR",
+    "propose": "chemchi pot propose PARTNER [PARTNER] ...",
+}
+
 
 def build_parser() -> argparse.ArgumentParser:
     """The parser, built by walking the command package's registration list.
@@ -61,6 +70,12 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901
     # `chemchi [ROOT]` is the TUI: a first positional word that is not a
     # command is a root.
     first = _first_positional(argv)
+    if (first is not None and argv[first] in _POT_ACTIONS
+            and not os.path.isdir(argv[first])):
+        print(f"chemchi: {argv[first]} is not a command: exploration runs "
+              f"through `chemchi pot` ({_POT_ACTIONS[argv[first]]})",
+              file=sys.stderr)
+        return 2
     if first is None and not any(a in ("-h", "--help", "--version") for a in argv):
         argv = [*argv, "tui"]
     elif first is not None and argv[first] not in known:

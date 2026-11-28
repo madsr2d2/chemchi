@@ -152,9 +152,9 @@ def _ct_build_ammonolysis_campaign(root: Path) -> Path:
     _ct_saddle(f1, "s_unconn", acet_atoms, acid_atoms, 50.0)
 
     camp = root / "camp"
-    code_i, _, err_i = run_json(["--root", str(root), "campaign", "init", str(camp)])
+    code_i, _, err_i = run_json(["--root", str(root), "pot", "init", str(camp)])
     assert code_i == 0, err_i
-    code_a, _, err_a = run_json(["--root", str(root), "campaign", "add", str(camp), str(f1)])
+    code_a, _, err_a = run_json(["--root", str(root), "pot", "add", str(camp), str(f1)])
     assert code_a == 0, err_a
     return camp
 
@@ -167,7 +167,7 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
 
         # 1. No Target set yet -> named error.
         code_none, out_none, err_none = run_chemchi(
-            ["--root", str(root), "campaign", "target", str(camp)])
+            ["--root", str(root), "pot", "target", str(camp)])
         check("querying with no stored Target exits 2 naming the missing Target",
               code_none == 2 and "no Target is set" in (out_none + err_none),
               f"{code_none} {(out_none + err_none)!r}")
@@ -175,9 +175,9 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
         # 2. Motif query: --motif amide ranks reachable formamide+methanol first
         #    at +90.0 kJ/mol and unreachable acetamide+water last as no connected route.
         code_m, doc_m, err_m = run_json(
-            ["--root", str(root), "campaign", "target", str(camp), "--motif", "amide"])
+            ["--root", str(root), "pot", "target", str(camp), "--motif", "amide"])
         code_mt, txt_m, _ = run_chemchi(
-            ["--root", str(root), "campaign", "target", str(camp)])
+            ["--root", str(root), "pot", "target", str(camp)])
         rows = (doc_m or {}).get("target_species", [])
         check("motif amide finds two Target species ranked reachable-first then unreachable",
               code_m == 0 and code_mt == 0 and len(rows) == 2
@@ -199,13 +199,13 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
 
         # 3. Stored Target re-queried with no flags returns the exact same result.
         code_re, doc_re, err_re = run_json(
-            ["--root", str(root), "campaign", "target", str(camp)])
+            ["--root", str(root), "pot", "target", str(camp)])
         check("stored motif Target re-queried with no flags gives identical JSON",
               code_re == 0 and doc_re == doc_m, f"{code_re} {err_re!r}")
 
         # 4. Exact --smiles query replaces stored Target and matches by species_id.
         code_s, doc_s, err_s = run_json(
-            ["--root", str(root), "campaign", "target", str(camp),
+            ["--root", str(root), "pot", "target", str(camp),
              "--smiles", "NC=O.CO"])
         s_rows = (doc_s or {}).get("target_species", [])
         check("--smiles NC=O.CO matches formamide+methanol by species_id at +90.0 kJ/mol",
@@ -217,16 +217,16 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
 
         # Re-querying with no flags now uses the stored --smiles Target.
         code_sre, doc_sre, _ = run_json(
-            ["--root", str(root), "campaign", "target", str(camp)])
+            ["--root", str(root), "pot", "target", str(camp)])
         check("stored --smiles Target replaced the earlier motif Target",
               code_sre == 0 and doc_sre["target"]["kind"] == "smiles"
               and doc_sre == doc_s, f"{doc_sre}")
 
         # 5. No match: --motif dioxirane prints `no verified species matches` with counts.
         code_nm, doc_nm, err_nm = run_json(
-            ["--root", str(root), "campaign", "target", str(camp), "--motif", "dioxirane"])
+            ["--root", str(root), "pot", "target", str(camp), "--motif", "dioxirane"])
         code_nmt, txt_nm, _ = run_chemchi(
-            ["--root", str(root), "campaign", "target", str(camp)])
+            ["--root", str(root), "pot", "target", str(camp)])
         check("no-match query exits 0, returns empty target_species, and prints counts",
               code_nm == 0 and code_nmt == 0
               and doc_nm["target_species"] == []
@@ -238,11 +238,11 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
 
         # 6. Invalid motif and invalid SMILES exit 2 without overwriting stored Target.
         code_bm, _, err_bm = run_chemchi(
-            ["--root", str(root), "campaign", "target", str(camp), "--motif", "not_a_motif"])
+            ["--root", str(root), "pot", "target", str(camp), "--motif", "not_a_motif"])
         code_bs, _, err_bs = run_chemchi(
-            ["--root", str(root), "campaign", "target", str(camp), "--smiles", "[invalid"])
+            ["--root", str(root), "pot", "target", str(camp), "--smiles", "[invalid"])
         code_after, doc_after, _ = run_json(
-            ["--root", str(root), "campaign", "target", str(camp)])
+            ["--root", str(root), "pot", "target", str(camp)])
         check("invalid motif lists catalogue names and invalid SMILES is refused",
               code_bm == 2 and "dioxirane" in err_bm
               and code_bs == 2 and "not a valid SMILES" in err_bs,
@@ -261,11 +261,11 @@ def test_campaign_target_reports_failed_perception_as_not_searched():
         f1 = _ct_explore(root / "bad_charge", [("A", methane, ch4_bonds)],
                          charge=3, ref_energy=-10.0)
         camp = root / "camp"
-        run_json(["--root", str(root), "campaign", "init", str(camp)])
-        run_json(["--root", str(root), "campaign", "add", str(camp), str(f1)])
+        run_json(["--root", str(root), "pot", "init", str(camp)])
+        run_json(["--root", str(root), "pot", "add", str(camp), str(f1)])
 
         code, doc, err = run_json(
-            ["--root", str(root), "campaign", "target", str(camp), "--motif", "[#6]"])
+            ["--root", str(root), "pot", "target", str(camp), "--motif", "[#6]"])
         check("failed perception is reported as not_searched, never dropped silently",
               code == 0 and doc["target_species"] == []
               and doc["searched"] == 0 and doc["not_searched"] == 1
@@ -280,16 +280,16 @@ def test_campaign_status_target_states_and_route_by_species_id():
         camp = _ct_build_ammonolysis_campaign(root)
 
         # State 1: no Target set -> no target line in text, target=None in JSON.
-        c0, d0, e0 = run_json(["--root", str(root), "campaign", "status", str(camp)])
-        c0t, t0, _ = run_chemchi(["--root", str(root), "campaign", "status", str(camp)])
+        c0, d0, e0 = run_json(["--root", str(root), "pot", "status", str(camp)])
+        c0t, t0, _ = run_chemchi(["--root", str(root), "pot", "status", str(camp)])
         check("status with no Target omits target line and sets target=None",
               c0 == 0 and c0t == 0 and d0["target"] is None
               and "target:" not in t0, f"{c0} {d0} {t0!r} {e0!r}")
 
         # State 2: Target set, not reached -> `target: dioxirane — not reached`.
-        run_json(["--root", str(root), "campaign", "target", str(camp), "--motif", "dioxirane"])
-        c1, d1, e1 = run_json(["--root", str(root), "campaign", "status", str(camp)])
-        c1t, t1, _ = run_chemchi(["--root", str(root), "campaign", "status", str(camp)])
+        run_json(["--root", str(root), "pot", "target", str(camp), "--motif", "dioxirane"])
+        c1, d1, e1 = run_json(["--root", str(root), "pot", "status", str(camp)])
+        c1t, t1, _ = run_chemchi(["--root", str(root), "pot", "status", str(camp)])
         check("status with unreached Target prints 'target: dioxirane — not reached'",
               c1 == 0 and c1t == 0
               and d1["target"] is not None and d1["target"]["reached"] is False
@@ -299,13 +299,13 @@ def test_campaign_status_target_states_and_route_by_species_id():
 
         # State 3: Target set, reached -> `target: amide — reached, best 90.0 kJ`.
         _, doc_amide, _ = run_json(
-            ["--root", str(root), "campaign", "target", str(camp), "--motif", "amide"])
+            ["--root", str(root), "pot", "target", str(camp), "--motif", "amide"])
         best_row = doc_amide["target_species"][0]
         sp_id = best_row["species_id"]
         geom_rel = best_row["geometry"]
 
-        c2, d2, e2 = run_json(["--root", str(root), "campaign", "status", str(camp)])
-        c2t, t2, _ = run_chemchi(["--root", str(root), "campaign", "status", str(camp)])
+        c2, d2, e2 = run_json(["--root", str(root), "pot", "status", str(camp)])
+        c2t, t2, _ = run_chemchi(["--root", str(root), "pot", "status", str(camp)])
         check("status with reached Target prints 'target: amide — reached, best 90.0 kJ'",
               c2 == 0 and c2t == 0
               and d2["target"] is not None and d2["target"]["reached"] is True
@@ -316,9 +316,9 @@ def test_campaign_status_target_states_and_route_by_species_id():
 
         # Route by species id matches route by that species' geometry.
         cr_id, dr_id, er_id = run_json(
-            ["--root", str(root), "campaign", "route", str(camp), "--to", sp_id])
+            ["--root", str(root), "pot", "route", str(camp), "--to", sp_id])
         cr_gm, dr_gm, er_gm = run_json(
-            ["--root", str(root), "campaign", "route", str(camp),
+            ["--root", str(root), "pot", "route", str(camp),
              "--to", str((camp / geom_rel).resolve())])
         check("route --to <species id> gives the exact same routes as --to <geometry>",
               cr_id == 0 and cr_gm == 0
@@ -329,10 +329,10 @@ def test_campaign_status_target_states_and_route_by_species_id():
 
         # Unknown species id and non-existent reference both exit 2 with named errors.
         cu1, _, eu1 = run_chemchi(
-            ["--root", str(root), "campaign", "route", str(camp),
+            ["--root", str(root), "pot", "route", str(camp),
              "--to", "sp_0000000000000000"])
         cu2, _, eu2 = run_chemchi(
-            ["--root", str(root), "campaign", "route", str(camp),
+            ["--root", str(root), "pot", "route", str(camp),
              "--to", "neither_id_nor_path"])
         check("unknown species id and bogus ref exit 2 with named errors",
               cu1 == 2 and "species id not found" in eu1

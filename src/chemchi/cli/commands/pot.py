@@ -1,5 +1,9 @@
-"""`chemchi pot`: unified outer-loop CLI for single-step and multi-step
-reaction exploration (`pot.toml`, backwards-compatible with `campaign.toml`).
+"""`chemchi pot`: the one exploration interface, for a single step and for a
+multi-step mechanism search (`pot.toml`; a `campaign.toml` is still read).
+
+`pot propose` writes a step's Candidates, `pot plan`, `pot ts` and
+`pot species` run one tier of a step, and `pot status DIR STEP` prints the
+step's Candidates; the other actions manage the pot's manifest.
 """
 from __future__ import annotations
 
@@ -14,8 +18,9 @@ from ...core import campaign_target as ctarget
 from ...core import pot_frontier as pfrontier
 from ...core import pot_prep as pprep
 from ...core.explore_session import ExploreRequest
-from . import campaign as campaign_cmd
-from . import explore as explore_cmd
+from . import _pot_lines as pot_lines
+from . import _pot_propose as pot_propose
+from . import _pot_step as pot_step
 from ._shared import (
     Answer,
     Command,
@@ -30,7 +35,7 @@ from ._shared import (
 )
 
 NAME = "pot"
-HELP = "manage a reaction pot, its conditions, single-step explorations, and routes"
+HELP = "explore a reaction: propose, plan and search one step, and manage a multi-step pot"
 EXAMPLE = "chemchi pot status my_pot"
 
 
@@ -119,10 +124,10 @@ def _add_manifest_subparsers(sub: argparse._SubParsersAction) -> None:
     p_target.add_argument("--mult", type=int, metavar="M",
                           help="with --smiles: spin multiplicity (default: 1)")
 
-    p_add = _add_sub(sub, "add", "register explore folders, state jobs, or prep edges")
+    p_add = _add_sub(sub, "add", "register steps, state jobs, or prep edges")
     p_add.add_argument("folder", metavar="POT_DIR", help="the pot directory")
     p_add.add_argument("members", nargs="*", metavar="MEMBER",
-                       help="explore folders or state/supplied job directories")
+                       help="step folders or state/supplied job directories")
     p_add.add_argument("--no-walk", action="store_true",
                        help="do not walk provenance to pull ancestor folders")
     p_add.add_argument("--edge", choices=cmanifest.PREP_KINDS, metavar="KIND",
@@ -137,8 +142,19 @@ def _add_manifest_subparsers(sub: argparse._SubParsersAction) -> None:
     p_add.add_argument("--reason", metavar="TEXT", default="",
                        help="with --edge: short note describing the preparation")
 
-    p_status = _add_sub(sub, "status", "inspect pot conditions, members, layers, and Target")
-    p_status.add_argument("folder", metavar="POT_DIR", help="the pot directory")
+    p_status = _add_sub(sub, "status",
+                        "inspect a pot, or one step's Candidates, grids and saddles")
+    p_status.add_argument("folder", metavar="POT_DIR",
+                          help="the pot directory, or a Reaction folder")
+    p_status.add_argument("step", nargs="?", metavar="STEP_DIR",
+                          help="a step of the pot: print its Candidates' outcomes")
+    p_status.add_argument("--all", action="store_true",
+                          help="with a step: print every Candidate's row, not "
+                               "only the findings")
+
+    p_prop = _add_sub(sub, "propose",
+                      "write a step's Bond-change set or its ranked Candidates")
+    pot_propose.add_arguments(p_prop)
 
 
 def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
@@ -171,10 +187,11 @@ def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
     p_route.add_argument("--xtb", metavar="PATH",
                          help="the xtb binary for on-the-fly prep reference caching")
 
-    p_plan = _add_sub(sub, "plan", "plan one explore step and register it in pot.toml")
-    p_plan.add_argument("folder", metavar="POT_DIR", help="the pot directory")
+    p_plan = _add_sub(sub, "plan", "plan one step and register it in pot.toml")
+    p_plan.add_argument("folder", metavar="POT_DIR",
+                        help="the pot directory, or a Reaction folder")
     p_plan.add_argument("step", nargs="?", metavar="STEP_DIR",
-                        help="Reaction folder (default: pot's only explore step)")
+                        help="the step's Reaction folder (default: the pot's only step)")
     p_plan.add_argument("--solvent", metavar="NAME",
                         help="ALPB solvent or 'none' (default: [conditions].solvent)")
     p_plan.add_argument("--every-candidate", action="store_true",
@@ -183,20 +200,22 @@ def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
                         help="use a finished conformer search as the Start pool")
     _add_explore_common_flags(p_plan)
 
-    p_ts = _add_sub(sub, "ts", "run the TS search on one explore step and register it")
-    p_ts.add_argument("folder", metavar="POT_DIR", help="the pot directory")
+    p_ts = _add_sub(sub, "ts", "run one step's TS search and register it")
+    p_ts.add_argument("folder", metavar="POT_DIR",
+                      help="the pot directory, or a Reaction folder")
     p_ts.add_argument("step", nargs="?", metavar="STEP_DIR",
-                      help="Reaction folder (default: pot's only explore step)")
+                      help="the step's Reaction folder (default: the pot's only step)")
     p_ts.add_argument("--no-irc", action="store_true",
                       help="stop at the merge without running IRC")
     p_ts.add_argument("--no-early-stop", action="store_true",
                       help="run every planned grid and every start")
     _add_explore_common_flags(p_ts)
 
-    p_sp = _add_sub(sub, "species", "list verified species in one explore step and register it")
-    p_sp.add_argument("folder", metavar="POT_DIR", help="the pot directory")
+    p_sp = _add_sub(sub, "species", "list one step's verified species and register it")
+    p_sp.add_argument("folder", metavar="POT_DIR",
+                      help="the pot directory, or a Reaction folder")
     p_sp.add_argument("step", nargs="?", metavar="STEP_DIR",
-                      help="Reaction folder (default: pot's only explore step)")
+                      help="the step's Reaction folder (default: the pot's only step)")
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -227,7 +246,7 @@ def _read(args: argparse.Namespace) -> PotRequest:
     return PotRequest(
         common=read_common(args),
         action=str(args.action),
-        folder=str(args.folder),
+        folder=str(getattr(args, "folder", "")),
         args=args,
     )
 
@@ -361,14 +380,14 @@ def _do_init(req: PotRequest) -> PotAnswer:
     }
     lines = [f"initialized pot {manifest.name}: {manifest_file}"]
     if manifest.conditions is not None:
-        lines.extend(campaign_cmd.conditions_lines(manifest.conditions.as_dict()))
+        lines.extend(pot_lines.conditions_lines(manifest.conditions.as_dict()))
     return PotAnswer(document=doc, lines=lines)
 
 
 def _conditions_detail_lines(name: str, cond_doc: dict | None) -> list[str]:
     if cond_doc is None:
         return [f"pot {name}: no conditions set"]
-    lines = [f"pot {name}:", *campaign_cmd.conditions_lines(cond_doc)]
+    lines = [f"pot {name}:", *pot_lines.conditions_lines(cond_doc)]
     for item in cond_doc.get("reagents") or []:
         source = f"smiles={item['smiles']}" if item.get("smiles") else f"job={item['job']}"
         role = f" [{item['role']}]" if item.get("role") else ""
@@ -417,7 +436,7 @@ def _do_add(req: PotRequest) -> PotAnswer:
         walk=not args.no_walk, edge=edge_spec)
     return PotAnswer(
         document={"action": "add", **result},
-        lines=campaign_cmd.add_lines(result, label="pot"),
+        lines=pot_lines.add_lines(result),
     )
 
 
@@ -433,16 +452,7 @@ def _do_target(req: PotRequest) -> PotAnswer:
         req.folder, motif=args.motif, smiles=args.smiles, mult=args.mult)
     return PotAnswer(
         document={"action": "target", **found},
-        lines=campaign_cmd.target_lines(found, label="pot"),
-    )
-
-
-def _do_status(req: PotRequest) -> PotAnswer:
-    status = cprov.campaign_status(req.folder)
-    status["target"] = ctarget.target_status_summary(req.folder)
-    return PotAnswer(
-        document={"action": "status", **status},
-        lines=campaign_cmd.status_lines(status, label="pot"),
+        lines=pot_lines.target_lines(found),
     )
 
 
@@ -511,7 +521,7 @@ def _frontier_row_lines(row: dict[str, object]) -> list[str]:
         notes.append(f"geom: {geom}")
     if notes:
         lines.append("    " + " \u00b7 ".join(notes))
-    lines.extend(explore_cmd.quality_lines(row.get("quality")))
+    lines.extend(pot_step.quality_lines(row.get("quality")))
     return lines
 
 
@@ -561,54 +571,106 @@ def _do_route(req: PotRequest) -> PotAnswer:
         req.folder, req.common.root, routed, xtb=req.args.xtb)
     return PotAnswer(
         document={"action": "route", **routed},
-        lines=campaign_cmd.route_lines(routed, label="pot"),
+        lines=pot_lines.route_lines(routed),
     )
 
 
-def _resolve_step_dir(pot_dir: Path, root: Path, raw_step: str | None,
-                      action: str) -> tuple[cmanifest.CampaignManifest, Path]:
+def _enclosing_pot(folder: Path) -> Path | None:
+    """The nearest folder at or above `folder` holding a pot manifest."""
+    here = folder.resolve()
+    for candidate in (here, *here.parents):
+        if cmanifest.resolve_manifest_path(candidate) is not None:
+            return candidate
+    return None
+
+
+@dataclass(frozen=True)
+class _Step:
+    """The Reaction folder a step action runs on, and the pot (if any) it
+    belongs to and is registered in."""
+
+    folder: Path
+    pot: Path | None
+    conditions: cmanifest.Conditions | None
+
+
+def _named_step(pot_dir: Path, root: Path, raw_step: str | None,
+                action: str) -> _Step:
+    """The step a pot names: STEP_DIR, else the pot's only step."""
     manifest = cmanifest.read_manifest(pot_dir)
     if raw_step is not None:
         raw = Path(raw_step)
         if raw.is_absolute() or raw.exists():
-            return manifest, raw
-        if (root / raw).exists():
-            return manifest, root / raw
-        return manifest, pot_dir / raw
+            folder = raw
+        elif (root / raw).exists():
+            folder = root / raw
+        else:
+            folder = pot_dir / raw
+        return _Step(folder, pot_dir, manifest.conditions)
     explore_members = [m for m in manifest.members if m.kind == "explore"]
     if len(explore_members) == 1:
-        return manifest, pot_dir / explore_members[0].path
+        return _Step(pot_dir / explore_members[0].path, pot_dir, manifest.conditions)
     if not explore_members:
         if (pot_dir / "candidates.json").is_file():
-            return manifest, pot_dir
+            return _Step(pot_dir, pot_dir, manifest.conditions)
         raise UsageError(
-            f"pot {action}: no explore step registered in {pot_dir}; pass STEP_DIR")
+            f"pot {action}: no step registered in {pot_dir}; pass STEP_DIR")
     names = ", ".join(m.path for m in explore_members)
     raise UsageError(
-        f"pot {action}: multiple explore steps in {pot_dir} ({names}); pass STEP_DIR")
+        f"pot {action}: multiple steps in {pot_dir} ({names}); pass STEP_DIR")
 
 
-def _do_step(req: PotRequest) -> PotAnswer:
-    pot_dir = Path(req.folder)
-    manifest, step_dir = _resolve_step_dir(
-        pot_dir, req.common.root, req.args.step, req.action)
+def _resolve_step(folder: Path, root: Path, raw_step: str | None,
+                  action: str) -> _Step:
+    """The step an action runs on. A folder holding a pot manifest names the
+    pot and STEP_DIR (or its only step) the step; a Reaction folder with no
+    manifest is the step itself, registered in the pot above it if any."""
+    if cmanifest.resolve_manifest_path(folder) is not None:
+        return _named_step(folder, root, raw_step, action)
+    if raw_step is not None:
+        raise UsageError(
+            f"pot {action}: {folder} holds no pot.toml, so it takes no STEP_DIR: "
+            "pass the pot directory and the step, or the Reaction folder alone")
+    if not (folder / "candidates.json").is_file():
+        raise UsageError(
+            f"pot {action}: {folder} holds neither pot.toml nor candidates.json: "
+            "write the step's Candidates with `chemchi pot propose`")
+    pot = _enclosing_pot(folder.parent)
+    conditions = cmanifest.read_manifest(pot).conditions if pot is not None else None
+    return _Step(folder, pot, conditions)
+
+
+def _register(folder: Path, pot: Path | None, root: Path) -> bool:
+    """Record a step in its pot's manifest, unless it is the pot itself;
+    whether it was recorded."""
+    if pot is None or folder.resolve() == pot.resolve():
+        return False
+    cprov.add_to_campaign(pot, root, [str(folder)], walk=True)
+    return True
+
+
+def _shown(path: Path) -> str:
+    """A path as the person reads it: relative to the working folder when
+    under it."""
+    try:
+        return str(path.resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(path)
+
+
+def _explore_request(req: PotRequest, folder: Path, solvent: str | None,
+                     ) -> ExploreRequest:
+    """The tier request `pot plan`, `ts`, `species` or a step's `status` runs."""
     args = req.args
-    solvent = getattr(args, "solvent", None)
-    if (req.action == "plan" and solvent is None
-            and not (step_dir / "plan.json").is_file()
-            and manifest.conditions is not None
-            and manifest.conditions.solvent is not None):
-        solvent = manifest.conditions.solvent
-    ex_req = ExploreRequest(
+    return ExploreRequest(
         root=req.common.root,
         liveness=req.common.liveness,
         quiet_after=req.common.quiet_after,
         no_cache=req.common.no_cache,
-        folder=str(step_dir),
-        status=False,
-        all_rows=False,
+        folder=str(folder),
+        status=req.action == "status",
+        all_rows=bool(getattr(args, "all", False)),
         plan=req.action == "plan",
-        push=False,
         ts=req.action == "ts",
         species=req.action == "species",
         no_irc=bool(getattr(args, "no_irc", False)),
@@ -626,14 +688,57 @@ def _do_step(req: PotRequest) -> PotAnswer:
         crest=getattr(args, "crest", None),
         cores=getattr(args, "cores", None),
     )
-    answer = explore_cmd.explore_tier(ex_req)
-    cprov.add_to_campaign(pot_dir, req.common.root, [str(step_dir)], walk=True)
+
+
+def _do_step(req: PotRequest) -> PotAnswer:
+    step = _resolve_step(Path(req.folder), req.common.root,
+                         getattr(req.args, "step", None), req.action)
+    solvent = getattr(req.args, "solvent", None)
+    if (req.action == "plan" and solvent is None
+            and not (step.folder / "plan.json").is_file()
+            and step.conditions is not None
+            and step.conditions.solvent is not None):
+        solvent = step.conditions.solvent
+    answer = pot_step.run_step(_explore_request(req, step.folder, solvent))
+    if req.action != "status":
+        _register(step.folder, step.pot, req.common.root)
     return PotAnswer(
         document=answer.document,
         lines=answer.lines,
         code=answer.code,
         uncapped=answer.uncapped,
     )
+
+
+def _do_status(req: PotRequest) -> PotAnswer:
+    folder = Path(req.folder)
+    if req.args.step is not None or cmanifest.resolve_manifest_path(folder) is None:
+        return _do_step(req)
+    if req.args.all:
+        raise UsageError("pot status: --all applies to a step's Candidates: "
+                         "pass STEP_DIR")
+    status = cprov.campaign_status(req.folder)
+    status["target"] = ctarget.target_status_summary(req.folder)
+    return PotAnswer(
+        document={"action": "status", **status},
+        lines=pot_lines.status_lines(status),
+    )
+
+
+def _do_propose(req: PotRequest) -> PotAnswer:
+    """Write the set or the Candidates; a step's Candidates written inside a
+    pot register the step in that pot's manifest."""
+    answer = pot_propose.propose_set(pot_propose.read_request(req.args))
+    lines = list(answer.lines)
+    if "candidates" in answer.document:
+        folder = Path(str(answer.document["path"])).parent
+        pot = _enclosing_pot(folder)
+        if _register(folder, pot, req.common.root):
+            assert pot is not None
+            manifest = cmanifest.resolve_manifest_path(pot)
+            assert manifest is not None
+            lines.append(f"registered {_shown(folder)} in {_shown(manifest)}")
+    return PotAnswer(document=answer.document, lines=lines, uncapped=True)
 
 
 def _run_pot(req: PotRequest) -> PotAnswer:
@@ -646,6 +751,7 @@ def _run_pot(req: PotRequest) -> PotAnswer:
             "add": _do_add,
             "target": _do_target,
             "status": _do_status,
+            "propose": _do_propose,
             "frontier": _do_frontier,
             "check-prep": _do_check_prep,
             "route": _do_route,

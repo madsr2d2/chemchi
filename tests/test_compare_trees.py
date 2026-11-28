@@ -653,7 +653,7 @@ def test_compare_trees_stateful_execution_preserves_each_step():
             "tests/support/fixtures.py",
             '    scans = plan.get("grids") if isinstance(plan, dict) else None',
             "    scans = None")])
-        code, out, err = _tool(unsupported, str(CHECKOUT), "--only", "explore")
+        code, out, err = _tool(unsupported, str(CHECKOUT), "--only", "pot")
         check("a setup failure is an explicit failing scenario, never a skip",
               code == 1 and "stream: setup" in out
               and (_compare_summary(out)[1] or 0) > 0,
@@ -663,7 +663,7 @@ def test_compare_trees_stateful_execution_preserves_each_step():
 def test_compare_trees_scenarios_are_isolated():
     print("\nsame-tree scenarios run at one and two workers with no leakage, "
           "and a missing reset is caught")
-    selected = ["--only", "connectivity", "--only", "conv", "--only", "explore"]
+    selected = ["--only", "connectivity", "--only", "conv", "--only", "pot"]
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp)
         listed_code, listed, listed_err = _tool(None, "--list", *selected)

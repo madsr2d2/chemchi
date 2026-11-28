@@ -319,7 +319,7 @@ def _resolved_shape(document, atoms):
 
 def _resolve(root, ec):
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "propose", "--resolve", ec, "--set", str(root / "set.json"),
+                     "pot", "propose", "--resolve", ec, "--set", str(root / "set.json"),
                      "--out", str(root / "ec.json")])
 
 
@@ -848,7 +848,7 @@ def test_propose_region_names_the_atoms_that_widen_it():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "OCc1ccccc1"), ("B", "C1OO1")])
         base = ["--root", str(root), "--liveness", "mtime", "--no-cache",
-                "propose", "partners/A", "partners/B", "--enumerate",
+                "pot", "propose", "partners/A", "partners/B", "--enumerate",
                 "--atoms", "a1", "b1", "--out", str(root / "empty.json")]
         code, out, err = run_chemchi(base)
         path = root / "empty.json"
@@ -881,7 +881,7 @@ def test_propose_region_names_the_atoms_that_widen_it():
               not in out, f"exit {code} {out!r}")
         code, answer, err = run_json(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
-             "propose", "partners/A", "partners/B", "--enumerate",
+             "pot", "propose", "partners/A", "partners/B", "--enumerate",
              "--atoms", "a1", "b1", "b0", "--out", str(root / "wider2.json")])
         check("its JSON widen list is empty",
               code == 0 and answer is not None and answer.get("widen") == [],
@@ -1097,7 +1097,7 @@ def test_propose_region_prints_no_total():
     import tempfile
     from pathlib import Path
     from chemchi.build import enumeration
-    from chemchi.cli.commands import propose
+    from chemchi.cli.commands import _pot_propose as propose
 
     partners = [
         {"label": "A", "smiles": "O", "elements": ["O", "H", "H"],
@@ -1163,7 +1163,7 @@ def test_propose_out_records_partner_jobs_relative_to_document_folder():
         # From parent directory with --out rxn/candidates.json
         code, out, err = run_chemchi([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "propose", str(child / "partners" / "A"),
+            "pot", "propose", str(child / "partners" / "A"),
             str(child / "partners" / "B"),
             "--enumerate", "--out", str(child / "candidates.json"),
         ])
@@ -1177,7 +1177,7 @@ def test_propose_out_records_partner_jobs_relative_to_document_folder():
         # From parent directory with --mapped --out rxn/set.json
         code_m, out_m, err_m = run_chemchi([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "propose", str(child / "partners" / "A"),
+            "pot", "propose", str(child / "partners" / "A"),
             str(child / "partners" / "B"),
             "--mapped", "[O:1]([H:2])[H:3].[C:4](=[O:5])([H:6])[H:7]>>[H:3][O:1][C:4]([O:5][H:2])([H:6])[H:7]",
             "--out", str(child / "set.json"),
@@ -1193,7 +1193,7 @@ def test_propose_out_records_partner_jobs_relative_to_document_folder():
         refused_out = child / "refused.json"
         code_r, out_r, err_r = run_chemchi([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "propose", str(outside / "partners" / "A"),
+            "pot", "propose", str(outside / "partners" / "A"),
             str(child / "partners" / "B"),
             "--enumerate", "--out", str(refused_out),
         ])
@@ -1227,7 +1227,7 @@ def test_propose_pick_writes_candidate_n_as_a_set():
         picked = root / "picked.json"
         code, out, err = run_chemchi([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "propose", "--pick", "1", "--candidates", str(root / "candidates.json"),
+            "pot", "propose", "--pick", "1", "--candidates", str(root / "candidates.json"),
             "--out", str(picked)])
         try:
             set_document = explore_records.read_set(picked).as_dict()
@@ -1244,7 +1244,7 @@ def test_propose_pick_writes_candidate_n_as_a_set():
               f"{failed or ''} exit {code} {message} {(out + err).strip()[:200]}")
         code, out, err = run_chemchi([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "propose", "--pick", "2", "--candidates", str(root / "candidates.json"),
+            "pot", "propose", "--pick", "2", "--candidates", str(root / "candidates.json"),
             "--out", str(root / "past.json")])
         check("a rank past the Candidates is refused, naming the range",
               code == 2 and "1 Candidate (1-1)" in (out + err)
@@ -1382,7 +1382,7 @@ def test_propose_enumerate_mapped_gives_one_candidate():
         document = json.loads(path.read_text()) if path.is_file() else None
         code2, out2, err2 = run_chemchi(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
-             "propose", "partners/A", "partners/B", "--mapped", reaction,
+             "pot", "propose", "partners/A", "partners/B", "--mapped", reaction,
              "--out", str(root / "set.json")])
         mapped_path = root / "set.json"
         mapped = json.loads(mapped_path.read_text()) if mapped_path.is_file() else None
@@ -1969,7 +1969,7 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
                      "import sys; from chemchi.cli import main; "
                      "sys.exit(main(sys.argv[1:]))",
                      "--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), "--plan", "--crest-ok", "A",
+                     "pot", "plan", str(folder), "--crest-ok", "A",
                      "--orca", str(standins["orca"]), "--xtb", str(xtb),
                      "--crest", str(crest), "--cores", "1"],
                     start_new_session=True, stdout=subprocess.PIPE,
@@ -1982,8 +1982,8 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
                 code, out, err = _crest_plan(root, folder)
             text = out + err
             check("the second tier is refused while the plan waits in CREST",
-                  code == 2 and "a --plan is running" in text
-                  and "another --ts" not in text,
+                  code == 2 and "a pot plan is running" in text
+                  and "another pot ts" not in text,
                   f"{code} {text[-400:]}")
         finally:
             if process is not None and process.poll() is None:
@@ -2098,7 +2098,7 @@ def test_an_old_plan_makes_ts_ask_for_a_new_plan():
         started = list((folder / "scans").glob("*/scan/job.out"))
         check("the route refuses the old plan and names --plan",
               code == 2 and "plan.json is schema 6, not 8" in text
-              and "--plan" in text, f"{code} {text[-500:]}")
+              and "pot plan" in text, f"{code} {text[-500:]}")
         check("it starts no job and leaves the old plan as it was",
               not started and _tree_digest(folder) == before,
               f"{started} {sorted(set(_tree_digest(folder)) ^ set(before))}")
@@ -2144,8 +2144,7 @@ def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
         code, out, err = _one_molecule_ts(
             root, folder, prepared, name, "--crest", str(missing))
         code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
-                                     "--no-cache", "explore", str(folder),
-                                     "--status"])
+                                     "--no-cache", "pot", "status", str(folder)])
         check("the stand-in route exits 0 and writes a verified saddle",
               code == 0 and "verified: 1" in out,
               f"{code} {(out + err)[-600:]}")
@@ -2194,8 +2193,7 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
               and reference.get("energy_eh") == lowest,
               f"{reference}")
         code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
-                                     "--no-cache", "explore", str(folder),
-                                     "--status"])
+                                     "--no-cache", "pot", "status", str(folder)])
         code3, text, err3 = explore_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
@@ -2263,8 +2261,8 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
               code2 == 0 and line in status_text,
               f"{code2} {status_text[-500:]} {(err2 or '')[:200]}")
         code3, status, err3 = run_json(["--root", str(root), "--liveness",
-                                     "mtime", "--no-cache", "explore",
-                                     str(folder), "--status"])
+                                     "mtime", "--no-cache", "pot", "status",
+                                     str(folder)])
         check("--status --json carries the record's source and runtype",
               code3 == 0 and status is not None
               and status["pool"]["source"] == "supplied"
@@ -2359,8 +2357,8 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
               code2 == 0 and line in status_text,
               f"{code2} {status_text[-500:]} {(err2 or '')[:200]}")
         code3, status, err3 = run_json(["--root", str(root), "--liveness",
-                                       "mtime", "--no-cache", "explore",
-                                       str(folder), "--status"])
+                                       "mtime", "--no-cache", "pot", "status",
+                                       str(folder)])
         check("--status --json carries a record per partner",
               code3 == 0 and status is not None
               and status["pool"]["B"]["source"] == "supplied"
@@ -2741,7 +2739,7 @@ def test_status_before_a_plan_prints():
               and "plan: not run" in out,
               f"{code} {(out + err).strip().splitlines()[-1] if out + err else ''}")
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                "--no-cache", "explore", str(folder), "--status"])
+                                "--no-cache", "pot", "status", str(folder)])
         check("--status --json on the same folder works",
               code == 0 and doc is not None
               and doc["candidates"][0]["stage"] == "no plan",
@@ -2801,16 +2799,15 @@ def test_status_without_a_plan_prints_only_the_count():
         check("--all restores the three no-plan rows",
               code == 0 and len(rows) == 3, f"{code} {rows}")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "explore", str(folder),
-                                   "--status"])
+                                   "--no-cache", "pot", "status", str(folder)])
         check("--json without --all keeps every row under STATUS_SCHEMA 9",
               code == 0 and status.get("schema") == 9
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
         code, out, err = explore_route(root, folder, "--plan", "--all")
-        check("a tier other than --status refuses --all",
-              code == 2 and "--all needs --status" in (out + err),
+        check("a tier other than status refuses --all",
+              code == 2 and "unrecognized arguments: --all" in (out + err),
               f"{code} {(out + err)[-300:]}")
         # 120 quiet Candidates: the text stays the counts and one closing
         # line, and --all still prints them all.
@@ -2856,8 +2853,7 @@ def test_explore_status_names_the_plan_and_saddles():
                      "--orca", str(standins["orca"]), "--xtb", str(xtb),
                      "--crest", str(standins["crest"]), "--cores", "1")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "explore", str(folder),
-                                   "--status"])
+                                   "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}])[0]
         check("the status is schema 9",
               code == 0 and status.get("schema") == 9,
@@ -3152,7 +3148,7 @@ def _old_plan_refusals(root, folder, engines, named):
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
             text = (out + err).strip()
-            if not (code == 2 and "--plan" in text
+            if not (code == 2 and "pot plan" in text
                     and _tree_digest(folder) == digest
                     and (calls.stat().st_size if calls.exists() else 0) == started
                     and not (root / "orca-calls.log").exists()):
@@ -3164,7 +3160,7 @@ def _old_plan_refusals(root, folder, engines, named):
             "--orca", str(standins["orca"]), "--xtb", str(xtb),
             "--crest", str(standins["crest"]), "--cores", "1")
         text = (out + err).strip()
-        if not (code == 2 and "--plan" in text
+        if not (code == 2 and "pot plan" in text
                 and not (folder / "scans").exists()):
             failed.append((("--ts", "--starts", "3"), code, text[-200:]))
         digest = _tree_digest(folder)
@@ -3395,8 +3391,7 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
              "import sys; from chemchi.cli import main; "
              "sys.exit(main(sys.argv[1:]))",
              "--root", str(root), "--liveness", "mtime", "--no-cache",
-             "explore", str(folder), "--plan",
-             "--orca", str(standins["orca"]), "--xtb", str(slow),
+             "pot", "plan", str(folder), "--orca", str(standins["orca"]), "--xtb", str(slow),
              "--crest", str(standins["crest"]), "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, env=child_environment())
@@ -3446,8 +3441,7 @@ def test_the_second_plan_after_a_sigterm_resumes():
              "import sys; from chemchi.cli import main; "
              "sys.exit(main(sys.argv[1:]))",
              "--root", str(root), "--liveness", "mtime", "--no-cache",
-             "explore", str(folder), "--plan",
-             "--orca", str(standins["orca"]), "--xtb", str(slow),
+             "pot", "plan", str(folder), "--orca", str(standins["orca"]), "--xtb", str(slow),
              "--crest", str(standins["crest"]), "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, env=child_environment())
@@ -3570,7 +3564,7 @@ def test_plan_json_carries_the_notes():
         with _route_env(root, folder, root / "prepared"):
             code, doc, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
-                "explore", str(folder), "--plan", "--json",
+                "pot", "plan", str(folder), "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1"])
         written = json.loads((folder / "plan.json").read_text())
@@ -3589,11 +3583,11 @@ def test_plan_json_carries_the_notes():
         with _route_env(root, folder, root / "prepared"):
             code, doc, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
-                "explore", str(folder), "--ts", "--json",
+                "pot", "ts", str(folder), "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1"])
         check("a --ts --json from no plan exits 2 naming --plan",
-              code == 2 and "--plan --solvent" in (err or ""),
+              code == 2 and "pot plan" in (err or ""),
               f"{code} {(err or '')[-200:]}")
 
 
@@ -3761,7 +3755,7 @@ def test_ts_refuses_a_folder_with_no_plan():
             code, out, err = _route_ts(root, folder, standins, xtb)
         text = (out + err).strip()
         check("--ts exits 2 and names --plan --solvent",
-              code == 2 and "--plan --solvent" in text
+              code == 2 and "pot plan" in text
               and not (folder / "plan.json").is_file(),
               f"{code} {text[-400:]}")
 
@@ -3781,7 +3775,7 @@ def test_propose_enumerate_prints_progress():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                "--no-cache", "propose", "partners/A",
+                                "--no-cache", "pot", "propose", "partners/A",
                                 "partners/B", "--enumerate", "--out",
                                 str(root / "candidates.json")])
         candidates = ((doc or {}).get("candidates") or {}).get("candidates") or []
@@ -4049,7 +4043,7 @@ def test_propose_resolve_refuses_a_reacted_or_resolved_ec():
         code, out, err = _resolve(root, "ec")
         check("resolving a partner set writes its copy", code == 0, f"{(out + err)[:200]}")
         code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                                   "propose", "--resolve", "ec", "--set",
+                                   "pot", "propose", "--resolve", "ec", "--set",
                                    str(root / "ec.json"), "--out", str(root / "twice.json")])
         check("resolving a set that is already resolved exits 2 naming its EC",
               code == 2 and "already resolved" in (out + err), f"{code} {(out + err)[:200]}")
@@ -4067,7 +4061,7 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
         partner = root / "set.json"
         before = partner.read_bytes() if partner.is_file() else b""
         code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "propose", "--resolve", "ec",
+                                   "--no-cache", "pot", "propose", "--resolve", "ec",
                                    "--set", str(partner), "--out", str(partner)])
         check("naming the partner set as --out exits 2, saying to pass --out",
               failed is None and code == 2 and "pass --out" in (out + err),
@@ -4075,7 +4069,7 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
         check("and the partner set is byte for byte unchanged",
               partner.read_bytes() == before, "set.json changed")
         code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "propose", "--resolve", "ec",
+                                   "--no-cache", "pot", "propose", "--resolve", "ec",
                                    "--set", f"{root}/./set.json",
                                    "--out", str(partner)])
         check("the same file spelled another way is refused too",
@@ -4088,7 +4082,7 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
                                    "--charge", "0", "--mult", "1",
                                    "--draft", str(root / "ec-2" / "opt"), "--no-focus"])
         code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "propose", "--resolve", "ec-2/opt",
+                                   "--no-cache", "pot", "propose", "--resolve", "ec-2/opt",
                                    "--set", str(partner), "--out", str(partner)])
         check("the refusal's example --out is the file the chain reads, ec-2/set.json",
               code == 2 and "ec-2/set.json" in (out + err)
@@ -4096,7 +4090,7 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
               f"exit {code} {(out + err).strip()[:200]}")
         (root / "ec-1").mkdir(exist_ok=True)
         code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "propose", "--resolve", "ec",
+                                   "--no-cache", "pot", "propose", "--resolve", "ec",
                                    "--set", str(partner),
                                    "--out", str(root / "ec-1" / "set.json")])
         check("another --out writes the resolved copy and leaves the partner set alone",
@@ -4392,21 +4386,6 @@ def test_show_resolves_a_renamed_runs_job_file():
 
 
 
-def test_the_screen_tier_is_gone():
-    print("\n#551: `explore --screen` is an unknown option, exit 2")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        code, out, err = run_chemchi([
-            "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(root), "--screen"])
-        check("--screen exits 2 as an unknown option",
-              code == 2 and "unrecognized arguments: --screen" in err,
-              f"{code} {(out + err)[-300:]}")
-
-
 def test_plan_names_the_solvent_once_and_refuses_a_change():
     print("\n#551: the first --plan must name the solvent, records it, and a "
           "later plan refuses a different one")
@@ -4454,8 +4433,8 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
                 root, folder, "--ts", "--solvent", "water",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
-        check("--ts refuses --solvent as not applying",
-              code == 2 and "--solvent applies to --plan" in (out + err),
+        check("pot ts refuses --solvent as not applying",
+              code == 2 and "unrecognized arguments: --solvent" in (out + err),
               f"{code} {(out + err)[-300:]}")
 
 
@@ -4556,7 +4535,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
         full_jobs = [path for path in (folder / "scans").glob("*/full")]
         code_status, status, err_status = run_json([
             "--root", str(root / "high"), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}])[0]
         check("the guess above 150 + 100 starts no OptTS",
               code == 0 and not full_jobs and "above the ceiling" in (out + err),
@@ -4723,7 +4702,6 @@ TESTS = [
     "test_explore_status_names_the_plan_and_saddles",
     "test_status_without_a_plan_prints_only_the_count",
     "test_ts_refuses_a_folder_with_no_plan",
-    "test_the_screen_tier_is_gone",
     "test_plan_names_the_solvent_once_and_refuses_a_change",
     "test_the_candidates_file_drops_the_screen_and_reads_an_old_one",
     "test_the_default_ceiling_is_a_barrier_the_plan_prints",

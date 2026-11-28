@@ -1,6 +1,6 @@
 """The replaced chain's encounter-complex stages, for the benchmark's scorer.
 
-`chemchi explore` no longer reads a Reaction folder the replaced chain made,
+`chemchi pot` no longer reads a Reaction folder the replaced chain made,
 so the stage rules that decide a benchmark entry's verdict live here, beside
 the scorer that asks them, and not in the package.
 

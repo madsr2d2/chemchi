@@ -2093,7 +2093,7 @@ def test_the_set_file_keys_are_stable():
               f"{[item['bonds'] for item in document['partners']]}")
 
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                                "propose", "partners/A", "partners/B", "--mapped",
+                                "pot", "propose", "partners/A", "partners/B", "--mapped",
                                 reaction, "--out", str(root / "set.json")])
         check("propose --json prints exactly schema, path, replaced and set",
               code == 0 and doc is not None
@@ -2384,7 +2384,7 @@ def test_one_partner_refuses_mapped_and_product():
         root = Path(tmp)
         failed = _one_partner_draft(root, "O")
         base = ["--root", str(root), "--liveness", "mtime", "--no-cache",
-                "propose", "partners/A"]
+                "pot", "propose", "partners/A"]
         mapped = run_chemchi([*base, "--mapped", reaction])
         product = run_chemchi([*base, "--product", "OCO"])
         check("--mapped with one partner exits 2 naming the two partners",
@@ -2452,7 +2452,7 @@ def test_the_candidates_file_keys_are_stable():
               == list(range(1, len(document["candidates"]) + 1)),
               f"{[candidate['rank'] for candidate in document['candidates']]}")
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                "--no-cache", "propose", "partners/A", "partners/B",
+                                "--no-cache", "pot", "propose", "partners/A", "partners/B",
                                 "--enumerate", "--out", str(path)])
         check("propose --json prints exactly schema, path, replaced, "
               "candidates and widen",
@@ -2717,8 +2717,7 @@ def test_a_changed_bond_graph_member_leaves_the_rigid_pool():
               and len(plan.get("poses") or []) == 9,
               f"{code} {out!r} {(err or '')[-400:]}")
         code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
-                                     "--no-cache", "explore", str(folder),
-                                     "--status"])
+                                     "--no-cache", "pot", "status", str(folder)])
         check("--status reads the same 9 members",
               code2 == 0 and status is not None
               and status["pool"]["members"] == 9,
@@ -2910,7 +2909,7 @@ def test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair():
 
 
 def test_ts_refuses_pool_on_planned_folder():
-    print("\n#494: explore --ts --pool is refused naming --plan --pool and starts no job")
+    print("\n#494: pot ts takes no --pool and starts no job")
     import tempfile
     from pathlib import Path
 
@@ -2921,14 +2920,14 @@ def test_ts_refuses_pool_on_planned_folder():
         code, out, err = explore_route(root, folder, "--ts",
                                        "--pool", f"B={source}")
         text = out + err
-        check("--ts --pool is refused naming --plan --pool and A=DIR/B=DIR",
-              code == 2 and "--plan --pool" in text and "B=DIR" in text
+        check("pot ts --pool is refused as an unknown option",
+              code == 2 and "unrecognized arguments: --pool" in text
               and not (folder / "scans").exists(),
               f"exit {code} {text}")
         code2, out2, err2 = explore_route(root, folder, "--status",
                                           "--pool", f"B={source}")
-        check("--status --pool is refused naming --plan",
-              code2 == 2 and "--pool needs --plan" in (out2 + err2),
+        check("pot status --pool is refused as an unknown option",
+              code2 == 2 and "unrecognized arguments: --pool" in (out2 + err2),
               f"exit {code2} {out2 + err2}")
 
 
@@ -3392,23 +3391,6 @@ def test_a_failed_irc_retries_on_the_next_ts():
               f"{started}")
 
 
-def test_push_is_gone():
-    print("\n#371: explore --push is refused by name")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _entries = _plan_folder(
-            root, [{"rank": 1, "entry": _explore_entry(True),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
-        code, out, err = explore_route(root, folder, "--push")
-        check("explore --push exits 2 and names --push",
-              code == 2 and "--push" in (out + err), f"{code} {out} {err}")
-
-
-
 def test_a_mapped_reaction_runs_two_starts():
     print("\n#369: a mapped reaction and a given product store two starts, and "
           "the route plans no more than two starts for it")
@@ -3563,7 +3545,7 @@ def test_propose_product_json_keys():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, document, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                     "--no-cache", "propose", "partners/A",
+                                     "--no-cache", "pot", "propose", "partners/A",
                                      "partners/B", "--product", "OCO",
                                      "--out", str(root / "set.json"), "--json"])
         check("the document's keys are exactly schema, path, replaced and set",
@@ -4144,7 +4126,6 @@ BLACK_BOX_TESTS = [
     'test_a_charged_candidate_is_planned_like_any_other',
     'test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search',
     'test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair',
-    'test_push_is_gone',
     'test_host_point_writes_only_guest_jobs',
 ]
 
@@ -4238,7 +4219,6 @@ TESTS = [
     "test_first_steps_are_counted_apart",
     "test_a_same_graph_reaction_is_counted_and_marked",
     "test_status_text_prints_only_findings_unless_all",
-    "test_push_is_gone",
     "test_a_failed_irc_retries_on_the_next_ts",
     "test_crest_runs_gfnff_dynamics_and_gfn2_optimisation",
     "test_a_merged_candidates_set_can_be_the_hit",

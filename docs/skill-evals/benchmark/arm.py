@@ -105,7 +105,7 @@ def facts(binaries: dict, cores: int, limit_seconds: float,
     found = versions(binaries)
     return {
         "chemchi_revision": revision(),
-        "explore_revision": revision("src/chemchi/skill/explore.md"),
+        "pot_revision": revision("src/chemchi/skill/pot.md"),
         "orca": found["ORCA"],
         "xtb": found["xtb"],
         "crest": found["CREST"],
@@ -217,23 +217,23 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
     partners = ("partners/A"
                 if len(run.get("smiles") or []) < 2 else "partners/A partners/B")
     if given == "set":
-        propose = (f"chemchi propose {partners} --enumerate --mapped "
+        propose = (f"chemchi pot propose {partners} --enumerate --mapped "
                    f"{shlex.quote(run['mapped'])} --out candidates.json")
-        plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
+        plan = (f"chemchi pot plan {tree} --solvent {solvent} "
                 f"--crest-ok all {flags}")
-        ts = f"chemchi explore {tree} --ts {flags}"
+        ts = f"chemchi pot ts {tree} {flags}"
     elif given == "product":
-        propose = (f"chemchi propose {partners} --enumerate --product "
+        propose = (f"chemchi pot propose {partners} --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
-        plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
+        plan = (f"chemchi pot plan {tree} --solvent {solvent} "
                 f"--ceiling 1000 --crest-ok all {flags}")
-        ts = f"chemchi explore {tree} --ts {flags}"
+        ts = f"chemchi pot ts {tree} {flags}"
     else:
-        propose = (f"chemchi propose {partners} --enumerate "
+        propose = (f"chemchi pot propose {partners} --enumerate "
                    "--out candidates.json")
-        plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
+        plan = (f"chemchi pot plan {tree} --solvent {solvent} "
                 f"--ceiling 1000 --crest-ok all {flags}")
-        ts = f"chemchi explore {tree} --ts {flags}"
+        ts = f"chemchi pot ts {tree} {flags}"
     return [
         propose,
         plan,
@@ -283,24 +283,24 @@ def _job_wall_seconds(arm, tree, env) -> float:
 
 
 def _propose_line(given: str, run: dict) -> list:
-    """The `propose` argv that writes a run's candidates.json: the mapped
+    """The `pot propose` argv that writes a run's candidates.json: the mapped
     reaction as one Candidate, the product with the enumeration's bounds, or
     the run's whole enumeration. A one-molecule run names one partner."""
     partners = (["partners/A"] if len(run.get("smiles") or []) < 2
                 else ["partners/A", "partners/B"])
     if given == "set":
-        return ["propose", *partners, "--enumerate", "--mapped",
+        return ["pot", "propose", *partners, "--enumerate", "--mapped",
                 run["mapped"], "--out", "candidates.json"]
     if given == "product":
-        return ["propose", *partners, "--enumerate", "--product",
+        return ["pot", "propose", *partners, "--enumerate", "--product",
                 run["product"], "--out", "candidates.json"]
-    return ["propose", *partners, "--enumerate", "--out", "candidates.json"]
+    return ["pot", "propose", *partners, "--enumerate", "--out", "candidates.json"]
 
 
 def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcomes,  # noqa: C901, PLR0912, PLR0913, PLR0915
                     wanted=None, log=print, created=None, development=False,
                     given: str = "explore") -> list:
-    """Play a procedure line through `chemchi explore`: enumerate the run's
+    """Play a procedure line through `chemchi pot`: enumerate the run's
     Candidates and search them for TSs. The
     exploration line scores each entry by the table's reactions; the given-set
     and given-product lines score each entry with the scorer's stages, reading
@@ -388,7 +388,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                         "--xtb", str(binaries["xtb"]),
                         "--crest", str(binaries["CREST"])]
         if not refused:
-            plan = ["explore", str(tree), "--plan", "--solvent",
+            plan = ["pot", "plan", str(tree), "--solvent",
                     run.get("solvent") or "none"]
             if given != "set":
                 plan += ["--ceiling", "1000"]
@@ -397,7 +397,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             # is refused and its entries score as misses with no work done.
             plan += ["--crest-ok", "all"]
             plan += ["--cores", str(cores), *binary_flags]
-            ts = ["explore", str(tree), "--ts", "--cores", str(cores),
+            ts = ["pot", "ts", str(tree), "--cores", str(cores),
                   *binary_flags]
             for argv in (plan, ts):
                 done = run_command(argv)
@@ -406,11 +406,9 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                     # did, and the outcome says the run was cut. The jobs the
                     # tier started run in their own sessions, so each is
                     # stopped by name.
-                    tier = next(flag for flag in argv if flag.startswith("--")
-                                and flag not in ("--ceiling", "--cores",
-                                                 "--orca", "--xtb", "--crest"))
+                    tier = argv[1]  # `pot plan` or `pot ts`
                     (tree / "run.json").write_text(
-                        json.dumps({"limit": tier.lstrip("-")}) + "\n")
+                        json.dumps({"limit": tier}) + "\n")
                     for path in sorted(tree.rglob("job.inp")):
                         job = str(path.parent.relative_to(tree))
                         try:
@@ -528,7 +526,7 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,  # noqa: PLR0
             limit_seconds: float, outcomes, wanted=None, log=print,
             created=None, given: str = "set",
             development: bool = False) -> list:
-    """Play every run on the person's binaries through `chemchi explore`,
+    """Play every run on the person's binaries through `chemchi pot`,
     store each as it lands, and return the scored results. `created` collects
     the trees this invocation worked in, for `cleanup`; `development` labels
     the record a development line."""

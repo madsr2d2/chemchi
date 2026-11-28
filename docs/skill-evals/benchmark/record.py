@@ -568,8 +568,8 @@ def header(document: dict, facts: dict) -> dict:
     return {
         "date": facts.get("date") or time.strftime("%Y-%m-%d"),
         "chemchi revision": facts.get("chemchi_revision") or _revision(),
-        "explore.md revision": facts.get("explore_revision") or _revision(
-            "src/chemchi/skill/explore.md"),
+        "pot.md revision": facts.get("pot_revision") or _revision(
+            "src/chemchi/skill/pot.md"),
         "the set's commit": (document.get("source") or {}).get("commit", "unknown"),
         "ORCA": facts.get("orca") or NOT_RUN,
         "xtb": facts.get("xtb") or NOT_RUN,
@@ -605,8 +605,8 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
                       "planned": planned_table(outcomes)},
         },
         "exploration": {
-            "label": "the exploration line: `propose --enumerate` and "
-                     "`chemchi explore`, no Search region, bounds 2/2/5, "
+            "label": "the exploration line: `pot propose --enumerate` and "
+                     "`chemchi pot`, no Search region, bounds 2/2/5, "
                      "ceiling 1000 kJ/mol and each Candidate's grids from its Aligned ECs",
             "funnel": funnel_exploration(document, outcomes),
             "pairs": exploration_pairs(document, outcomes),

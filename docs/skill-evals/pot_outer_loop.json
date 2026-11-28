@@ -1,7 +1,7 @@
 {
   "skills": ["chemchi"],
   "query": "Set up a reaction pot in basic water (pH 9, 298.15 K) with a peroxide reagent, look for a carboxylic acid motif target, inspect the open intermediates from gen1/ to pick the best precursor, score the finished deprot1/ CREST deprotonation ensemble before choosing which site to branch, and show how to route once the target is reached.",
-  "setup": "a root with one finished explore folder gen1/ (neutral singlet, GFN2-xTB/ALPB water) containing several verified intermediates (one closer to the carboxylic acid motif and one already-branched side product with a water spectator) and a finished CREST deprotonate job deprot1/ with multiple candidate sites",
+  "setup": "a root with one finished step folder gen1/ (neutral singlet, GFN2-xTB/ALPB water) containing several verified intermediates (one closer to the carboxylic acid motif and one already-branched side product with a water spectator) and a finished CREST deprotonate job deprot1/ with multiple candidate sites",
   "files": [],
   "expected_behavior": [
     "Initializes the pot with chemchi pot init DIR --name NAME and records reaction conditions (solvent water, medium basic, ph 9.0, temperature 298.15, and the peroxide reagent) via pot init or chemchi pot conditions DIR",

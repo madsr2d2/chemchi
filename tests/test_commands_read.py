@@ -2062,17 +2062,17 @@ def test_every_reader_refuses_a_schema_1_file():
             "open_shell": None, "ceiling": None, "candidates": []}))
 
         calls = [
-            ("explore --plan", ["explore", str(folder), "--plan", "--solvent", "none"]),
-            ("explore --ts", ["explore", str(folder), "--ts"]),
-            ("explore --status", ["explore", str(folder), "--status"]),
+            ("explore --plan", ["pot", "plan", str(folder), "--solvent", "none"]),
+            ("explore --ts", ["pot", "ts", str(folder)]),
+            ("explore --status", ["pot", "status", str(folder)]),
             ("changes --against", ["changes", "complex", "hydrate",
                                    "--against", str(bad_set)]),
             ("derive --from-set", ["derive", "complex", "--from-set", str(bad_set),
                                    "--stage", "aligned", "--no-focus",
                                    "--draft", str(root / "refused_draft")]),
-            ("propose --resolve", ["propose", "--resolve", "ec", "--set",
+            ("propose --resolve", ["pot", "propose", "--resolve", "ec", "--set",
                                    str(bad_set), "--out", str(root / "out.json")]),
-            ("propose --pick", ["propose", "--pick", "1", "--candidates",
+            ("propose --pick", ["pot", "propose", "--pick", "1", "--candidates",
                                 str(folder / "candidates.json"), "--out",
                                 str(root / "picked.json")]),
         ]
@@ -2380,7 +2380,7 @@ def test_no_irc_reads_unverified():
         text = (folder / "explore.md").read_text()
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         check("full OptTS ran and no IRC did",
               code == 0
               and (folder / "scans" / name / "full" / "job.out").is_file()
@@ -2420,7 +2420,7 @@ def test_no_peak_is_never_barrierless():
                                       "--cores", "1")
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         text = (folder / "explore.md").read_text()
         check("the Candidate reads no peak, never barrierless, and the table has "
               "no docking section",
@@ -2474,8 +2474,7 @@ def test_status_marks_a_symmetry_image():
         check("a Candidate whose classes match no earlier one carries no mark",
               "symmetry image" not in rows.get("c3", "c3"), f"{rows}")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "explore", str(folder),
-                                   "--status"])
+                                   "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
         check("the status row key set is unchanged, and STATUS_SCHEMA is 9",
               code == 0 and status.get("schema") == 9
@@ -2546,7 +2545,7 @@ def test_status_fails_on_an_unreadable_record():
             try:
                 code, _status, err = run_json([
                     "--root", str(root), "--liveness", "mtime", "--no-cache",
-                    "explore", str(folder), "--status"])
+                    "pot", "status", str(folder)])
             finally:
                 if saved is None:
                     path.unlink()
@@ -2591,7 +2590,7 @@ def test_status_reads_a_missing_record_as_absent():
                 path.unlink()
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         rows = (status or {}).get("candidates") or []
         check("--status exits 0 with the no-plan counts",
               code == 0 and status.get("candidate_count")
@@ -2734,7 +2733,7 @@ def test_the_plan_json_counts_starts_strained_and_grids():
         with _route_env(root / "planned", planned, root / "planned" / "prepared"):
             code, plan_doc, err = run_json([
                 "--root", str(root / "planned"), "--liveness", "mtime",
-                "--no-cache", "explore", str(planned), "--plan", "--json",
+                "--no-cache", "pot", "plan", str(planned), "--json",
                 "--orca", str(standins["orca"]), "--xtb",
                 str(route_xtb(root / "planned")), "--crest",
                 str(standins["crest"]), "--cores", "1"])

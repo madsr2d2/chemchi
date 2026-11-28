@@ -20,7 +20,7 @@ An IRC, an NEB path and an ORCA-DOCKER pose set are paths: one row per point
 with `chemchi energies`, one geometry with `chemchi geom`, and the TUI's
 chart scrubs along them.
 
-Making one is in `barrier.md`, `explore.md` and `ts-multilevel.md`; reading
+Making one is in `barrier.md`, `pot.md` and `ts-multilevel.md`; reading
 one is in `monitoring.md`. Read them with `chemchi skill --file NAME`.
 
 ## xtb and CREST

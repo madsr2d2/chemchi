@@ -1,6 +1,6 @@
 """`chemchi pot`: `pot.toml` + `[conditions]`, backwards-compatible `campaign.toml`
-loading, single-step wrappers (`plan`, `ts`, `species`) with auto-registration,
-and `explore`/`campaign` alias parity.
+loading, the step actions (`propose`, `plan`, `ts`, `species`, a step's
+`status`) with auto-registration, and the exploration commands `pot` replaced.
 """
 import json
 import os
@@ -199,8 +199,8 @@ def test_pot_toml_roundtrip_and_conditions_validation():
               f"{code_clr} {clr_doc} {err_clr!r}")
 
 
-def test_pot_campaign_backwards_compat_and_alias_parity():
-    print("\npot: transparent campaign.toml loading and explore/campaign alias parity")
+def test_pot_reads_and_updates_a_legacy_campaign_toml():
+    print("\npot: a folder holding campaign.toml is read and updated in place")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         eth = _pot_smiles_atoms("CCO")
@@ -211,12 +211,10 @@ def test_pot_campaign_backwards_compat_and_alias_parity():
         _route_saddle(gen1, "s1", eth, eth_alt, energy=-11.45, height=131.0,
                       barrier=120.0)
 
-        # Legacy directory created via `campaign init` (has campaign.toml).
+        # A folder written before pot existed holds campaign.toml.
         legacy_dir = root / "legacy_camp"
-        code_ci, _, _ = run_json(
-            ["--root", str(root), "campaign", "init", str(legacy_dir), "--name", "old"])
-        check("campaign init creates campaign.toml",
-              code_ci == 0 and (legacy_dir / "campaign.toml").is_file())
+        legacy_dir.mkdir()
+        (legacy_dir / "campaign.toml").write_text('schema = 1\nname = "old"\n')
 
         # `pot add`, `pot conditions`, `pot target`, `pot status`, `pot route`
         # transparently read and update campaign.toml in place.
@@ -234,35 +232,18 @@ def test_pot_campaign_backwards_compat_and_alias_parity():
               and len(pt_doc["target_species"]) == 1,
               f"{code_pa} {code_pc} {code_pt} {err_pa!r} {err_pc!r} {err_pt!r}")
 
-        # Parity: `pot status` and `campaign status` return identical payload.
-        code_ps, ps_doc, _ = run_json(
+        code_ps, ps_doc, err_ps = run_json(
             ["--root", str(root), "pot", "status", str(legacy_dir)])
-        code_cs, cs_doc, _ = run_json(
-            ["--root", str(root), "campaign", "status", str(legacy_dir)])
-        check("pot status and campaign status have identical JSON payload",
-              code_ps == 0 and code_cs == 0 and ps_doc == cs_doc,
-              f"{ps_doc} vs {cs_doc}")
+        check("pot status reads the legacy manifest",
+              code_ps == 0 and ps_doc["name"] == "old"
+              and len(ps_doc["members"]) == 1,
+              f"{code_ps} {ps_doc} {err_ps!r}")
 
-        # Parity on route: `pot route` == `campaign route`.
         sp_id = pt_doc["target_species"][0]["species_id"]
-        code_pr, pr_doc, _ = run_json(
+        code_pr, pr_doc, err_pr = run_json(
             ["--root", str(root), "pot", "route", str(legacy_dir), "--to", sp_id])
-        code_cr, cr_doc, _ = run_json(
-            ["--root", str(root), "campaign", "route", str(legacy_dir), "--to", sp_id])
-        check("pot route and campaign route have identical JSON payload",
-              code_pr == 0 and code_cr == 0 and pr_doc == cr_doc and pr_doc["connected"],
-              f"{pr_doc} vs {cr_doc}")
-
-        # Reverse direction: `campaign status` transparently reads `pot.toml`.
-        new_pot = root / "new_pot"
-        run_json(["--root", str(root), "pot", "init", str(new_pot), "--name", "modern"])
-        run_json(["--root", str(root), "pot", "add", str(new_pot), str(gen1)])
-        code_cs2, cs2_doc, err_cs2 = run_json(
-            ["--root", str(root), "campaign", "status", str(new_pot)])
-        check("campaign alias transparently reads pot.toml",
-              code_cs2 == 0 and cs2_doc["name"] == "modern"
-              and len(cs2_doc["members"]) == 1,
-              f"{code_cs2} {cs2_doc} {err_cs2!r}")
+        check("pot route reads the legacy manifest",
+              code_pr == 0 and pr_doc["connected"], f"{pr_doc} {err_pr!r}")
 
 
 def test_pot_step_wrappers_auto_register_and_default_step():
@@ -288,17 +269,17 @@ def test_pot_step_wrappers_auto_register_and_default_step():
         code0, _o0, err0 = run_chemchi(
             ["--root", str(root), "pot", "species", str(pot_dir)])
         check("pot species with 0 steps refuses when STEP_DIR omitted",
-              code0 == 2 and "no explore step registered" in err0,
+              code0 == 2 and "no step registered" in err0,
               f"{code0} {err0!r}")
 
         # `pot species POT STEP` matches `explore STEP --species` and auto-registers STEP.
         code_ps, ps_doc, err_ps = run_json(
             ["--root", str(root), "pot", "species", str(pot_dir), str(step1)])
         code_ex, ex_doc, err_ex = run_json(
-            ["--root", str(root), "explore", str(step1), "--species"])
+            ["--root", str(root), "pot", "species", str(step1)])
         code_st, st_doc, _ = run_json(
             ["--root", str(root), "pot", "status", str(pot_dir)])
-        check("pot species matches explore --species and auto-registers step1",
+        check("pot species POT STEP matches pot species STEP and auto-registers step1",
               code_ps == 0 and code_ex == 0 and ps_doc == ex_doc
               and [m["path"] for m in st_doc["members"]] == ["../step1"],
               f"{code_ps} {code_ex} {st_doc and st_doc.get('members')} {err_ps!r} {err_ex!r}")
@@ -315,7 +296,7 @@ def test_pot_step_wrappers_auto_register_and_default_step():
         code_amb, _oa, err_amb = run_chemchi(
             ["--root", str(root), "pot", "species", str(pot_dir)])
         check("pot species refuses ambiguous default when >1 explore steps exist",
-              code_amb == 2 and "multiple explore steps" in err_amb,
+              code_amb == 2 and "multiple steps" in err_amb,
               f"{code_amb} {err_amb!r}")
 
         # `pot plan` runs explore --plan, inherits [conditions].solvent, and auto-registers.
@@ -336,12 +317,121 @@ def test_pot_step_wrappers_auto_register_and_default_step():
               f"{code_pl} {pl_doc} {pst_doc and pst_doc.get('members')} {err_pl!r}")
 
 
-BLACK_BOX_TESTS = []
+def test_pot_is_the_only_exploration_command():
+    print("\npot: --help lists pot and not explore, campaign or propose, and "
+          "each of those words is refused naming its pot action")
+    code, out, err = run_chemchi(["--help"])
+    listed = {line.split()[0] for line in out.splitlines()
+              if line.startswith("    ") and line.split()}
+    check("--help lists pot and none of explore, campaign, propose",
+          code == 0 and "pot" in listed
+          and not listed & {"explore", "campaign", "propose"},
+          f"{code} {sorted(listed)} {err!r}")
+    for word, action in (("explore", "pot plan"), ("campaign", "pot init"),
+                         ("propose", "pot propose")):
+        code, out, err = run_chemchi([word, "reaction"])
+        check(f"`chemchi {word}` exits 2 naming `{action}`",
+              code == 2 and action in err and out == "", f"{code} {out!r} {err!r}")
+
+
+def _pot_partner(step, smiles):
+    """A one-molecule step folder holding the partner draft `partners/A`."""
+    (step / "partners").mkdir(parents=True)
+    code, out, err = run_chemchi(["--root", str(step), "new", "--smiles", smiles,
+                                  "--draft", str(step / "partners" / "A"),
+                                  "--no-focus"])
+    assert code == 0, (code, out, err)
+
+
+def _pot_propose(step):
+    return run_chemchi(["--root", str(step), "--no-cache", "pot", "propose",
+                        "partners/A", "--enumerate", "--max-form", "0",
+                        "--max-break", "1", "--out", str(step / "candidates.json")])
+
+
+def test_pot_propose_registers_its_step_in_the_enclosing_pot():
+    print("\npot propose: a step's Candidates written inside a pot register "
+          "the step in its pot.toml; outside a pot nothing is registered")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pot_dir = root / "study"
+        run_json(["--root", str(root), "pot", "init", str(pot_dir)])
+        step = pot_dir / "step1"
+        _pot_partner(step, "C1CO1")
+        code, out, err = _pot_propose(step)
+        code_st, st_doc, err_st = run_json(
+            ["--root", str(root), "pot", "status", str(pot_dir)])
+        check("pot propose --enumerate inside a pot registers the step",
+              code == 0 and (step / "candidates.json").is_file()
+              and "registered" in out and "pot.toml" in out
+              and code_st == 0
+              and [m["path"] for m in st_doc["members"]] == ["step1"],
+              f"{code} {out!r} {err!r} {st_doc} {err_st!r}")
+
+        lone = root / "lone"
+        _pot_partner(lone, "C1CO1")
+        code_l, out_l, err_l = _pot_propose(lone)
+        check("pot propose outside a pot registers nothing",
+              code_l == 0 and (lone / "candidates.json").is_file()
+              and "registered" not in out_l,
+              f"{code_l} {out_l!r} {err_l!r}")
+
+
+def test_pot_status_prints_a_steps_candidates():
+    print("\npot status DIR STEP: the step's Candidates, grids and outcomes; a "
+          "Reaction folder alone reads the same, and a plan on a step inside a "
+          "pot registers it there")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rxn = one_molecule_rigid_folder(root)
+        run_json(["--root", str(root), "pot", "init", str(root), "--solvent", "none"])
+        code_pl, pl_doc, err_pl = run_json(
+            ["--root", str(root), "pot", "plan", str(rxn),
+             "--xtb", str(route_xtb(root)), "--cores", "1"])
+        code_pot, pot_doc, err_pot = run_json(
+            ["--root", str(root), "pot", "status", str(root)])
+        check("pot plan on a Reaction folder inside a pot registers it there",
+              code_pl == 0 and pl_doc["tier"] == "plan" and code_pot == 0
+              and [m["path"] for m in pot_doc["members"]] == [rxn.name],
+              f"{code_pl} {err_pl!r} {pot_doc} {err_pot!r}")
+
+        code_s, s_doc, err_s = run_json(
+            ["--root", str(root), "pot", "status", str(root), rxn.name])
+        code_b, b_doc, err_b = run_json(
+            ["--root", str(root), "pot", "status", str(rxn)])
+        check("pot status POT STEP prints the step's per-Candidate document",
+              code_s == 0 and s_doc["tier"] == "status" and s_doc["schema"] == 9
+              and len(s_doc["candidates"]) >= 1 and s_doc.get("plan")
+              and all("stage" in row for row in s_doc["candidates"]),
+              f"{code_s} {s_doc} {err_s!r}")
+        check("pot status REACTION_FOLDER reads the same step document",
+              code_b == 0 and b_doc == s_doc, f"{code_b} {err_b!r}")
+
+        code_t, text, err_t = run_chemchi(
+            ["--root", str(root), "pot", "status", str(root), rxn.name, "--all"])
+        check("pot status STEP --all prints every Candidate's row",
+              code_t == 0 and "plan: " in text
+              and any(line.startswith("c1  ") for line in text.splitlines()),
+              f"{code_t} {text!r} {err_t!r}")
+
+        code_a, _out_a, err_a = run_chemchi(
+            ["--root", str(root), "pot", "status", str(root), "--all"])
+        check("pot status POT --all without a step exits 2",
+              code_a == 2 and "STEP_DIR" in err_a, f"{code_a} {err_a!r}")
+
+
+BLACK_BOX_TESTS = [
+    "test_pot_is_the_only_exploration_command",
+    "test_pot_propose_registers_its_step_in_the_enclosing_pot",
+]
 SLOW_TESTS = []
 TESTS = [
     "test_pot_toml_roundtrip_and_conditions_validation",
-    "test_pot_campaign_backwards_compat_and_alias_parity",
+    "test_pot_reads_and_updates_a_legacy_campaign_toml",
     "test_pot_step_wrappers_auto_register_and_default_step",
+    "test_pot_is_the_only_exploration_command",
+    "test_pot_propose_registers_its_step_in_the_enclosing_pot",
+    "test_pot_status_prints_a_steps_candidates",
 ]
 
 

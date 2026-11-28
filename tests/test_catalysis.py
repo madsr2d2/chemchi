@@ -156,17 +156,17 @@ def test_spectator_docking_pairs_and_propose_catalyst_cli():
             check(f"draft {name} created", code == 0, err)
         out_auto = root / "auto.json"
         code_auto, out_text_auto, err_auto = run_chemchi(
-            ["propose", str(root / "A"), str(root / "B"),
+            ["pot", "propose", str(root / "A"), str(root / "B"),
              "--enumerate", "--max-form", "1", "--max-break", "1",
              "--max-changes", "2", "--out", str(out_auto)])
         out_none = root / "none.json"
         code_none, out_text_none, err_none = run_chemchi(
-            ["propose", str(root / "A"), str(root / "B"),
+            ["pot", "propose", str(root / "A"), str(root / "B"),
              "--enumerate", "--max-form", "1", "--max-break", "1",
              "--max-changes", "2", "--catalyst", "none",
              "--out", str(out_none)])
         code_bad, _out_bad, err_bad = run_chemchi(
-            ["propose", str(root / "A"), "--enumerate",
+            ["pot", "propose", str(root / "A"), "--enumerate",
              "--catalyst", "A", "--out", str(root / "bad.json")])
         auto_doc = json.loads(out_auto.read_text()) if out_auto.is_file() else {}
         none_doc = json.loads(out_none.read_text()) if out_none.is_file() else {}

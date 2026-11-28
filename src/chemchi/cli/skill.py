@@ -42,6 +42,17 @@ def _help(action: argparse.Action) -> str:
     return (action.help or "").replace("%(default)s", str(action.default))
 
 
+def _offered(parser: argparse.ArgumentParser, nested: bool = False) -> list[argparse.Action]:
+    """The arguments a parser offers the skill: not the help, the shared
+    options or a suppressed flag; an action of a command (`nested`) leaves out
+    the output flags its command already lists."""
+    skipped = {"help", "root", "liveness", "quiet_after", "no_cache"}
+    if nested:
+        skipped |= {"json", "max_lines"}
+    return [action for action in parser._actions
+            if action.dest not in skipped and action.help != argparse.SUPPRESS]
+
+
 def reference(parser: argparse.ArgumentParser) -> str:
     """The command reference, from the parser: every subcommand, its purpose,
     its arguments and flags, then the exit codes. Compact on purpose -- one
@@ -58,16 +69,14 @@ def reference(parser: argparse.ArgumentParser) -> str:
             lines.append(f"- `{_usage(action)}`: {_help(action)}")
     for name, sub in commands.items():
         lines += ["", f"### chemchi {name}", "", (sub.description or "").split("\n")[0], ""]
-        for action in sub._actions:
-            if action.dest in ("help", "root", "liveness", "quiet_after", "no_cache"):
-                continue
-            if action.help == argparse.SUPPRESS:
-                # A flag kept only to refuse it in the command's own words
-                # (`explore --push`): it is not an option the skill offers.
-                continue
+        for action in _offered(sub):
             if isinstance(action, argparse._SubParsersAction):
+                # An action's own arguments are listed under it, so a step's
+                # flags are read here rather than through one --help each.
                 for sub_name, subsub in action.choices.items():
                     lines.append(f"- `{name} {sub_name}`: {(subsub.description or '').splitlines()[0]}")
+                    lines += [f"  - `{_usage(inner)}`: {_help(inner)}"
+                              for inner in _offered(subsub, nested=True)]
                 continue
             lines.append(f"- `{_usage(action)}`: {_help(action)}")
     lines += ["", "### Exit codes", ""]

@@ -196,7 +196,7 @@ def test_propose_resolve_rewrites_a_base_set():
         (job / "job.xyz").write_text(bench_xyz(atoms))
         code, out, err = f.run_chemchi(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
-             "propose", "--resolve", "ec", "--set", str(root / "set.json"),
+             "pot", "propose", "--resolve", "ec", "--set", str(root / "set.json"),
              "--out", str(root / "ec.json")])
         check("the resolve exits 0", code == 0, f"{code} {(out + err)[-400:]}")
         check("the resolved copy is the bytes the base branch wrote",

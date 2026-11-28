@@ -1,5 +1,4 @@
-"""`chemchi propose`: write a reaction's Bond-change set. Everything about
-this command lives here.
+"""`chemchi pot propose`: write a reaction's Bond-change set.
 
 The set names every bond a reaction step forms or breaks, between the
 partners or within either, on the partners' own atoms. `--mapped` takes an
@@ -10,13 +9,12 @@ takes the product the step makes and writes the smallest enumerated set that
 explains it. `--enumerate` writes every Candidate the pair could undergo
 within the bounds, and `--pick` writes one of them.
 
-RDKit is imported only inside the handler, as `new --smiles` does, so the
+RDKit is imported only inside the work, as `new --smiles` does, so the
 CLI's startup does not load it.
 """
 from __future__ import annotations
 
 import argparse
-
 import re
 import sys
 from dataclasses import dataclass
@@ -25,14 +23,8 @@ from pathlib import Path
 from ...core import bondset, candidates, consent, explore_records, geometry, graph, selection
 from ...core.bondset import BondSet
 from ...core.reads import provenance_smiles
-from ._shared import (Kind, Command, Common, Result, UsageError, load_job, output,
-                      read_common)
+from ._shared import Common, UsageError, load_job, read_common
 from ...core.points import Address, requested_point
-
-NAME = "propose"
-HELP = "write a reaction's Bond-change set"
-EXAMPLE = ("chemchi propose partners/A partners/B --mapped "
-           "'[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]'")
 
 # How many isomorphisms one molecule is matched by. A molecule of a few
 # dozen atoms has far fewer, and only the smallest is kept.
@@ -86,12 +78,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out", metavar="FILE",
                    help="where to write the file (default: candidates.json with "
                         "--enumerate, set.json otherwise, in the reaction folder)")
-    output(p)
 
 
 @dataclass(frozen=True)
 class ProposeRequest:
-    """What `propose` was asked for: the partners or the file to read, the
+    """What `pot propose` was asked for: the partners or the file to read, the
     bounds, the output, and the root jobs are looked for under."""
     opts: Common
     partners: tuple
@@ -126,12 +117,13 @@ class ProposeRequest:
 
 @dataclass(frozen=True)
 class ProposeAnswer:
-    """`propose`'s answer: the set or Candidates document and its lines."""
+    """`pot propose`'s answer: the set or Candidates document and its lines."""
     document: dict
     lines: list
 
 
-def _read(args) -> ProposeRequest:
+def read_request(args: argparse.Namespace) -> ProposeRequest:
+    """The `pot propose` command line as the request `propose_set` takes."""
     return ProposeRequest(opts=read_common(args), partners=tuple(args.partners),
                   mapped=args.mapped, product=args.product,
                   resolve=args.resolve, enumerate=args.enumerate,
@@ -1133,10 +1125,10 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
     else:
         single = len(flags.partners) == 1
         if len(flags.partners) not in (1, 2):
-            raise UsageError("propose needs one partner (with --enumerate) or two "
+            raise UsageError("pot propose needs one partner (with --enumerate) or two "
                              "partner jobs, A then B")
         if single and not flags.enumerate:
-            raise UsageError("propose takes one partner only with --enumerate: "
+            raise UsageError("pot propose takes one partner only with --enumerate: "
                              "--mapped, --product and --resolve name a reaction of "
                              "two partners")
         if single and flags.mapped is not None:
@@ -1210,7 +1202,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                 _product_candidates(partners, flags))
             document = _product_set(found, flags)
         else:
-            raise UsageError("propose needs one source for the set: --mapped "
+            raise UsageError("pot propose needs one source for the set: --mapped "
                              "REACTION, --product SMILES, --resolve EC_JOB or "
                              "--enumerate")
     replaced = explore_records.write_set(out, document)
@@ -1219,17 +1211,3 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
         lines += [f"warning: {warning}" for warning in warnings]
     lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
     return ProposeAnswer({"path": out, "replaced": replaced, "set": document}, lines)
-
-
-
-def _render(answer: ProposeAnswer) -> Result:
-    return Result(doc=answer.document, lines=answer.lines, kind=Kind.UNCAPPED)
-
-
-def handler(args: argparse.Namespace) -> Result:
-    """Write the reaction's Bond-change set and print it as the step-1
-    question shows it, or enumerate the pair's Candidates and print their
-    count."""
-    return _render(propose_set(_read(args)))
-
-COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, remote_refused=True)

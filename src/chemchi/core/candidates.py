@@ -1,5 +1,5 @@
-"""The Candidates document: the file `chemchi propose --enumerate` writes and
-`chemchi explore` reads and updates.
+"""The Candidates document: the file `chemchi pot propose --enumerate` writes and
+the `chemchi pot` step actions read and update.
 
 A Candidates document is one Reaction folder's state. It holds the partners as
 a set holds them, the enumeration's bounds and Search region, the run's
@@ -419,7 +419,7 @@ def source(document: Candidates | dict) -> dict:
 
 def is_mapped(document: Candidates | dict) -> bool:
     """Whether a given mapped reaction made this document: one Candidate, the
-    one consent point `explore` gives it."""
+    one consent point the step gives it."""
     document = as_candidates(document)
     return (document.source or {}).get("kind") == "mapped"
 

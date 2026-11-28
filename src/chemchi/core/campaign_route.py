@@ -1,4 +1,4 @@
-"""Cross-folder layered species graph and minimax route query (`campaign route`).
+"""Cross-folder layered species graph and minimax route query (`pot route`).
 
 Composes every `explore` member's species summary (`species.json`) into layers
 strictly partitioned by `(formula, charge, mult, method, solvent)`, keeping
@@ -30,7 +30,7 @@ _SPECIES_ID_RE = re.compile(r"^sp_[0-9a-f]{16}$")
 def _resolve_target_ref(camp: Path, root: Path | str, to_ref: str,
                         layers: dict[tuple, dict],
                         folder_to_layer: dict[str, tuple]) -> tuple[str, dict, tuple]:
-    """Resolve `campaign route --to` as either a species id (`sp_<16hex>`) or a
+    """Resolve `pot route --to` as either a species id (`sp_<16hex>`) or a
     geometry/job reference (`PATH[:POINT]`)."""
     stripped = to_ref.strip()
     if _SPECIES_ID_RE.match(stripped):
@@ -91,7 +91,7 @@ def _check_explore_mismatches(explore_summaries: list[tuple[Member, dict]]) -> N
             raise CampaignError(
                 f"method/solvent mismatch in {ckey[0]} "
                 f"(charge {ckey[1]}, mult {ckey[2]}): " + " vs ".join(parts)
-                + "; campaign route never mixes levels or solvents on one scale")
+                + "; pot route never mixes levels or solvents on one scale")
 
 
 def _join_rel(folder: str, child: str | None) -> str | None:

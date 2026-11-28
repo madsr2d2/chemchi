@@ -1,4 +1,4 @@
-"""Campaign Target search (`chemchi campaign target`).
+"""Campaign Target search (`chemchi pot target`).
 
 Stores or reads the campaign's Target in `campaign.toml` (a Motif or an exact
 SMILES species), searches every verified species across explore members, and
@@ -261,7 +261,7 @@ def query_campaign_target(campaign_dir: Path | str, *,
 
 
 def target_status_summary(campaign_dir: Path | str) -> dict | None:
-    """Compact Target reachability summary for `campaign status`, or None
+    """Compact Target reachability summary for `pot status`, or None
     when no Target is stored in `campaign.toml`."""
     camp = Path(campaign_dir)
     manifest = cmanifest.read_manifest(camp)

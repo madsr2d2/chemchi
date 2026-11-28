@@ -74,7 +74,7 @@ def test_describe_and_propose_read_a_legacy_new_header():
             for label in ("A", "B"):
                 path = root / "partners" / label / "job.inp"
                 path.write_text(_spelled(path.read_text(), name))
-            code, out, err = run_chemchi([*_legacy_argv(root), "propose", "partners/A",
+            code, out, err = run_chemchi([*_legacy_argv(root), "pot", "propose", "partners/A",
                                           "partners/B", "--mapped", REACTION,
                                           "--out", str(root / "set.json")])
             document = (json.loads((root / "set.json").read_text())

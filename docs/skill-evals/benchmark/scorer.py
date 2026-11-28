@@ -31,7 +31,7 @@ from pathlib import Path
 from . import cgr
 
 # The reader and the rules the chain decides a step by live in the package,
-# so `chemchi explore` and the arm read one tree the same way. The encounter
+# so `chemchi pot` and the arm read one tree the same way. The encounter
 # complex's stage classification is the replaced chain's, which the package no
 # longer reads: it lives in `benchmark.stages`, beside the scorer that asks it.
 from chemchi.core import bondset

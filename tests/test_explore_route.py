@@ -2920,76 +2920,6 @@ def test_run_starts_orca_only_when_it_should():  # noqa: C901, PLR0912, PLR0915
                 runner.stop_tree(still, 1.0)
 
 
-def test_explore_md_runs_its_partners_line():
-    print("\nexplore.md's turn-1 line builds both partner drafts and describes them")
-    import os
-    import re
-    import subprocess
-    import sys
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    text = (repo / "src" / "chemchi" / "skill" / "explore.md").read_text()
-    lowered = text.lower()
-    missing = [word for word in ("new --smiles", "chemchi describe", "--beside")
-               if word not in lowered]
-    check("explore.md names new --smiles, chemchi describe and --beside",
-          not missing, f"{missing}")
-    spans = re.findall(r"`([^`]*mkdir -p PARTNER_A-PARTNER_B[^`]*)`", text)
-    check("explore.md carries the turn-1 command line once, inline",
-          len(spans) == 1, f"{spans}")
-    if len(spans) != 1:
-        return
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        root = base / "tree"
-        root.mkdir()
-        binaries = base / "bin"
-        _fake_program(binaries, "xtb")
-        shim = binaries / "chemchi"
-        shim.write_text(
-            f"#!{sys.executable}\n"
-            "import os, sys\n"
-            f"sys.path.insert(0, {str(repo / 'src')!r})\n"
-            "from chemchi.cli import main\n"
-            "raise SystemExit(main(sys.argv[1:]))\n")
-        shim.chmod(0o755)
-        line = (spans[0].replace("PARTNER_A-PARTNER_B", "benzyl_alcohol-dmdo")
-                .replace("PARTNER_A", "benzyl_alcohol").replace("PARTNER_B", "dmdo")
-                .replace("'SMILES_A'", "'OCc1ccccc1'")
-                .replace("'SMILES_B'", "'CC1(C)OO1'"))
-        env = child_environment()
-        for key in ("CHEMCHI_XTB", "CHEMCHI_FAKE_FUKUI", "CHEMCHI_FAKE_XTB_FAIL",
-                    "CHEMCHI_FAKE_XTB_HANG"):
-            env.pop(key, None)
-        env.update({"PATH": str(binaries) + os.pathsep + env.get("PATH", ""),
-                    "XDG_CACHE_HOME": str(base / "cache"),
-                    "XDG_STATE_HOME": str(base / "state"),
-                    "XDG_CONFIG_HOME": str(base / "config"),
-                    "HERDR_ENV": "0", "CHEMCHI_ROOT": str(root)})
-        run = subprocess.run(["bash", "-c", line], cwd=root, env=env,
-                             capture_output=True, text=True)
-        output = run.stdout + run.stderr
-        check("the line's exit status is 2, from focus, with no TUI running",
-              run.returncode == 2 and "no chemchi TUI" in output,
-              f"{run.returncode} {output[-400:]}")
-        # C7H8O is 7 C + 8 H + 1 O = 16 atoms; C3H6O2 is 3 C + 6 H + 2 O = 11.
-        for name, atoms in (("benzyl_alcohol", 16), ("dmdo", 11)):
-            folder = root / "benzyl_alcohol-dmdo" / "partners" / name
-            xyz, inp = folder / "job.xyz", folder / "job.inp"
-            count = int(xyz.read_text().splitlines()[0]) if xyz.is_file() else -1
-            check(f"{name}: the draft has {atoms} atoms, from its formula",
-                  count == atoms, f"{count}")
-            inp_text = inp.read_text() if inp.is_file() else ""
-            check(f"{name}: charge 0 and multiplicity 1",
-                  re.search(r"^\* xyzfile 0 1 ", inp_text, re.M) is not None,
-                  inp_text[:200])
-        check("the output writes both partner drafts, although focus exited 2",
-              "wrote job partners/benzyl_alcohol" in output
-              and "wrote job partners/dmdo" in output, output[-600:])
-
-
 def test_the_old_class_route_is_gone():
     print("\nthe class source is gone: --class is unrecognized, and no file names "
           "it or reaction.md")
@@ -2997,7 +2927,7 @@ def test_the_old_class_route_is_gone():
     import subprocess
     from pathlib import Path
 
-    code, out, err = run_chemchi(["propose", "partners/A", "partners/B", "--class",
+    code, out, err = run_chemchi(["pot", "propose", "partners/A", "partners/B", "--class",
                                "addition"])
     check("chemchi propose --class is an unrecognized argument",
           code == 2 and "unrecognized arguments" in (out + err),
@@ -3367,8 +3297,7 @@ def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
         code, out, err = _one_molecule_ts(
             root, folder, prepared, name, "--crest", str(standins["crest"]))
         code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
-                                     "--no-cache", "explore", str(folder),
-                                     "--status"])
+                                     "--no-cache", "pot", "status", str(folder)])
         check("the stand-in route exits 0 and writes a verified saddle",
               code == 0 and "verified: 1" in out,
               f"{code} {(out + err)[-600:]}")
@@ -3512,8 +3441,7 @@ def test_the_route_runs_a_saddle_end_to_end():
               and record["reaction"] is not None,
               f"{record.get('reaction')}")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "explore", str(folder),
-                                   "--status"])
+                                   "--no-cache", "pot", "status", str(folder)])
         saddles = (status or {}).get("saddles") or []
         check("--status --json names the saddle and its reaction",
               code == 0 and len(saddles) == 1
@@ -4521,7 +4449,7 @@ def test_status_is_quick_on_a_large_route():
         with mock.patch.object(chain.subprocess, "Popen", counted):
             code, status, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
-                "explore", str(folder), "--status"])
+                "pot", "status", str(folder)])
         check("--status names the 200 saddles",
               code == 0 and len(status.get("saddles") or []) == 200,
               f"{code} {len(status.get('saddles') or [])} {err[-300:]}")
@@ -4589,7 +4517,7 @@ def test_status_returns_each_of_many_grids_under_its_own_candidate():
         try:
             code, status, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
-                "explore", str(folder), "--status", "--all"])
+                "pot", "status", str(folder), "--all"])
         finally:
             Path.read_text, Path.read_bytes = real_read_text, real_read_bytes
         took = time.time() - started
@@ -4670,7 +4598,7 @@ def test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate():
               f"{sorted(old_names)[:3]}")
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         listed = {grid["name"] for grid in (status or {}).get("grids") or []}
         check("--status lists only the kept Candidate's grids",
               code == 0 and listed == {exshared.scan_folder_name(grid)
@@ -4716,7 +4644,7 @@ def test_status_starts_no_process_with_crest_searches():
                                  f"{started}")
 
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache",
-                "explore", str(folder), "--status"]
+                "pot", "status", str(folder)]
         with mock.patch.object(subprocess, "run", refused), \
                 mock.patch.object(subprocess, "Popen", refused):
             code, status, err = run_json(argv)
@@ -4923,7 +4851,7 @@ def test_a_second_ts_leaves_the_first_routes_record():
                                   "--crest", str(standins["crest"]),
                                   "--cores", "1")
         check("the second --ts exits non-zero and names the running one",
-              code != 0 and "another --ts is running" in out + err,
+              code != 0 and "another pot ts is running" in out + err,
               f"{code} {(out + err)[-300:]}")
         check("the first route's record is untouched",
               (folder / "route.pid").read_text() == before
@@ -4968,7 +4896,7 @@ def test_a_second_tier_changes_nothing_while_a_route_runs():
         code, text, changed = _a_second_tier_leaves_the_folder(tier, *flags)
         label = " ".join((tier,) + flags)
         check(f"{label} refuses while a route runs",
-              code != 0 and "another --ts is running" in text,
+              code != 0 and "another pot ts is running" in text,
               f"{code} {text[-300:]}")
         check(f"{label} changes nothing in the folder", not changed,
               f"changed: {changed}")
@@ -5438,7 +5366,7 @@ def test_derive_push_takes_an_ec_that_lists_b_first():
                       for element, x, y, z in swapped))
         for argv in (["new", str(root / "shapes" / "swapped.xyz"), "--charge", "-1",
                       "--mult", "1", "--draft", str(root / "swapped"), "--no-focus"],
-                     ["propose", "--resolve", "swapped", "--set", str(root / "set.json"),
+                     ["pot", "propose", "--resolve", "swapped", "--set", str(root / "set.json"),
                       "--out", str(root / "swapped.json")]):
             if failed is None:
                 code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
@@ -6481,7 +6409,6 @@ TESTS = [
     "test_barrier_refuses_a_ts_without_one_imaginary_frequency",
     "test_select_saves_and_lists_named_groups",
     "test_run_starts_orca_only_when_it_should",
-    "test_explore_md_runs_its_partners_line",
     "test_the_old_class_route_is_gone",
     "test_a_job_knows_its_program_and_log",
     "test_a_directory_names_its_runs",

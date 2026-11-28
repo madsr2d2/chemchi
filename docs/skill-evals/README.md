@@ -401,9 +401,9 @@ python3 docs/skill-evals/run.py --benchmark --set \
     docs/skill-evals/benchmark/solution.json --arm procedure --dry --entries S1
 ```
 
-The procedure arm plays the route: `chemchi propose --enumerate` writes the
-Candidates, and `explore --plan --solvent S` builds each
-Candidate's Aligned ECs, marks the ceiling and writes `plan.json`, and `explore --ts` builds the grids, guesses, runs both
+The procedure arm plays the route: `chemchi pot propose --enumerate` writes the
+Candidates, and `pot plan --solvent S` builds each
+Candidate's Aligned ECs, marks the ceiling and writes `plan.json`, and `pot ts` builds the grids, guesses, runs both
 OptTS stages, the gate, the merge and one IRC per distinct saddle. There is no
 `--push` tier and no NEB-TS. A run's outcome is a hit when a saddle's IRC ends
 hold the entry's reference condensed graph; the funnel is the route's
@@ -453,7 +453,7 @@ verdict and `(finished, not re-scored)`.
 `benchmark/record.md` and `benchmark/record.json` for `reactions.json`, or
 `benchmark/<set file's stem>/record.md` and `record.json` for another set, so
 `solution.json` writes `benchmark/solution/`; `--out DIR` wins for either)
-from the whole store: a header naming the date, the chemchi and `explore.md`
+from the whole store: a header naming the date, the chemchi and `pot.md`
 revisions, the set's commit, the ORCA, xtb and CREST versions, the driver and
 model, the cores, the wall-clock limit and the solvent; each arm's funnel and
 stages; a table by reactant pair and one by bond-change signature; each run's
@@ -480,7 +480,7 @@ from ORCA (#248).
 The committed record is `benchmark/record.md` and its JSON, from the latest
 procedure-arm run. When a new run replaces it, the old one moves to
 `benchmark/records/REVISION/`, named for the chemchi revision in its header,
-so a change to `explore.md` is compared with the record before it. A record
+so a change to `pot.md` is compared with the record before it. A record
 from before the exploration line has no such section, and its rows show an em
 dash there.
 `record.md` then carries an "Earlier records" table: one row per funnel row and
@@ -567,9 +567,9 @@ and a run serves exactly the entries it was planned for. A one-molecule entry
 is not applicable to the procedure arms, which need two partners: it is
 planned by the exploration line instead. The procedure arm is **given**
 each entry's Bond-change set from its mapping: it runs
-`chemchi propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
-candidates.json`, as TS-tools is given the mapped reaction, then the three
-tiers `chemchi explore` ships -- `--plan --solvent S` and `--ts`.
+`chemchi pot propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
+candidates.json`, as TS-tools is given the mapped reaction, then the two
+tiers `chemchi pot` ships -- `pot plan --solvent S` and `pot ts`.
 A mapped Reaction folder has one consent point: its one Candidate is planned
 and scanned whatever its reaction energy and without a top-K; its `starts`
 defaults to 2. A run is scored
@@ -587,7 +587,7 @@ between the single-core xtb jobs. No binary is started.
 `--given product` runs the given-product line instead, through the same
 command: the arm is given the reference product alone, with the atom-map
 numbers removed from the entry's mapped reaction's product side, and its first
-step is `chemchi propose partners/A partners/B --enumerate --product
+step is `chemchi pot propose partners/A partners/B --enumerate --product
 'PRODUCT' --out candidates.json`, which writes the Candidates that make it.
 The set inference is therefore measured on its own, and the record carries the
 given-product funnel and stages beside the headline's, labelled; an outcome's
@@ -604,10 +604,10 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 
 `--given explore` runs the exploration line, which is given the partners and
 nothing else: one run per reactant pair, at the entry's own solvent, with
-`chemchi propose partners/A partners/B --enumerate` at the default 2/2/5
-bounds and no Search region, then `chemchi explore --plan --solvent S`,
-`--ceiling 1000` (a ceiling no reference barrier reaches, so the line measures what the grids find, not the default 150) and `--ts`. A one-molecule
-pair is given one partner, `chemchi propose partners/A --enumerate`, and runs
+`chemchi pot propose partners/A partners/B --enumerate` at the default 2/2/5
+bounds and no Search region, then `chemchi pot plan --solvent S`,
+`--ceiling 1000` (a ceiling no reference barrier reaches, so the line measures what the grids find, not the default 150) and `pot ts`. A one-molecule
+pair is given one partner, `chemchi pot propose partners/A --enumerate`, and runs
 the same tiers from its own conformers. Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's
 reference CGR; its CPU time is the sum of the jobs' run times. Its record

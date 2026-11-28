@@ -69,7 +69,7 @@ ORCA is free for academic and private use only; [docs/licence-and-scope.md](docs
 
 YARP and Chemoton explore reaction networks: from reactants they enumerate and
 evaluate many elementary steps, Chemoton with a database and calculators of its
-own. chemchi separates the inner step from the outer strategy: `explore` runs
+own. chemchi separates the inner step from the outer strategy: `pot` runs
 one deterministic, inspectable single-step search (one molecule or two partners,
 deduplicated by Driver set) on the ORCA, xtb and CREST you installed, while the
 person and their agent frame the flask, steer multi-step branching across

@@ -77,11 +77,11 @@ def test_propose_enumerate_defaults_to_reactive_region_with_all_atoms_override()
         # Default --enumerate scopes to reactive sites and prints the region line.
         out_scoped = root / "scoped.json"
         code_s, doc_s, err_s = run_json([
-            "--root", str(root), "propose", "partners/A", "partners/B",
+            "--root", str(root), "pot", "propose", "partners/A", "partners/B",
             "--enumerate", "--max-break", "2", "--out", str(out_scoped),
         ])
         code_st, txt_s, _ = run_chemchi([
-            "--root", str(root), "propose", "partners/A", "partners/B",
+            "--root", str(root), "pot", "propose", "partners/A", "partners/B",
             "--enumerate", "--max-break", "2", "--out", str(root / "scoped2.json"),
         ])
         n_scoped = len((doc_s or {}).get("candidates", {}).get("candidates", []))
@@ -95,7 +95,7 @@ def test_propose_enumerate_defaults_to_reactive_region_with_all_atoms_override()
         # --all-atoms widens back to the full space.
         out_all = root / "all.json"
         code_a, doc_a, err_a = run_json([
-            "--root", str(root), "propose", "partners/A", "partners/B",
+            "--root", str(root), "pot", "propose", "partners/A", "partners/B",
             "--enumerate", "--max-break", "2", "--all-atoms", "--out", str(out_all),
         ])
         n_all = len((doc_a or {}).get("candidates", {}).get("candidates", []))
@@ -106,7 +106,7 @@ def test_propose_enumerate_defaults_to_reactive_region_with_all_atoms_override()
 
         # --all-atoms cannot be combined with --atoms.
         code_bad, _, err_bad = run_chemchi([
-            "--root", str(root), "propose", "partners/A", "partners/B",
+            "--root", str(root), "pot", "propose", "partners/A", "partners/B",
             "--enumerate", "--all-atoms", "--atoms", "a0", "b0",
         ])
         check("--all-atoms with --atoms exits 2",

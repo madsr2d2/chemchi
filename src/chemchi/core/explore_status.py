@@ -587,7 +587,7 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
     started = any((tree / "scans").glob("*/scan/job.out"))
     if not groups["reactions"]:
         if scans and not started and not saddles:
-            lines += ["No scan has run yet. Run `chemchi explore FOLDER --ts` "
+            lines += ["No scan has run yet. Run `chemchi pot ts FOLDER` "
                       "to start the planned scans.", ""]
         else:
             lines += ["No reaction was found.", ""]
@@ -788,7 +788,7 @@ def removed_chain_folder(tree: Path | str) -> str | None:
     """The first job folder the removed chain left under `tree`, or None,
     and None when `tree` holds a `plan.json`, which the status read judges.
 
-    `explore --status` refuses such a folder rather than print a plan it does
+    `pot status` refuses such a folder rather than print a plan it does
     not have: the chain that made it (the Aligned EC, the push, the Target
     complex and the NEB-TS) is gone, so its jobs are not this route's."""
     tree = Path(tree)

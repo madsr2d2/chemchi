@@ -660,7 +660,7 @@ def add_to_campaign(campaign_dir: Path | str, root: Path | str,
     root_path = Path(root)
     manifest = cmanifest.read_manifest(camp)
     if not members and edge is None:
-        raise CampaignError("campaign add requires at least one MEMBER or --edge")
+        raise CampaignError("pot add requires at least one MEMBER or --edge")
 
     new_members: list[Member] = []
     new_edges: list[PrepEdge] = []

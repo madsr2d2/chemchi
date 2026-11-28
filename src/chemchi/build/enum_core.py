@@ -1,5 +1,5 @@
 """The Bond-change sets one or two partners could undergo: the enumeration
-behind `chemchi propose --enumerate`.
+behind `chemchi pot propose --enumerate`.
 
 Every combination of formed and broken bonds within the person's bounds is
 generated. Two partners must form at least one bond between them; one partner
@@ -20,7 +20,7 @@ SMILES, its formal charge and its unpaired electrons, which the enumeration's
 no-change rule compares. The partners' total charge is the sum their SMILES
 state, since a set file holds no charge.
 
-RDKit is imported at module level: only `chemchi propose --enumerate` imports
+RDKit is imported at module level: only `chemchi pot propose --enumerate` imports
 this module, which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations

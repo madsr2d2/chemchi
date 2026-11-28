@@ -629,7 +629,7 @@ A verified First step with a finite stored height, numbered from 1 by that
 height (ties by the barrier the table shows, then the TS energy, then the grid
 name). The number is its `ts`: `ts/1` is the lowest, a relative link
 `../scans/<scan>` in the Reaction folder's `ts/` beside `ts/index.json`, and the
-`ranked` list of `explore --status`. Later steps, Not connected, unverified,
+`ranked` list of a step's `pot status`. Later steps, Not connected, unverified,
 H-atom-lost and no-change saddles are listed in the index but take no number.
 _Avoid_: rank (a Candidate's), global saddle order
 
@@ -771,12 +771,13 @@ _Avoid_: concentration correction
 **Pot**:
 A named reaction study directory holding a `pot.toml` manifest (reading an
 existing `campaign.toml` transparently for backwards compatibility). A Pot is
-the unified outer loop for both single-generation exploration (a one-step Pot)
-and multi-generation mechanism search: it records optional `[conditions]`, an
-optional Target, read-only member folders (explore Reaction folders and CREST
+the one exploration interface, for a single step (a one-step Pot) and for a
+multi-step mechanism search: it records optional `[conditions]`, an optional
+Target, read-only member folders (its steps, each a Reaction folder, and CREST
 state or supplied jobs), and typed preparation edges linking species across
-generations. Managed via `chemchi pot` (`chemchi explore` and
-`chemchi campaign` remain thin backwards-compatible aliases).
+steps. Managed via `chemchi pot`: `pot propose` writes a step's Candidates and
+registers the step in the Pot above it, and `pot plan`, `pot ts`, `pot species`
+and `pot status` run and read one step.
 _Avoid_: workspace, project, session
 
 **Conditions**:

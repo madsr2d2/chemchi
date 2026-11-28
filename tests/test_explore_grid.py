@@ -315,7 +315,7 @@ def test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling():
 # --------------------------------------------------------------------------
 def _plan_json(root, folder, standins, xtb, *extra):
     return run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), "--plan", "--solvent", "none",
+                     "pot", "plan", str(folder), "--solvent", "none",
                      "--orca", str(standins["orca"]),
                      "--xtb", str(xtb), "--crest", str(standins["crest"]),
                      "--cores", "1", *extra])
@@ -1099,7 +1099,7 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
             (folder / "scans" / name / "grid.json").read_text())
         code_s, status, err_s = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         facts = (status or {}).get("grids") or [{}]
         check("grid.json keeps guess 1's keys and lists every guess",
               code == 0 and record["guess"] == [5, 1]
@@ -1129,8 +1129,7 @@ def _stop_route_in_attempt_two(root, folder, standins, xtb, sleep_marker):
          "import sys; from chemchi.cli import main; "
          "sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime",
-         "--no-cache", "explore", str(folder), "--ts",
-         "--orca", str(standins["orca"]), "--xtb", str(xtb),
+         "--no-cache", "pot", "ts", str(folder), "--orca", str(standins["orca"]), "--xtb", str(xtb),
          "--crest", str(standins["crest"]), "--cores", "1"],
         env=child_environment(), start_new_session=True,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -1257,7 +1256,7 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
               f"{record['computed']} of {full}")
         code, doc, err = run_json(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
-             "explore", str(folder), "--status"])
+             "pot", "status", str(folder)])
         facts = (doc or {}).get("grids") or []
         check("--status reports the same counts",
               code == 0 and facts and facts[0]["computed"] == 2 * inner
@@ -1342,7 +1341,7 @@ def test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it():
         text = (out + err).strip()
         check("--ts refuses the schema-6 plan and names --plan",
               code == 2 and "plan.json is schema 6, not 8" in text
-              and "--plan" in text, f"{code} {text[-400:]}")
+              and "pot plan" in text, f"{code} {text[-400:]}")
         check("--ts leaves the old plan in place",
               path.read_text() == before, f"{path.read_text()[:100]}")
         with _route_env(root, folder, root / "prepared"):
@@ -1624,7 +1623,7 @@ def test_a_grid_whose_xtb_failed_reads_job_failed():
             (folder / "scans" / name / "grid.json").read_text())
         code_s, status, err_s = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
         check("grid.json records the failed scan",
               record.get("failed") is True and record.get("failure"),
@@ -1677,8 +1676,7 @@ def test_a_sigterm_during_a_two_axis_grid_ends_the_route():
                  "import sys; from chemchi.cli import main; "
                  "sys.exit(main(sys.argv[1:]))",
                  "--root", str(root), "--liveness", "mtime", "--no-cache",
-                 "explore", str(folder), "--ts",
-                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                 "pot", "ts", str(folder), "--orca", str(standins["orca"]), "--xtb", str(xtb),
                  "--crest", str(standins["crest"]), "--cores", "2"],
                 env=child_environment(), start_new_session=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -1881,7 +1879,7 @@ def test_the_funnel_counts_distinct_ordered_driver_lists():
         folder, plan, standins, xtb, (first, second) = _two_start_folder(root)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         funnel = (status or {}).get("funnel") or {}
         coordinates = {tuple(tuple(pair) for pair in grid["drivers"])
                        for grid in plan["grids"]}
@@ -1921,7 +1919,7 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
               and record["not_computed"] > 0, f"{code} {record}")
         code_s, status, err_s = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
         check("--status reads above the ceiling: the stop is a barrier, "
               "never no peak and never barrierless",
@@ -1942,7 +1940,7 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
         (folder / "scans" / name / "grid.json").write_text(json.dumps(record))
         _code_n, status_n, _err_n = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         stage_n = (status_n or {}).get("candidates", [{}])[0].get("stage")
         check("a grid with no E_stop is never read as stopped early",
               stage_n == "no peak", f"{stage_n}")
@@ -1998,7 +1996,7 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
         _finish_scan(folder, second)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
         check("start 1 finished with start 0 unfinished reads grids waiting",
               code == 0 and stage == "grids waiting",
@@ -2007,7 +2005,7 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
         _finish_scan(folder, first)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
         check("both finished with no peak reads no peak",
               code == 0 and stage == "no peak",
@@ -2018,7 +2016,7 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
         (folder / "scans" / second_name / "grid.json").unlink()
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
         second_fact = next(
             (g for g in (status or {}).get("grids") or []
@@ -2032,7 +2030,7 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
         (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "explore", str(folder), "--status"])
+            "pot", "status", str(folder)])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
         check("without a ceiling, an unfinished second grid still reads waiting",
               code == 0 and stage == "grids waiting",
@@ -2562,7 +2560,7 @@ def test_a_plan_grids_one_candidate_per_driver_set():
               "(--every-candidate grids each)" in out,
               f"{code} {out[-500:]} {err[-200:]}")
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                                   "explore", str(folder), "--status"])
+                                   "pot", "status", str(folder)])
         rows = {row["rank"]: row for row in (doc or {}).get("candidates") or []}
         check("--status reads the other Candidate as same Drivers as c1",
               code == 0 and rows.get(2, {}).get("stage") == "same Drivers as c1"
@@ -2580,8 +2578,9 @@ def test_a_plan_grids_one_candidate_per_driver_set():
               and doc["driver_sets"]["every_candidate"] is True,
               f"{code} {doc and doc.get('driver_sets')} {err[-300:]}")
         code, out, err = explore_route(root, folder, "--status", "--every-candidate")
-        check("--every-candidate is refused outside --plan",
-              code == 2 and "--every-candidate needs --plan" in err, f"{code} {err[-200:]}")
+        check("--every-candidate is refused outside pot plan",
+              code == 2 and "unrecognized arguments: --every-candidate" in err,
+              f"{code} {err[-200:]}")
 
 
 def _driver_document(broken_second):

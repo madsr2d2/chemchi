@@ -1,14 +1,14 @@
-"""`chemchi explore`: one tier of a Reaction folder's exploration, or where
-the folder stands.
+"""One step of a pot: the tier `chemchi pot plan`, `pot ts`, `pot species`
+or `pot status DIR STEP` runs on a Reaction folder.
 
-A Reaction folder is the folder `chemchi propose --enumerate` wrote its
-`candidates.json` into. This command runs one tier per call and never a tier
-it was not asked for; the tiers' own jobs are its state, so a call resumes
-what a cut one left.
+A Reaction folder is the folder `chemchi pot propose --enumerate` wrote its
+`candidates.json` into. One call runs one tier and never a tier it was not
+asked for; the tiers' own jobs are its state, so a call resumes what a cut
+one left.
 
-`--plan` chooses the solvent, builds the Start pool, makes `reference.json`
-and plans the route; `--ts` runs the planned work; `--status` prints the
-folder's counts.
+The plan chooses the solvent, builds the Start pool, makes `reference.json`
+and plans the route; the TS search runs the planned work; the status prints
+the folder's counts, one row per Candidate.
 
 The work of each tier lives in the exploration's core: the plan in
 `core/explore_plan.py`, the route in `core/explore_route.py` and
@@ -18,7 +18,6 @@ renders its report.
 """
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,124 +34,15 @@ from ...core import explore_status as exstatus
 from ...core.candidates import Candidates, as_candidates
 from ...core.explore_drivers import SAME_DRIVERS
 from ...core.explore_session import ExploreRequest
-from ._shared import Answer, Command, Result, UsageError, output, read_common, Kind
+from ._shared import Answer, UsageError
 
-NAME = "explore"
-HELP = "run one tier of a Reaction folder's exploration, or report where it stands"
-EXAMPLE = "chemchi explore reaction --plan --solvent water"
-
-# `explore --status --json` has its own schema, apart from the outer one every
+# A step's `pot status --json` has its own schema, apart from the outer one every
 # command carries: 2 added `candidates`, one row per Candidate; 3 reads every
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
 # scans, saddles, funnel and reactions, and pins the route row keys; 5 adds
 # `notes`, the scans whose held frame fell back to the pose; 9 renames the
 # plan's and the funnel's `poses` to `aligned` and adds the plan's `strained`.
 STATUS_SCHEMA = 9
-
-
-def add_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument("folder", metavar="REACTION_FOLDER",
-                   help="the folder holding candidates.json")
-    tier = p.add_mutually_exclusive_group()
-    tier.add_argument("--status", action="store_true",
-                      help="print where the folder stands: the Candidates with "
-                           "something to report (--all for every row)")
-    tier.add_argument("--species", action="store_true",
-                      help="print the distinct verified species and reaction "
-                           "edges found in the folder")
-    tier.add_argument("--plan", action="store_true",
-                      help="run the conformer search, the reference and, for two "
-                           "partners, build each Candidate's Aligned ECs, then plan "
-                           "the Coordinate grids; a one-molecule plan uses its "
-                           "conformers as the Start pool, or the search --pool "
-                           "names; starts no ORCA job")
-    tier.add_argument("--push", action="store_true", help=argparse.SUPPRESS)
-    tier.add_argument("--ts", action="store_true",
-                      help="run the planned work, both OptTS stages, the gate, "
-                           "the merge and one IRC per saddle")
-    p.add_argument("--all", action="store_true",
-                   help="with --status: print every Candidate's row, not only the "
-                        "findings")
-    p.add_argument("--solvent", metavar="NAME",
-                   help="with --plan: an ALPB solvent, or 'none' for gas phase; "
-                        "the first plan must name it, and later plans read it "
-                        "from plan.json")
-    p.add_argument("--ceiling", type=float, metavar="KJ",
-                   help="with --plan or --ts: the highest barrier in kJ/mol the "
-                        "search looks for; a TS guess more than 100 kJ/mol above "
-                        "it starts no OptTS (default: 150)")
-    p.add_argument("--starts", type=int, metavar="N",
-                   help="how many starts the plan grids and the TS search take for "
-                        "each Candidate: Aligned ECs from that many conformer pairs "
-                        "of two partners, pool members of one molecule (default: 2, "
-                        "or 3 for one molecule), stored in candidates.json")
-    p.add_argument("--every-candidate", action="store_true",
-                   help="with --plan: grid every Candidate, not one Candidate per "
-                        "Driver set (the Candidate that breaks the weakest bonds)")
-    p.add_argument("--pool", action="append", metavar="DIR|PARTNER=DIR",
-                   help="with --plan: use a finished conformer search's conformers "
-                        "as the Start pool instead of running one; a one-molecule "
-                        "plan takes DIR, a two-partner one A=DIR or B=DIR "
-                        "(repeatable). The search is copied in and named as supplied, "
-                        "so no --crest-ok is asked and no CREST is needed")
-    p.add_argument("--crest-ok", action="append", metavar="A|B|all",
-                   help="with --plan or --ts: consent to run this conformer "
-                        "search (repeatable): A, B or all; a one-molecule folder "
-                        "has only A")
-    p.add_argument("--crest-floor", type=int, metavar="N",
-                   help="with --plan or --ts: the fewest conformers a "
-                        "conformer search must hold")
-    p.add_argument("--refresh-crest", action="append", metavar="A|B|all",
-                   help="with --plan or --ts: re-run this conformer search, "
-                        "keeping the old one as crest/<name>.<n> (repeatable); a "
-                        "one-molecule folder has only A")
-    p.add_argument("--no-irc", action="store_true",
-                   help="with --ts: run both OptTS stages and stop at the merge, "
-                        "marking its saddles unverified")
-    p.add_argument("--no-early-stop", action="store_true",
-                   help="with --ts: run every planned grid and every start "
-                        "without adaptive wave stopping or conditional extra "
-                        "starts (default skips extra starts when start 0 has "
-                        "no peak or lies above the ceiling and stops after a "
-                        "dry streak with no new low first-step basin)")
-    p.add_argument("--orca", metavar="PATH",
-                   help="the ORCA binary (default: $CHEMCHI_ORCA, or the env "
-                        "file, else orca on PATH)")
-    p.add_argument("--xtb", metavar="PATH",
-                   help="the xtb binary (default: $CHEMCHI_XTB, or the env file, "
-                        "else xtb on PATH)")
-    p.add_argument("--crest", metavar="PATH",
-                   help="the CREST binary (default: $CHEMCHI_CREST, or the env "
-                        "file, else crest on PATH)")
-    p.add_argument("--cores", type=int, metavar="N",
-                   help="physical cores to divide between the single-core xtb "
-                        "processes (default: the machine's)")
-    output(p)
-
-
-def _read(args) -> ExploreRequest:
-    """The command line as the request a tier runs with."""
-    if not (args.plan or args.ts or args.status or args.species or args.push):
-        raise UsageError(
-            "one of the arguments --status --species --plan --ts is required")
-    common = read_common(args)
-    return ExploreRequest(root=common.root, liveness=common.liveness,
-                             quiet_after=common.quiet_after,
-                             no_cache=common.no_cache,
-                             folder=args.folder,
-                             status=args.status, all_rows=args.all,
-                             plan=args.plan, push=args.push, ts=args.ts,
-                             no_irc=args.no_irc,
-                             no_early_stop=args.no_early_stop,
-                             species=args.species,
-                             solvent=args.solvent,
-                             ceiling=args.ceiling, starts=args.starts,
-                             every_candidate=args.every_candidate,
-                             pool=args.pool, crest_ok=args.crest_ok,
-                             crest_floor=args.crest_floor,
-                             refresh_crest=args.refresh_crest,
-                             orca=args.orca, xtb=args.xtb, crest=args.crest,
-                             cores=args.cores)
 
 
 def _ts_text(row: dict) -> str:
@@ -180,7 +70,7 @@ def _status_is_finding(row: dict) -> bool:
 
 
 def _grid_status_line(grid: dict) -> str:
-    """One grid's text line in `explore --status`."""
+    """One grid's text line in a step's `pot status`."""
     if grid.get("skipped"):
         return f"grid {grid['name']}: skipped (start 0 above ceiling or no peak)"
     if grid.get("guess") is not None:
@@ -271,8 +161,8 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
             lines.append(f"note: {note}")
         append_rows()
         return lines
-    lines.append("plan: not run: run --plan --solvent NAME for the pool, "
-                 "reference and plan")
+    lines.append("plan: not run: run `chemchi pot plan --solvent NAME` for "
+                 "the pool, reference and plan")
     append_rows()
     return lines
 
@@ -335,49 +225,20 @@ def _ceiling_kj(document: Candidates | dict):
 
 @dataclass(frozen=True)
 class ExploreAnswer(Answer):
-    """`explore`'s answer: one tier's report, as a document and as lines; the
+    """A step action's answer: one tier's report, as a document and as lines; the
     status prints capped, every other tier whole."""
     uncapped: bool = True
 
 
-def _render(answer: ExploreAnswer) -> Result:
-    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
-                  kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED)
-
-
-def _refuse_misplaced(flags: ExploreRequest) -> None:
-    """Refuse a flag given to a tier that does not read it."""
-    for flag, given in (("--starts", flags.starts is not None),
-                        ("--ceiling", flags.ceiling is not None),
-                        ("--refresh-crest", flags.refresh_crest is not None),
-                        ("--crest-floor", flags.crest_floor is not None),
-                        ("--crest-ok", flags.crest_ok is not None)):
-        if given and not (flags.plan or flags.ts):
-            raise UsageError(f"{flag} needs --plan or --ts")
-    if flags.every_candidate and not flags.plan:
-        raise UsageError("--every-candidate needs --plan")
-    if flags.pool:
-        if flags.ts:
-            raise UsageError(
-                "explore --ts: --pool rebuilds the plan; run --plan --pool "
-                "DIR (or A=DIR / B=DIR) first")
-        if not flags.plan:
-            raise UsageError("--pool needs --plan")
-    if flags.no_irc and not flags.ts:
-        raise UsageError("--no-irc needs --ts")
-    if flags.no_early_stop and not flags.ts:
-        raise UsageError("--no-early-stop needs --ts")
-
-
 def _species_answer(folder: Path, document: Candidates) -> ExploreAnswer:
-    """Read-only `--species` answer for one Reaction folder."""
+    """Read-only `pot species` answer for one Reaction folder."""
     removed = exstatus.removed_chain_folder(folder)
     if removed is not None:
         raise UsageError(
-            f"explore --species: {removed} was made by the removed route "
+            f"pot species: {removed} was made by the removed route "
             "(the Aligned EC, push, Target complex and NEB-TS chain), "
             "which chemchi no longer reads: start a new exploration "
-            "folder with --plan --solvent, then --ts")
+            "folder with `pot plan --solvent`, then `pot ts`")
     try:
         summary = exnetwork.species_summary_for(folder, document, strict=True)
     except exshared.StatusRecordError as exc:
@@ -389,14 +250,14 @@ def _species_answer(folder: Path, document: Candidates) -> ExploreAnswer:
 
 def _status_answer(folder: Path, document: Candidates,
                    show_all: bool) -> ExploreAnswer:
-    """Read-only `--status` answer for one Reaction folder."""
+    """Read-only step `pot status` answer for one Reaction folder."""
     removed = exstatus.removed_chain_folder(folder)
     if removed is not None:
         raise UsageError(
-            f"explore --status: {removed} was made by the removed route "
+            f"pot status: {removed} was made by the removed route "
             "(the Aligned EC, push, Target complex and NEB-TS chain), "
             "which chemchi no longer reads: start a new exploration "
-            "folder with --plan --solvent, then --ts")
+            "folder with `pot plan --solvent`, then `pot ts`")
     try:
         counts = exstatus.read_status(folder, document, strict=True)
     except exshared.StatusRecordError as exc:
@@ -408,15 +269,11 @@ def _status_answer(folder: Path, document: Candidates,
                          lines=lines, uncapped=False)
 
 
-def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
+def run_step(flags: ExploreRequest) -> ExploreAnswer:
     """Run the tier the request asks for: the plan, the TS search, or a
     report of where the folder stands."""
     chain.reset_children()
     try:
-        if flags.push:
-            raise UsageError("explore --push is gone: run --plan, then --ts")
-        if flags.all_rows and not flags.status:
-            raise UsageError("--all needs --status")
         document = exsession.read_document(flags)
         try:
             explanning.refuse_unknown_sets(flags.folder)
@@ -425,22 +282,16 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
         path = Path(flags.folder) / "candidates.json"
         if flags.crest_floor is not None and flags.crest_floor < 1:
             raise UsageError("--crest-floor takes at least 1")
-        _refuse_misplaced(flags)
-        if flags.solvent is not None and not flags.plan:
-            raise UsageError("--solvent applies to --plan: --ts, --status and "
-                             "--species read it from plan.json")
         tier = ("plan" if flags.plan else "ts" if flags.ts
                 else "species" if flags.species else "status")
-        if flags.plan or flags.ts or flags.status or flags.species:
-            problem = exrecords.unsupported_tree(
-                flags.folder, plan_older_ok=not (flags.status or flags.species))
-            if problem is not None:
-                raise UsageError(f"explore --{tier}: {problem}: "
-                                 f"{exrecords.FRESH_FOLDER}")
+        problem = exrecords.unsupported_tree(
+            flags.folder, plan_older_ok=not (flags.status or flags.species))
+        if problem is not None:
+            raise UsageError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")
         owner = exroute.folder_owner(path.parent)
         if not (flags.status or flags.species) and owner is not None:
-            who = "a --plan" if owner == "plan" else "another --ts"
-            raise UsageError(f"explore: {who} is running on {path.parent}; "
+            who = "a pot plan" if owner == "plan" else "another pot ts"
+            raise UsageError(f"pot {tier}: {who} is running on {path.parent}; "
                              "wait for it, or stop it, before running a tier "
                              "that writes")
         if flags.starts is not None:
@@ -463,13 +314,3 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
                              lines=lines)
     except exshared.ExploreError as exc:
         raise UsageError(str(exc)) from None
-
-
-def handler(args: argparse.Namespace) -> Result:
-    """Run the tier the command line asks for: the plan, the TS search, or a
-    report of where the folder stands."""
-    return _render(explore_tier(_read(args)))
-
-
-COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler,
-                  remote_refused=True)

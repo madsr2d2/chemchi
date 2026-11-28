@@ -55,9 +55,9 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
-command, except `explore --status`: its document carries its own `schema`,
+command, except a step's `pot status`: its document carries its own `schema`,
 currently 9. Schema 2 added `candidates`, one row per Candidate; schema 3
-reads every energy `explore` reports in kJ/mol, where schema 2 reported them
+reads every energy a step reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
 `saddles`, `ts` and `imaginary_modes`; schema 5 adds `notes`, the scans whose
@@ -73,9 +73,9 @@ ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `compu
 Aligned ECs the plan holds (0 for one molecule, whose starts are its
 conformers), and adds the plan's `strained`. A Candidate row's `stage` reads
 `same Drivers as c<N>` when the plan gridded c<N> for its Driver set instead of it
-(ADR 0071). `explore --plan --json` carries `driver_sets`: `candidates`, `gridded`,
-`same_drivers`, `images` and `every_candidate`. `explore --plan`
-and `--ts` also write
+(ADR 0071). `pot plan --json` carries `driver_sets`: `candidates`, `gridded`,
+`same_drivers`, `images` and `every_candidate`. `pot plan`
+and `pot ts` also write
 `ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
 same projection (`schema`, `ranked`, `later_step`, `not_connected`,
 `unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
@@ -133,25 +133,25 @@ the product screen's record (top-level `open_shell`, each partner's
 `energy_kj`, and each Candidate's `screen`); schema 5 dropped `poses` and
 `conformers` from the consent lists, since an exploration no longer docks; and
 schemas 2 to 5 are still read, with a schema-3 file's screen keys and an older
-file's two consent names ignored. `explore --plan` and a planning `--ts` print it as a `consent:`
+file's two consent names ignored. `pot plan` and a planning `pot ts` print it as a `consent:`
 line and return it under `consent`, which is `null` for the invocation that
 read a schema-2 file. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
 donor's hydrogen sits on, else `null`) and its sorted `region_atoms`, the
-heavy atoms a Search region must mark for that site to react. `propose
+heavy atoms a Search region must mark for that site to react. `pot propose
 --enumerate --atoms` with a region that admits no Candidate returns `widen`,
 one `{"atom": "b0", "candidates": N}` row per heavy atom whose addition admits
 a Candidate, and `[]` otherwise. `view --json` carries `as_region`, the string
 `--atoms a0 a2` for the current selection inside a reaction folder's partner,
 else `null`.
 
-`explore --plan`, `--ts` and `--status` refuse a folder an older version
+`pot plan`, `pot ts` and a step's `pot status` refuse a folder an older version
 planned, before they write or start anything: a `dock/g<N>` or `dock/h<N>`
 entry, or a `pool.json` or `plan.json` of another schema or
 one that is malformed or unreadable, is named and the message ends `rerun the
 plan in a fresh folder`. A `plan.json` of an older schema is the one
-exception for `--plan`, which replaces it with grids, and for `--ts`, which
-exits 2 and names `explore FOLDER --plan`; `--ts` never replans by itself.
-`--status` reads no older plan: it exits 2 naming the plan's schema and ends
+exception for `pot plan`, which replaces it with grids, and for `pot ts`, which
+exits 2 and names `pot plan FOLDER`; `pot ts` never replans by itself.
+`pot status` reads no older plan: it exits 2 naming the plan's schema and ends
 `rerun the plan in a fresh folder`. A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an

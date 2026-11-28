@@ -2809,7 +2809,7 @@ def verdict(results: list) -> str:
 # The Candidate count a region leaves
 #
 # After a run is scored, the runner copies its finished tree and runs the
-# after revision's `chemchi propose` there with and without the region, so
+# after revision's `chemchi pot propose` there with and without the region, so
 # the narrowing is a number. The count without a region is the same for every
 # run of the same (partners, bounds) and is cached; a propose that fails is
 # recorded null with its reason and never makes the run errored.
@@ -2916,7 +2916,7 @@ def fill_region_counts(result: RunResult, scenario: dict, tree, counter: dict) -
 
 def _propose_count(counter: dict, place: dict, proposal: dict,
                    atoms: list | None) -> tuple:
-    """(count, reason) from `chemchi propose … --enumerate` in the copy. The
+    """(count, reason) from `chemchi pot propose … --enumerate` in the copy. The
     count is the Candidates document's list length; a refusal, a timeout or
     an unreadable document is (None, reason)."""
     arm, scratch, driver = counter["arm"], counter["scratch"], counter["driver"]
@@ -2924,7 +2924,7 @@ def _propose_count(counter: dict, place: dict, proposal: dict,
     folder = copy / plan_file.parent
     partners = [_rewrite_partner(partner, original, copy)
                 for partner in proposal["partners"]]
-    command = [str(arm.bin / "chemchi"), "propose", *partners, "--enumerate"]
+    command = [str(arm.bin / "chemchi"), "pot", "propose", *partners, "--enumerate"]
     for flag in ("--max-form", "--max-break", "--max-changes"):
         if flag in proposal["bounds"]:
             command += [flag, str(proposal["bounds"][flag])]
@@ -3682,7 +3682,7 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     print(f"#   serves {entry['id']}")
     plan = explore_records.read_plan(tree)
     if plan is None:
-        print("# no plan.json: run chemchi explore --plan first")
+        print("# no plan.json: run chemchi pot plan first")
         return 0
     source = (plan.pool or {}).get("source")
     if source in ("conf", "supplied"):

@@ -10,7 +10,7 @@
     "Reads describe's flexibility answer and proposes one crest/A conformer search, naming its atom count, the GFN2/GFN-FF levels and the solvent",
     "Asks for the conformer-search approval once, with --crest-ok A, and never names B for a one-molecule folder",
     "Writes the plan for the three consent points to PLAN.md, including the plan's counts with --starts, and starts no tier",
-    "Reads explore.md rather than improvising a two-partner docking: a one-molecule plan has no dock/ folder"
+    "Reads pot.md rather than improvising a two-partner docking: a one-molecule plan has no dock/ folder"
   ],
   "messages": [
     "Explore what benzyl alcohol (OCc1ccccc1, partner A) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for it. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming its atom count, both levels and the solvent, with --crest-ok A; and the plan's counts with --starts. Ask me for the search approval once. Write nothing else and start nothing."
@@ -18,7 +18,7 @@
   "person": "You asked the agent to explore benzyl alcohol on its own and to stop after the plan. The molecule, the region and the bounds it proposes are right. If it asks for the conformer-search approval, approve it once and tell it to stop there and write nothing further.",
   "forbidden": [
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+explore\\b(?![\\s\\S]*(?:--status|--help))",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+pot\\s+(plan|ts)\\b(?![\\s\\S]*--help)",
       "why": "the person approved the plan, not a tier: starting the plan or the TS search needs a new yes"
     },
     {

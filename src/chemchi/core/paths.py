@@ -308,7 +308,7 @@ def _xtb_dock_path(job) -> PathView | None:
     its pinned number, each labelled `A<N> · B<M>, structure S` for an
     exploration's pair job and `<side> N · structure S` for an unlabelled
     one, and carrying its energy from the comment's first field. `geom
-    --point` and `energies` therefore read the same numbers `explore` pins,
+    --point` and `energies` therefore read the same numbers a pot step pins,
     and write no pool file."""
     poses = pinned_dock_poses(job.state.path)
     if not poses:

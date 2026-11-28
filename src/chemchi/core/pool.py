@@ -2,7 +2,7 @@
 shortlist.
 
 A one-molecule exploration starts every Candidate from a pool of its own
-conformers, and `propose --resolve` reads docked poses the same way.
+conformers, and `pot propose --resolve` reads docked poses the same way.
 This module holds the three rules over plain data and the standard library,
 so the CLI and the chain read the pool the same way:
 
@@ -13,7 +13,7 @@ so the CLI and the chain read the pool the same way:
   are every distance inside it, since there is no partner-to-partner contact.
 * **The scoring function.** A pose's score is the sum of the distances of
   every bond the set forms, a bond inside a partner included, with the set
-  mapped onto the pose's atoms by the symmetry choice `propose --resolve`
+  mapped onto the pose's atoms by the symmetry choice `pot propose --resolve`
   makes: the mapping that puts the forming pairs closest.
 * **The shortlist.** The `count` closest distinct poses by that score, ties
   to the lower energy. `count` is the run's starts: 2 by default for two
@@ -198,7 +198,7 @@ def _contacts(document, atoms, found: list) -> tuple:
 
 def resolve(document: BondSet | dict, atoms: list,
             bonds: list | set | None = None) -> Resolved | None:
-    """The set mapped onto `atoms` by the symmetry choice `propose --resolve`
+    """The set mapped onto `atoms` by the symmetry choice `pot propose --resolve`
     makes: the one that puts the set's forming pairs closest, counting a bond
     formed inside a partner as well as one between partners. None when the
     atoms are not the two partners' complex at all.

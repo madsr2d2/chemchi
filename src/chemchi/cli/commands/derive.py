@@ -643,7 +643,7 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list | None:  # 
         raise UsageError(str(exc)) from None
     if document.resolved is None:
         raise UsageError(f"{args.from_set} is a partner set: resolve it with "
-                         "`propose --resolve` first")
+                         "`pot propose --resolve` first")
     _resolved_is_the_source(opts, document, atoms)
     elements = [atom[0] for atom in atoms]
     target = bondset.constraints(document, args.stage, elements)

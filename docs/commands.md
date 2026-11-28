@@ -59,13 +59,8 @@ positional arguments:
     connectivity        the bonds a run formed and broke
     describe            what one structure is: constitution, perception, sites and
                         warnings
-    propose             write a reaction's Bond-change set
-    pot                 manage a reaction pot, its conditions, single-step explorations,
-                        and routes
-    explore             run one tier of a Reaction folder's exploration, or report where
-                        it stands
-    campaign            compose explore folders into a multi-step campaign and query
-                        minimax routes
+    pot                 explore a reaction: propose, plan and search one step, and
+                        manage a multi-step pot
     changes             the bonds between two jobs' geometries, against a planned set
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
@@ -1012,64 +1007,6 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `chemchi propose`
-
-```
-usage: chemchi propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache]
-                       [--mapped REACTION | --product SMILES | --resolve EC_JOB]
-                       [--enumerate] [--pick N] [--candidates FILE] [--max-form N]
-                       [--max-break N] [--max-changes N] [--atoms ATOM [ATOM ...]]
-                       [--all-atoms] [--catalyst PARTNER] [--set FILE] [--out FILE]
-                       [--json] [--max-lines N]
-                       [PARTNER ...]
-
-write a reaction's Bond-change set
-
-example: chemchi propose partners/A partners/B --mapped '[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]'
-
-positional arguments:
-  PARTNER               the two partner jobs, A then B; one partner with --enumerate
-                        runs the molecule's own reactions
-
-options:
-  -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
-  --liveness {auto,process,slurm,mtime}
-                        how a job is known to be running (default: auto)
-  --quiet-after S       seconds without output before a job of unknown liveness is
-                        called quiet (default: 1800)
-  --no-cache            parse every output from scratch; neither read nor write the
-                        state cache
-  --mapped REACTION     an atom-mapped reaction SMILES: the reactant molecules, '>>',
-                        the product molecules; every atom mapped
-  --product SMILES      the product the step makes: the smallest Bond-change set that
-                        explains it, up to --max-changes
-  --resolve EC_JOB      write the set resolved onto an encounter complex's atoms,
-                        choosing the nearest of its symmetry-equivalent atoms
-  --enumerate           enumerate every Bond-change set the pair could undergo within
-                        the bounds and write them as ranked Candidates
-  --pick N              write Candidate N of the Candidates file as a set file
-  --candidates FILE     with --pick: the Candidates file to read (default:
-                        candidates.json)
-  --max-form N          with --enumerate: the most bonds a set forms (default: 2)
-  --max-break N         with --enumerate: the most bonds a set breaks (default: 3)
-  --max-changes N       with --enumerate: the most bonds a set changes in all (default:
-                        5)
-  --atoms ATOM [ATOM ...]
-                        with --enumerate: the Search region, the atoms whose bonds may
-                        change, each a partner letter and a 0-based atom such as a3 b5
-  --all-atoms           with --enumerate: search every atom instead of scoping to
-                        describe's reactive sites
-  --catalyst PARTNER    with --enumerate on two partners: partner acting as catalyst (A,
-                        B, or 'none' to disable auto-detection of small protic shuttles)
-  --set FILE            with --resolve: the partner set to resolve (default: set.json)
-  --out FILE            where to write the file (default: candidates.json with
-                        --enumerate, set.json otherwise, in the reaction folder)
-  --json                print one JSON document instead of text
-  --max-lines N         cap on text output lines (default: 60)
-```
-
 ### `chemchi pot`
 
 ```
@@ -1077,7 +1014,7 @@ usage: chemchi pot [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                    [--quiet-after S] [--no-cache] [--json] [--max-lines N]
                    ACTION ...
 
-manage a reaction pot, its conditions, single-step explorations, and routes
+explore a reaction: propose, plan and search one step, and manage a multi-step pot
 
 example: chemchi pot status my_pot
 
@@ -1086,14 +1023,15 @@ positional arguments:
     init                initialize a new pot directory with pot.toml
     conditions          view or update [conditions] in pot.toml
     target              store or evaluate the pot Target
-    add                 register explore folders, state jobs, or prep edges
-    status              inspect pot conditions, members, layers, and Target
+    add                 register steps, state jobs, or prep edges
+    status              inspect a pot, or one step's Candidates, grids and saddles
+    propose             write a step's Bond-change set or its ranked Candidates
     frontier            list open reachable intermediates across layers
     check-prep          score a protonate/deprotonate ensemble at pot pH
     route               query minimax routes across pot layers
-    plan                plan one explore step and register it in pot.toml
-    ts                  run the TS search on one explore step and register it
-    species             list verified species in one explore step and register it
+    plan                plan one step and register it in pot.toml
+    ts                  run one step's TS search and register it
+    species             list one step's verified species and register it
 
 options:
   -h, --help            show this help message and exit
@@ -1104,139 +1042,6 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --json                print one JSON document instead of text
-  --max-lines N         cap on text output lines (default: 60)
-```
-
-### `chemchi explore`
-
-```
-usage: chemchi explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache]
-                       [--status | --species | --plan | --ts] [--all] [--solvent NAME]
-                       [--ceiling KJ] [--starts N] [--every-candidate]
-                       [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] [--crest-floor N]
-                       [--refresh-crest A|B|all] [--no-irc] [--no-early-stop]
-                       [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
-                       [--max-lines N]
-                       REACTION_FOLDER
-
-run one tier of a Reaction folder's exploration, or report where it stands
-
-example: chemchi explore reaction --plan --solvent water
-
-positional arguments:
-  REACTION_FOLDER       the folder holding candidates.json
-
-options:
-  -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
-  --liveness {auto,process,slurm,mtime}
-                        how a job is known to be running (default: auto)
-  --quiet-after S       seconds without output before a job of unknown liveness is
-                        called quiet (default: 1800)
-  --no-cache            parse every output from scratch; neither read nor write the
-                        state cache
-  --status              print where the folder stands: the Candidates with something to
-                        report (--all for every row)
-  --species             print the distinct verified species and reaction edges found in
-                        the folder
-  --plan                run the conformer search, the reference and, for two partners,
-                        build each Candidate's Aligned ECs, then plan the Coordinate
-                        grids; a one-molecule plan uses its conformers as the Start
-                        pool, or the search --pool names; starts no ORCA job
-  --ts                  run the planned work, both OptTS stages, the gate, the merge and
-                        one IRC per saddle
-  --all                 with --status: print every Candidate's row, not only the
-                        findings
-  --solvent NAME        with --plan: an ALPB solvent, or 'none' for gas phase; the first
-                        plan must name it, and later plans read it from plan.json
-  --ceiling KJ          with --plan or --ts: the highest barrier in kJ/mol the search
-                        looks for; a TS guess more than 100 kJ/mol above it starts no
-                        OptTS (default: 150)
-  --starts N            how many starts the plan grids and the TS search take for each
-                        Candidate: Aligned ECs from that many conformer pairs of two
-                        partners, pool members of one molecule (default: 2, or 3 for one
-                        molecule), stored in candidates.json
-  --every-candidate     with --plan: grid every Candidate, not one Candidate per Driver
-                        set (the Candidate that breaks the weakest bonds)
-  --pool DIR|PARTNER=DIR
-                        with --plan: use a finished conformer search's conformers as the
-                        Start pool instead of running one; a one-molecule plan takes
-                        DIR, a two-partner one A=DIR or B=DIR (repeatable). The search
-                        is copied in and named as supplied, so no --crest-ok is asked
-                        and no CREST is needed
-  --crest-ok A|B|all    with --plan or --ts: consent to run this conformer search
-                        (repeatable): A, B or all; a one-molecule folder has only A
-  --crest-floor N       with --plan or --ts: the fewest conformers a conformer search
-                        must hold
-  --refresh-crest A|B|all
-                        with --plan or --ts: re-run this conformer search, keeping the
-                        old one as crest/<name>.<n> (repeatable); a one-molecule folder
-                        has only A
-  --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
-                        its saddles unverified
-  --no-early-stop       with --ts: run every planned grid and every start without
-                        adaptive wave stopping or conditional extra starts (default
-                        skips extra starts when start 0 has no peak or lies above the
-                        ceiling and stops after a dry streak with no new low first-step
-                        basin)
-  --orca PATH           the ORCA binary (default: $CHEMCHI_ORCA, or the env file, else
-                        orca on PATH)
-  --xtb PATH            the xtb binary (default: $CHEMCHI_XTB, or the env file, else xtb
-                        on PATH)
-  --crest PATH          the CREST binary (default: $CHEMCHI_CREST, or the env file, else
-                        crest on PATH)
-  --cores N             physical cores to divide between the single-core xtb processes
-                        (default: the machine's)
-  --json                print one JSON document instead of text
-  --max-lines N         cap on text output lines (default: 60)
-```
-
-### `chemchi campaign`
-
-```
-usage: chemchi campaign [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                        [--quiet-after S] [--no-cache] [--name NAME] [--no-walk]
-                        [--edge KIND] [--from REF] [--to REF] [--job DIR]
-                        [--reason TEXT] [--motif MOTIF] [--smiles SMILES] [--mult M]
-                        [--json] [--max-lines N]
-                        ACTION CAMPAIGN_DIR [MEMBER ...]
-
-compose explore folders into a multi-step campaign and query minimax routes
-
-example: chemchi campaign status my_campaign
-
-positional arguments:
-  ACTION                campaign action: init, add, status, route, or target
-  CAMPAIGN_DIR          the campaign directory holding campaign.toml
-  MEMBER                with add: explore folders or state/supplied job directories to
-                        register
-
-options:
-  -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
-  --liveness {auto,process,slurm,mtime}
-                        how a job is known to be running (default: auto)
-  --quiet-after S       seconds without output before a job of unknown liveness is
-                        called quiet (default: 1800)
-  --no-cache            parse every output from scratch; neither read nor write the
-                        state cache
-  --name NAME           with init: campaign name (default: directory name)
-  --no-walk             with add: do not walk provenance to pull ancestor folders and
-                        jobs automatically
-  --edge KIND           with add: declare a preparation edge (protonate, deprotonate,
-                        tautomerize, add_partner, drop_fragment, supplied)
-  --from REF            with add --edge or route: parent or start geometry, job, or
-                        JOB:POINT
-  --to REF              with add --edge or route: child or target geometry, job,
-                        JOB:POINT, or species id
-  --job DIR             with --edge: state job folder that produced the step
-  --reason TEXT         with --edge: short note describing the preparation
-  --motif MOTIF         with target: Motif to search (describe catalogue name or raw
-                        SMARTS)
-  --smiles SMILES       with target: exact species SMILES to search
-  --mult M              with target --smiles: spin multiplicity (default: 1)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```
@@ -1266,7 +1071,7 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --against SET         a set file `propose` wrote (a partner set or an EC's copy):
+  --against SET         a set file `pot propose` wrote (a partner set or an EC's copy):
                         whether the change is the reaction it plans
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)

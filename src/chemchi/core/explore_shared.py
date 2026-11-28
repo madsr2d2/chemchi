@@ -14,7 +14,7 @@ from typing import Callable, Iterable, Iterator
 
 from .units import EH_TO_KJ_PER_MOL
 
-# A ceiling and every energy `explore` prints and `candidates.json` stores
+# A ceiling and every energy a pot step prints and `candidates.json` stores
 # are kJ/mol.
 
 # Maximum energy deviation (kJ/mol) between a verified saddle's reactant-matching

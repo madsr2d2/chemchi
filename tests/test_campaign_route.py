@@ -144,14 +144,14 @@ def test_cross_folder_minimax_ranking_and_unreachable_target():
         _cr_write_xyz(unconn_xyz, sp_e, comment=f"energy: {start_e:.6f}")
 
         camp = root / "camp"
-        run_json(["--root", str(root), "campaign", "init", str(camp)])
-        run_json(["--root", str(root), "campaign", "add", str(camp), str(f1), str(f2)])
+        run_json(["--root", str(root), "pot", "init", str(camp)])
+        run_json(["--root", str(root), "pot", "add", str(camp), str(f1), str(f2)])
 
         target_d = f2 / "scans" / "s_bd" / "irc" / "minB.xtbopt.xyz"
         code, doc, err = run_json(
-            ["--root", str(root), "campaign", "route", str(camp), "--to", str(target_d)])
+            ["--root", str(root), "pot", "route", str(camp), "--to", str(target_d)])
         code_txt, text, err_txt = run_chemchi(
-            ["--root", str(root), "campaign", "route", str(camp), "--to", str(target_d)])
+            ["--root", str(root), "pot", "route", str(camp), "--to", str(target_d)])
         headlines = [round(r["headline_kj"], 1) for r in (doc or {}).get("routes", [])]
         check("three connected routes ranked cheapest-first: +95.0, +120.0, +160.0 kJ/mol",
               code == 0 and code_txt == 0 and doc["connected"] is True
@@ -167,7 +167,7 @@ def test_cross_folder_minimax_ranking_and_unreachable_target():
 
         # Override start via --from f2 (starts at B, energy = start_e - 0.01 Eh = -26.25 kJ/mol lower).
         code_from, doc_from, err_from = run_json(
-            ["--root", str(root), "campaign", "route", str(camp),
+            ["--root", str(root), "pot", "route", str(camp),
              "--to", str(target_d), "--from", str(f2)])
         expected_from_b = (0.01 * _CR_EH_TO_KJ) + 95.0
         check("--from shifts start reference and headline height cleanly",
@@ -177,9 +177,9 @@ def test_cross_folder_minimax_ranking_and_unreachable_target():
 
         # Unreachable species E -> no connected route.
         code_u, doc_u, err_u = run_json(
-            ["--root", str(root), "campaign", "route", str(camp), "--to", str(unconn_xyz)])
+            ["--root", str(root), "pot", "route", str(camp), "--to", str(unconn_xyz)])
         code_ut, txt_u, err_ut = run_chemchi(
-            ["--root", str(root), "campaign", "route", str(camp), "--to", str(unconn_xyz)])
+            ["--root", str(root), "pot", "route", str(camp), "--to", str(unconn_xyz)])
         check("unreachable target returns connected=False and prints 'no connected route'",
               code_u == 0 and code_ut == 0 and doc_u["connected"] is False
               and doc_u["routes"] == [] and "no connected route" in txt_u,
@@ -221,16 +221,16 @@ def test_tautomer_prep_never_teleports_and_cross_layer_route():
                       energy=-11.50 + 65.0 / _CR_EH_TO_KJ, height=65.0, barrier=65.0)
 
         camp = root / "camp"
-        run_json(["--root", str(root), "campaign", "init", str(camp)])
-        run_json(["--root", str(root), "campaign", "add", str(camp), str(gen2)])
+        run_json(["--root", str(root), "pot", "init", str(camp)])
+        run_json(["--root", str(root), "pot", "add", str(camp), str(gen2)])
 
         # Query 1: same-layer tautomer target (gen1 -> taut1 -> gen1_b).
         # Must NOT report a 0 kJ/mol reaction barrier; must mark via_prep=True, headline_kj=None!
         code_t, doc_t, err_t = run_json(
-            ["--root", str(root), "campaign", "route", str(camp),
+            ["--root", str(root), "pot", "route", str(camp),
              "--from", str(gen1), "--to", str(gen1_b)])
         code_tt, txt_t, _ = run_chemchi(
-            ["--root", str(root), "campaign", "route", str(camp),
+            ["--root", str(root), "pot", "route", str(camp),
              "--from", str(gen1), "--to", str(gen1_b)])
         check("tautomer prep hop does not teleport as a 0-barrier reaction route",
               code_t == 0 and code_tt == 0 and doc_t["connected"] is True
@@ -243,7 +243,7 @@ def test_tautomer_prep_never_teleports_and_cross_layer_route():
         # Query 2: multi-generation cross-layer target D- (gen1 -> taut -> deprot -> gen2 -> D-).
         target_d = gen2 / "scans" / "s_cd" / "irc" / "minB.xtbopt.xyz"
         code_x, doc_x, err_x = run_json(
-            ["--root", str(root), "campaign", "route", str(camp), "--to", str(target_d)])
+            ["--root", str(root), "pot", "route", str(camp), "--to", str(target_d)])
         route_x = (doc_x or {}).get("routes", [{}])[0]
         prep_kinds = [p["kind"] for p in route_x.get("prep_steps", [])]
         last_seg = route_x.get("segments", [{}])[-1]
@@ -265,11 +265,11 @@ def test_campaign_route_refuses_method_or_solvent_mismatch():
         f_gas = _cr_explore(root / "f_gas", sp_a, {"solvent": None, "ref_energy": -11.4})
 
         camp = root / "camp"
-        run_json(["--root", str(root), "campaign", "init", str(camp)])
-        run_json(["--root", str(root), "campaign", "add", str(camp), str(f_water), str(f_gas)])
+        run_json(["--root", str(root), "pot", "init", str(camp)])
+        run_json(["--root", str(root), "pot", "add", str(camp), str(f_water), str(f_gas)])
 
         code, out, err = run_chemchi(
-            ["--root", str(root), "campaign", "route", str(camp), "--to", str(f_water)])
+            ["--root", str(root), "pot", "route", str(camp), "--to", str(f_water)])
         check("mixed water/gas explore folders exit 2 naming the mismatch",
               code == 2 and "method/solvent mismatch" in (out + err)
               and "water" in (out + err) and "gas" in (out + err),

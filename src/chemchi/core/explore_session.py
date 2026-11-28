@@ -18,7 +18,7 @@ from .explore_records import Plan, read_candidates, write_candidates
 
 @dataclass(frozen=True)
 class ExploreRequest:
-    """What `explore`'s command line asks for, as plain values."""
+    """What a `pot` step action asks for, as plain values."""
     root: Path
     liveness: str
     quiet_after: float
@@ -27,7 +27,6 @@ class ExploreRequest:
     status: bool
     all_rows: bool
     plan: bool
-    push: bool
     ts: bool
     no_irc: bool
     solvent: str | None
@@ -100,7 +99,7 @@ def plan_solvent(options: ExploreRequest, document: candidates.Candidates,
     if options.solvent is not None:
         named = name_of(options.solvent)
         if plan is not None and named != held:
-            raise ExploreError(f"explore --plan: this folder's solvent is "
+            raise ExploreError(f"pot plan: this folder's solvent is "
                                f"{held or 'none'}: later plans read it from "
                                "plan.json")
         return named, consent.SUPPLIED
@@ -112,7 +111,7 @@ def plan_solvent(options: ExploreRequest, document: candidates.Candidates,
         # An older folder chose the solvent before a plan could, gas phase
         # included; its own record is the evidence that it did.
         return None, None
-    raise ExploreError("explore --plan needs the solvent: --solvent NAME "
+    raise ExploreError("pot plan needs the solvent: --solvent NAME "
                        "(ALPB) or --solvent none (gas phase)")
 
 

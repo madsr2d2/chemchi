@@ -100,7 +100,7 @@ from support.fixtures import (
 INVOCATION_TIMEOUT_S = 120.0
 
 # In a case's arguments, this stands for the fixture tree's path, which is
-# known only when the case runs: an `explore --plan` names the route stand-in
+# known only when the case runs: a `pot plan` names the route stand-in
 # xtb the scenario's fixture holds beside its folders.
 FIXTURE_TOKEN = "@FIXTURE@"
 ROUTE_XTB_ARGS = ("--xtb", f"{FIXTURE_TOKEN}/route-scan-xtb")
@@ -170,12 +170,12 @@ MATRIX: dict[str, Entry] = {
     "check": Entry(jobs=("opt_done", "ts/final", "scan_done")),
     "connectivity": Entry(jobs=("opt_done", "ts/final", "bo_first")),
     "describe": Entry(jobs=("water", "sel")),
-    "propose": Entry(args=(("water", "water", "--enumerate", "--out", "set.json"),),
-                     writer=True,
-                     missing=(("water", "no-such-job", "--enumerate", "--out", "set.json"),)),
-    "pot": Entry(args=(("init", "pot_dir"),), writer=True),
-    "explore": Entry(args=(("reaction", "--status"),)),
-    "campaign": Entry(args=(("init", "camp"),), writer=True),
+    "pot": Entry(args=(("init", "pot_dir"),
+                       ("propose", "water", "water", "--enumerate", "--out", "set.json"),
+                       ("status", "reaction")),
+                 writer=True,
+                 missing=(("propose", "water", "no-such-job", "--enumerate",
+                           "--out", "set.json"),)),
     "changes": Entry(args=(("opt_done", "ts/final"),
                            ("opt_done", "ts/final", "--against", "missing.json")),
                      missing=(("opt_done", "no-such-job"),)),
@@ -486,16 +486,16 @@ def _replan_plan_steps(folder: str, high_rank: int) -> tuple[ScenarioStep, ...]:
     """The ceiling-1500 plan and the recorded saddle plus the ceiling-250
     replan: the two steps that make a dropped Candidate's history visible."""
     plan = ScenarioStep(
-        Case(f"explore[{folder}]:plan-1500", "explore",
-             ("explore", folder, "--plan", "--cores", "1", *ROUTE_XTB_ARGS),
+        Case(f"pot[{folder}]:plan-1500", "pot",
+             ("pot", "plan", folder, "--cores", "1", *ROUTE_XTB_ARGS),
              writer=True, scenario=True),
         before=lambda fixture, folder=folder, high_rank=high_rank: (
             route_xtb(Path(fixture)),
             passive_replan_folder(fixture, folder, high_rank=high_rank,
                                   ceiling=1500.0)))
     replan = ScenarioStep(
-        Case(f"explore[{folder}]:replan-250", "explore",
-             ("explore", folder, "--plan", "--ceiling", "250", "--cores", "1",
+        Case(f"pot[{folder}]:replan-250", "pot",
+             ("pot", "plan", folder, "--ceiling", "250", "--cores", "1",
               *ROUTE_XTB_ARGS),
              writer=True, scenario=True),
         before=lambda fixture, folder=folder: (
@@ -505,11 +505,11 @@ def _replan_plan_steps(folder: str, high_rank: int) -> tuple[ScenarioStep, ...]:
 
 def _replan_status_steps(folder: str) -> tuple[ScenarioStep, ...]:
     return (
-        ScenarioStep(Case(f"explore[{folder}]:status", "explore",
-                          ("explore", folder, "--status", "--cores", "1"),
+        ScenarioStep(Case(f"pot[{folder}]:status", "pot",
+                          ("pot", "status", folder),
                           scenario=True)),
-        ScenarioStep(Case(f"explore[{folder}]:status:json", "explore",
-                          ("explore", folder, "--status", "--json", "--cores", "1"),
+        ScenarioStep(Case(f"pot[{folder}]:status:json", "pot",
+                          ("pot", "status", folder, "--json"),
                           scenario=True)),
     )
 
@@ -519,7 +519,7 @@ def _replanned_scenario(folder: str, high_rank: int) -> Scenario:
     status that must still show what the dropped scan found."""
     steps = [*_replan_plan_steps(folder, high_rank)]
     steps.extend(_replan_status_steps(folder))
-    return Scenario("explore", f"replan:{folder}", tuple(steps))
+    return Scenario("pot", f"replan:{folder}", tuple(steps))
 
 
 MAPPED_VARIANTS = ("planned",)
@@ -528,19 +528,19 @@ MAPPED_VARIANTS = ("planned",)
 def _mapped_scenario(variant: str) -> Scenario:
     """Scenario 4: a mapped folder's one plan, then its grid status."""
     folder = f"mapped_{variant.replace('-', '_')}"
-    return Scenario("explore", f"mapped:{variant}", (
+    return Scenario("pot", f"mapped:{variant}", (
         ScenarioStep(
-            Case(f"explore[{folder}]:plan", "explore",
-                 ("explore", folder, "--plan", "--cores", "1", *ROUTE_XTB_ARGS),
+            Case(f"pot[{folder}]:plan", "pot",
+                 ("pot", "plan", folder, "--cores", "1", *ROUTE_XTB_ARGS),
                  writer=True, scenario=True),
             before=lambda fixture, folder=folder: (
                 route_xtb(Path(fixture)), passive_mapped_folder(fixture, folder))),
         ScenarioStep(
-            Case(f"explore[{folder}]:status", "explore",
-                 ("explore", folder, "--status", "--cores", "1"),
+            Case(f"pot[{folder}]:status", "pot",
+                 ("pot", "status", folder),
                  scenario=True)),
-        ScenarioStep(Case(f"explore[{folder}]:status:json", "explore",
-                          ("explore", folder, "--status", "--json", "--cores", "1"),
+        ScenarioStep(Case(f"pot[{folder}]:status:json", "pot",
+                          ("pot", "status", folder, "--json"),
                           scenario=True)),
     ))
 
@@ -548,21 +548,21 @@ def _mapped_scenario(variant: str) -> Scenario:
 def _old_folder_scenario() -> Scenario:
     """Scenario 5: a folder an older version planned, read by status."""
     folder = "old_folder"
-    return Scenario("explore", "old", (
+    return Scenario("pot", "old", (
         ScenarioStep(
-            Case(f"explore[{folder}]:status", "explore",
-                 ("explore", folder, "--status", "--cores", "1"),
+            Case(f"pot[{folder}]:status", "pot",
+                 ("pot", "status", folder),
                  scenario=True),
             before=lambda fixture, folder=folder: old_reaction_folder(
                 fixture, folder)),
-        ScenarioStep(Case(f"explore[{folder}]:status:json", "explore",
-                          ("explore", folder, "--status", "--json", "--cores", "1"),
+        ScenarioStep(Case(f"pot[{folder}]:status:json", "pot",
+                          ("pot", "status", folder, "--json"),
                           scenario=True)),
     ))
 
 
-def _explore_scenarios(selected: set[str] | None) -> list[Scenario]:
-    if selected is not None and "explore" not in selected:
+def _pot_scenarios(selected: set[str] | None) -> list[Scenario]:
+    if selected is not None and "pot" not in selected:
         return []
     return [
         _replanned_scenario("replan_dropped", 2),
@@ -579,7 +579,7 @@ def scenarios(selected: set[str] | None = None,
         base = _matrix_cases(selected)
     return [*_warm_read_scenarios(base, selected),
             *_resume_scenarios(selected),
-            *_explore_scenarios(selected)]
+            *_pot_scenarios(selected)]
 
 
 # --- normalisation -----------------------------------------------------------

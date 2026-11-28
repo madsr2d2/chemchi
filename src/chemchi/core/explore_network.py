@@ -7,8 +7,8 @@ graph (under the package's one bond rule) plus `(charge, mult)`, enriched with
 Hill formula, fragment breakdown, and RDKit metadata (canonical SMILES,
 fixed-H InChIKey, CIP stereocentres) when bond-order perception succeeds.
 
-Serves both the outer-loop human/agent workflow (`chemchi explore FOLDER
---species`) and cross-folder campaign composition without re-reading `scans/`.
+Serves both the outer-loop human/agent workflow (`chemchi pot species
+FOLDER`) and cross-folder campaign composition without re-reading `scans/`.
 """
 from __future__ import annotations
 

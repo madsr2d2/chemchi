@@ -9,10 +9,10 @@ from __future__ import annotations
 import argparse
 
 from . import (
-    barrier, build, campaign, changes, check, clean, compare, connect, connectivity, conv, derive,
-    describe, displace, dock, edit, energies, errors, explore, files, focus,
+    barrier, build, changes, check, clean, compare, connect, connectivity, conv, derive,
+    describe, displace, dock, edit, energies, errors, files, focus,
     freqs, geom, input, ls,
-    measure, new, notes, pot, propose, run, select, show, skill as skill_command,
+    measure, new, notes, pot, run, select, show, skill as skill_command,
     snapshot, stop, tail, tui, view, wait,
 )
 from ._shared import Command, add_command, attach_remote, common
@@ -39,10 +39,7 @@ COMMANDS: list[Command] = [
     check.COMMAND,
     connectivity.COMMAND,
     describe.COMMAND,
-    propose.COMMAND,
     pot.COMMAND,
-    explore.COMMAND,
-    campaign.COMMAND,
     changes.COMMAND,
     run.COMMAND,
     stop.COMMAND,

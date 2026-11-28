@@ -1,7 +1,7 @@
 """The Bond-change set: the file chemchi writes, its reader, and its text.
 
 A set is every bond a reaction step forms or breaks -- between the partners or
-within either -- named on the partners' atoms. `chemchi propose` writes it;
+within either -- named on the partners' atoms. `chemchi pot propose` writes it;
 `chemchi changes --against` and the chain's later commands read it. The file
 carries its own `schema`, versioned like the report's: a changed key set bumps
 it, and the reader refuses a schema it does not know.

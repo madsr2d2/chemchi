@@ -21,10 +21,10 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/cli/commands/build.py` | `build_fragment` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/cli/commands/derive.py` | `_read_orca` | [0010](0010-derive-takes-a-crest-or-xtb-source-for-an-orca-job.md) |
 | `src/chemchi/cli/commands/dock.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
-| `src/chemchi/cli/commands/propose.py` | `_prior_candidates` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `src/chemchi/cli/commands/propose.py` | `_resolved` | [0023](0023-the-start-pool-and-the-push-chosen-start.md) |
-| `src/chemchi/cli/commands/propose.py` | `add_arguments` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `src/chemchi/cli/commands/propose.py` | `module` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
+| `src/chemchi/cli/commands/_pot_propose.py` | `_prior_candidates` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
+| `src/chemchi/cli/commands/_pot_propose.py` | `_resolved` | [0023](0023-the-start-pool-and-the-push-chosen-start.md) |
+| `src/chemchi/cli/commands/_pot_propose.py` | `add_arguments` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
+| `src/chemchi/cli/commands/_pot_propose.py` | `module` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/cli/commands/run.py` | `_run_environment` | [0005](0005-a-per-root-environment-file-for-run.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
 | `src/chemchi/cli/commands/view.py` | `read_view` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
 | `src/chemchi/core/cache.py` | `module` | [0037](0037-the-parser-cache-is-keyed-by-its-source.md), [0056](0056-the-parser-cache-is-versioned-json.md) |
@@ -101,7 +101,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/steer.py` | `module` | [0045](0045-steering-files-between-the-tui-and-the-cli.md) |
 | `src/chemchi/shared/skillcheck.py` | `module` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/skill/barrier.md` | `module` | [0006](0006-the-barrier-is-a-single-point-electronic-difference.md), [0007](0007-the-barrier-workflow-deletes-its-temporary-irc.md) |
-| `src/chemchi/skill/explore.md` | `module` | [0024](0024-the-exploration-finds-saddles-by-xtb-bond-scans.md), [0064](0064-explore-drives-a-coordinate-grid.md) |
+| `src/chemchi/skill/pot.md` | `module` | [0024](0024-the-exploration-finds-saddles-by-xtb-bond-scans.md), [0064](0064-explore-drives-a-coordinate-grid.md) |
 | `src/chemchi/tui/app.py` | `ConvergencePlot.__init__` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
 | `src/chemchi/tui/app.py` | `ConvergencePlot._series` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
 | `src/chemchi/tui/app.py` | `ConvergencePlot._signature_of` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |

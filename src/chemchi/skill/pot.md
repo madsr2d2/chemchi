@@ -1,140 +1,175 @@
-# Reaction pots: unified single-step and multi-step mechanism exploration
+# Exploring a reaction with `chemchi pot`
 
 ## Contents
 
-- Initialize the pot and set `[conditions]`
-- Store the Target (when known)
-- Run single-step explorations inside the pot
-- Steer the outer loop with `pot frontier`
-- Check protonation / deprotonation thermodynamics with `pot check-prep`
-- Query routes with `pot route`
+- Rules
+- One step
+- The consent points
+- Unattended
+- Reading a step
+- The outer loop
+- Conditions, Target and preparation
+- Routes
 
-`chemchi pot` is the unified front door for both a single-generation
-exploration (a one-step pot) and a multi-generation mechanism search. It keeps
-one manifest (`pot.toml`; reading an existing `campaign.toml` transparently)
-holding optional reaction `[conditions]`, an optional Target, read-only member
-folders, and typed preparation edges. `chemchi explore` and `chemchi campaign`
-remain thin backwards-compatible aliases; see `explore.md` for the inner-loop
-plan/grid/saddle mechanics and `campaign.md` for the legacy alias commands.
+`chemchi pot` is the one exploration interface, from one molecule or two
+partners at GFN2-xTB. A **pot** is a folder holding `pot.toml`: the reaction
+`[conditions]`, an optional Target, and its **steps**. A step is a Reaction
+folder: `partners/`, the ranked Candidates (Bond-change sets) in
+`candidates.json`, and the plan, grids and saddles the tiers write. A step's
+result is a table of the reactions its IRCs observed, each with its saddles
+and Seed set: fast, steerable starting points for DFT, not reliable barriers
+and not a complete search; a reaction not found is not ruled out.
 
-Your role beside the person is the outer-loop strategist: record the reaction
-conditions and Target up front, let each step's exploration stay deterministic,
-use `pot frontier` and `pot check-prep` to choose only chemically productive
-branches, and **wait for the person's explicit yes at every branch** (there is
-no autonomous outer loop).
+## Rules
 
-## 1. Initialize the pot and set `[conditions]`
+- Every question is the person's: the agent proposes the structures,
+  bounds, Search region and solvent through the ask-user widget with a
+  recommendation, the person confirms or changes them, and no tier starts
+  unapproved (`## Unattended` aside).
+- Use the core count the person states with `--cores N`; never replace it
+  with `nproc` or `lscpu`.
+- Read a step with `chemchi pot status FOLDER` and `chemchi pot species
+  FOLDER`, never by printing the folder's `explore.md`, `plan.json` or
+  `candidates.json`. The flags below are the ones a step needs; do not walk
+  `--help` for them.
+- `pot plan` and `pot ts` take minutes to hours: run them in the background,
+  where the shell wakes you when they exit, and report then.
+- **Target not reached → inspect `chemchi pot frontier POT --sort target` and
+  offer the next xtb step before proposing DFT.** Every height is a starting
+  point; name `ts-multilevel.md` and `barrier.md` as the DFT routes, and start
+  none unless asked.
 
-Initialize once with `chemchi pot init DIR --name NAME`, optionally setting
-reaction conditions immediately, or view and update them later with
-`chemchi pot conditions DIR`:
+## One step
 
-- `chemchi pot conditions DIR --solvent water --medium basic --ph 9.0 --temperature 298.15`
-- Add named reagents or spectators present in the pot with
-  `--reagent SPEC` (`NAME[:ROLE]=SMILES` or `NAME[:ROLE]=@JOB`, repeatable;
-  roles such as `substrate`, `reagent`, `catalyst`, `acid`, `base`, `solvent`).
-- For non-aqueous solvents or gas phase, declare an explicit conjugate
-  reference pair with `--acid-ref`, `--base-ref` and `--ref-pka` before
-  scoring proton transfers (aqueous `solvent = water` automatically uses the
-  charge-matched built-in defaults: `AcOH / AcO-` at `pKa 4.76` for
-  deprotonation and `NH4+ / NH3` at `pKa 9.25` for protonation).
-- `chemchi pot status DIR` surfaces `[conditions]`, the stored Target, every
-  registered member, layer grouping, preparation edges, and any method/solvent
-  mismatch.
+Run every step command from inside the step folder, where `FOLDER` is `.`;
+the step registers itself in the pot above it. **One molecule** (a
+rearrangement, elimination, ring opening, shift or dissociation):
+```sh sequence
+chemchi pot init POT --solvent NAME
+mkdir -p POT/STEP/partners && cd POT/STEP
+chemchi new --smiles 'SMILES' --no-focus --draft partners/A
+chemchi pot propose partners/A --enumerate --atoms ...
+chemchi pot plan FOLDER
+chemchi pot ts FOLDER
+chemchi pot status FOLDER
+```
+**Two partners**: the same, with both drafts and both partners proposed:
+```sh sequence
+chemchi pot init POT --solvent NAME
+mkdir -p POT/STEP/partners && cd POT/STEP
+chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A
+chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B
+chemchi pot propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...
+chemchi pot plan FOLDER
+chemchi pot ts FOLDER
+chemchi pot status FOLDER
+```
+After the drafts, show them with `chemchi focus partners/PARTNER_A --beside
+partners/PARTNER_B` (one molecule: `chemchi focus partners/A`). Write each
+SMILES yourself with the protonation state, tautomer and stereochemistry the
+conditions call for; never write coordinates. Choose the reacting sites from
+`chemchi describe partners/PARTNER`: mark an H site's `on` atom, and a
+ring-opening group's whole `region_atoms`. `--atoms a3 b5` (partner letter,
+0-based atom) is the Search region; a small molecule needs none. A region
+that admits nothing still exits 0 and names the atoms that would widen it.
 
-## 2. Store the Target (when known)
+`pot propose` bounds: `--max-form` (default 2), `--max-break` (default 3),
+`--max-changes` (default 5); `--max-form 0` is allowed for one molecule. The default
+3 already covers a one-step insertion: a dioxirane's O-insertion into a C–H
+breaks 3 bonds. A known product narrows the step: `--product
+'PRODUCT_SMILES'` (two partners) keeps only the Candidates that make it;
+`--mapped REACTION` is the one Candidate. A wider region is a new `pot
+propose`, then `pot plan` again.
 
-If the person names what chemistry they are looking for, record it once in
-`pot.toml`:
+`pot plan` builds the **Start pool** (one molecule: its conformers; two
+partners: each Candidate's Aligned ECs) and plans each Candidate's
+Coordinate grids, which drive its Drivers; it starts no ORCA job. Its flags:
+`--solvent NAME` (default the pot's), `--starts N` (default 2, or 3 for one
+molecule), `--ceiling KJ` (150 kJ/mol unless given), `--crest-ok A|B|all`, `--refresh-crest A|B|all`, `--crest-floor N`,
+`--pool DIR` (or `B=DIR`: a finished CREST search instead of a new one),
+`--every-candidate`, `--cores N`. `pot ts` flags: `--ceiling KJ`, `--no-irc`,
+`--no-early-stop`, `--cores N`. Each tier skips finished work, so a cut
+step resumes with the same command; a failed IRC retries on the next `pot
+ts`. A pot with one step takes it by default (`chemchi pot ts POT`).
 
-- Motif Target: `chemchi pot target DIR --motif NAME` (a `describe` catalogue
-  name or raw SMARTS).
-- Exact species Target: `chemchi pot target DIR --smiles SMILES` (with
-  optional `--mult M`). A one-molecule SMILES is also found as a fragment of
-  a bimolecular species or beside a byproduct, and the row names that
-  fragment; a SMILES with `.` must be the whole species.
-- Re-query after each step with `chemchi pot target DIR` to search every
-  verified species across all explore layers (IRC ends of verified saddles
-  only; never unverified scan endpoints or conformer pools).
+## The consent points
 
-## 3. Run single-step explorations inside the pot
+1. **The bounds, the Search region and the solvent**, before `pot propose`
+   and the plan (there is no default solvent: an ALPB solvent or `none`).
+2. **The conformer search**, only when `pot plan` stops for it: name each
+   flexible partner, its atom count, GFN2 on GFN-FF quick mode and the
+   solvent; say a large search takes hours. Acceptance is `--crest-ok A`
+   (`B`, `all`), asked once and never again on a resume.
+3. **The plan's counts**, after `pot plan`: starts (and strained ones),
+   Coordinate grids, worst-case points and new grids, before `pot ts`.
 
-After enumerating a Reaction folder (see `explore.md` for partner setup,
-enumeration, and the three inner-loop consent points), run each tier through
-the pot so the step is auto-registered in `pot.toml`:
+## Unattended
 
-- `chemchi pot plan DIR FOLDER` (inherits `[conditions].solvent` on the first
-  plan when `--solvent` is omitted).
-- `chemchi pot ts DIR FOLDER`
-- `chemchi pot species DIR FOLDER`
+With no person present this is the one path: the caller supplies the solvent
+and the Search region, `--crest-ok all` accepts the conformer searches, every
+other input takes its default, and nothing asks.
+```sh sequence
+chemchi pot init POT --solvent NAME
+mkdir -p POT/STEP/partners && cd POT/STEP
+chemchi new --smiles 'SMILES' --no-focus --draft partners/A
+chemchi pot propose partners/A --enumerate --atoms ...
+chemchi pot plan FOLDER --crest-ok all
+chemchi pot ts FOLDER
+chemchi pot status FOLDER
+```
+Report the plan's `consent:` line and only verified saddles; when none
+verified, say so. A changed solvent or a folder an older chemchi planned
+needs a fresh step folder.
 
-When the pot has only one registered explore step (or was initialized directly
-inside a Reaction folder), `FOLDER` may be omitted and `chemchi pot plan DIR`,
-`chemchi pot ts DIR`, and `chemchi pot species DIR` default to that step
-unambiguously. Existing folders or CREST state jobs can also be registered
-directly with `chemchi pot add DIR FOLDER` (which walks provenance to pull
-ancestors and infer preparation edges automatically; pass `--no-walk` to skip
-walking, or `--edge supplied --from SRC --to JOB --reason TEXT` for an
-explicit link).
+## Reading a step
 
-## 4. Steer the outer loop with `pot frontier`
+`chemchi pot status FOLDER` (or `chemchi pot status POT STEP`) prints the
+plan, the conformer pool, the funnel `Candidates → coordinates → grids →
+guesses under the ceiling → OptTS → IRC saddles → verified`, one line per
+grid, and one row per Candidate with something to report: its stage
+(`no peak`, `above the ceiling`, `grids waiting`, `gate failed`, `job
+failed`, `running`, `stopped`), its saddles and TS with every imaginary mode;
+`--all` prints every row, `--json` every key. `chemchi pot species FOLDER`
+lists the distinct verified species and reaction edges, with each species'
+height. Heights are E(TS) − E(separated partners), one scale per step,
+with the IRC-local barrier beside them. A verified saddle has both IRC ends
+minimised and identified; a `first step` starts from the partners, a `later
+step` from another step's product. A `!` line flags a TS to read before building on it:
+`irc_not_converged`, `irc_short` or `ts_relaxed`.
 
-After a step finishes, run `chemchi pot frontier DIR` instead of eyeballing
-raw Hartree tables or walking `scans/`:
+## The outer loop
 
-- By default it lists only **open, reachable verified intermediates** across
-  all explore layers, excluding species already branched via a preparation
-  edge or child explore step (matching both whole species and spectator-stripped
-  main fragments). Pass `--all` to reveal branched and unreached species,
-  `--ceiling N` to filter by barrier, or `--top N` to cap rows.
-- Every row shows both **kinetics** (minimax barrier `height_kj`) and
-  **thermodynamics** (`ΔE_kj` vs layer start), fragment breakdown, spectator
-  flags matching `[conditions].reagents` / `solvent`, compact `describe`
-  activation hints (such as `weak-nuc (needs deprot)` in basic medium), and
-  the best `.xyz` geometry path.
-- When a Target is stored (reached or not), run
-  `chemchi pot frontier DIR --sort target` to bubble the closest precursors to
-  the top:
-  - **SMILES Target**: on each species' best-matching fragment, a
-    bond-order-exact MCS (`7/8 bonds, 7/8 atoms H-matched`: mapped atoms
-    whose hydrogen count is the Target atom's) and that fragment's `Δformula` (`exact`, `-H2O`, ...).
-  - **Motif Target**: largest connected sub-pattern present and its 0-based
-    atom indices, ready to pass to `propose --atoms`.
-- A `!` line under a row (and under a `pot species` row) flags a TS on its
-  best route: `irc_not_converged` (the IRC hit MaxIter), `irc_short` (a
-  direction descended under 4 kJ/mol before xtb minimised its end) or
-  `ts_relaxed` (OptTS converged on ORCA's relaxed rule). The saddle stays
-  verified; say so when reporting that route, and read its `irc` job
-  before building on it.
+After a step, `chemchi pot frontier POT` lists the open, reachable verified
+intermediates across steps with barrier (`height_kj`), `ΔE_kj` against the
+step's start, spectators, `describe` hints and the best geometry; `--all`
+adds branched and unreached ones, `--ceiling N` and `--top N` narrow it.
+With a Target stored, `--sort target` ranks by proximity: a SMILES Target's
+bond MCS and `Δformula`, or a motif's matched atoms, ready for `--atoms`.
+Offer the person the next xtb step from the best row: a new step folder in
+the pot, its partner drafted from the row's geometry with `chemchi new FILE
+--charge C --mult M --draft partners/A`, then the step sequence again. Each
+branch waits for the person's yes; there is no autonomous loop.
+`chemchi pot status POT` shows every step, layer and preparation edge.
 
-## 5. Check protonation / deprotonation thermodynamics with `pot check-prep`
+## Conditions, Target and preparation
 
-Before branching from a finished CREST `deprotonate` or `protonate` job, score
-all candidate sites at the pot's pH with `chemchi pot check-prep DIR JOB`:
+- `chemchi pot conditions POT --solvent water --medium basic --ph 9.0`
+  records the medium; `--reagent NAME[:ROLE]=SMILES` (or `=@JOB`) names a
+  reagent; a non-aqueous pH needs `--acid-ref`, `--base-ref` and `--ref-pka`
+  (water uses AcOH/AcO⁻ and NH₄⁺/NH₃).
+- `chemchi pot target POT --smiles SMILES` (or `--motif NAME`) stores the
+  Target; `chemchi pot target POT` searches every verified species for it.
+- Before branching from a finished CREST `protonate` or `deprotonate` job,
+  `chemchi pot check-prep POT JOB` ranks its sites by exploratory
+  `ΔG_prep(pH)` and `pKa` (xtb isodesmic estimates, not barriers).
+- `chemchi pot add POT FOLDER` registers an existing step or state job and
+  walks its provenance; `--edge KIND --from SRC --to JOB --reason TEXT`
+  declares a preparation edge by hand.
 
-- Reads the existing energies in `deprotonated.xyz` or `protonated.xyz` plus
-  the conjugate reference pair cached under `<pot>/refs/<method>-<solvent>/`
-  (zero new xtb runs on the candidate ensemble; the two small reference
-  species are optimized once on the fly if not already cached or supplied).
-- Ranks every protomer/deprotomer site cheapest-first by exploratory
-  `ΔG_prep(pH)` and estimated `pKa`, with 1-based point indices ready for
-  `chemchi derive JOB --point N --draft DIR`.
-- Always report these numbers honestly as **exploratory xtb isodesmic
-  estimates, not barriers**, and wait for the person's approval before
-  drafting and running the next generation.
+## Routes
 
-## 6. Query routes with `pot route`
-
-Once a Target species is reached (or to inspect any verified intermediate),
-run `chemchi pot route DIR --to JOB` (or pass a species id printed by
-`pot target` / `pot frontier`, with optional `--from SRC`):
-
-- Reaction edges stay strictly inside one `(formula, charge, mult, method,
-  solvent)` layer; `pot route` never mixes levels or solvents on one scale.
-- Preparation edges (`protonate`, `deprotonate`, `tautomerize`, `add_partner`,
-  `drop_fragment`, `supplied`) never carry a TS barrier. When `[conditions].ph`
-  and a valid reference pair are active, `protonate` and `deprotonate` edges
-  carry an explicit exploratory `ΔG_prep(pH)` annotation (`exploratory xtb
-  isodesmic, not a barrier`) while per-layer minimax TS barriers stay separate.
-- **Members are strictly read-only.** The pot owns only `pot.toml` and its
-  reference cache under `refs/`; it never modifies a member folder.
+`chemchi pot route POT --to JOB` (or a species id from `pot target` or `pot
+frontier`, with `--from SRC`) gives the minimax route. Reaction edges stay
+inside one formula, charge, multiplicity, method and solvent; a preparation
+edge carries no barrier, only its `ΔG_prep(pH)` when a pH is set. The pot
+owns only `pot.toml` and `refs/`, never a step's files.

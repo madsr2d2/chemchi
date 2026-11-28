@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    pot_tier_argv,
     _crest_copies_prepared,
     _crest_plan,
     _finished_supplied_search,
@@ -195,7 +196,7 @@ def test_crest_consent_reports_only_current_recorded_acceptance():
 
 def _json_plan(root, folder, *flags):
     return run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), *flags])
+                     *pot_tier_argv(folder, *flags)])
 
 
 def test_the_plan_and_ts_documents_carry_the_consent_block():

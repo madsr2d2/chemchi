@@ -83,3 +83,25 @@ fragment one dehydration away, then one an oxidation away). Whether the Target
 is reached stays in the frontier's `target` block. SMILES proximity is read on
 the species' best-matching fragment with a bond-order-exact MCS, and its
 `Δformula` is that fragment's.
+
+## Amended 2026-11-28: `pot` is the only exploration interface
+
+The backwards-compatible aliases are gone. In role-played agent runs the
+aliases kept their own skill files, and an agent that read `explore.md`
+bypassed the pot entirely (no `pot.toml`, no conditions, no Target), while
+one that used `pot` still loaded the 31 KB `explore.md` it pointed to. So:
+
+- `chemchi explore`, `chemchi campaign` and the top-level `chemchi propose`
+  are no longer commands; each word is refused naming the `pot` action that
+  does its work. `propose` moved to `chemchi pot propose`, which registers a
+  step whose Candidates it writes inside a pot in that pot's manifest.
+- A step's per-Candidate status is `chemchi pot status POT STEP` (or `pot
+  status REACTION_FOLDER`), with `--all`; `pot status POT` stays the pot-level
+  view. `pot plan`, `pot ts`, `pot species` and a step's `status` take a
+  Reaction folder directly, and a step inside a pot registers in it.
+- The skill's exploration guide is one self-contained `pot.md`; `explore.md`
+  and `campaign.md` are deleted. It states the outer-loop rule: a Target not
+  reached sends the agent to `pot frontier --sort target` for the next xtb
+  step before any DFT is proposed.
+- The core modules (`explore_*`, `campaign_*`) stay as `pot`'s
+  implementation, and `campaign.toml` is still read.

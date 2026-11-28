@@ -45,6 +45,7 @@ _SKILL_PLACEHOLDERS = {
     "TEXT": "B97-3c", "HOST": "cluster", "GUEST": "guest_job",
     "PRODUCT_SMILES": "CCO", "REACTION": "[C:1][O:2]>>[C:1][O:2]",
     "HOLD": "0:2", "A": "first_job", "B": "second_job",
+    "POT": "pot", "STEP": "step1",
 }
 
 
@@ -53,8 +54,8 @@ _SHELL_OPERATORS = {">", ">>", "|", "&&", ";", "&", "2>&1"}
 
 _SKILL_EXCLUDED = {
     **{name: "a command-name mention, not an invocation" for name in (
-        "barrier", "build", "campaign", "check", "clean", "compare", "connectivity",
-        "derive", "dock", "edit", "energies", "errors", "explore", "files", "focus",
+        "barrier", "build", "check", "clean", "compare", "connectivity",
+        "derive", "dock", "edit", "energies", "errors", "files", "focus",
         "freqs", "geom", "input", "ls", "measure", "new", "notes", "pot", "run",
         "select", "show", "snapshot", "stop", "view", "wait")},
     "tui": "it draws over the pane it runs in and blocks",
@@ -74,16 +75,10 @@ _SKILL_EXCLUDED = {
         "metasyntax after substitution: …",
     "derive SRC --step S --cycle C --like TEMPLATE --qm-atoms SPEC "
     "--keywords ! … --draft DIR": "metasyntax after substitution: …",
-    "explore FOLDER --plan [--ceiling KJ] [--starts N] "
-    "[--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] "
-    "[--crest-floor N] [--refresh-crest A|B|all]":
-        "metasyntax after substitution: [...]",
-    "explore FOLDER --ts [--no-irc]":
-        "metasyntax after substitution: [--no-irc]",
     "measure JOB I J [K [L]]": "metasyntax after substitution: [K [L]]",
-    "propose partners/A --enumerate --atoms ...":
+    "pot propose partners/A --enumerate --atoms ...":
         "metasyntax after substitution: ...",
-    "propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...":
+    "pot propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...":
         "metasyntax after substitution: ...",
 }
 
@@ -281,6 +276,8 @@ def _skill_edited_line(path):
 
 _SKILL_UNSHIPPED_FILES = {
     "TREE.md": "a project's own layout file at its root, which the skill asks for",
+    "explore.md": "a step's own summary table, which pot plan and pot ts write "
+                  "in the Reaction folder",
 }
 
 
@@ -1528,7 +1525,6 @@ def test_the_skill_examples_run():
 
 def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
     print("\nevery inline `chemchi` command in the shipped skill runs past argument checking")
-    import re
 
     from chemchi.shared import skillcheck
 
@@ -1552,10 +1548,12 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
 
     # The extractor is pinned directly too: no command's answer shows how its
     # span was split, and the turn-1 line carries three chained commands.
-    turn_one = next(span for span in re.findall(r"`([^`]+)`", _skill_prose(skillcheck.files()["explore.md"]))
-                    if "mkdir -p PARTNER_A-PARTNER_B" in span)
+    turn_one = ("mkdir -p PARTNER_A-PARTNER_B/partners && cd PARTNER_A-PARTNER_B "
+                "&& chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A "
+                "&& chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B; "
+                "chemchi focus partners/PARTNER_A --beside partners/PARTNER_B")
     turn_one_commands = _skill_inline_commands(f"`{turn_one}`")
-    check("the extractor splits explore.md's turn-1 line into its three commands",
+    check("the extractor splits a chained setup line into its three commands",
           [command.split()[0] for command in turn_one_commands]
           == ["new", "new", "focus"],
           f"{turn_one_commands}")
@@ -1566,8 +1564,8 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
           f"{redirected}")
 
     files = skillcheck.files()
-    check("the inline commands come from all fifteen hand-written files",
-          len(files) == 15, f"{sorted(files)}")
+    check("the inline commands come from all thirteen hand-written files",
+          len(files) == 13, f"{sorted(files)}")
     extracted = set()
     for text in files.values():
         extracted.update(_skill_inline_commands(text))
@@ -1644,10 +1642,10 @@ _SEQUENCE_PLACEHOLDERS = {
 # writes it is replaced whole by the same line with atom labels of the
 # molecules the table above builds (ethanol, and formaldehyde as partner B).
 _SEQUENCE_ATOMS = {
-    "chemchi propose partners/A --enumerate --atoms ...":
-        "chemchi propose partners/A --enumerate --atoms a1 a2",
-    "chemchi propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...":
-        "chemchi propose partners/PARTNER_A partners/PARTNER_B --enumerate "
+    "chemchi pot propose partners/A --enumerate --atoms ...":
+        "chemchi pot propose partners/A --enumerate --atoms a1 a2",
+    "chemchi pot propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...":
+        "chemchi pot propose partners/PARTNER_A partners/PARTNER_B --enumerate "
         "--atoms a2 b0 b1",
 }
 
@@ -1763,7 +1761,7 @@ def _route_standins_for_plan(work, scratch, env):
 
 
 def _route_standins_for_ts(work, scratch, env):
-    """The stand-in ORCA and xtb a `--ts` line starts, prepared from the
+    """The stand-in ORCA and xtb a `pot ts` line starts, prepared from the
     plan the folder now holds: both OptTS stages, the gate's mode, an IRC and
     both minimised ends for the plan's first scan, which peaks inside its
     profile."""
@@ -1793,8 +1791,8 @@ def _check_the_unattended_run(name, outputs):
     and a status funnel that reaches a verified saddle."""
     import re
 
-    plan = next((text for line, text in outputs if "--plan" in line), "")
-    status = next((text for line, text in outputs if "--status" in line), "")
+    plan = next((text for line, text in outputs if "pot plan" in line), "")
+    status = next((text for line, text in outputs if "pot status" in line), "")
     # The block plays the one-molecule path on the placeholder molecule, which
     # `describe` calls ethanol rigid (no rotatable bond): its plan runs no
     # conformer search, so none is accepted. A flexible molecule would end the
@@ -1818,11 +1816,11 @@ def test_the_skill_sequences_play_in_order():
                  for block in _skill_sequences(text)]
     check("the skill marks at least two sequences", len(sequences) >= 2,
           f"{len(sequences)}")
-    check("explore.md marks its two short paths",
-          len([1 for name, _ in sequences if name == "explore.md"]) >= 2,
+    check("pot.md marks its two step paths",
+          len([1 for name, _ in sequences if name == "pot.md"]) >= 2,
           f"{[name for name, _ in sequences]}")
-    check("explore.md marks the Unattended path as a sequence",
-          any(name == "explore.md"
+    check("pot.md marks the Unattended path as a sequence",
+          any(name == "pot.md"
               and any("--crest-ok all" in line for line in block)
               for name, block in sequences),
           f"{[block[:1] for _, block in sequences]}")
@@ -1831,8 +1829,8 @@ def test_the_skill_sequences_play_in_order():
         outputs: list = []
         failure = _play_sequence(
             block, outputs,
-            {"--plan": _route_standins_for_plan,
-             "--ts": _route_standins_for_ts} if unattended else None)
+            {"pot plan": _route_standins_for_plan,
+             "pot ts": _route_standins_for_ts} if unattended else None)
         first = next((line for line in block if line.strip()), "")
         check(f"{name}: the sequence from `{first}` plays through",
               failure is None, _sequence_report(failure) if failure else "")
@@ -1845,15 +1843,15 @@ def test_a_sequence_missing_its_setup_line_fails():
           "and argument checking still accepts it")
     from chemchi.shared import skillcheck
 
-    text = skillcheck.files()["explore.md"]
+    text = skillcheck.files()["pot.md"]
     one = next((block for block in _skill_sequences(text)
                 if any("--draft partners/A" in line for line in block)), None)
-    check("explore.md has the one-molecule sequence", one is not None)
+    check("pot.md has the one-molecule sequence", one is not None)
     if one is None:
         return
     setup = [line for line in one if line.startswith("mkdir")]
-    check("it opens with one mkdir line", len(setup) == 1 and one[0] == setup[0],
-          f"{one[:2]}")
+    check("it has one mkdir line, after the pot's init",
+          len(setup) == 1 and one[1] == setup[0], f"{one[:2]}")
     mutated = [line for line in one if not line.startswith("mkdir")]
     failure = _play_sequence(mutated)
     check("the player reports the chemchi new line with its exit code 2",
@@ -1969,8 +1967,18 @@ def test_the_skill_reference_matches_the_parser():  # noqa: C901
                 missing.append(flag)
     check("nothing registered is missing from it", not missing, f"{missing}")
     check("a suppressed flag is not offered by it",
-          bool(hidden) and not [flag for flag in hidden if flag in reference],
-          f"hidden {hidden}")
+          not [flag for flag in hidden if flag in reference], f"hidden {hidden}")
+    pot = subcommands(parser)["pot"]
+    actions = next(action for action in pot._actions
+                   if isinstance(action, argparse._SubParsersAction)).choices
+    unlisted = [f"pot {name} {flag}" for name, sub in actions.items()
+                for action in sub._actions
+                if action.dest not in ("help", "root", "liveness", "quiet_after",
+                                       "no_cache", "json", "max_lines")
+                for flag in action.option_strings
+                if f"  - `{flag}" not in reference]
+    check("every pot action's own flags are listed under it", not unlisted,
+          f"{unlisted[:10]}")
     check("and it ends with the exit codes", "### Exit codes" in reference and "`4`: wait timed out" in reference)
 
 
@@ -2334,8 +2342,8 @@ def test_the_skill_follows_the_authoring_guide():
           and "`chemchi view`" in text and "`chemchi focus`" in text, text[-300:])
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "docking.md",
                 "editing.md", "building.md", "crest.md", "barrier.md",
-                "ts-multilevel.md", "host-relax.md", "explore.md",
-                "campaign.md", "pot.md", "canonical-layout.md", "describe.md"}
+                "ts-multilevel.md", "host-relax.md", "pot.md",
+                "canonical-layout.md", "describe.md"}
     check("the hand-written files are exactly the ones the split names",
           set(files) == expected, f"{sorted(files)}")
 
@@ -2369,36 +2377,36 @@ def test_a_skill_fact_has_one_owner():
           not unpointed, f"{unpointed}")
 
 
-def test_the_skill_explores_two_partners():
-    print("\nthe skill has an exploration topic: two partners to a table of reactions")
+def test_the_skill_explores_through_pot():
+    print("\nthe skill's exploration topic is pot.md: one molecule or two "
+          "partners to a table of reactions, one step or many")
     import re
     from chemchi.shared import skillcheck
 
     files = skillcheck.files()
     skill_md = files["SKILL.md"]
-    text = files.get("explore.md", "")
-    check("explore.md is a hand-written skill file", bool(text), f"{sorted(files)}")
-    check("SKILL.md links explore.md from its Read next table",
-          "[explore.md](explore.md)" in skill_md,
+    text = files.get("pot.md", "")
+    check("pot.md is a hand-written skill file", bool(text), f"{sorted(files)}")
+    check("SKILL.md routes two partners and one molecule to pot.md alone",
+          "[pot.md](pot.md)" in skill_md and "two partners" in skill_md
+          and "explore.md" not in skill_md and "campaign.md" not in skill_md,
           skill_md[skill_md.find("## Read next"):][:600])
-    check("SKILL.md routes two partners to explore.md",
-          "two partners" in skill_md and "[explore.md](explore.md)" in skill_md,
-          "the routing row is missing")
     lines = text.splitlines()
-    check("it is at most 500 lines", len(lines) <= 500, f"{len(lines)}")
+    check("it is at most 500 lines and 10 KB", len(lines) <= 500
+          and len(text.encode("utf-8")) <= 10_000,
+          f"{len(lines)} lines, {len(text.encode('utf-8'))} bytes")
     check("it opens with `## Contents` when over 100 lines",
           len(lines) <= 100 or "## Contents" in lines[:20], f"{len(lines)}")
-    check("it names propose --enumerate and explore",
-          "propose" in text and "--enumerate" in text
-          and "chemchi explore" in text, "missing")
+    check("it names pot propose --enumerate, pot plan and pot ts",
+          "chemchi pot propose" in text and "--enumerate" in text
+          and "chemchi pot plan" in text and "chemchi pot ts" in text, "missing")
     consent = " ".join(text.split("## The consent points", 1)[-1]
                        .split("\n## ", 1)[0].split()).lower()
     check("it names the three consent points in order: the bounds, region and "
           "solvent; the conformer search; and the plan's counts",
           "bounds" in consent and "region" in consent and "solvent" in consent
           and "conformer search" in consent and "--crest-ok" in consent
-          and "--crest-floor" in consent and "--refresh-crest" in consent
-          and "plan's counts" in consent and "--plan" in consent
+          and "plan's counts" in consent and "pot plan" in consent
           and consent.index("bounds") < consent.index("conformer search")
           < consent.index("plan's counts"),
           consent[-300:])
@@ -2413,92 +2421,77 @@ def test_the_skill_explores_two_partners():
             fenced.append(line)
     check("no fenced `chemchi` line outside a `sh sequence` block: the other "
           "commands are inline", not fenced, f"{fenced}")
+    flat = " ".join(text.split())
     check("it says the agent proposes and the person confirms",
-          "agent proposes" in text and "person confirms" in text,
-          text[:400])
+          "agent proposes" in flat and "person confirms" in flat, flat[:400])
+    check("it states the outer-loop rule: an unreached Target gets the next "
+          "xtb step from the frontier before DFT",
+          "Target not reached" in flat
+          and "`chemchi pot frontier POT --sort target`" in flat
+          and "before proposing DFT" in flat, flat[:600])
+    check("it keeps the stated core count and reads no folder record raw",
+          "--cores N" in flat and "nproc" in flat and "lscpu" in flat
+          and "`plan.json`" in flat and "`candidates.json`" in flat, flat[:600])
     check("it contains no ddCOSMO solvation", "ddcosmo" not in text.lower(),
           "ddCOSMO is named")
 
 
-def test_the_skill_explore_short_path_names_every_tier():
-    print("\n#408: explore.md's short path names each tier and consent, and "
-          "the CLI still owns them")
+def test_the_pot_step_names_every_tier():
+    print("\npot.md's step paths name each tier and consent, and the CLI owns them")
+    import argparse
     from pathlib import Path
 
     from chemchi.cli import build_parser, subcommands
 
     root = Path(__file__).resolve().parents[1]
-    text = (root / "src" / "chemchi" / "skill" / "explore.md").read_text(
-        encoding="utf-8")
-    lines = text.splitlines()
-    opening = next((i for i, line in enumerate(lines)
-                    if line.strip() == "## The short path"), None)
-    check("explore.md has one `## The short path`",
-          opening is not None and text.count("## The short path") == 1, f"{opening}")
-    if opening is None:
-        return
-    contents = next(i for i, line in enumerate(lines)
-                    if line.strip() == "## Contents")
-    first_section = next(i for i, line in enumerate(lines)
-                         if line.strip() == "## What this tool is")
-    check("the short path is the contents' first entry",
-          lines[contents + 2].strip() == "- The short path",
-          f"{lines[contents:contents + 4]}")
-    check("it sits after the contents and before every reference section",
-          contents < opening < first_section, f"{contents} {opening} {first_section}")
-    end = next((i for i in range(opening + 1, len(lines))
-                if lines[i].startswith("## ")), len(lines))
-    block = "\n".join(lines[opening:end])
-    check("the short path fits one screen (about 25 lines)", end - opening <= 40,
-          f"{end - opening} lines")
-    explore = subcommands(build_parser())["explore"]
-    flags = {flag for action in explore._actions for flag in action.option_strings}
-    tiers = [flag for flag in ("--plan", "--ts", "--status")
-             if flag in flags]
-    check("the CLI still has all three explore tiers", len(tiers) == 3, f"{tiers}")
-    missing = [flag for flag in tiers
-               if f"chemchi explore FOLDER {flag}" not in block]
-    check("every tier the CLI still has has its command in the short path",
-          not missing, f"{missing}")
-    words = " ".join(block.split()).lower()
-    missing = [phrase for phrase in ("bounds", "search region", "solvent",
-                                     "conformer search", "plan's counts")
-               if phrase not in words]
-    check("the short path names all three consents", not missing, f"{missing}")
-    check("it gives each path's first command",
+    text = (root / "src" / "chemchi" / "skill" / "pot.md").read_text(encoding="utf-8")
+    section = text.split("## One step", 1)[-1].split("\n## ", 1)[0]
+    pot = subcommands(build_parser())["pot"]
+    actions = next(action for action in pot._actions
+                   if isinstance(action, argparse._SubParsersAction)).choices
+    check("pot has the step actions propose, plan, ts, status and species",
+          {"propose", "plan", "ts", "status", "species"} <= set(actions),
+          f"{sorted(actions)}")
+    missing = [tier for tier in ("plan", "ts", "status")
+               if f"chemchi pot {tier} FOLDER" not in section]
+    check("every tier has its command in the step paths", not missing, f"{missing}")
+    words = " ".join(section.split()).lower()
+    check("it gives each path's first draft",
           "--draft partners/a" in words and "--draft partners/partner_a" in words,
           words[:300])
-    check("it points at the section that owns the consents",
-          "The consent points" in block, block[-200:])
+    consents = " ".join(text.split("## The consent points", 1)[-1]
+                        .split("\n## ", 1)[0].split()).lower()
+    missing = [phrase for phrase in ("bounds", "search region", "solvent",
+                                     "conformer search", "plan's counts")
+               if phrase not in consents]
+    check("the consent section names all three consents", not missing, f"{missing}")
     skill_md = (root / "src" / "chemchi" / "skill" / "SKILL.md").read_text(
         encoding="utf-8")
-    check("SKILL.md's Read next row tells the agent to read the short path first",
-          "read its short path first" in skill_md, "the routing row does not")
+    check("SKILL.md's Read next row tells the agent to read the whole file",
+          "[pot.md](pot.md) — read the whole file" in skill_md,
+          "the routing row does not")
 
 
 def test_the_skill_describes_the_product_table():
-    print("\n#341: the skill's explore.md describes the product table, its "
-          "scale, the connection states, the ceiling and --max-break")
+    print("\n#341: pot.md describes the step table: its scale, the funnel, the "
+          "connection states and --max-break")
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    text = (root / "src" / "chemchi" / "skill" / "explore.md").read_text(
+    text = (root / "src" / "chemchi" / "skill" / "pot.md").read_text(
         encoding="utf-8")
     words = " ".join(text.split())
-    check("it names the separated partners as the scale",
-          "separated partners" in words, words[:300])
     check("it names the route's funnel and marks",
           "Candidates → coordinates → grids → guesses under the ceiling → "
           "OptTS → IRC saddles → verified" in words
-          and "first step" in words and "same graph" in words
-          and "verified" in words, words[:300])
-    check("it gives the height wording",
+          and "first step" in words and "verified" in words, words[:300])
+    check("it gives the height wording on the separated partners' scale",
           "E(TS) − E(separated partners)" in words, words[:300])
     check("it says the default --max-break 3 already covers a concerted "
-          "insertion, and no longer tells the agent to raise it to 3",
+          "insertion, and does not tell the agent to raise it to 3",
           "The default 3 already covers a one-step insertion" in words
-          and "dioxirane breaks 3 bonds" in words
+          and "breaks 3 bonds" in words
           and "--max-break` (default 3)" in words
           and not re.search(r"raise .?--max-break.? to 3", words, re.I),
           words[:300])
@@ -2511,9 +2504,9 @@ def test_the_docs_carry_the_reaction_vocabulary():
     root = Path(__file__).resolve().parents[1]
     barrier = (root / "src" / "chemchi" / "skill" / "barrier.md").read_text(encoding="utf-8")
     choose = barrier.split("## Choose the path", 1)[1].split("## Build the endpoints", 1)[0]
-    check("barrier.md's Choose the path says a Seed-set TS from explore.md asks only "
+    check("barrier.md's Choose the path says a Seed-set TS from pot.md asks only "
           "the single-point level",
-          "explore.md" in choose and "Seed set" in choose
+          "pot.md" in choose and "Seed set" in choose
           and "single-point level" in choose, choose)
 
 
@@ -3268,7 +3261,7 @@ def test_the_workflow_sections_point_at_the_skill():
     starts = {line: i for i, line in enumerate(lines) if line.startswith("## ")}
     owners = {
         "## Saving a structure": ["monitoring.md"],
-        "## Reaction paths": ["barrier.md", "explore.md", "ts-multilevel.md"],
+        "## Reaction paths": ["barrier.md", "pot.md", "ts-multilevel.md"],
         "## xtb and CREST": ["crest.md"],
         "## A new job from an existing one": ["new-jobs.md"],
         "## Docking two jobs": ["docking.md"],
@@ -3306,19 +3299,17 @@ def test_the_chemistry_package_reports_rdkit():
 
 
 def test_the_skill_states_the_unattended_path():
-    print("\n#410: explore.md's Unattended section is the one path with no "
-          "person present, and the cuts that made room for it kept their facts")
+    print("\n#410: pot.md's Unattended section is the one path with no person "
+          "present")
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    path = root / "src" / "chemchi" / "skill" / "explore.md"
-    text = path.read_text(encoding="utf-8")
+    text = (root / "src" / "chemchi" / "skill" / "pot.md").read_text(encoding="utf-8")
     lines = text.splitlines()
     opening = next((i for i, line in enumerate(lines)
                     if line.strip() == "## Unattended"), None)
-    check("explore.md has one `## Unattended` heading and lists it in the "
-          "contents",
+    check("pot.md has one `## Unattended` heading and lists it in the contents",
           opening is not None
           and [line.strip() for line in lines].count("## Unattended") == 1
           and "- Unattended" in lines[:20], f"{opening}")
@@ -3331,39 +3322,13 @@ def test_the_skill_states_the_unattended_path():
     fence = re.search(r"```sh sequence\n(.*?)```", section, re.S)
     block = fence.group(1) if fence else ""
     check("its block runs the caller's region and solvent, the plan with "
-          "--crest-ok all and --ts, never --no-irc",
-          "--atoms" in block and "--plan --solvent NAME" in block
-          and "--crest-ok all" in block and "--ts" in block
-          and "--no-irc" not in block and "--status" in block, block)
-    check("it says the ask-user widget rule, the two-turn rule and the "
-          "approval after --plan do not apply on this path",
-          "ask-user widget rule" in flat and "two-turn rule" in flat
-          and "the approval after `--plan`" in flat
-          and "do not apply" in flat, flat[:600])
-    check("it names the fresh folder, each override and the consent line",
-          "fresh folder" in flat
-          and all(flag in flat for flag in (
-              "--starts", "--ceiling", "--refresh-crest")) and "`consent:` line" in flat, flat[:800])
-    check("it names the plan's solvent and the fresh-folder rule",
-          "--solvent NAME" in flat and "fresh folder" in flat, flat[:800])
-    short = text.split("## The short path", 1)[1].split("\n## ", 1)[0]
-    check("the short path names the Unattended section", "## Unattended" in short,
-          short[-300:])
-    words = " ".join(text.split())
-    for fact in ("its charge is its own job input's",
-                 "a job that states no charge is refused",
-                 "a run above 1,000 non-bond pairs is refused with the exact "
-                 "count and `--atoms`",
-                 "A failed IRC retries on the next `--ts`"):
-        check(f"a cut kept the fact: {fact[:50]}", fact in words, fact)
-    check("the region sentences promise no partial rerun: a wider region is "
-          "a new enumeration, and the plan lists the grids it does not hold "
-          "as new",
-          "only the new scans run" not in words
-          and "a wider region is a new `propose --enumerate`, which replaces "
-              "`candidates.json`, so `--plan` runs again" in words
-          and "plans the grids the folder does not hold as `new grids`" in words,
-          words[:200])
+          "--crest-ok all and the TS search, never --no-irc",
+          "--atoms" in block and "pot init POT --solvent NAME" in block
+          and "--crest-ok all" in block and "chemchi pot ts" in block
+          and "--no-irc" not in block and "chemchi pot status" in block, block)
+    check("it says nothing asks, and names the consent line and a fresh folder",
+          "nothing asks" in flat and "`consent:` line" in flat
+          and "fresh step folder" in flat, flat[:600])
     stale = []
     for base in ("src", "docs/skill-evals", *(page.relative_to(root).as_posix()
                                               for page in _manual_pages(root))):
@@ -3388,31 +3353,23 @@ def test_the_skill_states_the_unattended_path():
 
 
 def test_the_skill_states_the_niche():
-    print("\n#372: the skill states the tool's niche and every known limit")
+    print("\n#372: the skill states the tool's niche and that a miss is not a "
+          "ruling")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    text = (root / "src" / "chemchi" / "skill" / "explore.md").read_text()
+    text = (root / "src" / "chemchi" / "skill" / "pot.md").read_text()
     flat = " ".join(text.split())
-    check("the skill states the niche in the spec's words",
-          "Fast, steerable generation of real GFN2 saddles and their reactions "
-          "for one pair, as a starting point for higher-level work" in flat,
-          flat[:400])
-    for phrase in ("A reaction forming three bonds has no set",
-                   "+150 is an xtb height for choosing what to look at, not a "
-                   "chemical barrier",
-                   "A clean result means not found in this search, not ruled out",
-                   "Charged Candidates are planned like neutral ones",
-                   "conformer search takes hours",
-                   "A reused ensemble is only what that search found",
-                   "10-conformer default is chosen for cost"):
-        check(f"the skill states the limit: {phrase[:40]}", phrase in text,
-              f"{phrase!r}")
+    for phrase in ("fast, steerable starting points for DFT, not reliable "
+                   "barriers and not a complete search",
+                   "a reaction not found is not ruled out"):
+        check(f"the skill states: {phrase[:40]}", phrase in flat, flat[:400])
 
 
-def test_explore_is_registered_and_named_in_the_skill():
-    print("\n#307: explore is a registered command, named in the skill, and "
-          "its --help is pasted into the manual")
+def test_pot_is_registered_and_named_in_the_skill():
+    print("\npot is the registered exploration command, named in the skill, and "
+          "its --help is pasted into the manual; explore, campaign and propose "
+          "are not commands")
     from pathlib import Path
 
     from chemchi.cli import build_parser, subcommands
@@ -3422,42 +3379,43 @@ def test_explore_is_registered_and_named_in_the_skill():
     skill = (repo / "src" / "chemchi" / "skill" / "SKILL.md").read_text(
         encoding="utf-8")
     commands = subcommands(build_parser())
-    check("explore is a registered command with --plan and --status",
-          "explore" in commands, f"{sorted(commands)[:30]}")
-    check("the skill names explore in its prose", "chemchi explore" in skill,
+    check("pot is registered and explore, campaign and propose are not",
+          "pot" in commands
+          and not {"explore", "campaign", "propose"} & set(commands),
+          f"{sorted(commands)}")
+    check("the skill names pot in its prose", "chemchi pot" in skill,
           "SKILL.md does not name it")
-    check("the manual holds explore --help at COLUMNS=90",
-          "### `chemchi explore`" in manual
-          and "with --plan: an ALPB solvent" in manual,
-          "the manual block is missing")
+    check("the manual holds pot --help and no block for a removed command",
+          "### `chemchi pot`" in manual
+          and not any(f"### `chemchi {name}`" in manual
+                      for name in ("explore", "campaign", "propose")),
+          "the manual blocks are stale")
 
 
 def test_the_skill_consents_on_the_starts():
-    print("\n#369, #372: explore.md's plan consent names --starts and its default, "
-          "and no docking flag")
+    print("\n#369, #372: pot.md names --starts and its default, and no docking "
+          "flag")
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    text = (repo / "src" / "chemchi" / "skill" / "explore.md").read_text(
+    text = (repo / "src" / "chemchi" / "skill" / "pot.md").read_text(
         encoding="utf-8")
     flat = " ".join(text.split())
-    check("the plan consent names --starts, default 2",
+    check("the plan names --starts, default 2",
           "--starts N" in flat and "default 2" in flat, flat[:300])
-    check("the plan consent names no docking flag",
+    check("the plan names no docking flag",
           "--poses" not in flat and "--conformers" not in flat, flat[:600])
 
 
 def test_the_skill_says_a_failed_irc_retries():
-    print("\n#367, #372: explore.md says a failed IRC retries on the next --ts")
+    print("\n#367, #372: pot.md says a failed IRC retries on the next pot ts")
     from pathlib import Path
 
     text = (Path(__file__).resolve().parents[1]
-            / "src" / "chemchi" / "skill" / "explore.md").read_text()
-    paragraph = next((part for part in text.split("\n\n")
-                      if "cut exploration resumes" in part), "")
-    words = " ".join(paragraph.split())
-    check("explore.md says a failed IRC retries on the next --ts",
-          "A failed IRC retries on the next `--ts`" in words, paragraph[:600])
+            / "src" / "chemchi" / "skill" / "pot.md").read_text()
+    words = " ".join(text.split())
+    check("pot.md says a failed IRC retries on the next pot ts",
+          "a failed IRC retries on the next `pot ts`" in words, words[:600])
 
 
 def test_the_docs_record_the_orca_licence_reading():
@@ -3871,11 +3829,11 @@ def test_the_docs_describe_the_coordinate_grid():
 
     root = Path(__file__).resolve().parents[1]
     skill = root / "src" / "chemchi" / "skill"
-    explore = (skill / "explore.md").read_text()
-    check("explore.md is within its 500-line cap", len(explore.splitlines()) <= 500,
-          f"{len(explore.splitlines())}")
-    words = " ".join(explore.split())
-    check("explore.md names the grid, its Drivers, its barrier and region_atoms",
+    pot = (skill / "pot.md").read_text()
+    check("pot.md is within its 500-line cap", len(pot.splitlines()) <= 500,
+          f"{len(pot.splitlines())}")
+    words = " ".join(pot.split())
+    check("pot.md names the grid, its Drivers, its barrier and region_atoms",
           all(term in words for term in ("Coordinate grid", "Driver", "barrier",
                                           "region_atoms")), words[:400])
     forbidden = ("--screen", "one-bond", "proton-transfer", "nested",
@@ -3910,8 +3868,8 @@ def test_the_docs_describe_the_coordinate_grid():
               "Superseded in part by ADR 0064" in path.read_text(), path.name)
     index = (root / "docs" / "adr" / "INDEX.md").read_text()
     row = next(line for line in index.splitlines()
-               if "`src/chemchi/skill/explore.md`" in line)
-    check("the explore.md index row names ADR 0064",
+               if "`src/chemchi/skill/pot.md`" in line)
+    check("the pot.md index row names ADR 0064",
           "0064-explore-drives-a-coordinate-grid.md" in row, row)
 
 
@@ -3932,16 +3890,15 @@ def test_the_docs_name_the_reacting_pair():
 
 
 def test_the_docs_name_the_start_pool():
-    print("\nexplore.md defines the Start pool and its start rule")
+    print("\npot.md defines the Start pool and its start count")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    skill = " ".join((root / "src" / "chemchi" / "skill" / "explore.md")
+    skill = " ".join((root / "src" / "chemchi" / "skill" / "pot.md")
                      .read_text(encoding="utf-8").split())
-    check("explore.md describes the pool and a Candidate's Aligned ECs",
-          "Start pool" in skill and "Aligned ECs" in skill,
-          skill[:400])
-    check("explore.md gives --starts and its default",
+    check("pot.md describes the pool and a Candidate's Aligned ECs",
+          "Start pool" in skill and "Aligned ECs" in skill, skill[:400])
+    check("pot.md gives --starts and its default",
           "--starts N" in skill and "default 2" in skill, skill[:400])
 
 
@@ -4597,8 +4554,8 @@ TESTS = [
     "test_the_skill_follows_the_authoring_guide",
     "test_the_skill_teaches_describe_and_its_verdicts",
     "test_a_skill_fact_has_one_owner",
-    "test_the_skill_explores_two_partners",
-    "test_the_skill_explore_short_path_names_every_tier",
+    "test_the_skill_explores_through_pot",
+    "test_the_pot_step_names_every_tier",
     "test_the_skill_states_the_unattended_path",
     "test_the_skill_describes_the_product_table",
     "test_the_docs_carry_the_reaction_vocabulary",
@@ -4622,7 +4579,7 @@ TESTS = [
     "test_the_skill_states_the_niche",
     "test_the_skill_says_a_failed_irc_retries",
     "test_the_skill_consents_on_the_starts",
-    "test_explore_is_registered_and_named_in_the_skill",
+    "test_pot_is_registered_and_named_in_the_skill",
     "test_the_docs_describe_the_barrier",
     "test_the_docs_describe_building",
     "test_ring_warning_documentation_states_its_limits",

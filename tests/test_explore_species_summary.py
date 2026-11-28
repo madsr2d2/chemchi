@@ -325,9 +325,9 @@ def test_explore_species_cli_is_readonly_and_strict():
         # Before species.json exists, --species computes in memory without writing!
         before = _species_tree_digest(folder)
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "explore", str(folder), "--species"])
+                                   "--no-cache", "pot", "species", str(folder)])
         code2, text, err2 = run_chemchi(["--root", str(root), "--liveness", "mtime",
-                                         "--no-cache", "explore", str(folder), "--species"])
+                                         "--no-cache", "pot", "species", str(folder)])
         check("--species works before species.json exists and writes nothing to disk",
               code == 0 and code2 == 0 and doc is not None
               and doc["tier"] == "species" and doc["schema"] == 1
@@ -342,7 +342,7 @@ def test_explore_species_cli_is_readonly_and_strict():
         # After write_route_table, species.json is on disk and fresh.
         exsummary.write_route_table(folder, document, exrecords.read_plan(folder), [])
         code3, doc3, err3 = run_json(["--root", str(root), "--liveness", "mtime",
-                                      "--no-cache", "explore", str(folder), "--species"])
+                                      "--no-cache", "pot", "species", str(folder)])
         check("--species --json matches species.json when fresh",
               code3 == 0 and doc3 is not None
               and doc3["species"][1]["id"] == doc["species"][1]["id"]
@@ -352,7 +352,7 @@ def test_explore_species_cli_is_readonly_and_strict():
         # Corrupt species.json is refused cleanly with exit 2.
         (folder / "species.json").write_text("{not json")
         code4, out4, err4 = run_chemchi(["--root", str(root), "--liveness", "mtime",
-                                         "--no-cache", "explore", str(folder), "--species"])
+                                         "--no-cache", "pot", "species", str(folder)])
         check("corrupt species.json exits 2 naming species.json",
               code4 == 2 and "species.json" in (out4 + err4),
               f"{code4} {(out4 + err4)!r}")

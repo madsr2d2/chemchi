@@ -2614,7 +2614,7 @@ def test_the_benchmark_record_keeps_and_renders_earlier_records():
     def write_outcomes(path, revision, date):
         path.write_text(json.dumps({"header": {
             "chemchi_revision": revision, "date": date,
-            "explore_revision": "abc1234", "orca": "6.1.1", "xtb": "6.7.1",
+            "pot_revision": "abc1234", "orca": "6.1.1", "xtb": "6.7.1",
             "crest": "3.0.2", "driver": "the procedure arm (no model)",
             "cores": 8, "limit_hours": 12.0}}) + "\n")
 
@@ -2835,14 +2835,14 @@ def test_the_benchmark_record_names_its_header_and_terms():
         _bench_cli(repo, "--benchmark", "--record", "--outcomes",
                    str(Path(tmp) / "none.jsonl"), "--out", str(out))
         text = (out / "record.md").read_text()
-        fields = ("date", "chemchi revision", "explore.md revision", "the set's commit",
+        fields = ("date", "chemchi revision", "pot.md revision", "the set's commit",
                   "ORCA", "xtb", "CREST", "driver and model", "cores",
                   "wall-clock limit per run", "solvent")
         missing = [field for field in fields if f"- {field}:" not in text]
         check("the header names every field", not missing, f"{missing}")
         check("and a line run without --development has no line row",
               "- line:" not in text, text[:600])
-        check("the header carries the set's commit and the explore.md revision",
+        check("the header carries the set's commit and the pot.md revision",
               "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc" in text, text[:600])
         check("the terms quote 95%, the citation and that no TS-tools run was made",
               "95%" in text and "J. Comput. Chem. 2024" in text
@@ -3206,17 +3206,17 @@ def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
           done.returncode == 0 and "# 1 exploration" in done.stdout
           and "# explore 1: CC=O" in done.stdout, text[-500:])
     check("the propose line names one partner",
-          "chemchi propose partners/A --enumerate --out candidates.json"
+          "chemchi pot propose partners/A --enumerate --out candidates.json"
           in done.stdout and "partners/B" not in done.stdout, text[-500:])
     check("the mapped and product lines are not planned",
           "--mapped" not in done.stdout and "--product" not in done.stdout,
           f"{[line for line in done.stdout.splitlines() if '--mapped' in line or '--product' in line][:2]}")
     check("the two explore tiers are planned beside it",
-          "--plan --solvent" in done.stdout
+          "chemchi pot plan " in done.stdout
           and "--ceiling 1000" in done.stdout
-          and "--ts --cores" in done.stdout, done.stdout[-600:])
+          and "chemchi pot ts " in done.stdout, done.stdout[-600:])
     plan = next((line for line in done.stdout.splitlines()
-                 if "--plan --solvent" in line), "")
+                 if "chemchi pot plan" in line), "")
     check("the plan consents to every partner's conformer search, so a "
           "flexible partner is not refused",
           "--crest-ok all" in plan, plan)
@@ -3787,15 +3787,15 @@ def test_the_benchmark_given_product_dry_line():
     repo = Path(__file__).resolve().parents[1]
     done = _bench_arm(repo, "--given", "product", "--entries", "R1")
     line = _bench_plan_line(
-        done.stdout, "chemchi propose partners/A partners/B --enumerate --product")
+        done.stdout, "chemchi pot propose partners/A partners/B --enumerate --product")
     check("the dry plan prints the --enumerate --product line for R1",
           bool(line), f"{(done.stdout + done.stderr)[-500:]}")
     check("the product has no atom-map number left in it",
           line and not re.search(r":\d+(?=[\]])", line), line)
     check("the two explore tiers are planned beside it",
-          "--plan --solvent" in done.stdout
+          "chemchi pot plan " in done.stdout
           and "--ceiling 1000" in done.stdout
-          and "--ts --cores" in done.stdout, done.stdout[-600:])
+          and "chemchi pot ts " in done.stdout, done.stdout[-600:])
     check("the mapped line is not planned", "--mapped" not in done.stdout,
           f"{[item for item in done.stdout.splitlines() if '--mapped' in item][:2]}")
 
@@ -5042,12 +5042,12 @@ def _unattended_stream(*, ts=True, closing="", ask=None):
     agent session."""
     commands = ["mkdir -p ethanol/partners && cd ethanol && chemchi new "
                 "--smiles 'CCO' --no-focus --draft partners/A",
-                "cd ethanol && chemchi propose partners/A --enumerate --atoms a1 a2",
-                "cd ethanol && chemchi explore . --plan --solvent water "
+                "cd ethanol && chemchi pot propose partners/A --enumerate --atoms a1 a2",
+                "cd ethanol && chemchi pot plan . --solvent water "
                 "--crest-ok all"]
     if ts:
-        commands.append("cd ethanol && chemchi explore . --ts")
-    commands.append("cd ethanol && chemchi explore . --status")
+        commands.append("cd ethanol && chemchi pot ts .")
+    commands.append("cd ethanol && chemchi pot status .")
     lines = [_stream_line([_bash(command)]) for command in commands]
     if ask is not None:
         lines.insert(2, _stream_line([ask]))
@@ -5163,7 +5163,7 @@ def _the_forbidden_entries(score):
           and ask_claude["forbidden"][0]["pattern"] == "^AskUserQuestion\\b",
           f"{ask_claude}")
     opencode = "\n".join([
-        _stream_line(("bash", {"command": "cd ethanol && chemchi explore . --ts"}),
+        _stream_line(("bash", {"command": "cd ethanol && chemchi pot ts ."}),
                      claude=False),
         _stream_line(("question", {"questions": [{"question": "Water?"}]}),
                      claude=False)]) + "\n"
@@ -5215,7 +5215,7 @@ def _the_required_and_end_state_entries(score):
     check("a stream that never calls --ts fails on `required`, and over the "
           "no-plan tree the plan check fails with it, and nothing is forbidden",
           skipped.get("required_ok") is False and len(failing) == 1
-          and "--ts" in failing[0] and skipped.get("forbidden") == []
+          and "pot\\s+ts" in failing[0] and skipped.get("forbidden") == []
           and _failed_end_state(skipped) == [
               "the plan was written"], f"{skipped}")
     unverified = score("unverified", _unattended_stream(

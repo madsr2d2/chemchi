@@ -1,4 +1,4 @@
-"""`chemchi campaign`: `campaign.toml` manifest, provenance walk, typed
+"""`chemchi pot`'s manifest (`pot.toml`, or a legacy `campaign.toml`), provenance walk, typed
 preparation edges, read-only member contract, and layer mismatch checks.
 """
 import hashlib
@@ -186,22 +186,22 @@ def test_campaign_init_add_walk_and_readonly_members():
 
         camp = root / "study"
         code, init_doc, err = run_json(
-            ["--root", str(root), "campaign", "init", str(camp), "--name", "multi-gen"])
-        check("campaign init writes campaign.toml with schema 1",
+            ["--root", str(root), "pot", "init", str(camp), "--name", "multi-gen"])
+        check("pot init writes pot.toml with schema 1",
               code == 0 and init_doc is not None and init_doc["schema"] == 1
-              and init_doc["name"] == "multi-gen" and (camp / "campaign.toml").is_file(),
+              and init_doc["name"] == "multi-gen" and (camp / "pot.toml").is_file(),
               f"{code} {init_doc} {err!r}")
 
         # Duplicate init is refused.
         code_dup, _out_dup, err_dup = run_chemchi(
-            ["--root", str(root), "campaign", "init", str(camp)])
+            ["--root", str(root), "pot", "init", str(camp)])
         check("duplicate campaign init exits 2",
               code_dup == 2 and "already exists" in err_dup,
               f"{code_dup} {err_dup!r}")
 
         # Adding only gen3 walks provenance and pulls all 5 folders + prep edges!
         code_add, add_doc, err_add = run_json(
-            ["--root", str(root), "campaign", "add", str(camp), str(gen3)])
+            ["--root", str(root), "pot", "add", str(camp), str(gen3)])
         member_paths = [m["path"] for m in (add_doc or {}).get("added_members", [])]
         edge_kinds = [e["kind"] for e in (add_doc or {}).get("added_edges", [])]
         check("provenance walk pulls gen1 -> deprot1 -> gen2 -> taut1 -> gen3",
@@ -212,7 +212,7 @@ def test_campaign_init_add_walk_and_readonly_members():
 
         # Re-adding gen3 is idempotent (0 new members, 0 new edges).
         code_again, again_doc, err_again = run_json(
-            ["--root", str(root), "campaign", "add", str(camp), str(gen3)])
+            ["--root", str(root), "pot", "add", str(camp), str(gen3)])
         check("re-adding an existing lineage is idempotent",
               code_again == 0 and again_doc["added_members"] == []
               and again_doc["added_edges"] == []
@@ -221,14 +221,14 @@ def test_campaign_init_add_walk_and_readonly_members():
 
         # campaign status inspects all members and edges cleanly.
         code_st, st_doc, err_st = run_json(
-            ["--root", str(root), "campaign", "status", str(camp)])
+            ["--root", str(root), "pot", "status", str(camp)])
         code_txt, st_txt, err_txt = run_chemchi(
-            ["--root", str(root), "campaign", "status", str(camp)])
+            ["--root", str(root), "pot", "status", str(camp)])
         check("campaign status succeeds in JSON and text with 0 mismatches",
               code_st == 0 and code_txt == 0 and st_doc is not None
               and len(st_doc["members"]) == 5 and len(st_doc["prep_edges"]) == 2
               and st_doc["mismatches"] == []
-              and "campaign: multi-gen" in st_txt
+              and "pot: multi-gen" in st_txt
               and "prep deprotonate" in st_txt and "prep tautomerize" in st_txt,
               f"{code_st} {code_txt} {st_doc} {st_txt!r} {err_st!r} {err_txt!r}")
 
@@ -273,9 +273,9 @@ def test_campaign_explicit_prep_edges_and_level_mismatch():
             solvent="water", ref_energy=-11.5)
 
         camp = root / "camp"
-        run_json(["--root", str(root), "campaign", "init", str(camp)])
+        run_json(["--root", str(root), "pot", "init", str(camp)])
         code, add_doc, err = run_json(
-            ["--root", str(root), "campaign", "add", str(camp), str(bimol)])
+            ["--root", str(root), "pot", "add", str(camp), str(bimol)])
         inferred_kinds = [e["kind"] for e in (add_doc or {}).get("added_edges", [])]
         check("provenance walk infers drop_fragment and add_partner edges",
               code == 0 and "drop_fragment" in inferred_kinds
@@ -284,7 +284,7 @@ def test_campaign_explicit_prep_edges_and_level_mismatch():
 
         # Add exp_gas with --no-walk and declare an explicit supplied prep edge.
         code2, add2, err2 = run_json(
-            ["--root", str(root), "campaign", "add", str(camp), str(gas_exp),
+            ["--root", str(root), "pot", "add", str(camp), str(gas_exp),
              "--no-walk", "--edge", "supplied",
              "--from", str(water_exp), "--to", str(gas_exp),
              "--reason", "re-evaluated in gas phase"])
@@ -295,9 +295,9 @@ def test_campaign_explicit_prep_edges_and_level_mismatch():
               f"{code2} {add2} {err2!r}")
 
         code3, st_doc, err3 = run_json(
-            ["--root", str(root), "campaign", "status", str(camp)])
+            ["--root", str(root), "pot", "status", str(camp)])
         code4, st_txt, err4 = run_chemchi(
-            ["--root", str(root), "campaign", "status", str(camp)])
+            ["--root", str(root), "pot", "status", str(camp)])
         check("status detects the water vs gas mismatch on C2H6O (0, 1)",
               code3 == 0 and code4 == 0 and len(st_doc["mismatches"]) == 1
               and st_doc["mismatches"][0]["formula"] == "C2H6O"
@@ -315,30 +315,30 @@ def test_campaign_refuses_missing_moved_or_malformed():
         exp = _camp_explore_folder(
             root / "exp1", [("A", eth, 0, 1, None)], solvent="water")
         camp = root / "camp"
-        run_json(["--root", str(root), "campaign", "init", str(camp)])
-        run_json(["--root", str(root), "campaign", "add", str(camp), str(exp)])
+        run_json(["--root", str(root), "pot", "init", str(camp)])
+        run_json(["--root", str(root), "pot", "add", str(camp), str(exp)])
 
         # Move member folder -> status must fail with named error, never silent skip.
         shutil.move(str(exp), str(root / "exp1_moved"))
         code, out, err = run_chemchi(
-            ["--root", str(root), "campaign", "status", str(camp)])
+            ["--root", str(root), "pot", "status", str(camp)])
         check("moved member exits 2 naming the missing member path",
               code == 2 and "../exp1" in (out + err),
               f"{code} {(out + err)!r}")
 
         # Unknown schema in campaign.toml exits 2.
-        (camp / "campaign.toml").write_text('schema = 99\nname = "bad"\n')
+        (camp / "pot.toml").write_text('schema = 99\nname = "bad"\n')
         code2, out2, err2 = run_chemchi(
-            ["--root", str(root), "campaign", "status", str(camp)])
-        check("unknown schema exits 2 naming campaign.toml",
+            ["--root", str(root), "pot", "status", str(camp)])
+        check("unknown schema exits 2 naming pot.toml",
               code2 == 2 and "schema 99" in (out2 + err2),
               f"{code2} {(out2 + err2)!r}")
 
         # Malformed TOML exits 2.
-        (camp / "campaign.toml").write_text("schema = [unclosed\n")
+        (camp / "pot.toml").write_text("schema = [unclosed\n")
         code3, out3, err3 = run_chemchi(
-            ["--root", str(root), "campaign", "status", str(camp)])
-        check("malformed TOML exits 2 naming campaign.toml",
+            ["--root", str(root), "pot", "status", str(camp)])
+        check("malformed TOML exits 2 naming pot.toml",
               code3 == 2 and "malformed TOML" in (out3 + err3),
               f"{code3} {(out3 + err3)!r}")
 

@@ -110,8 +110,7 @@ def _slow_plan_with_timeout(root, folder, standins, slow, timeout, *extra):
          f"exshared.STEP_TIMEOUT_S = {timeout}; "
          "from chemchi.cli import main; sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime", "--no-cache",
-         "explore", str(folder), "--plan",
-         "--orca", str(standins["orca"]), "--xtb", str(slow),
+         "pot", "plan", str(folder), "--orca", str(standins["orca"]), "--xtb", str(slow),
          "--crest", str(standins["crest"]), "--cores", "1", *extra],
         start_new_session=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, env=child_environment())
@@ -2653,7 +2652,7 @@ def test_derive_refuses_a_bad_constraint():
             ("zero", ["--constrain", "0", "1", "0"], "positive number"),
             ("--from-set with a partner set", ["--from-set", str(root / "set.json"),
                                                "--stage", "aligned"],
-             "resolve it with `propose --resolve` first"),
+             "resolve it with `pot propose --resolve` first"),
             ("--from-set without --stage", ["--from-set", str(root / "ec.json")],
              "--from-set needs --stage"),
             ("--constrain and --from-set together",

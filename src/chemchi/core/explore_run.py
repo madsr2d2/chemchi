@@ -49,11 +49,11 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
         # One route owns a folder's jobs at a time: a second would rewrite
         # the first's record and stop markers, and the line
         # names the tier it found.
-        who = "a --plan" if owner == "plan" else "another --ts"
-        raise ExploreError(f"explore --ts: {who} is running on {folder}; "
+        who = "a pot plan" if owner == "plan" else "another pot ts"
+        raise ExploreError(f"pot ts: {who} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
     if plan is None:  # `run_ts` replans before it gets here
-        raise ExploreError("explore --ts: the plan could not be written")
+        raise ExploreError("pot ts: the plan could not be written")
     binaries = route_binaries(options, crest=_route_needs_crest(document, plan))
     core_count = cores(options)
     notes: list = []
@@ -101,13 +101,13 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
     folder = Path(options.folder)
     plan = exrecords.read_plan(folder)
     if plan is None:
-        raise ExploreError(f"explore --ts: {folder} holds no plan this chemchi "
+        raise ExploreError(f"pot ts: {folder} holds no plan this chemchi "
                            "reads: run "
-                           f"`explore {folder} --plan --solvent NAME` first")
+                           f"`pot plan {folder} --solvent NAME` first")
     if plan.schema != PLAN_SCHEMA:
-        raise ExploreError(f"explore --ts: plan.json is schema {plan.schema}, "
+        raise ExploreError(f"pot ts: plan.json is schema {plan.schema}, "
                            f"not {PLAN_SCHEMA}: run "
-                           f"`explore {folder} --plan` again")
+                           f"`pot plan {folder}` again")
     replan = (options.starts is not None
               or options.ceiling is not None
               or options.refresh_crest is not None
@@ -121,7 +121,7 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
             return plan_lines, plan_extra
         plan = exrecords.read_plan(folder)
         if plan is None:
-            raise ExploreError("explore --ts: the plan could not be written")
+            raise ExploreError("pot ts: the plan could not be written")
     lines, extra = route_tier(options, document, path, plan)
     # A --ts that replans carries the plan's notes and grids in its JSON.
     extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]

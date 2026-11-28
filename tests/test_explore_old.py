@@ -19,7 +19,7 @@ from support.fixtures import (
 
 def _old_status(root, folder):
     return run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), "--status"])
+                     "pot", "status", str(folder)])
 
 
 def test_old_status_refuses_a_schema_six_plan_and_names_the_plan():
@@ -61,7 +61,7 @@ def test_old_ts_refuses_and_names_plan_without_changing_the_tree():
         after = {path: path.read_bytes()
                  for path in folder.rglob("*") if path.is_file()}
         check("--ts refuses the old plan and names --plan",
-              code == 2 and "--plan" in text and "schema 6" in text,
+              code == 2 and "pot plan" in text and "schema 6" in text,
               f"{code} {text[-300:]}")
         check("nothing in the folder changed", before == after,
               f"{sorted(set(after) - set(before))}")
