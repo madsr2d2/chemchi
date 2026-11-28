@@ -1,5 +1,7 @@
 # Multi-step campaigns: steering generations without combinatorial blow-up
 
+> Prefer the unified `chemchi pot` workflow in `pot.md`; `chemchi campaign` is a thin alias.
+
 A single exploration folder finds one generation of reactions at one formula,
 charge, multiplicity, method and solvent. Multi-step mechanisms chain
 generations through protonation, deprotonation, tautomerisation, fragment loss

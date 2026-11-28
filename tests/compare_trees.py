@@ -173,6 +173,7 @@ MATRIX: dict[str, Entry] = {
     "propose": Entry(args=(("water", "water", "--enumerate", "--out", "set.json"),),
                      writer=True,
                      missing=(("water", "no-such-job", "--enumerate", "--out", "set.json"),)),
+    "pot": Entry(args=(("init", "pot_dir"),), writer=True),
     "explore": Entry(args=(("reaction", "--status"),)),
     "campaign": Entry(args=(("init", "camp"),), writer=True),
     "changes": Entry(args=(("opt_done", "ts/final"),

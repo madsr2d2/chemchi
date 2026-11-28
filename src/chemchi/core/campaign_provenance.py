@@ -765,6 +765,8 @@ def campaign_status(campaign_dir: Path | str) -> dict:
         "schema": CAMPAIGN_SCHEMA,
         "name": manifest.name,
         "folder": str(camp),
+        "conditions": (manifest.conditions.as_dict()
+                       if manifest.conditions is not None else None),
         "members": members,
         "prep_edges": edges,
         "layers": layers,

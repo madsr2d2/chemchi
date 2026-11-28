@@ -177,11 +177,46 @@ def _status_target_line(target: dict | None) -> str | None:
     return f"target: {label} \u2014 reached"
 
 
-def _status_lines(doc: dict) -> list[str]:
+def conditions_lines(cond: dict | None) -> list[str]:
+    """Compact human-readable rendering of `[conditions]` for status and
+    `pot conditions`."""
+    if cond is None:
+        return []
+    parts: list[str] = []
+    if cond.get("solvent"):
+        parts.append(str(cond["solvent"]))
+    temp = cond.get("temperature_k")
+    if temp is not None:
+        parts.append(f"{float(temp):g} K")
+    medium = cond.get("medium")
+    ph = cond.get("ph")
+    if medium and ph is not None:
+        parts.append(f"{medium} (pH {float(ph):g})")
+    elif medium:
+        parts.append(str(medium))
+    elif ph is not None:
+        parts.append(f"pH {float(ph):g}")
+    reagents = cond.get("reagents") or []
+    if reagents:
+        r_labels = []
+        for item in reagents:
+            role = f" ({item['role']})" if item.get("role") else ""
+            r_labels.append(f"{item['name']}{role}")
+        parts.append("reagents: " + ", ".join(r_labels))
+    lines = [f"conditions: {' · '.join(parts)}" if parts else "conditions: (empty)"]
+    if cond.get("acid_ref") and cond.get("base_ref") and cond.get("ref_pka") is not None:
+        lines.append(
+            f"  ref: {cond['acid_ref']} / {cond['base_ref']} "
+            f"(pKa {float(cond['ref_pka']):g})")
+    return lines
+
+
+def status_lines(doc: dict, *, label: str = "campaign") -> list[str]:
     lines = [
-        f"campaign: {doc['name']} \u00b7 {len(doc['members'])} members \u00b7 "
+        f"{label}: {doc['name']} \u00b7 {len(doc['members'])} members \u00b7 "
         f"{len(doc['layers'])} layers \u00b7 {len(doc['prep_edges'])} prep edges"
     ]
+    lines.extend(conditions_lines(doc.get("conditions")))
     target_line = _status_target_line(doc.get("target"))
     if target_line is not None:
         lines.append(target_line)
@@ -219,9 +254,9 @@ def _status_lines(doc: dict) -> list[str]:
     return lines
 
 
-def _add_lines(doc: dict) -> list[str]:
+def add_lines(doc: dict, *, label: str = "campaign") -> list[str]:
     lines = [
-        f"campaign {doc['name']}: +{len(doc['added_members'])} members "
+        f"{label} {doc['name']}: +{len(doc['added_members'])} members "
         f"({doc['total_members']} total), +{len(doc['added_edges'])} prep edges "
         f"({doc['total_edges']} total)"
     ]
@@ -269,17 +304,28 @@ def _prep_line(prep: dict) -> str:
     left = "?" if p_e is None else f"{p_e:.6f}"
     right = "?" if c_e is None else f"{c_e:.6f}"
     note = f"  ({prep['note']})" if prep["note"] else ""
+    thermo = prep.get("prep_thermo")
+    if isinstance(thermo, dict):
+        dg = float(thermo["delta_g_prep_kj"])
+        pka = float(thermo["pka_est"])
+        ph_val = float(thermo["ph"])
+        label = thermo["label"]
+        return (
+            f"  prep {prep['kind']}  {prep['parent']} -> {prep['child']}  "
+            f"E: {left} -> {right} Eh  "
+            f"\u0394G_prep(pH {ph_val:g})={dg:+.1f} kJ/mol "
+            f"(pKa~{pka:.1f}; {label}){note}")
     return (f"  prep {prep['kind']}  {prep['parent']} -> {prep['child']}  "
             f"E: {left} -> {right} Eh (preparation, no barrier){note}")
 
 
-def _route_lines(doc: dict) -> list[str]:
+def route_lines(doc: dict, *, label: str = "campaign") -> list[str]:
     tgt = doc["target"]
     start = doc["start"]
     start_e = (f"E={start['energy_eh']:.6f} Eh"
                if start["energy_eh"] is not None else "E=?")
     lines = [
-        f"campaign {doc['name']}: route to {tgt['ref']} "
+        f"{label} {doc['name']}: route to {tgt['ref']} "
         f"({tgt['species_id']}, {tgt['formula']})",
         f"start: {start['ref']} ({start['species_id']}, {start_e})",
     ]
@@ -314,13 +360,13 @@ def _target_route_badge(row: dict) -> str:
     return height
 
 
-def _target_lines(doc: dict) -> list[str]:
+def target_lines(doc: dict, *, label: str = "campaign") -> list[str]:
     tgt = doc["target"]
     if tgt["kind"] == "motif":
-        label = f"motif {tgt['value']}"
+        label_str = f"motif {tgt['value']}"
     else:
-        label = f"smiles {tgt['value']} (mult {tgt['mult']}, {tgt['species_id']})"
-    lines = [f"campaign {doc['name']}: target {label}"]
+        label_str = f"smiles {tgt['value']} (mult {tgt['mult']}, {tgt['species_id']})"
+    lines = [f"{label} {doc['name']}: target {label_str}"]
     rows = doc["target_species"]
     if not rows:
         lines.append("no verified species matches")
@@ -383,22 +429,22 @@ def _run_campaign(req: CampaignRequest) -> CampaignAnswer:
                 req.folder, req.root, list(req.members),
                 walk=not req.no_walk, edge=edge_spec)
             doc = {"action": "add", **result}
-            return CampaignAnswer(document=doc, lines=_add_lines(result))
+            return CampaignAnswer(document=doc, lines=add_lines(result))
         if req.action == "route":
             assert req.to_ref is not None
             routed = croute.find_campaign_routes(
                 req.folder, req.root, req.to_ref, from_ref=req.from_ref)
             doc = {"action": "route", **routed}
-            return CampaignAnswer(document=doc, lines=_route_lines(routed))
+            return CampaignAnswer(document=doc, lines=route_lines(routed))
         if req.action == "target":
             found = ctarget.query_campaign_target(
                 req.folder, motif=req.motif, smiles=req.smiles, mult=req.mult)
             doc = {"action": "target", **found}
-            return CampaignAnswer(document=doc, lines=_target_lines(found))
+            return CampaignAnswer(document=doc, lines=target_lines(found))
         status = cprov.campaign_status(req.folder)
         status["target"] = ctarget.target_status_summary(req.folder)
         doc = {"action": "status", **status}
-        return CampaignAnswer(document=doc, lines=_status_lines(status))
+        return CampaignAnswer(document=doc, lines=status_lines(status))
     except cmanifest.CampaignError as exc:
         raise UsageError(f"campaign {req.action}: {exc}") from None
 

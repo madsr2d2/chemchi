@@ -60,6 +60,8 @@ positional arguments:
     describe            what one structure is: constitution, perception, sites and
                         warnings
     propose             write a reaction's Bond-change set
+    pot                 manage a reaction pot, its conditions, single-step explorations,
+                        and routes
     explore             run one tier of a Reaction folder's exploration, or report where
                         it stands
     campaign            compose explore folders into a multi-step campaign and query
@@ -1064,6 +1066,44 @@ options:
   --set FILE            with --resolve: the partner set to resolve (default: set.json)
   --out FILE            where to write the file (default: candidates.json with
                         --enumerate, set.json otherwise, in the reaction folder)
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
+```
+
+### `chemchi pot`
+
+```
+usage: chemchi pot [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                   [--quiet-after S] [--no-cache] [--json] [--max-lines N]
+                   ACTION ...
+
+manage a reaction pot, its conditions, single-step explorations, and routes
+
+example: chemchi pot status my_pot
+
+positional arguments:
+  ACTION
+    init                initialize a new pot directory with pot.toml
+    conditions          view or update [conditions] in pot.toml
+    target              store or evaluate the pot Target
+    add                 register explore folders, state jobs, or prep edges
+    status              inspect pot conditions, members, layers, and Target
+    frontier            list open reachable intermediates across layers
+    check-prep          score a protonate/deprotonate ensemble at pot pH
+    route               query minimax routes across pot layers
+    plan                plan one explore step and register it in pot.toml
+    ts                  run the TS search on one explore step and register it
+    species             list verified species in one explore step and register it
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```

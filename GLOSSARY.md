@@ -762,11 +762,32 @@ The 1 atm→1 M change of a free-energy difference, `Δn · RT ln(RT/p)`, with
 one species each; no solvent-concentration term.
 _Avoid_: concentration correction
 
-## Campaigns
+## Pots and campaigns
+
+**Pot**:
+A named reaction study directory holding a `pot.toml` manifest (reading an
+existing `campaign.toml` transparently for backwards compatibility). A Pot is
+the unified outer loop for both single-generation exploration (a one-step Pot)
+and multi-generation mechanism search: it records optional `[conditions]`, an
+optional Target, read-only member folders (explore Reaction folders and CREST
+state or supplied jobs), and typed preparation edges linking species across
+generations. Managed via `chemchi pot` (`chemchi explore` and
+`chemchi campaign` remain thin backwards-compatible aliases).
+_Avoid_: workspace, project, session
+
+**Conditions**:
+The reaction environment stored in the optional `[conditions]` section of
+`pot.toml`: `solvent`, `temperature_k` (default `298.15`), acid-base `medium`
+(`acidic`, `neutral`, or `basic`), optional `ph`, named `reagents` (each a
+SMILES or job path with an optional role tag such as `substrate`, `reagent`,
+`catalyst`, `acid`, `base`, or `solvent`), and an optional custom conjugate
+reference pair (`acid_ref`, `base_ref`, `ref_pka`) for isodesmic proton-transfer
+thermodynamics.
+_Avoid_: settings, config, environment
 
 **Target**:
-What a campaign is looking for, stored with it: either a motif or one exact
-species. A campaign has at most one Target at a time.
+What a Pot (or campaign) is looking for, stored in its manifest: either a Motif
+or one exact species. A Pot has at most one Target at a time.
 _Avoid_: goal, query, search
 
 **Motif**:
@@ -776,6 +797,6 @@ any charge the pattern allows.
 _Avoid_: pattern, fragment, functional group (for a SMARTS the catalogue does not hold)
 
 **Target species**:
-A verified species of a campaign's explore members that its Target picks out:
+A verified species of a Pot's explore members that its Target picks out:
 it holds the motif, or it is the exact species.
 _Avoid_: hit, match, result

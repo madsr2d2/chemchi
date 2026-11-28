@@ -1,0 +1,280 @@
+"""`chemchi pot frontier`: open vs already-branched (including spectator-stripped)
+detection, minimax barrier + ΔE_kj, spectator & describe hints, SMILES Target
+MCS + Δformula, Motif Target partial-match + atom indices, and --sort barrier
+vs --sort target.
+"""
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.fixtures import _route_saddle, run_chemchi, run_json
+from support.runner import FAILURES, check, run_script, suite_tmpdir
+
+
+def _fr_smiles_atoms(smiles):
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    AllChem.EmbedMolecule(mol, randomSeed=7)
+    conf = mol.GetConformer()
+    return [(atom.GetSymbol(),) + tuple(conf.GetAtomPosition(atom.GetIdx()))
+            for atom in mol.GetAtoms()]
+
+
+def _fr_write_xyz(path, atoms, comment="energy: -10.0"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"{len(atoms)}\n{comment}\n"
+        + "\n".join(f"{el} {x:.6f} {y:.6f} {z:.6f}" for el, x, y, z in atoms)
+        + "\n")
+
+
+def _fr_explore_folder(folder, partners_spec, *, solvent="water",
+                       ref_energy=-20.0):
+    from chemchi.core.geometry import bonds
+
+    folder = Path(folder)
+    partner_docs = []
+    ref_partners = []
+    for label, atoms, charge, mult, header in partners_spec:
+        pdir = folder / "partners" / label
+        pdir.mkdir(parents=True, exist_ok=True)
+        _fr_write_xyz(pdir / "job.xyz", atoms, comment=f"energy: {ref_energy:.6f}")
+        inp_lines = []
+        if header:
+            inp_lines.append(header)
+        inp_lines += ["! XTB Opt", f"* xyzfile {charge} {mult} job.xyz"]
+        (pdir / "job.inp").write_text("\n".join(inp_lines) + "\n")
+        partner_docs.append({
+            "label": label,
+            "job": f"partners/{label}",
+            "elements": [a[0] for a in atoms],
+            "bonds": [list(pair) for pair in bonds(atoms)],
+        })
+        ref_partners.append({
+            "label": label, "job": f"crest/{label}", "source": "crest",
+            "energy_eh": ref_energy / len(partners_spec),
+        })
+    cand_doc = {
+        "schema": 5, "partners": partner_docs,
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+        "region": None, "source": {"kind": "enumerated"},
+        "solvent": solvent, "ceiling": 150.0, "starts": 1,
+        "candidates": [{"rank": 1, "changes": [], "products": []}],
+    }
+    (folder / "candidates.json").write_text(json.dumps(cand_doc, indent=1) + "\n")
+    plan_doc = {
+        "schema": 8, "solvent": solvent, "ceiling": 150.0, "starts": 1,
+        "pool": {}, "poses": [], "aligned": [], "grids": [],
+        "conformers": 1, "crest": {},
+    }
+    (folder / "plan.json").write_text(json.dumps(plan_doc, indent=1) + "\n")
+    ref_doc = {
+        "schema": 1, "level": "GFN2-xTB", "solvent": solvent,
+        "partners": ref_partners, "energy_eh": ref_energy,
+    }
+    (folder / "reference.json").write_text(json.dumps(ref_doc, indent=1) + "\n")
+    return folder
+
+
+def _shift(atoms, dx=8.0):
+    return [(el, x + dx, y, z) for el, x, y, z in atoms]
+
+
+def _set_end_energy(folder, scan, side, energy_eh):
+    irc = Path(folder) / "scans" / scan / "irc"
+    for name in (f"min{side}.xtbopt.xyz", f"end{side}.xyz"):
+        path = irc / name
+        if path.is_file():
+            lines = path.read_text().splitlines()
+            lines[1] = f"energy: {energy_eh:.6f} gnorm: 0.001"
+            path.write_text("\n".join(lines) + "\n")
+    saddle_path = Path(folder) / "scans" / scan / "saddle.json"
+    if saddle_path.is_file():
+        doc = json.loads(saddle_path.read_text())
+        key = "rc_energy_eh" if side == "F" else "pc_energy_eh"
+        doc[key] = energy_eh
+        saddle_path.write_text(json.dumps(doc, indent=1) + "\n")
+
+
+def test_frontier_open_branched_spectators_delta_e_and_hints():
+    print("\npot frontier: open vs spectator-stripped branched, ΔE_kj, spectators, describe hints, filters")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        eth = _fr_smiles_atoms("CCO")
+        ethene = _fr_smiles_atoms("C=C")
+        water = _fr_smiles_atoms("O")
+        acetald = _fr_smiles_atoms("CC=O")
+        h2 = _fr_smiles_atoms("[H][H]")
+        dme = _fr_smiles_atoms("COC")
+
+        # Layer 1 starts from ethanol (E=-11.500000 Eh) with 3 verified saddles:
+        # s1: eth -> ethene + H2O (barrier 80 kJ, product E=-11.490000 -> ΔE=+26.3 kJ)
+        # s2: eth -> acetaldehyde + H2 (barrier 110 kJ, product E=-11.495000 -> ΔE=+13.1 kJ)
+        # s3: eth -> dimethyl ether (barrier 140 kJ, product E=-11.505000 -> ΔE=-13.1 kJ)
+        gen1 = _fr_explore_folder(
+            root / "gen1", [("A", eth, 0, 1, "# chemchi new: smiles CCO")],
+            solvent="water", ref_energy=-11.500000)
+        _route_saddle(gen1, "s1", eth, ethene + _shift(water),
+                      energy=-11.47, height=80.0, barrier=80.0)
+        _set_end_energy(gen1, "s1", "F", -11.500000)
+        _set_end_energy(gen1, "s1", "B", -11.490000)
+        _route_saddle(gen1, "s2", eth, acetald + _shift(h2),
+                      energy=-11.458, height=110.0, barrier=110.0)
+        _set_end_energy(gen1, "s2", "F", -11.500000)
+        _set_end_energy(gen1, "s2", "B", -11.495000)
+        _route_saddle(gen1, "s3", eth, dme,
+                      energy=-11.446, height=140.0, barrier=140.0)
+        _set_end_energy(gen1, "s3", "F", -11.500000)
+        _set_end_energy(gen1, "s3", "B", -11.505000)
+
+        # Branch ethene (stripping spectator H2O) into gen2!
+        gen2 = _fr_explore_folder(
+            root / "gen2",
+            [("A", ethene, 0, 1, "# chemchi draft: gen1/scans/s1/irc/minB.xtbopt")],
+            solvent="water", ref_energy=-7.000000)
+
+        pot_dir = root / "study"
+        run_json(["--root", str(root), "pot", "init", str(pot_dir),
+                  "--name", "eth-frontier",
+                  "--solvent", "water", "--medium", "basic", "--ph", "9.0"])
+        run_json(["--root", str(root), "pot", "add", str(pot_dir), str(gen2)])
+
+        # Default frontier: hides ethene+H2O (branched via stripped fragment in gen2)
+        # and starts, leaving only acetald+H2 (110 kJ) and dme (140 kJ) sorted by barrier!
+        code, doc, err = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot_dir)])
+        code_txt, txt, err_txt = run_chemchi(
+            ["--root", str(root), "pot", "frontier", str(pot_dir)])
+        rows = (doc or {}).get("frontier", [])
+        check("default frontier hides spectator-stripped branched species and sorts by barrier",
+              code == 0 and code_txt == 0
+              and doc["counts"]["open"] == 2
+              and doc["counts"]["branched"] == 1
+              and len(rows) == 2
+              and abs(rows[0]["height_kj"] - 110.3) < 0.2
+              and abs(rows[1]["height_kj"] - 141.8) < 0.2
+              and abs(rows[0]["delta_e_kj"] - 13.1) < 0.2
+              and abs(rows[1]["delta_e_kj"] - (-13.1)) < 0.2
+              and "weak-nuc (needs deprot)" in rows[1]["hints"]
+              and "electrophile" in rows[0]["hints"]
+              and "hints: weak-nuc (needs deprot)" in txt,
+              f"{code} {code_txt} counts={doc and doc.get('counts')} rows={rows} txt={txt!r} {err!r} {err_txt!r}")
+
+        # --all reveals the branched ethene+H2O with spectator H2O flagged!
+        code_all, all_doc, _ = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--all"])
+        branched_rows = [r for r in (all_doc or {}).get("frontier", [])
+                         if r["status"] == "branched"]
+        check("--all reveals spectator-stripped branched species with spectator: H2O",
+              code_all == 0 and len(branched_rows) == 1
+              and "H2O" in branched_rows[0]["spectators"],
+              f"{branched_rows}")
+
+        # --ceiling 120 and --top 1 filter cleanly.
+        code_c, c_doc, _ = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--ceiling", "120"])
+        code_t, t_doc, _ = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--top", "1"])
+        check("--ceiling and --top filter frontier rows",
+              code_c == 0 and len(c_doc["frontier"]) == 1
+              and abs(c_doc["frontier"][0]["height_kj"] - 110.3) < 0.2
+              and code_t == 0 and len(t_doc["frontier"]) == 1,
+              f"{c_doc} {t_doc}")
+
+
+def test_frontier_target_steering_smiles_and_motif():
+    print("\npot frontier: SMILES MCS + Δformula, Motif partial-match + atom indices, and --sort target")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Start: propane (CCC) -> two open intermediates:
+        # s1 (low barrier 60 kJ): propene (C=CC) — far from acetic acid target (CC(=O)O)
+        # s2 (higher barrier 130 kJ): acetaldehyde + methane (CC=O + C) — closer to CC(=O)O!
+        start_mol = _fr_smiles_atoms("CCCO")
+        far_mol = _fr_smiles_atoms("C=CC")
+        water = _fr_smiles_atoms("O")
+        close_mol = _fr_smiles_atoms("CCC=O")
+        h2 = _fr_smiles_atoms("[H][H]")
+
+        gen1 = _fr_explore_folder(
+            root / "gen1", [("A", start_mol, 0, 1, "# chemchi new: smiles CCCO")],
+            solvent="water", ref_energy=-15.0)
+        _route_saddle(gen1, "s1", start_mol, far_mol + _shift(water),
+                      energy=-14.977, height=60.0, barrier=60.0)
+        _set_end_energy(gen1, "s1", "F", -15.0)
+        _set_end_energy(gen1, "s1", "B", -14.99)
+        _route_saddle(gen1, "s2", start_mol, close_mol + _shift(h2),
+                      energy=-14.95, height=130.0, barrier=130.0)
+        _set_end_energy(gen1, "s2", "F", -15.0)
+        _set_end_energy(gen1, "s2", "B", -14.98)
+
+        pot_dir = root / "target_pot"
+        run_json(["--root", str(root), "pot", "init", str(pot_dir),
+                  "--solvent", "water"])
+        run_json(["--root", str(root), "pot", "add", str(pot_dir), str(gen1)])
+
+        # 1. SMILES Target: propanoic acid (CCC(=O)O) — not yet reached.
+        # close_mol (CCC=O + H2) shares 3 heavy bonds (C-C-C=O) vs far_mol (C=CC + O) shares 2.
+        run_json(["--root", str(root), "pot", "target", str(pot_dir),
+                  "--smiles", "CCC(=O)O"])
+        code_b, b_doc, _ = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--sort", "barrier"])
+        code_t, t_doc, _ = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--sort", "target"])
+        code_tt, t_txt, _ = run_chemchi(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--sort", "target"])
+        b_rows = (b_doc or {}).get("frontier", [])
+        t_rows = (t_doc or {}).get("frontier", [])
+        check("SMILES target: --sort barrier puts 60 kJ first, --sort target bubbles closest MCS precursor first",
+              code_b == 0 and code_t == 0 and code_tt == 0
+              and len(b_rows) == 2 and len(t_rows) == 2
+              and b_rows[0]["height_kj"] < 70.0
+              and t_rows[0]["height_kj"] > 120.0
+              and t_rows[0]["target_proximity"]["kind"] == "smiles"
+              and t_rows[0]["target_proximity"]["score"] > t_rows[1]["target_proximity"]["score"]
+              and bool(t_rows[0]["target_proximity"]["delta_formula"])
+              and "bonds" in t_txt and "\u0394formula:" in t_txt,
+              f"barrier={b_rows} target={t_rows} txt={t_txt!r}")
+
+        # 2. Motif Target: carboxylic acid (`C(=O)[OH]`) — not yet reached.
+        # close_mol (CCC=O) matches the C=O sub-pattern (2/3 motif atoms) with 0-based atom indices!
+        run_json(["--root", str(root), "pot", "target", str(pot_dir),
+                  "--motif", "C(=O)[OH]"])
+        code_m, m_doc, err_m = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--sort", "target"])
+        code_mt, m_txt, _ = run_chemchi(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--sort", "target"])
+        m_rows = (m_doc or {}).get("frontier", [])
+        top_prox = m_rows[0]["target_proximity"] if m_rows else None
+        check("Motif target: finds largest connected sub-pattern with 0-based atom indices and sorts by target",
+              code_m == 0 and code_mt == 0 and len(m_rows) == 2
+              and m_rows[0]["height_kj"] > 120.0
+              and top_prox is not None and top_prox["kind"] == "motif"
+              and top_prox["matched_atoms"] == 2 and top_prox["motif_atoms"] == 3
+              and len(top_prox["atom_indices"]) == 2
+              and all(isinstance(i, int) and i >= 0 for i in top_prox["atom_indices"])
+              and "motif atoms (atoms:" in m_txt,
+              f"m_rows={m_rows} txt={m_txt!r} err={err_m!r}")
+
+
+BLACK_BOX_TESTS = []
+SLOW_TESTS = []
+TESTS = [
+    "test_frontier_open_branched_spectators_delta_e_and_hints",
+    "test_frontier_target_steering_smiles_and_motif",
+]
+
+
+if __name__ == "__main__":
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
+        code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
+    else:
+        with suite_tmpdir():
+            code = run_script(TESTS, sys.argv[1:], globals(), FAILURES,
+                              SLOW_TESTS)
+    raise SystemExit(code)

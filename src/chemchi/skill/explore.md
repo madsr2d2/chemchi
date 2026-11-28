@@ -20,6 +20,11 @@
 
 ## The short path
 
+> For the unified outer-loop workflow (`pot.toml`, `[conditions]`,
+> `pot frontier`, `pot check-prep`, and auto-registered `pot plan`/`ts`/`species`),
+> see `pot.md`; this file owns the inner-loop enumeration, plan, grid,
+> and saddle rules.
+
 Make the Reaction folder and its `partners/` first and run every command from
 inside it, where `FOLDER` is `.`; the reference below owns each rule in full.
 **One molecule** (a Unimolecular reaction; `## One molecule or two partners`):

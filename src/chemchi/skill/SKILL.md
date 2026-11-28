@@ -41,7 +41,7 @@ handful of lines, and no scratch name is printed.
 
 `chemchi describe JOB` is the one structure report: its constitution, named groups and candidate reaction sites, and with `--ref` what changed. Run it first on any new molecule or product, then read (describe.md) for the site classes, the flags, the seven verdicts and the stereo rule.
 
-`chemchi explore FOLDER --plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands (`--all` for every row) and `--species` lists distinct verified species. `chemchi campaign status FOLDER` inspects a multi-step `campaign.toml` over explore folders and state jobs. `chemchi changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
+`chemchi pot status FOLDER` is the unified front door for single-step and multi-step reaction pots (`pot.toml`, optional `[conditions]`, and single-step `plan`/`ts`/`species` wrappers). `chemchi explore FOLDER --plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands (`--all` for every row) and `--species` lists distinct verified species. `chemchi campaign status FOLDER` inspects a multi-step `campaign.toml` over explore folders and state jobs. `chemchi changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the final
@@ -199,8 +199,9 @@ Composite ones name that owner instead of its numbers: explore, barrier, ts-mult
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
+| single-step and multi-step reaction pots (`pot.toml`): `[conditions]`, single-step `plan`/`ts`/`species`, `pot frontier` steering, `pot check-prep` isodesmic pH/pKa scoring, Target search, and minimax routes | [pot.md](pot.md) |
 | one molecule (a Unimolecular reaction: rearrangement, elimination, ring opening, sigmatropic shift, dissociation) or two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets at the xtb level: the enumeration, the plan and the Coordinate grids | [explore.md](explore.md) — read its short path first |
-| composing multi-step explore folders and state jobs (`protonate`, `deprotonate`, `tautomerize`, partner add/drop) into one layered species graph and querying minimax routes | [campaign.md](campaign.md) |
+| legacy `campaign` alias for composing multi-step explore folders and state jobs (`protonate`, `deprotonate`, `tautomerize`, partner add/drop) into one layered species graph | [campaign.md](campaign.md) (unified workflow: [pot.md](pot.md)) |
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | a transition state on a multilayer host: one QM-first round, a second only when the saddle was lost, the full `OptTS Freq` and the single point | [ts-multilevel.md](ts-multilevel.md) |
 | relaxing a multilayer host around a minimum or a TS: the bounded CREST search, the discard, the ranking and the keeper | [host-relax.md](host-relax.md) |
