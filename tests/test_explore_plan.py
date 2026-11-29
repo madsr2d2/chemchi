@@ -732,11 +732,14 @@ def test_propose_enumerate_caps_the_total_changes():
               and all(len(candidate["changes"]) <= 2
                       for candidate in document["candidates"]),
               f"{failed or ''} exit {code} {shapes}")
+        # The proton transfer giving hydroxide + protonated formaldehyde is
+        # an ion pair from neutral partners, which is never proposed.
         check("the three-change addition-xh set is gone while the one-change "
-              "stabilised zwitterion stays within --max-changes 2",
+              "stabilised zwitterion stays within --max-changes 2, and the "
+              "ion-pair proton transfer is not proposed",
               addition_xh not in shapes
               and [("formed", ("O", "C"))] in shapes
-              and [("formed", ("H", "O")), ("broken", ("O", "H"))] in shapes,
+              and [("formed", ("H", "O")), ("broken", ("O", "H"))] not in shapes,
               f"{shapes}")
 
 

@@ -557,7 +557,12 @@ neutral, so a dative or resonance pair such as `[N+]–[O-]`, `[C-]#[O+]` or
 `[B-]–[N+]` adds nothing. It is not the net charge: an anion that keeps its
 −1 has separation 1, while a neutral molecule with a remote `[C-]` and `[O+]`
 has separation 2. A product is kept by an Enumeration only when its charge
-separation does not exceed the partners' own, read the same way.
+separation does not exceed the partners' own, read the same way, with one
+exception: with a solvent, a set forming and breaking at most one bond each
+may add one closed-shell heteroatom `(+1, −1)` pair inside one molecule (a
+stabilised zwitterion, such as an oxocarbenium alkoxide). From partners with
+no separation of their own, a pair split over two fragments is an ion pair
+and is never proposed (ADR 0078).
 _Avoid_: over-valent, formal-charge count
 
 **Enumeration**:

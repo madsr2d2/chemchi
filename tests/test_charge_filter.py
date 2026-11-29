@@ -61,14 +61,19 @@ def test_charge_separation_whitelists_dative_and_prunes_ylides():
           bad_dative == [], f"{bad_dative}")
     check("water oxide and carbon/oxygen ylides score > 0",
           bad_ylides == [], f"{bad_ylides}")
-    check("stabilised heteroatom zwitterions match the closed-shell rule",
+    check("a stabilised heteroatom zwitterion matches the closed-shell rule",
           is_stabilised_zwitterion([{"smiles": "COC([O-])[NH3+]",
-                                     "charge": 0, "unpaired": 0}])
-          and is_stabilised_zwitterion([
+                                     "charge": 0, "unpaired": 0}]),
+          "expected the heteroatom zwitterion to match")
+    check("from neutral partners a two-fragment ion pair does not match",
+          not is_stabilised_zwitterion([
               {"smiles": "CC(=O)[O-]", "charge": -1, "unpaired": 0},
               {"smiles": "[NH4+]", "charge": 1, "unpaired": 0},
+          ]) and not is_stabilised_zwitterion([
+              {"smiles": "O=C([O-])c1ccccc1", "charge": -1, "unpaired": 0},
+              {"smiles": "O[OH+]Cc1ccccc1", "charge": 1, "unpaired": 0},
           ]),
-          "expected heteroatom zwitterion and acid-base pair to match")
+          "expected acetate + ammonium and benzoate + oxonium to be refused")
     check("hydrocarbon zwitterions and ylides do not match stabilised rule",
           not is_stabilised_zwitterion([{"smiles": "[CH2+]CC[CH2-]",
                                          "charge": 0, "unpaired": 0}])
@@ -81,7 +86,7 @@ def test_charge_separation_whitelists_dative_and_prunes_ylides():
 
 
 def test_enumeration_prunes_ylides_and_admits_stabilised_zwitterions():
-    print("\n#573: enumeration prunes ylides and admits single-step stabilised zwitterions")
+    print("\nenumeration prunes ylides and ion pairs and admits single-step stabilised zwitterions")
     bridge = _cf_partner("A", "CC(=O)OCC(=O)COC(=O)C")
     # Ester carbonyl O -> ketone C ring closure (1 formed, 0 broken) produces
     # the 1,3-dioxolan-2-ylium alkoxide zwitterion.
@@ -106,14 +111,16 @@ def test_enumeration_prunes_ylides_and_admits_stabilised_zwitterions():
           not any("[C-]" in smi for smi in all_prods),
           f"{[s for s in all_prods if '[C-]' in s]}")
 
-    # Acetic acid + ammonia: two-fragment acid-base ion pair admitted.
-    acid_base = enumeration.enumerate_sets(
-        [_cf_partner("A", "CC(=O)O"), _cf_partner("B", "N")],
-        max_form=1, max_break=1, max_changes=2)
-    ion_pair = [c for c in acid_base
-                if sorted(p["charge"] for p in c["products"]) == [-1, 1]]
-    check("AcOH + NH3 admits acetate + ammonium two-fragment ion pair",
-          bool(ion_pair), f"{[c['products'] for c in acid_base]}")
+    # Neutral partners propose no ion pair: acetic acid + ammonia gives no
+    # acetate + ammonium, and a peracid + an alcohol no benzoate + oxonium.
+    for first, second in (("CC(=O)O", "N"), ("O=C(OO)c1ccccc1", "OCc1ccccc1")):
+        found = enumeration.enumerate_sets(
+            [_cf_partner("A", first), _cf_partner("B", second)],
+            max_form=1, max_break=1, max_changes=2)
+        ion_pairs = [c["products"] for c in found
+                     if sorted(p["charge"] for p in c["products"]) == [-1, 1]]
+        check(f"{first} + {second} proposes no two-fragment ion pair",
+              found and not ion_pairs, f"{len(found)} {ion_pairs}")
 
 
 def test_gas_phase_skips_zwitterions_and_solvent_keeps_and_ranks_them():

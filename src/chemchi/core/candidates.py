@@ -281,12 +281,14 @@ def charge_separation(smiles: str) -> int:
 
 def is_stabilised_zwitterion(products: list, baseline: int = 0) -> bool:
     """Whether `products` carries exactly one extra closed-shell heteroatom
-    `(+1, -1)` formal-charge pair above `baseline` — either an intramolecular
-    zwitterion (such as an oxocarbenium alkoxide or tetrahedral adduct) or a
-    two-fragment acid-base ion pair (such as carboxylate + ammonium) — with no
-    non-whitelisted bonded ylide such as `[O+]-[O-]`."""
+    `(+1, -1)` formal-charge pair above `baseline`, with no non-whitelisted
+    bonded ylide such as `[O+]-[O-]`. From partners with no separation of
+    their own the pair sits in one molecule, an intramolecular zwitterion
+    such as an oxocarbenium alkoxide or a tetrahedral adduct: a pair split
+    over two fragments is an ion pair, which is not proposed (ADR 0078)."""
     total = 0
     residuals: list = []
+    charged_items = 0
     for item in products or ():
         if (item.get("unpaired") or 0) > 0:
             return False
@@ -295,6 +297,9 @@ def is_stabilised_zwitterion(products: list, baseline: int = 0) -> bool:
             return False
         total += sep
         residuals.extend(res)
+        charged_items += bool(res)
+    if baseline == 0 and charged_items > 1:
+        return False
     if total != baseline + 2:
         return False
     pos = [atom for atom in residuals if atom[1] > 0]
