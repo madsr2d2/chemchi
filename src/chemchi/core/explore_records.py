@@ -406,6 +406,23 @@ def write_provenance(directory: Path, record: Provenance) -> None:
         json.dumps(to_json(record), indent=1) + "\n")
 
 
+def stored_source(directory: Path, source: Path) -> str:
+    """The search a supplied pool came from, as its record stores it: relative
+    to the record's own folder, so a pot copied or moved with the search
+    inside it still names that search."""
+    return Path(os.path.relpath(Path(source).resolve(),
+                                Path(directory).resolve())).as_posix()
+
+
+def provenance_source(directory: Path, record: Provenance) -> Path:
+    """The search a supplied pool's record names: a relative `source` read
+    from the record's own folder, an absolute one as it stands."""
+    source = Path(str(record.source))
+    if source.is_absolute():
+        return source
+    return Path(os.path.normpath(Path(directory).resolve() / source))
+
+
 # --------------------------------------------------------------------------
 # The queries over the records
 # --------------------------------------------------------------------------

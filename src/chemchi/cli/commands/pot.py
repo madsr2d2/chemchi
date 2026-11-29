@@ -643,13 +643,14 @@ def _resolve_step(folder: Path, root: Path, raw_step: str | None,
     return _Step(folder, pot, conditions)
 
 
-def _register(folder: Path, pot: Path | None, root: Path) -> bool:
-    """Record a step in its pot's manifest, unless it is the pot itself;
-    whether it was recorded."""
+def _register(folder: Path, pot: Path | None, root: Path) -> list[str] | None:
+    """Record a step in its pot's manifest, unless it is the pot itself: None
+    when nothing was recorded, else the lines naming the recorded ancestors it
+    left out for lying outside the pot."""
     if pot is None or folder.resolve() == pot.resolve():
-        return False
-    cprov.add_to_campaign(pot, root, [str(folder)], walk=True)
-    return True
+        return None
+    result = cprov.add_to_campaign(pot, root, [str(folder)], walk=True)
+    return pot_lines.outside_lines(result["outside"])
 
 
 def _shown(path: Path) -> str:
@@ -703,11 +704,12 @@ def _do_step(req: PotRequest) -> PotAnswer:
             and step.conditions.solvent is not None):
         solvent = step.conditions.solvent
     answer = pot_step.run_step(_explore_request(req, step.folder, solvent))
-    if req.action != "status":
-        _register(step.folder, step.pot, req.common.root)
+    left_out = (_register(step.folder, step.pot, req.common.root)
+                if req.action != "status" else None)
     return PotAnswer(
         document=answer.document,
-        lines=answer.lines,
+        lines=([*(answer.lines or ()), *left_out] if left_out
+               else answer.lines),
         code=answer.code,
         uncapped=answer.uncapped,
     )
@@ -736,11 +738,13 @@ def _do_propose(req: PotRequest) -> PotAnswer:
     if "candidates" in answer.document:
         folder = Path(str(answer.document["path"])).parent
         pot = _enclosing_pot(folder)
-        if _register(folder, pot, req.common.root):
+        left_out = _register(folder, pot, req.common.root)
+        if left_out is not None:
             assert pot is not None
             manifest = cmanifest.resolve_manifest_path(pot)
             assert manifest is not None
             lines.append(f"registered {_shown(folder)} in {_shown(manifest)}")
+            lines.extend(left_out)
     return PotAnswer(document=answer.document, lines=lines, uncapped=True)
 
 

@@ -989,10 +989,10 @@ def _copy_supplied_pool(folder: Path, name: str | None,
                         search: _SuppliedSearch, draft) -> None:
     """Copy a read search into `folder/pool/` as the folder's supplied pool,
     or into `folder/pool/<name>/` as one partner's, and record where it came
-    from in its `provenance.json`: the search's path, frame count, lowest
-    energy, the file's digest, the identity its own inputs carry (or the
-    reason they cannot be read) and the note that it is not the plan's own
-    search. It also records the molecule's own charge and multiplicity, which
+    from in its `provenance.json`: the search's path relative to the record,
+    its frame count, lowest energy, the file's digest, the identity its own
+    inputs carry (or the reason they cannot be read) and the note that it is
+    not the plan's own search. It also records the molecule's own charge and multiplicity, which
     a pool has no job input for the docking to read."""
     directory = folder / "pool" / name if name else folder / "pool"
     directory.mkdir(parents=True, exist_ok=True)
@@ -1001,7 +1001,7 @@ def _copy_supplied_pool(folder: Path, name: str | None,
     document = search.document
     exrecords.write_provenance(directory, exrecords.Provenance(
         schema=1,
-        source=str(search.source),
+        source=exrecords.stored_source(directory, search.source),
         given=search.given,
         conformers=search.conformers,
         lowest_eh=search.lowest,

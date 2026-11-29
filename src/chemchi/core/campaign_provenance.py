@@ -8,6 +8,7 @@ to pull ancestor folders and infer typed preparation edges automatically.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import campaign_manifest as cmanifest
@@ -452,7 +453,8 @@ def _explore_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
         for pool_dir in (member_dir / "pool" / label, member_dir / "pool"):
             prov = exrecords.read_provenance(pool_dir)
             if prov is not None and isinstance(prov.source, str) and prov.source:
-                refs.append((prov.source, None))
+                refs.append(
+                    (str(exrecords.provenance_source(pool_dir, prov)), None))
     return refs
 
 
@@ -545,15 +547,31 @@ def _record_inferred_edge(edges: list[PrepEdge], edge: PrepEdge,
     edges.append(edge)
 
 
+@dataclass
+class Walk:
+    """What a provenance walk found: the members and preparation edges inside
+    the pot, oldest first, and the recorded ancestors outside it, which it
+    names instead of registering."""
+    members: list[Member]
+    edges: list[PrepEdge]
+    outside: list[str]
+
+
+def _inside(path: Path, pot: Path) -> bool:
+    return path.resolve().is_relative_to(pot)
+
+
 def walk_provenance(campaign_dir: Path | str, root: Path | str,
-                    member_path: Path | str) -> tuple[list[Member], list[PrepEdge]]:
+                    member_path: Path | str) -> Walk:
     """Walk recorded provenance (`provenance.json` and `# chemchi ...` headers)
     starting from `member_path`, returning ancestors + `member_path` in
-    oldest-first order together with any inferred preparation edges."""
+    oldest-first order together with any inferred preparation edges. An
+    ancestor outside the pot directory is neither visited nor joined by an
+    edge: a copied or moved pot whose records still name the old location
+    would otherwise pull that study's steps into its own manifest."""
     camp = Path(campaign_dir).resolve()
     bases = [Path(root).resolve(), camp, camp.parent]
-    discovered_members: list[Member] = []
-    discovered_edges: list[PrepEdge] = []
+    walk = Walk(members=[], edges=[], outside=[])
     visited: set[Path] = set()
 
     def visit(directory: Path) -> None:
@@ -566,18 +584,23 @@ def walk_provenance(campaign_dir: Path | str, root: Path | str,
             parent_dir = _enclosing_member_dir(parent_target)
             if parent_dir is None or parent_dir.resolve() == real:
                 continue
+            if not _inside(parent_dir, camp):
+                shown = str(parent_target.resolve())
+                if shown not in walk.outside:
+                    walk.outside.append(shown)
+                continue
             parent_kind = classify_member(parent_dir)
             visit(parent_dir)
             edge = _infer_prep_edge(
                 camp, (real, kind), (parent_target, parent_dir, parent_kind),
                 point)
             if edge is not None:
-                _record_inferred_edge(discovered_edges, edge, kind, parent_kind)
-        discovered_members.append(
+                _record_inferred_edge(walk.edges, edge, kind, parent_kind)
+        walk.members.append(
             Member(path=cmanifest.relative_path(camp, real), kind=kind))
 
     visit(Path(member_path))
-    return discovered_members, discovered_edges
+    return walk
 
 
 def _merge_members(manifest: CampaignManifest,
@@ -664,14 +687,16 @@ def add_to_campaign(campaign_dir: Path | str, root: Path | str,
 
     new_members: list[Member] = []
     new_edges: list[PrepEdge] = []
+    outside: list[str] = []
     resolved_args: list[Path] = []
     for raw in members:
         resolved = _resolve_member_arg(raw, root_path, camp)
         resolved_args.append(resolved)
         if walk:
-            found_members, found_edges = walk_provenance(camp, root_path, resolved)
-            new_members.extend(found_members)
-            new_edges.extend(found_edges)
+            found = walk_provenance(camp, root_path, resolved)
+            new_members.extend(found.members)
+            new_edges.extend(found.edges)
+            outside.extend(path for path in found.outside if path not in outside)
         else:
             kind = classify_member(resolved)
             new_members.append(
@@ -690,6 +715,7 @@ def add_to_campaign(campaign_dir: Path | str, root: Path | str,
         "folder": str(camp),
         "added_members": [m.as_dict() for m in added_members],
         "added_edges": [e.as_dict() for e in added_edges],
+        "outside": outside,
         "total_members": len(manifest.members),
         "total_edges": len(manifest.prep_edges),
     }

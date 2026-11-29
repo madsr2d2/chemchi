@@ -480,7 +480,8 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
          },
          ('add', '{tmp}/pot_dir', '{tmp}/reaction'): {
              '': (('action', 'added_edges', 'added_members', 'folder',
-                   'name', 'schema', 'total_edges', 'total_members'),),
+                   'name', 'outside', 'schema', 'total_edges',
+                   'total_members'),),
              'added_members[]': (('kind', 'path'),),
          },
          ('status', '{tmp}/pot_dir'): {

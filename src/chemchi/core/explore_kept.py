@@ -8,8 +8,8 @@ from pathlib import Path
 from . import candidates
 from .candidates import Candidates, as_candidates
 from .explore_pools import source_poses, supplied_pool
-from .explore_records import (Plan, read_candidates, read_plan,
-                              read_provenance)
+from .explore_records import (Plan, provenance_source, read_candidates,
+                              read_plan, read_provenance)
 from .explore_shared import Kept, ScanIdentity, scan_folder_name, set_signature
 
 
@@ -89,7 +89,8 @@ def pool_record(tree: Path | str, source: str, poses: list | None = None,
     record = {"source": source, "members": len(poses), "lowest_eh": lowest}
     if source == "supplied":
         provenance = read_provenance(directory)
-        record["from"] = provenance.source if provenance is not None else None
+        record["from"] = (str(provenance_source(directory, provenance))
+                          if provenance is not None else None)
         record["runtype"] = provenance.runtype if provenance is not None else None
         record["verified"] = (provenance.identity == "read"
                               if provenance is not None else False)

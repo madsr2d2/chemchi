@@ -169,8 +169,10 @@ branch waits for the person's yes; there is no autonomous loop.
   `chemchi pot check-prep POT JOB` ranks its sites by exploratory
   `ΔG_prep(pH)` and `pKa` (xtb isodesmic estimates, not barriers).
 - `chemchi pot add POT FOLDER` registers an existing step or state job and
-  walks its provenance; `--edge KIND --from SRC --to JOB --reason TEXT`
-  declares a preparation edge by hand.
+  walks its provenance, adding only ancestors inside the pot (one outside is
+  printed as `not added, outside the pot`);
+  `--edge KIND --from SRC --to JOB --reason TEXT` declares a preparation edge
+  by hand.
 
 ## Routes
 

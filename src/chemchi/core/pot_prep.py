@@ -387,7 +387,7 @@ def _parent_energy_for_job(job_dir: Path, pot_dir: Path, root: Path) -> float:
     # Fall back to provenance parent geometry if job.xyz lacks an energy comment.
     toml_path = job_dir / "job.toml"
     if toml_path.is_file():
-        members, _edges = cprov.walk_provenance(pot_dir, root, job_dir)
+        members = cprov.walk_provenance(pot_dir, root, job_dir).members
         for member in reversed(members[:-1]):
             inspected = cprov.inspect_member(pot_dir, member)
             if inspected.get("start_energy_eh") is not None:

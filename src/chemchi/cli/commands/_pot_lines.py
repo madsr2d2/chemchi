@@ -103,7 +103,13 @@ def add_lines(doc: dict) -> list[str]:
     for edge in doc["added_edges"]:
         lines.append(
             f"  + prep {edge['kind']:<13s}  {edge['parent']} -> {edge['child']}")
-    return lines
+    return lines + outside_lines(doc["outside"])
+
+
+def outside_lines(outside: list[str]) -> list[str]:
+    """The recorded ancestors a provenance walk left out, being outside the
+    pot directory."""
+    return [f"  not added, outside the pot: {path}" for path in outside]
 
 
 def _changes_text(changes: dict) -> str:

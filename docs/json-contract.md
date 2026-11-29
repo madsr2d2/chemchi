@@ -81,6 +81,10 @@ same projection (`schema`, `ranked`, `later_step`, `not_connected`,
 `unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
 table's `ts` column and each reaction heading's `ts/N` read it. The folder `ts/`
 is the view's own: one holding anything else is refused by name.
+`pot add --json` carries `outside`, the absolute paths of recorded ancestors
+the provenance walk left out for lying outside the pot (`[]` when none). A
+supplied pool's `pool/provenance.json` stores its `source` relative to that
+folder; a record written before, with an absolute `source`, is still read.
 `plan.json` is schema 8, with
 `schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `aligned`, `grids`,
 `conformers` and `crest`. A two-partner plan's `pool` names each partner's own

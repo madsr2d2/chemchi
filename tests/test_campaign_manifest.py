@@ -184,7 +184,9 @@ def test_campaign_init_add_walk_and_readonly_members():
         # Snapshot every member folder before any campaign command runs.
         snapshots = {p.name: _camp_digest(p) for p in (gen1, deprot, gen2, taut, gen3)}
 
-        camp = root / "study"
+        # The pot is the tree its steps sit in: a walk registers no ancestor
+        # outside it.
+        camp = root
         code, init_doc, err = run_json(
             ["--root", str(root), "pot", "init", str(camp), "--name", "multi-gen"])
         check("pot init writes pot.toml with schema 1",
@@ -206,7 +208,7 @@ def test_campaign_init_add_walk_and_readonly_members():
         edge_kinds = [e["kind"] for e in (add_doc or {}).get("added_edges", [])]
         check("provenance walk pulls gen1 -> deprot1 -> gen2 -> taut1 -> gen3",
               code_add == 0 and member_paths == [
-                  "../gen1", "../deprot1", "../gen2", "../taut1", "../gen3"]
+                  "gen1", "deprot1", "gen2", "taut1", "gen3"]
               and "deprotonate" in edge_kinds and "tautomerize" in edge_kinds,
               f"{code_add} {member_paths} {edge_kinds} {err_add!r}")
 
@@ -272,7 +274,7 @@ def test_campaign_explicit_prep_edges_and_level_mismatch():
              ("B", nh3, 0, 1, "# chemchi new: smiles N")],
             solvent="water", ref_energy=-11.5)
 
-        camp = root / "camp"
+        camp = root
         run_json(["--root", str(root), "pot", "init", str(camp)])
         code, add_doc, err = run_json(
             ["--root", str(root), "pot", "add", str(camp), str(bimol)])
@@ -343,6 +345,51 @@ def test_campaign_refuses_missing_moved_or_malformed():
               f"{code3} {(out3 + err3)!r}")
 
 
+def test_a_copied_pot_registers_only_its_own_steps():
+    print("\npot: a copied pot's supplied pool names its own search, never the old pot's")
+    import shutil
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        eth = _camp_smiles_atoms("CCO")
+        old = root / "old"
+        _camp_explore_folder(old / "step3", [("A", eth, 0, 1, None)])
+        _camp_write_xyz(old / "step3" / "crest" / "A" / "crest_conformers.xyz", eth)
+        step4 = _camp_explore_folder(old / "step4", [("A", eth, 0, 1, None)])
+        record = step4 / "pool" / "A" / "provenance.json"
+        record.parent.mkdir(parents=True)
+        searched = (old / "step3" / "crest" / "A").resolve()
+        # A record as `pot plan --pool` writes it now, relative to itself, and
+        # one written before, holding the absolute path of the search.
+        for name, source in (("relative", "../../../step3/crest/A"),
+                             ("absolute", str(searched))):
+            record.write_text(json.dumps(
+                {"schema": 1, "source": source, "given": "../step3/crest/A"}))
+            copy = root / name
+            shutil.copytree(old, copy)
+            run_json(["--root", str(copy), "pot", "init", str(copy)])
+            code, doc, err = run_json(
+                ["--root", str(copy), "pot", "add", str(copy), str(copy / "step4")])
+            code_txt, text, _err = run_chemchi(
+                ["--root", str(copy), "pot", "add", str(copy), str(copy / "step4")])
+            manifest = (copy / "pot.toml").read_text()
+            members = [m["path"] for m in (doc or {}).get("added_members", [])]
+            if name == "relative":
+                check("a relative record pulls the copy's own step3, nothing outside",
+                      code == 0 and members == ["step3", "step4"]
+                      and doc["outside"] == [] and ".." not in manifest,
+                      f"{code} {doc} {manifest!r} {err!r}")
+            else:
+                check("an absolute record into the old pot adds nothing outside "
+                      "and names the path it left out",
+                      code == 0 and members == ["step4"]
+                      and doc["outside"] == [str(searched)]
+                      and doc["added_edges"] == [] and ".." not in manifest
+                      and code_txt == 0
+                      and f"not added, outside the pot: {searched}" in text,
+                      f"{code} {doc} {manifest!r} {text!r} {err!r}")
+
+
 def test_derive_from_crest_deprotonate_preserves_provenance_and_charge():
     print("\nderive: CREST deprotonate/protonate output point shifts charge and writes draft")
     with tempfile.TemporaryDirectory() as tmp:
@@ -382,6 +429,7 @@ TESTS = [
     "test_campaign_init_add_walk_and_readonly_members",
     "test_campaign_explicit_prep_edges_and_level_mismatch",
     "test_campaign_refuses_missing_moved_or_malformed",
+    "test_a_copied_pot_registers_only_its_own_steps",
     "test_derive_from_crest_deprotonate_preserves_provenance_and_charge",
 ]
 

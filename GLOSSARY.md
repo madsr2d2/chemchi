@@ -777,7 +777,10 @@ Target, read-only member folders (its steps, each a Reaction folder, and CREST
 state or supplied jobs), and typed preparation edges linking species across
 steps. Managed via `chemchi pot`: `pot propose` writes a step's Candidates and
 registers the step in the Pot above it, and `pot plan`, `pot ts`, `pot species`
-and `pot status` run and read one step.
+and `pot status` run and read one step. Registering a step walks its recorded
+provenance and adds the ancestors it finds inside the Pot directory; one
+outside it is named, never added, so a copied or moved Pot keeps to its own
+steps.
 _Avoid_: workspace, project, session
 
 **Conditions**:

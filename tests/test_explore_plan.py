@@ -2304,8 +2304,10 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
               == (source / "crest_conformers.xyz").read_bytes(),
               f"{sorted(path.name for path in (folder / 'pool').iterdir())}")
         record = json.loads((folder / "pool" / "provenance.json").read_text())
-        check("the provenance names the source, its recipe and its digest",
-              record.get("source") == str(source)
+        check("the provenance names the source relative to itself, its recipe "
+              "and its digest",
+              record.get("source") == os.path.relpath(
+                  source.resolve(), (folder / "pool").resolve())
               and record.get("conformers") == 4
               and record.get("lowest_eh") == -12.51
               and record.get("runtype") == "nci-mtd"
@@ -2453,7 +2455,8 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
             (folder / "pool" / "B" / "provenance.json").read_text())
         reference = json.loads((folder / "reference.json").read_text())
         check("a second plan with --pool re-copies that partner's search",
-              code5 == 0 and record["source"] == str(other)
+              code5 == 0 and record["source"] == os.path.relpath(
+                  other.resolve(), (folder / "pool" / "B").resolve())
               and record["conformers"] == 3
               and reference["partners"][1]["energy_eh"] == -31.5,
               f"{code5} {record.get('source')} {reference['partners']} "

@@ -220,7 +220,7 @@ def test_tautomer_prep_never_teleports_and_cross_layer_route():
         _route_saddle(gen2, "s_cd", sp_c, sp_d,
                       energy=-11.50 + 65.0 / _CR_EH_TO_KJ, height=65.0, barrier=65.0)
 
-        camp = root / "camp"
+        camp = root
         run_json(["--root", str(root), "pot", "init", str(camp)])
         run_json(["--root", str(root), "pot", "add", str(camp), str(gen2)])
 

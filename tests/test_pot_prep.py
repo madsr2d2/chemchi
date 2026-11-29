@@ -289,7 +289,7 @@ def test_pot_check_prep_ranking_and_route_annotations():
             {"charge": 0, "solvent": "water",
              "header": "# chemchi crest job: gen1/partners/A/job.xyz"})
 
-        pot_dir = root / "study"
+        pot_dir = root
         run_json(["--root", str(root), "pot", "init", str(pot_dir),
                   "--name", "deprot-study",
                   "--solvent", "water", "--medium", "basic", "--ph", "9.0"])

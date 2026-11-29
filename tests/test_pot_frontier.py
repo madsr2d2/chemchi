@@ -139,7 +139,7 @@ def test_frontier_open_branched_spectators_delta_e_and_hints():
             [("A", ethene, 0, 1, "# chemchi draft: gen1/scans/s1/irc/minB.xtbopt")],
             solvent="water", ref_energy=-7.000000)
 
-        pot_dir = root / "study"
+        pot_dir = root
         run_json(["--root", str(root), "pot", "init", str(pot_dir),
                   "--name", "eth-frontier",
                   "--solvent", "water", "--medium", "basic", "--ph", "9.0"])
