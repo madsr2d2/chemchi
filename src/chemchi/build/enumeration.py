@@ -26,9 +26,11 @@ def products_for(partners, changes) -> list[dict]:
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: PLR0913
                    max_changes: int = 5, region=None, product=None, charge=None,
                    progress=None, pruned=None, unchanged=None,
-                   catalyst: str | None = None, catalysed: list | None = None):
+                   catalyst: str | None = None, catalysed: list | None = None,
+                   given=None):
     """Enumerate distinct Bond-change sets for one or two partners, adding
-    Relay and Spectator Catalysed Candidates when a catalyst is detected."""
+    Relay and Spectator Catalysed Candidates when a catalyst is detected.
+    `given`, when not None, is the only sets tried."""
     def _add_catalysis(found: dict) -> None:
         cat_label = catalysis.detect_catalyst(partners, explicit=catalyst)
         if cat_label is None:
@@ -45,4 +47,4 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
         partners, max_form=max_form, max_break=max_break,
         max_changes=max_changes, region=region, product=product,
         charge=charge, progress=progress, pruned=pruned, unchanged=unchanged,
-        catalysis_hook=_add_catalysis)
+        catalysis_hook=_add_catalysis, given=given)

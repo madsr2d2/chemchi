@@ -3558,6 +3558,56 @@ def test_propose_product_json_keys():
               f"{err.strip()[:200]}")
 
 
+def test_a_product_with_many_hydrogens_is_mapped_in_seconds():
+    print("\npropose --product maps a five-change C-H insertion and a hydride "
+          "transfer from a charged partner in seconds")
+    import signal
+    import tempfile
+    import time
+    from pathlib import Path
+
+    class Late(BaseException):
+        """Past the deadline: a BaseException, so that no `except Exception`
+        on the way out of the command swallows it."""
+
+    def late(_signum, _frame):
+        raise Late("propose --product ran past 60 s")
+
+    cases = (
+        ("O-H insertion into the benzylic C-H", ("OCc1ccccc1", "CC1(C)OO1"),
+         "OC(O)c1ccccc1.CC(C)=O", 2, 3),
+        ("hydride transfer to the aldehyde", ("[O-][C@H](OO)c1ccccc1", "O=Cc1ccccc1"),
+         "[O-]Cc1ccccc1.O=C(OO)c1ccccc1", 1, 1),
+    )
+    for name, (first, second), product, formed, broken in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = partner_drafts(root, [("A", first), ("B", second)])
+            previous = signal.signal(signal.SIGALRM, late)
+            signal.alarm(60)
+            start = time.monotonic()
+            try:
+                code, document, err = run_json(
+                    ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "pot", "propose", "partners/A", "partners/B",
+                     "--product", product, "--out", str(root / "set.json")])
+            except Late as exc:
+                code, document, err = None, None, str(exc)
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, previous)
+            seconds = time.monotonic() - start
+            changes = (document or {}).get("set", {}).get("changes", [])
+            kinds = [change["kind"] for change in changes]
+            check(f"{name}: one set of {formed} formed and {broken} broken, "
+                  "found in under 20 s",
+                  failed is None and code == 0 and seconds < 20
+                  and kinds.count("formed") == formed
+                  and kinds.count("broken") == broken,
+                  f"{failed or ''} exit {code} {seconds:.1f}s {changes} "
+                  f"{err.strip()[:300]}")
+
+
 def test_a_pass_starting_right_after_another_resumes_a_released_job():
     print("\n#229: a pass that follows at once knows what the last one released")
     import asyncio
@@ -4196,6 +4246,7 @@ TESTS = [
     "test_the_shortlist_is_the_closest_forming_distances",
     "test_a_one_molecule_shortlist_is_the_closest_forming_distances",
     "test_propose_product_json_keys",
+    "test_a_product_with_many_hydrogens_is_mapped_in_seconds",
     "test_plan_json_keys_are_stable",
     "test_refresh_crest_all_covers_every_flexible_partner",
     "test_consent_is_recorded_for_the_searches_identity",

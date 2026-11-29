@@ -280,10 +280,71 @@ def products_for(partners, changes) -> list:
     return _products(labels, sorted(after), total_charge(partners)) or []
 
 
+def _every_set(pairs, side_of, allowed, bounds, progress):
+    """Every `(formed, broken)` set within `bounds` (most formed, most broken,
+    most changes) over `pairs`, the non-bonds and the bonds: with `side_of`,
+    two partners' sets, each forming a bond between them; without it, one
+    molecule's, which may form none. Inside the Search region `allowed` when
+    one is given. `progress` is told each count of formed bonds as it
+    starts."""
+    nonbonds, existing = pairs
+    single = side_of is None
+    for formed_count in range(0 if single else 1, bounds[0] + 1):
+        if progress is not None:
+            progress(f"enumerate: forming up to {formed_count} "
+                     f"bond{'' if formed_count == 1 else 's'}")
+        for formed in itertools.combinations(nonbonds, formed_count):
+            if not single and not any(side_of[first] != side_of[second]
+                                      for first, second in formed):
+                continue
+            if _inside(formed, allowed):
+                for broken in _broken_sets(existing, formed_count, bounds,
+                                           single, allowed):
+                    yield formed, broken
+
+
+def _broken_sets(existing, formed_count, bounds, single, allowed):
+    """The bonds a set forming `formed_count` bonds may break within
+    `bounds`: none at all only where a bond forms or two partners react."""
+    _max_form, max_break, max_changes = bounds
+    for broken_count in range(0, min(max_break, max_changes - formed_count) + 1):
+        if single and formed_count + broken_count == 0:
+            continue
+        for broken in itertools.combinations(existing, broken_count):
+            if _inside(broken, allowed):
+                yield broken
+
+
+def _given_sets(given, number, allowed, bounds) -> list:
+    """The sets `given` names, each `(formed, broken)` pairs of `(label,
+    index)` atoms, as the enumeration's sorted pairs of flat atom numbers:
+    those within `bounds` and inside the Search region `allowed`, in the
+    order `_every_set` yields them, so a symmetry class keeps the same
+    member either way."""
+    max_form, max_break, max_changes = bounds
+    kept = set()
+    for formed_atoms, broken_atoms in given:
+        formed, broken = (
+            tuple(sorted(tuple(sorted(number[tuple(atom)] for atom in pair))
+                         for pair in pairs))
+            for pairs in (formed_atoms, broken_atoms))
+        if (len(formed) <= max_form and len(broken) <= max_break
+                and len(formed) + len(broken) <= max_changes
+                and _inside(formed, allowed) and _inside(broken, allowed)):
+            kept.add((formed, broken))
+    return sorted(kept, key=lambda pair: (len(pair[0]), pair[0],
+                                          len(pair[1]), pair[1]))
+
+
+def _inside(pairs, allowed) -> bool:
+    return allowed is None or all(first in allowed and second in allowed
+                                  for first, second in pairs)
+
+
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: C901, PLR0912, PLR0913, PLR0915
                    max_changes: int = 5, region=None, product=None, charge=None,
                    progress=None, pruned=None, unchanged=None,
-                   catalysis_hook=None):
+                   catalysis_hook=None, given=None):
     """Every distinct Bond-change set the partners may undergo within the
     bounds, ranked fewest changes first. Two partners break ties by symmetry
     class, one molecule by its changed atoms' `(label, index)` order. A set
@@ -309,7 +370,9 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
     set file's form, the change the writer puts first at the front, and the
     product molecules the Candidate's set produces. `region` is a sequence of
     `(label, index)` Search-region atoms; `product` is a `(labels, bonds)`
-    product graph the candidates are restricted to. `progress`, when
+    product graph the candidates are restricted to. `given`, when not None,
+    is the only sets tried, each `(formed, broken)` pairs of `(label, index)`
+    atoms, in place of every set within the bounds. `progress`, when
     given, is told each stage as it starts -- one line per count of formed
     bonds, never one per set.
     """
@@ -350,128 +413,115 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
     found: list = [] if single else {}
     pruned_keys: set = set()
     unchanged_keys: set = set()
-    for formed_count in range(0 if single else 1, max_form + 1):
-        if progress is not None:
-            progress(f"enumerate: forming up to {formed_count} "
-                     f"bond{'' if formed_count == 1 else 's'}")
-        for formed in itertools.combinations(nonbonds, formed_count):
-            if not single and not any(side_of[first] != side_of[second]
-                                      for first, second in formed):
+    sets = (_given_sets(given, number, allowed, (max_form, max_break,
+                                                 max_changes))
+            if given is not None
+            else _every_set((nonbonds, existing),
+                            side_of if not single else None, allowed,
+                            (max_form, max_break, max_changes), progress))
+    for formed, broken in sets:
+        formed_count, broken_count = len(formed), len(broken)
+        counts = list(degrees)
+        for first, second in formed:
+            counts[first] += 1
+            counts[second] += 1
+        for first, second in broken:
+            counts[first] -= 1
+            counts[second] -= 1
+        if any(counts[position] > MAX_DEGREE.get(labels[position],
+                                                 DEFAULT_DEGREE)
+               for position in range(n)):
+            continue
+        # No bare hydrogen: a hydrogen the set leaves with no bond
+        # is a free atom, not a reaction's product.
+        if any(counts[position] == 0 and labels[position] == "H"
+               for position in range(n)):
+            continue
+        after = sorted((before - set(broken)) | set(formed))
+        if product is not None:
+            products = _products(labels, after, charge)
+            if products is None:
                 continue
-            if allowed is not None and any(not (first in allowed and second in allowed)
-                                           for first, second in formed):
+            if not makes_the_product(labels, after, product):
                 continue
-            for broken_count in range(0, max_break + 1):
-                if formed_count + broken_count > max_changes:
-                    continue
-                if single and formed_count + broken_count == 0:
-                    continue
-                for broken in itertools.combinations(existing, broken_count):
-                    if allowed is not None and any(
-                            not (first in allowed and second in allowed)
-                            for first, second in broken):
-                        continue
-                    counts = list(degrees)
-                    for first, second in formed:
-                        counts[first] += 1
-                        counts[second] += 1
-                    for first, second in broken:
-                        counts[first] -= 1
-                        counts[second] -= 1
-                    if any(counts[position] > MAX_DEGREE.get(labels[position],
-                                                             DEFAULT_DEGREE)
-                           for position in range(n)):
-                        continue
-                    # No bare hydrogen: a hydrogen the set leaves with no bond
-                    # is a free atom, not a reaction's product.
-                    if any(counts[position] == 0 and labels[position] == "H"
-                           for position in range(n)):
-                        continue
-                    after = sorted((before - set(broken)) | set(formed))
-                    if product is not None:
-                        products = _products(labels, after, charge)
-                        if products is None:
-                            continue
-                        if not makes_the_product(labels, after, product):
-                            continue
-                    else:
-                        products = _products_within(
-                            labels, after, charge, separation,
-                            allow_radicals=bool(broken))
-                        if products is None:
-                            continue
-                        if (sum(charge_separation(item["smiles"])
-                                for item in products) > separation
-                                and not (formed_count <= 1 and broken_count <= 1
-                                         and is_stabilised_zwitterion(
-                                             products, separation))):
-                            if pruned is not None:
-                                if single:
-                                    pruned.append(tuple(after))
-                                else:
-                                    key = _symmetry_key(labels, before,
-                                                        set(after))
-                                    if key not in pruned_keys:
-                                        pruned_keys.add(key)
-                                        pruned.append(tuple(after))
-                            continue
-                        # A set whose products are the partners is no reaction;
-                        # it is refused beside the charge-separated ones, with
-                        # the same unit: one per set, or per symmetry class.
-                        if (unchanged is not None
-                                and partner_molecules is not None
-                                and _partner_molecules(products)
-                                == partner_molecules):
-                            if single:
-                                unchanged.append(tuple(after))
-                            else:
-                                key = _symmetry_key(labels, before, set(after))
-                                if key not in unchanged_keys:
-                                    unchanged_keys.add(key)
-                                    unchanged.append(tuple(after))
-                            continue
-                    if not single:
-                        # Two partners' symmetry images are one Candidate. A
-                        # one-molecule run keeps every image, so it
-                        # computes no canonical key.
-                        key = _symmetry_key(labels, before, set(after))
-                        if key in found:
-                            continue
-                    found_changes = sorted((change(graphs.FORMED, pair) for pair in formed),
-                                           key=bondset.change_key)
-                    broken_changes = sorted((change(graphs.BROKEN, pair) for pair in broken),
-                                            key=bondset.change_key)
-                    provisional = {
-                        "schema": bondset.SCHEMA,
-                        "partners": partners,
-                        "changes": found_changes + broken_changes,
-                        "source": {"kind": "enumeration", "value": ""},
-                        "resolved": None,
-                    }
+        else:
+            products = _products_within(
+                labels, after, charge, separation,
+                allow_radicals=bool(broken))
+            if products is None:
+                continue
+            if (sum(charge_separation(item["smiles"])
+                    for item in products) > separation
+                    and not (formed_count <= 1 and broken_count <= 1
+                             and is_stabilised_zwitterion(
+                                 products, separation))):
+                if pruned is not None:
                     if single:
-                        # No bond is between partners, so `chosen_change`'s
-                        # rule cannot apply. The writer's first change is the
-                        # first formed bond that is not to hydrogen, or the
-                        # first broken bond when none forms.
-                        heavy = [item for item in found_changes
-                                 if "H" not in (item["atoms"][0][0],
-                                                item["atoms"][1][0])]
-                        if found_changes:
-                            chosen = found_changes.index((heavy or found_changes)[0])
-                            changes = (found_changes[chosen:] + found_changes[:chosen]
-                                       + broken_changes)
-                        else:
-                            changes = list(broken_changes)
+                        pruned.append(tuple(after))
                     else:
-                        chosen = bondset.chosen_change(provisional)
-                        changes = (found_changes[chosen:chosen + 1]
-                                   + found_changes[:chosen]
-                                   + found_changes[chosen + 1:] + broken_changes)
-                    if single:
-                        found.append({"changes": changes,
-                                      "products": products})
-                    else:
-                        found[key] = {"changes": changes, "products": products}
+                        key = _symmetry_key(labels, before,
+                                            set(after))
+                        if key not in pruned_keys:
+                            pruned_keys.add(key)
+                            pruned.append(tuple(after))
+                continue
+            # A set whose products are the partners is no reaction;
+            # it is refused beside the charge-separated ones, with
+            # the same unit: one per set, or per symmetry class.
+            if (unchanged is not None
+                    and partner_molecules is not None
+                    and _partner_molecules(products)
+                    == partner_molecules):
+                if single:
+                    unchanged.append(tuple(after))
+                else:
+                    key = _symmetry_key(labels, before, set(after))
+                    if key not in unchanged_keys:
+                        unchanged_keys.add(key)
+                        unchanged.append(tuple(after))
+                continue
+        if not single:
+            # Two partners' symmetry images are one Candidate. A
+            # one-molecule run keeps every image, so it
+            # computes no canonical key.
+            key = _symmetry_key(labels, before, set(after))
+            if key in found:
+                continue
+        found_changes = sorted((change(graphs.FORMED, pair) for pair in formed),
+                               key=bondset.change_key)
+        broken_changes = sorted((change(graphs.BROKEN, pair) for pair in broken),
+                                key=bondset.change_key)
+        provisional = {
+            "schema": bondset.SCHEMA,
+            "partners": partners,
+            "changes": found_changes + broken_changes,
+            "source": {"kind": "enumeration", "value": ""},
+            "resolved": None,
+        }
+        if single:
+            # No bond is between partners, so `chosen_change`'s
+            # rule cannot apply. The writer's first change is the
+            # first formed bond that is not to hydrogen, or the
+            # first broken bond when none forms.
+            heavy = [item for item in found_changes
+                     if "H" not in (item["atoms"][0][0],
+                                    item["atoms"][1][0])]
+            if found_changes:
+                chosen = found_changes.index((heavy or found_changes)[0])
+                changes = (found_changes[chosen:] + found_changes[:chosen]
+                           + broken_changes)
+            else:
+                changes = list(broken_changes)
+        else:
+            chosen = bondset.chosen_change(provisional)
+            changes = (found_changes[chosen:chosen + 1]
+                       + found_changes[:chosen]
+                       + found_changes[chosen + 1:] + broken_changes)
+        if single:
+            found.append({"changes": changes,
+                          "products": products})
+        else:
+            found[key] = {"changes": changes, "products": products}
 
     if not single and product is None and max_form >= 1 and catalysis_hook is not None:
         catalysis_hook(found)

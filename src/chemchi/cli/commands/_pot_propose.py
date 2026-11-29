@@ -427,6 +427,10 @@ class _Inference:
         self.candidates = [[j for j in range(self.n)
                             if product_labels[j] == partner_labels[i]]
                            for i in range(len(partner_labels))]
+        self.partner_labels = partner_labels
+        self.product_labels = product_labels
+        self.partner_neighbours = _neighbours(self.n, partner_bonds)
+        self.product_neighbours = _neighbours(self.n, product_bonds)
         self.order = self._order()
         self.mapping = [-1] * self.n
         self.used = [False] * self.n
@@ -480,6 +484,29 @@ class _Inference:
         self._walk(0, 0, 0, collect=True)
         return self.solutions
 
+    def within(self, bound: int) -> list:
+        """Every distinct mapping with a bond formed between the partners and
+        no more than `bound` changes: each set the product's enumeration at
+        that bound can keep is one of them."""
+        self.target = bound
+        self.solutions = []
+        self._walk(0, 0, 0, collect=True)
+        return self.solutions
+
+    def changes(self, mapping: list) -> tuple[list, list]:
+        """A mapping's set: the partner bonds it forms and those it breaks,
+        each a pair of partner atom numbers."""
+        formed, broken = [], []
+        for first in range(self.n):
+            for second in range(first + 1, self.n):
+                kept = frozenset((first, second)) in self.before
+                made = frozenset((mapping[first], mapping[second])) in self.after
+                if made and not kept:
+                    formed.append((first, second))
+                elif kept and not made:
+                    broken.append((first, second))
+        return formed, broken
+
     def _walk(self, position: int, count: int, formed: int, collect: bool) -> None:  # noqa: C901
         target = self.target
         if collect:
@@ -493,8 +520,7 @@ class _Inference:
             if formed < 1:
                 return
             if collect:
-                if count == self.target:
-                    self.solutions.append(list(self.mapping))
+                self.solutions.append(list(self.mapping))
             else:
                 self.best = count
             return
@@ -513,7 +539,10 @@ class _Inference:
                 continue
             self.mapping[atom] = product_atom
             self.used[product_atom] = True
-            self._walk(position + 1, count + added, formed + new_formed, collect)
+            least = count + added + self._still_to_change()
+            if not (least > self.target if collect else least >= self.best):
+                self._walk(position + 1, count + added, formed + new_formed,
+                           collect)
             self.used[product_atom] = False
             self.mapping[atom] = -1
 
@@ -535,6 +564,30 @@ class _Inference:
                 formed += 1
         return count, formed
 
+    def _still_to_change(self) -> int:
+        """The fewest changes the bonds between a placed and an unplaced atom
+        can still make: a placed atom with `r` unplaced neighbours of one
+        element before, whose product atom has `q` unused neighbours of that
+        element after, keeps at most the smaller, so at least `|r - q|` of
+        those bonds change. Each such bond has one placed end, so no change
+        is counted twice, and the bound never passes the true count."""
+        least = 0
+        for atom in range(self.n):
+            placed = self.mapping[atom]
+            if placed < 0:
+                continue
+            tally: dict = {}
+            for other in self.partner_neighbours[atom]:
+                if self.mapping[other] < 0:
+                    element = self.partner_labels[other]
+                    tally[element] = tally.get(element, 0) + 1
+            for other in self.product_neighbours[placed]:
+                if not self.used[other]:
+                    element = self.product_labels[other]
+                    tally[element] = tally.get(element, 0) - 1
+            least += sum(abs(value) for value in tally.values())
+        return least
+
     def _interchangeable(self, first: int, second: int) -> bool:
         """Whether a product automorphism carries `first` onto `second` while
         fixing every placed product atom."""
@@ -546,6 +599,16 @@ class _Inference:
                     != self.product_graph.state(second, node)):
                 return False
         return graph.automorphism(self.product_graph, first, second, fixed)
+
+
+def _neighbours(count: int, bonds: set) -> list:
+    """Each atom's bonded atoms, from a set of two-atom bonds."""
+    found: list = [[] for _ in range(count)]
+    for pair in bonds:
+        first, second = tuple(pair)
+        found[first].append(second)
+        found[second].append(first)
+    return found
 
 
 def _product_sets(partners: list, smiles: str, bound: int) -> list:  # noqa: C901, PLR0912
@@ -628,6 +691,27 @@ def _product_sets(partners: list, smiles: str, bound: int) -> list:  # noqa: C90
     return documents
 
 
+def _product_given_sets(partners: list, product: tuple, bound: int) -> list:
+    """Every set that makes the product within `bound` changes, as `(formed,
+    broken)` pairs of `(label, index)` atoms. A set makes the product exactly
+    when it is a mapping of the partners onto it, so the enumeration tries
+    these alone, not the whole molecule's sets, none of which it would
+    keep."""
+    partner_labels, partner_bonds, partner_of = _partner_side(partners)
+    product_labels, product_bonds = product
+    search = _Inference(partner_labels, partner_bonds, partner_of,
+                        product_labels, product_bonds, bound=bound)
+    atoms = [(item["label"], position) for item in partners
+             for position in range(len(item["elements"]))]
+    found = []
+    for mapping in search.within(bound):
+        formed, broken = search.changes(mapping)
+        found.append(tuple([(atoms[first], atoms[second])
+                            for first, second in pairs]
+                           for pairs in (formed, broken)))
+    return found
+
+
 def _product_bounds(sets: list, flags: ProposeRequest) -> dict:
     """The enumeration's bounds, raised to the smallest set that reaches the
     product: its formed and broken counts, and no lower than the person's."""
@@ -656,8 +740,9 @@ def _product_candidates(partners: list, flags: ProposeRequest,
     bounds = _product_bounds(sets, flags)
     region = _search_region(partners, flags.atoms)
     product = _product_side(flags.product)
+    given = _product_given_sets(partners, product, bounds["max_changes"])
     chosen = enumeration.enumerate_sets(partners, region=region, product=product,
-                                        progress=progress, **bounds)
+                                        given=given, progress=progress, **bounds)
     if not chosen:
         raise UsageError("--product: no Candidate makes the product at the raised "
                          "bounds")
