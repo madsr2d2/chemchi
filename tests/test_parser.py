@@ -20,6 +20,7 @@ from support.fixtures import (
     RING_BOAT,
     RING_CHAIR,
     SELECT_ATOMS,
+    STABILITY_OUT,
     SYNTHETIC_OUTPUT,
     WATER_XYZ,
     XTB_OPT_LOG,
@@ -2486,6 +2487,47 @@ def test_a_ring_shape_is_read():
           and shape_changes(RING_CHAIR, RING_CHAIR) == [],
           f"{shape_changes(RING_CHAIR, RING_BOAT)} {shape_changes(RING_CHAIR, RING_CHAIR)}")
 
+def test_the_stability_facts_read_the_same_in_any_chunks():
+    print("\nthe stability, <S**2> and spin facts of a running job read the same "
+          "however its output arrives")
+    # A running job is read in whatever pieces it has written, a block cut in
+    # two included; only the parser's own record can show that every split
+    # gives the facts one line-by-line read gives, so the test reads it.
+    from chemchi.core.parser import Parser
+
+    def facts(*chunks, by_line=False):
+        parser = Parser(state=JobState(path=Path("/nonexistent")))
+        for chunk in chunks:
+            if by_line:
+                for line in chunk.splitlines():
+                    parser.feed_line(line)
+            else:
+                parser.feed_text(chunk)
+        return parser.state.wavefunction
+
+    whole = facts(STABILITY_OUT, by_line=True)
+    check("the line-by-line read holds both analyses, <S**2> and both spin blocks",
+          [(a.stable, a.lowest_eh, a.energy_eh) for a in whole.analyses]
+          == [(False, -0.06, -100.0), (True, 0.03, -100.016)]
+          and whole.s2 == 0.7515 and whole.s2_ideal == 0.0
+          and whole.spin["mulliken"] == [(0, "O", 0.13), (1, "H", 0.45), (2, "H", -0.74)]
+          and whole.spin["loewdin"][2] == (2, "H", -0.6), f"{whole}")
+    lines = STABILITY_OUT.splitlines(keepends=True)
+    differing = [cut for cut in range(1, len(lines))
+                 if facts("".join(lines[:cut]), "".join(lines[cut:])) != whole]
+    check("every split into two appended chunks reads the same", differing == [],
+          f"cuts {differing}")
+
+    # Without the final-integration line an analysis takes the SCF rows of a
+    # job still in its first cycle.
+    rows_only = "".join(line for line in lines
+                        if not line.startswith("Total energy after final integration"))
+    plain = facts(rows_only)
+    check("with only SCF rows each analysis takes the last row before it",
+          [a.energy_eh for a in plain.analyses] == [-99.999, -100.01],
+          f"{[a.energy_eh for a in plain.analyses]}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -2512,6 +2554,7 @@ def test_each_convergence_table_is_filed_under_its_own_cycle():
 
 TESTS = [
     "test_a_multilayer_energy_is_the_total",
+    "test_the_stability_facts_read_the_same_in_any_chunks",
     "test_the_parser_reads_thermochemistry_per_temperature",
     "test_a_scan_is_keyed_by_step_and_cycle",
     "test_a_scan_step_stays_on_the_profile_between_its_cycles",

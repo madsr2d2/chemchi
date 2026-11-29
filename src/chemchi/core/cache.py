@@ -33,7 +33,7 @@ from .parser import Parser, Program
 # entry means: bump this with it.
 # `test_the_cache_version_and_record_shape_stay_in_step` pins the pair, so a
 # field added without a deliberate bump fails.
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 ENTRY_SUFFIX = ".json"
 

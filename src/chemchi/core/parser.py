@@ -225,6 +225,23 @@ _MAYER_PAIR_RE = re.compile(
     r"B\(\s*(\d+)-\s*([A-Za-z]+)\s*,\s*(\d+)-\s*([A-Za-z]+)\s*\)\s*:\s*(-?\d+\.\d+)"
 )
 _LINK_ATOMS_RE = re.compile(r"^Number of link atoms\s*\.\.\.\s*(\d+)")
+# The SCF stability analysis, `<S**2>` and the spin population blocks of an
+# unrestricted run. An analysis runs from its header to its verdict; its
+# eigenvalues are the rows between.
+_STABILITY_HEADER = "WAVEFUNCTION STABILITY ANALYSIS"
+_STABILITY_EIGENVALUE_RE = re.compile(r"^\s*E\(\s*\d+\)\s*=\s*(-?\d+\.\d+)\s*Eh")
+_STABILITY_VERDICT_RE = re.compile(
+    r"stability analysis (?:shows|indicates) that the wavefunction is (stable|unstable)")
+_FINAL_INTEGRATION_RE = re.compile(r"^Total energy after final integration\s*:\s*(-?\d+\.\d+)")
+_TOTAL_SCF_ENERGY_RE = re.compile(r"^Total Energy\s+:\s+(-?\d+\.\d+) Eh")
+_S2_RE = re.compile(r"^Expectation value of <S\*\*2>\s*:\s*(-?\d+\.\d+)")
+_S2_IDEAL_RE = re.compile(r"^Ideal value S\*\(S\+1\) for S=\S+\s*:\s*(-?\d+\.\d+)")
+_SPIN_HEADER_RE = re.compile(r"^(MULLIKEN|LOEWDIN) ATOMIC CHARGES AND SPIN POPULATIONS")
+_SPIN_ROW_RE = re.compile(r"^\s*(\d+)\s+([A-Za-z]{1,2})\s*:\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)")
+_WAVEFUNCTION_HINT_RE = re.compile(
+    r"WAVEFUNCTION STABILITY ANALYSIS|Total energy after final integration"
+    r"|Total Energy\s+:|Expectation value of <S\*\*2>|Ideal value S\*\(S\+1\)"
+    r"|ATOMIC CHARGES AND SPIN POPULATIONS")
 _SCF_ITER_RE = re.compile(r"^\s*(\d+)\s+(-?\d+\.\d{4,})\s+-?\d+\.\d+e[+-]\d+")
 # A multilayer (QM/MM, QM/XTB, ONIOM) job prints this ONCE at startup, under
 # "Composition of different systems (atoms start counting at 0):" -- the
@@ -301,6 +318,7 @@ _LINE_OF_INTEREST_PARTS = (
     "Calculating gradient on displaced geometry",
     "NORMAL MODES",
     r"CARTESIAN COORDINATES \(ANGSTROEM\)",
+    _WAVEFUNCTION_HINT_RE.pattern,
 )
 _LINE_OF_INTEREST_RE = re.compile("|".join(_LINE_OF_INTEREST_PARTS))
 # SCF iteration rows carry no literal, and are only read before the first
@@ -502,6 +520,28 @@ class ThermochemistryFacts:
 
 
 @dataclass
+class StabilityAnalysis:
+    """One SCF stability analysis: its verdict (None until printed), its
+    lowest eigenvalue in Eh, and the SCF energy it analysed (None when the
+    output printed none the parser reads)."""
+    stable: bool | None = None
+    lowest_eh: float | None = None
+    energy_eh: float | None = None
+
+
+@dataclass
+class WavefunctionFacts:
+    """What an unrestricted ORCA output says about its wavefunction: the
+    stability analyses in printed order, `<S**2>` with its ideal value, and
+    the spin populations of the last Mulliken and Loewdin blocks, keyed
+    `mulliken` and `loewdin`, as `(atom, element, spin)` rows."""
+    analyses: list[StabilityAnalysis] = field(default_factory=list)
+    s2: float | None = None
+    s2_ideal: float | None = None
+    spin: dict[str, list[tuple[int, str, float]]] = field(default_factory=dict)
+
+
+@dataclass
 class OrcaFacts:
     """The facts ORCA's own output names: the orbital basis, the QM2 errors,
     the external-xtb choice, the multilayer QM region and link atoms, the
@@ -619,6 +659,8 @@ class JobState:
     # printed order. Empty when the job computed none (no Freq, or a Hessian
     # without a thermochemistry block).
     thermochemistry: ThermochemistryFacts = field(default_factory=ThermochemistryFacts)
+    # The SCF stability analyses, `<S**2>` and the last spin populations.
+    wavefunction: WavefunctionFacts = field(default_factory=WavefunctionFacts)
     # Every imaginary frequency (cm**-1, negative) of the LAST frequency block
     # printed, in the order printed; None until a block has been read.
     imaginary_freqs: list[float] | None = None
@@ -757,6 +799,13 @@ class Parser:
     # to -- or None between sections.
     _docker_guest: int | None = None
 
+    # The SCF energy last printed since the last stability analysis began, the
+    # analysis whose eigenvalues and verdict are still to come, and the spin
+    # population block being read (its kind) or None.
+    _scf_energy: float | None = None
+    _in_stability: bool = False
+    _spin_kind: str | None = None
+
     def current_point(self) -> GeometryPoint:
         """The point for the geometry being computed now, opened on first use.
 
@@ -813,6 +862,7 @@ class Parser:
             or self._in_qm1_composition or self._in_scan_banner
             or self._in_modes_block or self._in_irc_rows
             or self._in_neb_rows or self._in_mayer_block
+            or self._in_stability or self._spin_kind is not None
         )
 
     def _process(self, line: str) -> None:  # noqa: C901, PLR0912
@@ -844,10 +894,15 @@ class Parser:
         if self._in_mayer_block or _MAYER_HEADER in line:
             self._feed_mayer(line)
 
+        if (self._in_stability or self._spin_kind is not None
+                or _WAVEFUNCTION_HINT_RE.search(line)):
+            self._feed_wavefunction(line)
+
         if self.state.cycle == 0:
             m = _SCF_ITER_RE.match(line)
             if m:
                 self.state.scf_iterations.append((int(m.group(1)), float(m.group(2))))
+                self._scf_energy = float(m.group(2))
 
         if _CONV_HINT_RE.search(line):
             for label, (rx, *_attrs) in _CONV_ITEMS.items():
@@ -1146,6 +1201,70 @@ class Parser:
                     indices.update(int(tok) for tok in stripped.split())
             else:
                 self._in_qm1_composition = False
+
+    def _feed_wavefunction(self, line: str) -> None:
+        """The stability analysis, `<S**2>` and the spin population blocks.
+
+        An analysis takes the SCF energy printed since the one before: the
+        `Total energy after final integration` line, else the last SCF
+        iteration row of a job still in its first cycle. The analysis that
+        comes last also takes the `TOTAL SCF ENERGY` block's energy when it
+        had none, since that block reports the wavefunction it judged stable.
+        A spin block keeps only rows with a spin column, and the last block
+        of each kind replaces the one before."""
+        facts = self.state.wavefunction
+        if self._spin_kind is not None:
+            if self._feed_spin_row(line):
+                return
+            self._spin_kind = None
+        if _STABILITY_HEADER in line:
+            facts.analyses.append(StabilityAnalysis(energy_eh=self._scf_energy))
+            self._scf_energy = None
+            self._in_stability = True
+            return
+        if self._in_stability:
+            self._feed_stability(line, facts.analyses[-1])
+            return
+        self._feed_wavefunction_line(line)
+
+    def _feed_wavefunction_line(self, line: str) -> None:
+        """A one-line wavefunction fact: an SCF energy, `<S**2>`, its ideal
+        value, or a spin block's header."""
+        facts = self.state.wavefunction
+        if m := _FINAL_INTEGRATION_RE.match(line):
+            self._scf_energy = float(m.group(1))
+        elif m := _TOTAL_SCF_ENERGY_RE.match(line):
+            if facts.analyses and facts.analyses[-1].energy_eh is None:
+                facts.analyses[-1].energy_eh = float(m.group(1))
+        elif m := _S2_RE.match(line):
+            facts.s2 = float(m.group(1))
+        elif m := _S2_IDEAL_RE.match(line):
+            facts.s2_ideal = float(m.group(1))
+        elif m := _SPIN_HEADER_RE.match(line):
+            self._spin_kind = m.group(1).lower()
+            facts.spin[self._spin_kind] = []
+
+    def _feed_stability(self, line: str, analysis: StabilityAnalysis) -> None:
+        """One line inside a stability analysis: an eigenvalue, or the
+        verdict that closes it."""
+        if m := _STABILITY_EIGENVALUE_RE.match(line):
+            value = float(m.group(1))
+            lowest = analysis.lowest_eh
+            analysis.lowest_eh = value if lowest is None else min(lowest, value)
+        elif m := _STABILITY_VERDICT_RE.search(line):
+            analysis.stable = m.group(1) == "stable"
+            self._in_stability = False
+
+    def _feed_spin_row(self, line: str) -> bool:
+        """One row of the open spin block; False when the block has ended:
+        a line that is not a row, after the rows began, or that is not the
+        block's dashed rule before them."""
+        rows = self.state.wavefunction.spin[self._spin_kind or ""]
+        m = _SPIN_ROW_RE.match(line)
+        if m is None:
+            return not rows and not line.strip(" -\n")
+        rows.append((int(m.group(1)), m.group(2).capitalize(), float(m.group(4))))
+        return True
 
     def _feed_mayer(self, line: str) -> None:
         """ORCA's Mayer bond order block: the header opens it, every pair on

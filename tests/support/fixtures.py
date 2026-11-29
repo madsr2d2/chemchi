@@ -57,6 +57,55 @@ def geometry_fixture():
     return atoms
 
 
+# An unrestricted single point whose stability analysis found an instability,
+# restarted and then judged the new wavefunction stable, with its <S**2> and
+# spin populations: ORCA's line shapes, synthetic numbers.
+STABILITY_OUT = """\
+                        ORCA input
+    1    -99.9000000000000000     0.00e+00  4.20e-03  5.09e-02  1.58e-01  0.700   1.1
+    2    -99.9990000000000000    -9.90e-02  3.01e-03  3.11e-02  6.65e-02  0.700   0.9
+Total energy after final integration           :   -100.000000000 Eh
+-------------------------------------------------------------------------------------------
+                               WAVEFUNCTION STABILITY ANALYSIS
+-------------------------------------------------------------------------------------------
+The eigenvalues of the stability matrix:
+   E( 0) =  -0.06000000 Eh
+   E( 1) =   0.04000000 Eh
+The stability analysis indicates that the wavefunction is unstable
+Restart requested: Orbitals will be transformed and reconvergence attempted
+    1    -100.0100000000000000     0.00e+00  2.87e-04  2.89e-03  7.35e-03  0.700   1.2
+Total energy after final integration           :   -100.016000000 Eh
+-------------------------------------------------------------------------------------------
+                               WAVEFUNCTION STABILITY ANALYSIS
+-------------------------------------------------------------------------------------------
+The eigenvalues of the stability matrix:
+   E( 0) =   0.03000000 Eh
+   E( 1) =   0.07000000 Eh
+The stability analysis shows that the wavefunction is stable
+----------------------
+UHF SPIN CONTAMINATION
+----------------------
+Expectation value of <S**2>     :     0.751500
+Ideal value S*(S+1) for S=0.0   :     0.000000
+Deviation                       :     0.751500
+--------------------------------------------
+MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS
+--------------------------------------------
+   0 O :   -0.220000    0.130000
+   1 H :    0.140000    0.450000
+   2 H :    0.080000   -0.740000
+Sum of atomic charges         :    0.0000000
+Sum of atomic spin populations:   -0.1600000
+-------------------------------------------
+LOEWDIN ATOMIC CHARGES AND SPIN POPULATIONS
+-------------------------------------------
+   0 O :   -0.020000    0.140000
+   1 H :    0.090000    0.350000
+   2 H :   -0.070000   -0.600000
+FINAL SINGLE POINT ENERGY      -100.016000000000
+"""
+
+
 XTB_BANNER = '''      -----------------------------------------------------------
      |                   =====================                   |
      |                           x T B                           |

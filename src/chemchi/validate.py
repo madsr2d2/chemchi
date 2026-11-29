@@ -183,6 +183,18 @@ MARKER_CASES = [
     ("SCF SETTINGS", lambda s, p: s.orca.phase == "SCF"),
     ("Number of Triples that are to be computed   ...      1487",
      lambda s, p: s.orca.phase == "DLPNO triples"),
+    ("                               WAVEFUNCTION STABILITY ANALYSIS",
+     lambda s, p: len(s.wavefunction.analyses) == 1 and p._in_stability),
+    ("Total energy after final integration           :   -614.382495703 Eh",
+     lambda s, p: p._scf_energy == -614.382495703),
+    ("Expectation value of <S**2>     :     0.751518",
+     lambda s, p: s.wavefunction.s2 == 0.751518),
+    ("Ideal value S*(S+1) for S=0.0   :     0.000000",
+     lambda s, p: s.wavefunction.s2_ideal == 0.0),
+    ("MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS",
+     lambda s, p: p._spin_kind == "mulliken"),
+    ("LOEWDIN ATOMIC CHARGES AND SPIN POPULATIONS",
+     lambda s, p: p._spin_kind == "loewdin"),
 ]
 
 

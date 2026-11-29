@@ -21,6 +21,7 @@ from support.fixtures import (
     DIMER_QMXTB_INP,
     DIOL_XYZ,
     DONE,
+    STABILITY_OUT,
     MODE_FREQS,
     MODE_VECTORS,
     RING_BOAT,
@@ -968,52 +969,6 @@ def test_measure_names_the_geometry_it_measured():
               f"{code}/{code_j} {(out + err)!r} {doc} {err_j}")
 
 
-_STABILITY_OUT = """\
-                        ORCA input
-    1    -99.9000000000000000     0.00e+00  4.20e-03  5.09e-02  1.58e-01  0.700   1.1
-    2    -99.9990000000000000    -9.90e-02  3.01e-03  3.11e-02  6.65e-02  0.700   0.9
-Total energy after final integration           :   -100.000000000 Eh
--------------------------------------------------------------------------------------------
-                               WAVEFUNCTION STABILITY ANALYSIS
--------------------------------------------------------------------------------------------
-The eigenvalues of the stability matrix:
-   E( 0) =  -0.06000000 Eh
-   E( 1) =   0.04000000 Eh
-The stability analysis indicates that the wavefunction is unstable
-Restart requested: Orbitals will be transformed and reconvergence attempted
-    1    -100.0100000000000000     0.00e+00  2.87e-04  2.89e-03  7.35e-03  0.700   1.2
-Total energy after final integration           :   -100.016000000 Eh
--------------------------------------------------------------------------------------------
-                               WAVEFUNCTION STABILITY ANALYSIS
--------------------------------------------------------------------------------------------
-The eigenvalues of the stability matrix:
-   E( 0) =   0.03000000 Eh
-   E( 1) =   0.07000000 Eh
-The stability analysis shows that the wavefunction is stable
-----------------------
-UHF SPIN CONTAMINATION
-----------------------
-Expectation value of <S**2>     :     0.751500
-Ideal value S*(S+1) for S=0.0   :     0.000000
-Deviation                       :     0.751500
---------------------------------------------
-MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS
---------------------------------------------
-   0 O :   -0.220000    0.130000
-   1 H :    0.140000    0.450000
-   2 H :    0.080000   -0.740000
-Sum of atomic charges         :    0.0000000
-Sum of atomic spin populations:   -0.1600000
--------------------------------------------
-LOEWDIN ATOMIC CHARGES AND SPIN POPULATIONS
--------------------------------------------
-   0 O :   -0.020000    0.140000
-   1 H :    0.090000    0.350000
-   2 H :   -0.070000   -0.600000
-FINAL SINGLE POINT ENERGY      -100.016000000000
-"""
-
-
 def test_show_summarises_the_stability_analysis_and_the_spin():
     print("\nshow: a stability check's verdict, the restart's energy drop, <S**2> "
           "and the largest spin populations, in a few lines")
@@ -1029,7 +984,7 @@ def test_show_summarises_the_stability_analysis_and_the_spin():
         (job / "job.inp").write_text(
             "%scf\n  STABPerform true\n  STABRestartUHFifUnstable true\nend\n"
             "! UKS B97-3c\n* xyzfile 0 1 job.xyz\n")
-        (job / "job.out").write_text(_STABILITY_OUT + DONE + "\n")
+        (job / "job.out").write_text(STABILITY_OUT + DONE + "\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
         code, out, err = run_chemchi([*argv, "show", "stab"])
@@ -4181,7 +4136,7 @@ def test_the_cache_version_and_record_shape_stay_in_step():
 
     # Bump both this version and this digest when a record or a parser field
     # changes.
-    expected = (2, "d0ab0b51094a99cc0753e8d1051a352d7e011c0c9b1de47e516c088cdda7e838")
+    expected = (3, "8c87dc954139c75c52aff6d9781bf4ef94cc9ea0f1f59b6711216bf45cbabb47")
     lines = []
     seen = set()
 

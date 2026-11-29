@@ -27,7 +27,7 @@ from .errors import UsageError
 from .geometry import FileGeometry, bonds
 from .job import Job
 from .orca_input import describe_spin
-from .parser import HISTORY_LEN, Program
+from .parser import HISTORY_LEN, Program, WavefunctionFacts
 from .points import Address, path_point, point_doc, requested_point
 from .units import EH_TO_KJ_PER_MOL
 from .report import (
@@ -88,16 +88,14 @@ def read_show(request: ShowRequest) -> ShowAnswer:
     return ShowAnswer(document=document, lines=lines, bad=_bad(job))
 
 
-def _wavefunction(job: Job) -> wavefunction.Wavefunction | None:
-    """The stability and spin facts of an ORCA job's output when its input is
-    unrestricted, not a singlet or asks for the stability analysis; None for
-    any other job."""
-    from .parser import Program
-
+def _wavefunction(job: Job) -> WavefunctionFacts | None:
+    """The stability and spin facts of an ORCA job whose input is
+    unrestricted, not a singlet or asks for the stability analysis, when its
+    output printed any; None for any other job."""
     if job.state.program != Program.ORCA or not wavefunction.is_open_shell_candidate(job):
         return None
-    out = job.out_path
-    return None if out is None else wavefunction.read(out)
+    facts = job.state.wavefunction
+    return None if wavefunction.is_empty(facts) else facts
 
 
 # --- input ------------------------------------------------------------------
