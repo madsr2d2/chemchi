@@ -35,6 +35,7 @@ from . import explore_planning as explanning
 from .explore_planning import partner_jobs
 from . import explore_grid
 from .explore_pools import source_poses
+from .explore_quality import irc_stalled
 from .candidates import Candidates, as_candidates
 from .explore_records import (Answer, Pass, Plan, Reference, same_saddle, as_plan,
                               read_reference, read_saddles, read_set,
@@ -140,7 +141,17 @@ def route_scan_paths(tree: Path | str, grid: dict) -> Path:
 # The folders one attempt writes, moved together under `attempt-<n>/` when
 # that attempt fails, or its saddle shows no change, and a later guess runs.
 ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged",
-                 "irc")
+                 "irc", "irc-short")
+
+# An IRC that hits MaxIter or barely leaves the TS (`explore_quality.
+# irc_stalled`) runs once more with these: ORCA's default gradient thresholds
+# and 50 cycles stall on flat GFN2-xTB surfaces, and these connected the
+# stalled saddles they were measured on. The first run steps aside as
+# IRC_SHORT, and its presence spends the one retry.
+IRC_RETRY_MAX_ITER = 500
+IRC_RETRY_TOL_MAXG = "1e-4"
+IRC_RETRY_TOL_RMSG = "3e-5"
+IRC_SHORT = "irc-short"
 
 # Full OptTS runs directly from the grid's guess (ADR 0074): up to
 # FULL_MAX_ITER cycles recomputing its exact Hessian every FULL_RECALC_HESS
@@ -303,15 +314,21 @@ def ts_input(solvent: str | None, charge: int, mult: int, guess: str,  # noqa: P
     return "\n".join(lines) + "\n"
 
 def irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: PLR0913
-              geometry: str, threads: int) -> str:
+              geometry: str, threads: int, tight: bool = False) -> str:
     """The pinned IRC input: 50 cycles both ways, the full OptTS's Hessian
-    and a 0.1 initial displacement."""
+    and a 0.1 initial displacement. `tight` is the stalled IRC's retry:
+    IRC_RETRY_MAX_ITER cycles and the IRC_RETRY_TOL_* gradient thresholds."""
     lines = []
     if threads > 1:
         lines.append(f"%pal nprocs {threads} end")
     lines.append(_route_keywords("IRC", solvent))
     lines.append("%irc")
-    lines.append("  MaxIter 50")
+    if tight:
+        lines.append(f"  MaxIter {IRC_RETRY_MAX_ITER}")
+        lines.append(f"  TolMaxG {IRC_RETRY_TOL_MAXG}")
+        lines.append(f"  TolRMSG {IRC_RETRY_TOL_RMSG}")
+    else:
+        lines.append("  MaxIter 50")
     lines.append("  Direction Both")
     lines.append("  InitHess Read")
     lines.append(f'  Hess_Filename "{hess}"')
@@ -1654,12 +1671,13 @@ class RouteRun:
             return False
         return bool(held.get("verified"))
 
-    def _write_irc_input(self, irc: Path, solvent, threads: int) -> None:
+    def _write_irc_input(self, irc: Path, solvent, threads: int,
+                         tight: bool = False) -> None:
         irc.mkdir(parents=True, exist_ok=True)
         if not (irc / "job.inp").is_file():
             (irc / "job.inp").write_text(irc_input(
                 solvent, self.charge, self.mult, "../full/job.hess",
-                "../full/ts.xyz", threads))
+                "../full/ts.xyz", threads, tight=tight))
 
     def run_irc(self, pass_record: Pass, stage_threads: int = 1,
                 budget: CoreBudget | None = None) -> None:
@@ -1674,24 +1692,20 @@ class RouteRun:
         folder = route_scan_paths(self.tree, scan)
         solvent = self.plan.solvent or None
         irc = folder / "irc"
-        self._write_irc_input(irc, solvent, stage_threads)
+        # A run cut between the stalled IRC's step-aside and its retry's
+        # input still writes the retry's tight one.
+        self._write_irc_input(irc, solvent, stage_threads,
+                              tight=(folder / IRC_SHORT).is_dir())
         hess = folder / "full" / "job.hess"
         geometry = folder / "full" / "ts.xyz"
         if not geometry.is_file():
             self.notes.append(f"{name}: no full OptTS geometry for the IRC")
             return
-        job_threads = _preserved_threads(irc / "job.inp") or stage_threads
-        job_env = child_env(self.env, job_threads)
         active_budget = budget or CoreBudget(self.cores)
-        with active_budget.reserve(job_threads):
-            start = time.time()
-            failure, started = _run_orca_job(
-                self.arm, self.tree, job_env, irc.relative_to(self.tree),
-                retry=(irc / "job.out").is_file(), on_start=self.remember)
-            if started:
-                self.timing("irc", name, start, time.time(),
-                            _job_span(self.arm, self.tree,
-                                      irc.relative_to(self.tree)))
+        failure = self._run_irc_job(name, irc, stage_threads, active_budget)
+        if not failure and not self.stop.is_set():
+            failure = self._retry_stalled_irc(name, folder, pass_record,
+                                              stage_threads, active_budget)
         if failure:
             self.notes.append(f"{name} irc: {failure}")
             return
@@ -1708,6 +1722,41 @@ class RouteRun:
                                     ends["F"]["bonds"], ends["B"]["bonds"])
         record = self._irc_record(scan, pass_record, ends, reaction)
         write_saddle(self.tree, scan, record)
+
+    def _run_irc_job(self, name: str, irc: Path, stage_threads: int,
+                     budget: CoreBudget) -> str | None:
+        """Run (or resume, or retry after a failure) the IRC in `irc` under
+        `budget` and time it; its failure, or None."""
+        job_threads = _preserved_threads(irc / "job.inp") or stage_threads
+        job_env = child_env(self.env, job_threads)
+        with budget.reserve(job_threads):
+            start = time.time()
+            failure, started = _run_orca_job(
+                self.arm, self.tree, job_env, irc.relative_to(self.tree),
+                retry=(irc / "job.out").is_file(), on_start=self.remember)
+            if started:
+                self.timing("irc", name, start, time.time(),
+                            _job_span(self.arm, self.tree,
+                                      irc.relative_to(self.tree)))
+        return failure
+
+    def _retry_stalled_irc(self, name: str, folder: Path, pass_record: Pass,
+                           stage_threads: int,
+                           budget: CoreBudget) -> str | None:
+        """Run a finished IRC that stalled once more with tight thresholds:
+        the first run steps aside as IRC_SHORT, so the retry stands in `irc/`
+        for every reader, and its presence spends the one retry. The retry's
+        failure, or None, also when no retry was due."""
+        irc = folder / "irc"
+        if (folder / IRC_SHORT).is_dir() or not irc_stalled(
+                irc / "job.out", pass_record.energy_eh):
+            return None
+        shutil.move(str(irc), str(folder / IRC_SHORT))
+        self._write_irc_input(irc, self.plan.solvent or None, stage_threads,
+                              tight=True)
+        self.notes.append(f"{name}: the IRC stalled near the TS, so it runs "
+                          "once more with tight thresholds")
+        return self._run_irc_job(name, irc, stage_threads, budget)
 
     def _irc_ends(self, name: str, irc: Path, solvent, threads: int,
                   budget: CoreBudget):
@@ -1746,13 +1795,19 @@ class RouteRun:
                 and reference.energy_eh is not None):
             height = ((pass_record.energy_eh - reference.energy_eh)
                       * EH_TO_KJ_PER_MOL)
+        modes = len(pass_record.imaginary_modes)
+        if reaction is not None and modes > 1:
+            # A second imaginary mode, however soft, leaves the OptTS short of
+            # a first-order saddle, so its IRC ends prove no reaction.
+            self.notes.append(f"{name}: the full OptTS has {modes} imaginary "
+                              "modes, so its saddle is not verified")
         return {
             "scan": name, "kind": "grid", "answer": scan["answer"],
             "job": f"scans/{name}/full", "energy_eh": pass_record.energy_eh,
             "imaginary": pass_record.imaginary,
             "imaginary_modes": pass_record.imaginary_modes,
             "height_kj": height,
-            "verified": reaction is not None,
+            "verified": reaction is not None and modes <= 1,
             "no_irc": False,
             "reaction": None if reaction is None else {
                 "formed": reaction["changes"]["formed"],

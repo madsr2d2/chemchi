@@ -18,7 +18,7 @@ from typing import Callable
 from ...core import bondset, cresttoml, draft, explore_records, paths, runner, selection
 from ...core import commandjob
 from ...core.describe import CREST_PROTOMERS, crest_runtype
-from ...core.draft import Resources
+from ...core.draft import Resources, exponent_text
 from ...core.geometry import FileGeometry, measure, read_xyz, read_xyz_frames
 from ...core.job import Job
 from ...core.parser import GeometryPoint
@@ -124,14 +124,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="with --neb-ts: an .xyz of the same system as the TS guess; its "
                         "first record is copied beside the draft as tsguess.xyz and named "
                         "on the %%neb block's TS line")
-    p.add_argument("--irc", action="store_true",
-                   help="write an %%irc block: an IRC that runs --irc-steps steps each "
-                        "direction from the source's Hessian")
-    p.add_argument("--irc-steps", type=int, metavar="N",
-                   help="with --irc: the steps each direction (default: 1)")
-    p.add_argument("--irc-step-size", type=float, metavar="X",
-                   help="with --irc: the initial displacement, ORCA's DE_Init_Displ "
-                        "(default: 0.1)")
+    _add_irc_arguments(p)
     p.add_argument("--single-point", action="store_true",
                    help="write a single point: drop the source's %%geom, %%irc and %%neb "
                         "blocks, keeping the multilayer layer and the charge/multiplicity")
@@ -166,6 +159,23 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     no_focus(p)
     geometry_address(p)
     output(p, lines=False)
+
+
+def _add_irc_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--irc", action="store_true",
+                   help="write an %%irc block: an IRC that runs --irc-steps steps each "
+                        "direction from the source's Hessian")
+    p.add_argument("--irc-steps", type=int, metavar="N",
+                   help="with --irc: the steps each direction (default: 1)")
+    p.add_argument("--irc-step-size", type=float, metavar="X",
+                   help="with --irc: the initial displacement, ORCA's DE_Init_Displ "
+                        "(default: 0.1)")
+    p.add_argument("--irc-tol-maxg", type=float, metavar="X",
+                   help="with --irc: the largest gradient component that counts as "
+                        "converged, ORCA's TolMaxG (default: ORCA's)")
+    p.add_argument("--irc-tol-rmsg", type=float, metavar="X",
+                   help="with --irc: the RMS gradient that counts as converged, "
+                        "ORCA's TolRMSG (default: ORCA's)")
 
 
 @dataclass
@@ -703,8 +713,10 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
     if crest_only:
         raise UsageError("--method, --solvent, --threads, --charge, --mult, "
                          "--md-length, --md-temp and the --orca options work with --crest")
-    if (args.irc_steps is not None or args.irc_step_size is not None) and not args.irc:
-        raise UsageError("--irc-steps and --irc-step-size work with --irc")
+    if not args.irc and any(value is not None for value in (
+            args.irc_steps, args.irc_step_size, args.irc_tol_maxg, args.irc_tol_rmsg)):
+        raise UsageError("--irc-steps, --irc-step-size, --irc-tol-maxg and "
+                         "--irc-tol-rmsg work with --irc")
     if args.note is not None and args.replace:
         raise UsageError("--note goes with --draft: a replaced seed keeps its own Note")
     if job.state.program != Program.ORCA:
@@ -844,10 +856,14 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
             raise UsageError(f"--irc-steps must be at least 1, got {steps}")
         if not math.isfinite(step_size) or step_size <= 0:
             raise UsageError(f"--irc-step-size must be positive, got {step_size:g}")
-        irc = (hess, steps, step_size)
-        irc_doc = {"steps": steps, "step_size": step_size, "hessian": hess.name}
+        tolerances = _irc_tolerances(args)
+        irc = (hess, steps, step_size, tolerances)
+        irc_doc = {"steps": steps, "step_size": step_size, "hessian": hess.name,
+                   "tol_maxg": args.irc_tol_maxg, "tol_rmsg": args.irc_tol_rmsg}
         irc_lines = [f"IRC        {steps} step(s) each direction, reads {hess.name}, "
-                     f"initial displacement {step_size:g}"]
+                     f"initial displacement {step_size:g}"
+                     + "".join(f", {key} {exponent_text(value)}"
+                               for key, value in tolerances.items())]
     after: frozenset[int] | set | None = None
     qm_doc = None
     qm_lines: list[str] = []
@@ -1018,6 +1034,19 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
     return DeriveAnswer(doc, text, found)
 
 
+def _irc_tolerances(args) -> dict[str, float]:
+    """The `%irc` convergence thresholds `--irc-tol-*` give, by ORCA key."""
+    tolerances = {}
+    for key, flag, value in (("TolMaxG", "--irc-tol-maxg", args.irc_tol_maxg),
+                             ("TolRMSG", "--irc-tol-rmsg", args.irc_tol_rmsg)):
+        if value is None:
+            continue
+        if not math.isfinite(value) or value <= 0:
+            raise UsageError(f"{flag} must be positive, got {value:g}")
+        tolerances[key] = value
+    return tolerances
+
+
 def _read_crest(args, opts, job, loader) -> DeriveCrestRequest:  # noqa: C901, PLR0912, PLR0915
     """Step one for `--crest RUNTYPE`: read and validate the flags."""
     rt = args.crest
@@ -1025,6 +1054,7 @@ def _read_crest(args, opts, job, loader) -> DeriveCrestRequest:  # noqa: C901, P
             or args.qm_atoms is not None or args.add_qm is not None \
             or args.remove_qm is not None or args.like is not None \
             or args.irc or args.irc_steps is not None or args.irc_step_size is not None \
+            or args.irc_tol_maxg is not None or args.irc_tol_rmsg is not None \
             or args.single_point or args.note is not None or args.neb_ts is not None \
             or args.cores is not None or args.maxcore is not None or args.stability:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "

@@ -99,7 +99,11 @@ To follow a reaction path from a TS, add `--irc` to `chemchi derive` with
 `--keywords` naming IRC: the written input gets an `%irc` block that runs
 `--irc-steps` steps each direction (default 1 — a single large step off the
 saddle), reads the source job's own `<stem>.hess`, and starts from
-`--irc-step-size` (default 0.1). The source must have a Hessian and the written
+`--irc-step-size` (default 0.1); `--irc-tol-maxg` and `--irc-tol-rmsg` set
+its gradient thresholds (ORCA's `TolMaxG` and `TolRMSG`; on a flat xtb surface
+`--irc-steps 500 --irc-tol-maxg 1e-4 --irc-tol-rmsg 3e-5` reaches the minima
+where the defaults stall), and the source's `%geom MaxIter` does not come
+along. The source must have a Hessian and the written
 `!` line must run IRC, or the draft is refused; the `%irc` block comes from
 `--irc` alone. Any draft drops a source's `%neb` or `%irc` block its `!` line
 does not run, and says so, so an IRC from an NEB-TS job and an optimisation

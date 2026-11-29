@@ -528,12 +528,15 @@ quoted.
 _Avoid_: free OptTS, second OptTS
 
 **Verified**:
-A saddle whose IRC ran with both ends minimised and identified. It says
-nothing about which reaction it is; the IRC ends do. Nor does it say the IRC
-was sound: an IRC that hit MaxIter (`irc_not_converged`), one that barely left
-the TS before its end was minimised (`irc_short`), and an OptTS converged on
-ORCA's relaxed rule (`ts_relaxed`) leave the saddle verified and are flagged on
-the species its route reaches.
+A saddle with one imaginary mode whose IRC ran with both ends minimised and
+identified; a second imaginary mode, however soft, leaves it unverified. It
+says nothing about which reaction it is; the IRC ends do. An IRC that hit
+MaxIter or barely left the TS runs once more with tight thresholds before the
+verdict, which is the retry's. Nor does the verdict say the IRC that stands
+was sound: one that still hit MaxIter (`irc_not_converged`) or barely left the
+TS (`irc_short`), and an OptTS converged on ORCA's relaxed rule
+(`ts_relaxed`), leave the saddle verified and are flagged on the species its
+route reaches.
 _Avoid_: confirmed, validated
 
 **Hit**:

@@ -381,25 +381,54 @@ def with_constraints(text: str, constraints: list) -> str:
     return _before_geometry(text, f"%geom\n{block}end\n")
 
 
-def with_irc(text: str, hess: str, steps: int, step_size: float) -> str:
+def with_irc(text: str, hess: str, steps: int, step_size: float,
+             tolerances: dict[str, float] | None = None) -> str:
     """`text` with an `%irc` block: `MaxIter steps`, `Direction Both`,
-    an `InitHess Read` of `hess`, and the initial displacement
-    `DE_Init_Displ step_size`. The optimizer's own `Calc_Hess`/`Recalc_Hess`
-    and `inhess`/`InHessName` lines go -- the IRC reads its Hessian itself --
-    an existing `%irc` block is replaced, and the block is written just before
-    the `*` geometry line."""
+    an `InitHess Read` of `hess`, the initial displacement
+    `DE_Init_Displ step_size`, and one line per `tolerances` entry (ORCA's
+    `%irc` key and its value, `TolMaxG 1e-4`). The optimizer's own
+    `Calc_Hess`/`Recalc_Hess` and `inhess`/`InHessName` lines go -- the IRC
+    reads its Hessian itself -- and so does the `%geom` block's `MaxIter`,
+    which caps the optimizer's cycles, not the IRC's. An existing `%irc` block
+    is replaced, and the block is written just before the `*` geometry line."""
     text = _OPT_HESS_RE.sub("", text)
     text = _INHESS_LINES_RE.sub("", text)
+    text = _without_geom_max_iter(text)
     text = _remove_block(text, "irc")
     text = _remove_empty_geom(text)
+    settings = "".join(f"  {key} {exponent_text(value)}\n"
+                       for key, value in (tolerances or {}).items())
     block = (f"%irc\n"
              f"  MaxIter {steps}\n"
              f"  Direction Both\n"
              f"  InitHess Read\n"
              f'  Hess_Filename "{hess}"\n'
              f"  DE_Init_Displ {step_size:g}\n"
+             f"{settings}"
              f"end\n")
     return _before_geometry(text, block)
+
+
+def exponent_text(value: float) -> str:
+    """`value` in the short exponent form a threshold is written in:
+    `1e-4`, `3e-5`, `2.5e-3`."""
+    mantissa, exponent = f"{value:.6e}".split("e")
+    mantissa = mantissa.rstrip("0").rstrip(".")
+    return f"{mantissa}e{int(exponent)}"
+
+
+def _without_geom_max_iter(text: str) -> str:
+    """`text` with the `MaxIter` setting of its `%geom` block removed: an
+    own line goes whole, and on a one-line `%geom ... end` the setting alone.
+    Another block's `MaxIter` (`%scf`) stays."""
+    span = _block_span(text, _block_opener_re("geom").search(text))
+    if span is None:
+        return text
+    body = text[span[0]:span[1]]
+    body = re.sub(r"^[ \t]*MaxIter\b[^\n]*\n?", "", body,
+                  flags=re.IGNORECASE | re.MULTILINE)
+    body = re.sub(r"[ \t]+MaxIter[ \t]+\S+", "", body, flags=re.IGNORECASE)
+    return text[:span[0]] + body + text[span[1]:]
 
 
 def with_neb_end(text: str, end_file: str, images: int | None = None,
@@ -637,7 +666,7 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
                 docker: tuple | None = None,
                 keep_header: bool = True,
                 scan: dict | tuple | None = None,
-                irc: tuple[Path, int, float] | None = None,
+                irc: tuple[Path, int, float, dict[str, float]] | None = None,
                 single_point: bool = False, neb: tuple | None = None,
                 constraints: list | None = None,
                 source_text: str | None = None, own_note: str | None = None,
@@ -673,8 +702,8 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
     lines, so the source's Note goes and its lineage stays. `scan`, a
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
     removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc`, a
-    `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
-    `hess_path`'s Hessian; None leaves the input's `%irc` alone when the
+    `(hess_path, steps, step_size, tolerances)` tuple, writes an `%irc` block
+    that reads `hess_path`'s Hessian (`with_irc`); None leaves the input's `%irc` alone when the
     written `!` line runs IRC, and drops it, said aloud, when it does not. `neb`,
     an `(end_atoms, end_name, end_comment, images, guess_atoms)` tuple, writes
     the path's end geometry as `end_name` beside the draft's own XYZ and a
@@ -754,9 +783,9 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
                                 f"its keywords run no {keyword}")
             dropped_names += names
     if irc is not None:
-        hess, steps, step_size = irc
+        hess, steps, step_size, tolerances = irc
         written_text = with_irc(written_text, os.path.relpath(hess, directory.resolve()),
-                                steps, step_size)
+                                steps, step_size, tolerances)
     if neb is not None:
         written_text = with_neb_end(
             written_text, neb[1], images=neb[3],

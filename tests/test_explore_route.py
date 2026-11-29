@@ -3940,6 +3940,155 @@ def test_ts_then_no_irc_keeps_the_verified_saddle():
               f"{code} {code2} {first['verified']} {second['verified']}")
 
 
+def test_a_saddle_with_two_imaginary_modes_is_not_verified():
+    print("\na full OptTS with a second, soft imaginary mode runs its IRC, and "
+          "its saddle is not verified")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
+                 for scan in plan["grids"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes,
+                                  full={name: (-75.0, (-326.4, -5.6))})
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        path = folder / "scans" / name / "saddle.json"
+        record = json.loads(path.read_text()) if path.is_file() else {}
+        check("the IRC ran and the saddle names both modes",
+              code == 0 and (folder / "scans" / name / "irc" / "job.out").is_file()
+              and record.get("imaginary_modes") == [-326.4, -5.6],
+              f"{code} {record} {(out + err)[-400:]}")
+        check("the saddle is not verified", record.get("verified") is False,
+              f"{record}")
+        check("the run says why", "2 imaginary modes" in out + err,
+              (out + err)[-600:])
+
+
+def _stalled_irc_output():
+    """An IRC output whose two paths stay within a fraction of a kJ/mol of
+    the route stand-in's full OptTS energy (-74.998 Eh), the forward one at
+    MaxIter."""
+    rows = "\n".join(f"    {i}     {-74.998 - 0.00002 * (i + 1):.6f}   "
+                     "-0.010000    0.010000  0.001000" for i in range(2))
+    banner = ("         *************************************************************\n"
+              "         *                          {} IRC                      *\n"
+              "         *************************************************************\n\n"
+              "Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)\n"
+              "Convergence thresholds                0.002000  0.000500\n")
+    return (banner.format("FORWARD") + rows + "\n\n"
+            "         *  MAXIMUM NUMBER OF ITERATIONS REACHED - STOPPING IRC RUN  *\n\n"
+            + banner.format("BACKWARD") + rows + "\n\n"
+            "                             ****ORCA TERMINATED NORMALLY****\n"
+            "TOTAL RUN TIME: 0 days 0 hours 0 minutes 0 seconds 0 msec\n")
+
+
+def test_a_retry_that_stalls_again_is_not_retried_twice():
+    print("\nan IRC whose tight retry stalls too runs no third time; the "
+          "verdict is the retry's and its flag stands")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
+                 for scan in plan["grids"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        for part in ("irc-first", "irc"):
+            job = bench_irc10(prepared, f"scans/{name}/{part}", (1.80,) * 7)
+            (job / "job.out").write_text(_stalled_irc_output())
+
+        def irc_runs():
+            calls = (root / "orca-calls.log").read_text().splitlines()
+            return [line for line in calls if line.split("|")[1:2]
+                    and line.split("|")[1].endswith(f"{name}/irc")]
+
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+            first = irc_runs()
+            code2, out2, err2 = _route_ts(root, folder, standins, xtb)
+        scan = folder / "scans" / name
+        check("the IRC runs twice, and a second --ts starts no third",
+              code == 0 and code2 == 0 and len(first) == 2
+              and irc_runs() == first, f"{code} {code2} {irc_runs()}")
+        path = scan / "saddle.json"
+        record = json.loads(path.read_text()) if path.is_file() else {}
+        check("the verdict is the stalled retry's: no change",
+              (record.get("reaction") or {}) == {"formed": [], "broken": []},
+              f"{record}")
+        check("the IRC that stands still reads as stalled",
+              "MaxIter 500" in (scan / "irc" / "job.inp").read_text()
+              and "MAXIMUM NUMBER" in (scan / "irc" / "job.out").read_text(),
+              f"{record}")
+
+
+def test_a_short_irc_is_retried_once_with_tight_thresholds():
+    print("\nan IRC that stalls at MaxIter a fraction of a kJ/mol below its TS "
+          "runs once more with tight thresholds, and the verdict is the retry's")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
+                 for scan in plan["grids"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        # The first IRC: both paths stay at the TS geometry and within a
+        # fraction of a kJ/mol of the full OptTS's energy (-74.998 Eh), the
+        # forward one at MaxIter. Its ends alone would show no change.
+        first = bench_irc10(prepared, f"scans/{name}/irc-first", (1.80,) * 7)
+        (first / "job.out").write_text(_stalled_irc_output())
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        scan = folder / "scans" / name
+        calls = (root / "orca-calls.log").read_text().splitlines()
+        irc_runs = [line for line in calls
+                    if line.split("|")[1:2] and line.split("|")[1].endswith(f"{name}/irc")]
+        retry = (scan / "irc" / "job.inp").read_text() if (scan / "irc" / "job.inp").is_file() else ""
+        lines = [line.strip() for line in retry.splitlines()]
+        check("the short IRC steps aside and the IRC runs twice",
+              code == 0 and "MAXIMUM NUMBER" in (
+                  (scan / "irc-short" / "job.out").read_text()
+                  if (scan / "irc-short" / "job.out").is_file() else "")
+              and len(irc_runs) == 2,
+              f"{code} {irc_runs} {(out + err)[-400:]}")
+        check("the retry runs 500 cycles with the tight gradient thresholds",
+              "MaxIter 500" in lines and "TolMaxG 1e-4" in lines
+              and "TolRMSG 3e-5" in lines, retry)
+        path = scan / "saddle.json"
+        record = json.loads(path.read_text()) if path.is_file() else {}
+        check("the verdict is the retry's: verified, breaking the C-C bond",
+              record.get("verified") is True
+              and (record.get("reaction") or {}).get("broken") == [["C", "C"]],
+              f"{record}")
+        check("the run says the IRC was retried", "tight thresholds" in out + err,
+              (out + err)[-600:])
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        again = (root / "orca-calls.log").read_text().splitlines()
+        check("a second --ts starts no third IRC", code == 0 and again == calls,
+              f"{code} {again[len(calls):]}")
+
+
 def test_only_a_first_step_prints_a_partners_height():
     print("\n#451: the table prints a partners-relative height for a First "
           "step only; a Later step and a Not connected saddle print their "
@@ -6421,6 +6570,9 @@ TESTS = [
     "test_the_orca_inputs_are_the_measured_ones",
     "test_no_irc_then_ts_runs_the_irc",
     "test_ts_then_no_irc_keeps_the_verified_saddle",
+    "test_a_saddle_with_two_imaginary_modes_is_not_verified",
+    "test_a_short_irc_is_retried_once_with_tight_thresholds",
+    "test_a_retry_that_stalls_again_is_not_retried_twice",
     "test_only_a_first_step_prints_a_partners_height",
     "test_an_irc_end_far_below_partners_is_not_a_first_step",
     "test_a_reaction_and_its_reverse_are_one_group",

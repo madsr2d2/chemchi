@@ -1170,6 +1170,46 @@ def test_derive_writes_an_irc_job():
               f"{code} {doc} {inp}")
 
 
+def test_derive_irc_sets_its_thresholds_and_drops_the_optimizers_cycles():
+    print("\nderive --irc: --irc-tol-maxg and --irc-tol-rmsg go into %irc, and "
+          "the OptTS source's %geom MaxIter does not come along")
+    with _Tree() as t:
+        source = t.root / "opt_done"
+        (source / "job.hess").write_text("hessian\n")
+        (source / "job.inp").write_text(
+            "! B97-3c OptTS Freq PAL4\n%maxcore 2000\n"
+            "%geom\n  MaxIter 200\n  Calc_Hess true\nend\n"
+            "%scf\n  MaxIter 300\nend\n* xyz 0 1\nO 0 0 0\n*\n")
+        draft = t.root / "irc_tight"
+        code, doc, err = t.json("derive", "opt_done", "--keywords", "! B97-3c IRC",
+                                "--irc", "--irc-steps", "500",
+                                "--irc-tol-maxg", "1e-4", "--irc-tol-rmsg", "3e-5",
+                                "--no-focus", "--draft", str(draft))
+        inp = (draft / "job.inp").read_text() if (draft / "job.inp").is_file() else ""
+        lines = [line.strip() for line in inp.splitlines()]
+        check("exit 0 writes the thresholds into %irc",
+              code == 0 and "TolMaxG 1e-4" in lines and "TolRMSG 3e-5" in lines
+              and "MaxIter 500" in lines, f"{code} {err!r} {inp}")
+        check("the source's %geom MaxIter and %geom block are gone, %scf's stays",
+              "MaxIter 200" not in lines and "%geom" not in lines
+              and "MaxIter 300" in lines, inp)
+        check("the JSON names the thresholds",
+              doc is not None and doc["draft"]["irc"].get("tol_maxg") == 1e-4
+              and doc["draft"]["irc"].get("tol_rmsg") == 3e-5, f"{doc}")
+
+        code, out, err = t.run("derive", "opt_done", "--irc-tol-maxg", "1e-4",
+                               "--no-focus", "--draft", str(t.root / "no_irc"))
+        check("a threshold without --irc is refused",
+              code == 2 and "--irc" in err and not (t.root / "no_irc").exists(),
+              f"{code} {err!r}")
+        code, out, err = t.run("derive", "opt_done", "--keywords", "! B97-3c IRC",
+                               "--irc", "--irc-tol-rmsg", "0",
+                               "--no-focus", "--draft", str(t.root / "zero"))
+        check("a threshold that is not positive is refused",
+              code == 2 and "positive" in err and not (t.root / "zero").exists(),
+              f"{code} {err!r}")
+
+
 def test_check_flags_a_docker_input():
     print("\ncheck: a %DOCKER input's GFN method and its guest-first BIAS atoms (#172)")
     import tempfile
@@ -3846,6 +3886,7 @@ BLACK_BOX_TESTS = [
     'test_derive_replaces_the_seed_in_place',
     'test_derive_reads_a_hessian_from_another_job',
     'test_derive_writes_an_irc_job',
+    'test_derive_irc_sets_its_thresholds_and_drops_the_optimizers_cycles',
     'test_check_flags_a_docker_input',
     'test_derive_writes_a_single_point',
     'test_derive_sets_cores_memory_and_a_stability_check',
@@ -3900,6 +3941,7 @@ TESTS = [
     "test_derive_replaces_the_seed_in_place",
     "test_derive_reads_a_hessian_from_another_job",
     "test_derive_writes_an_irc_job",
+    "test_derive_irc_sets_its_thresholds_and_drops_the_optimizers_cycles",
     "test_check_flags_a_docker_input",
     "test_derive_writes_a_single_point",
     "test_derive_sets_cores_memory_and_a_stability_check",

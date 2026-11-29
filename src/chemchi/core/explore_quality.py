@@ -2,11 +2,12 @@
 beyond the verified/unverified verdict.
 
 A saddle is verified once its two IRC ends minimise to different species,
-and that verdict stays as it is. An IRC can still have stopped at MaxIter, or
-barely moved off the TS before its ends were handed to xtb, and the OptTS
-can have converged on ORCA's relaxed rule. Each such fact is a flag carried
-on the reaction edge, so `pot frontier` and `pot species` show it on the
-species it leads to.
+and that verdict stays as it is. An IRC that stopped at MaxIter, or barely
+moved off the TS before its ends were handed to xtb, runs once more at tight
+thresholds before the verdict; the flags read the IRC that stands, so one
+that stalled again still says so. The OptTS can also have converged on
+ORCA's relaxed rule. Each such fact is a flag carried on the reaction edge,
+so `pot frontier` and `pot species` show it on the species it leads to.
 """
 from __future__ import annotations
 
@@ -67,6 +68,13 @@ def _irc_flags(out: Path, ts_energy: float | None) -> list[dict]:
     if short:
         flags.append({"code": "irc_short", "message": "IRC " + "; ".join(short)})
     return flags
+
+
+def irc_stalled(out: Path, ts_energy: float | None) -> bool:
+    """Whether the IRC output `out` hit MaxIter or left a direction short of
+    `IRC_SHORT_KJ` below the TS: what `irc_not_converged` and `irc_short`
+    flag, which the route answers with one retry at tight thresholds."""
+    return bool(_irc_flags(Path(out), ts_energy))
 
 
 def _optts_flags(out: Path) -> list[dict]:

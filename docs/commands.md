@@ -582,7 +582,8 @@ usage: chemchi derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
                       [--scan-from VALUE] [--neb-ts PRODUCT] [--neb-images N]
                       [--neb-ts-guess FILE] [--irc] [--irc-steps N] [--irc-step-size X]
-                      [--single-point] [--constrain I J VALUE] [--from-set SET]
+                      [--irc-tol-maxg X] [--irc-tol-rmsg X] [--single-point]
+                      [--constrain I J VALUE] [--from-set SET]
                       [--stage {aligned,target}] [--push K/N] [--push-hold I J]
                       [--push-start JOB]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
@@ -671,6 +672,10 @@ options:
   --irc-steps N         with --irc: the steps each direction (default: 1)
   --irc-step-size X     with --irc: the initial displacement, ORCA's DE_Init_Displ
                         (default: 0.1)
+  --irc-tol-maxg X      with --irc: the largest gradient component that counts as
+                        converged, ORCA's TolMaxG (default: ORCA's)
+  --irc-tol-rmsg X      with --irc: the RMS gradient that counts as converged, ORCA's
+                        TolRMSG (default: ORCA's)
   --single-point        write a single point: drop the source's %geom, %irc and %neb
                         blocks, keeping the multilayer layer and the charge/multiplicity
   --constrain I J VALUE
