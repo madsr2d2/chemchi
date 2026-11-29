@@ -130,6 +130,26 @@ def pool_line(record: dict, name: str | None = None) -> str:
                 f"({runtype or 'identity unreadable'}, not this plan's search)")
     return f"{prefix}: " + str(source)
 
+# The gridless starts and the notes a plan's text names one by one; the rest
+# are counted, and `--json` lists them all.
+PLAN_TAIL_SHOWN = 5
+
+
+def plan_tail_lines(no_grid: list[str], notes: list[str]) -> list[str]:
+    """The end of a plan's text: one line naming the starts that got no grid,
+    and one line per note, each at most `PLAN_TAIL_SHOWN` named and the rest
+    counted, so the plan stays a few lines however many Candidates it holds."""
+    lines = []
+    if no_grid:
+        more = len(no_grid) - PLAN_TAIL_SHOWN
+        lines.append("no grid: " + ", ".join(no_grid[:PLAN_TAIL_SHOWN])
+                     + (f" and {more} more" if more > 0 else ""))
+    lines += [f"note: {note}" for note in notes[:PLAN_TAIL_SHOWN]]
+    if len(notes) > PLAN_TAIL_SHOWN:
+        lines.append(f"note: {len(notes) - PLAN_TAIL_SHOWN} more in --json's notes")
+    return lines
+
+
 def _grid_key(grid: dict) -> tuple:
     # The name carries the Candidate's set signature: two Candidates with the
     # same start and Drivers own two grids.

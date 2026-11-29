@@ -1604,6 +1604,35 @@ def test_plan_runs_in_order():
               f"{code} {log} {(out + err)[-800:]}")
         check("the plan prints the barrier ceiling it applies",
               "ceiling: 150 kJ/mol against reference.json" in out, out)
+        recorded = (json.loads((folder / "reference.json").read_text())
+                    if (folder / "reference.json").is_file() else {})
+        ceiling = next((line for line in out.splitlines()
+                        if line.startswith("ceiling: ")), "")
+        check("the ceiling line names the reference energy reference.json holds",
+              recorded.get("energy_eh") is not None
+              and f"{recorded['energy_eh']:.6f} Eh" in ceiling,
+              f"{recorded.get('energy_eh')} {ceiling!r}")
+
+
+def test_the_plan_names_five_gridless_starts_and_notes_and_counts_the_rest():
+    print("\nthe plan's no-grid and note lines stay a few however many there are")
+    # No stand-in plan yields more than five gridless starts or notes short of
+    # a far larger run, so the renderer both plan paths share is read here.
+    from chemchi.core.explore_planning import plan_tail_lines
+
+    starts = [f"c{rank} start s{rank}" for rank in range(1, 9)]
+    notes = [f"note number {index}" for index in range(1, 8)]
+    lines = plan_tail_lines(starts, notes)
+    check("one no-grid line names five starts and counts three more",
+          lines[0] == "no grid: c1 start s1, c2 start s2, c3 start s3, "
+                      "c4 start s4, c5 start s5 and 3 more", f"{lines[0]!r}")
+    check("five notes are printed and the other two counted",
+          lines[1:] == [f"note: note number {index}" for index in range(1, 6)]
+          + ["note: 2 more in --json's notes"], f"{lines[1:]}")
+    check("a short plan's tail is printed whole, with no count",
+          plan_tail_lines(["c2 pose 1"], ["one"]) == ["no grid: c2 pose 1", "note: one"]
+          and plan_tail_lines([], []) == [],
+          f"{plan_tail_lines(['c2 pose 1'], ['one'])}")
 
 
 def test_plan_reuses_a_matching_crest_search():
@@ -4673,6 +4702,7 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
+    "test_the_plan_names_five_gridless_starts_and_notes_and_counts_the_rest",
     "test_cumulative_docking_keeps_its_last_section",
     "test_derive_from_a_docker_result_drops_the_block_and_writes_its_charge",
     "test_dock_poses_sets_nfinal",

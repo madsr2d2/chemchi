@@ -104,7 +104,10 @@ ts`. A pot with one step takes it by default (`chemchi pot ts POT`).
    solvent; say a large search takes hours. Acceptance is `--crest-ok A`
    (`B`, `all`), asked once and never again on a resume.
 3. **The plan's counts**, after `pot plan`: starts (and strained ones),
-   Coordinate grids, worst-case points and new grids, before `pot ts`.
+   Coordinate grids, worst-case points and new grids, before `pot ts`. Its
+   text also names each pool's conformers and lowest energy and the
+   reference energy on the `ceiling:` line; read those lines, not
+   `plan.json`.
 
 ## Unattended
 

@@ -439,13 +439,21 @@ def _plan_pose_count(held: Plan | None, poses) -> int:
     return len(held.poses if held else poses)
 
 
-def _ceiling_line(ceiling: float | None) -> str:
+def _ceiling_line(ceiling: float | None, reference: Reference | None) -> str:
     """The plan's line naming what the Energy ceiling judges: a TS guess's
-    barrier against `reference.json`, not a product's energy."""
+    barrier against `reference.json`, not a product's energy, with the
+    reference energy itself, its level and solvent when the record holds
+    them."""
     if ceiling is None:
         return "ceiling: none (the mapped reaction has no filter)"
+    detail = ""
+    if reference is not None and reference.energy_eh is not None:
+        medium = (f"alpb {reference.solvent}"
+                  if reference.solvent not in (None, "none") else "gas phase")
+        level = f"{reference.level} " if reference.level else ""
+        detail = f"{reference.energy_eh:.6f} Eh, {level}{medium}; "
     return (f"ceiling: {ceiling:g} kJ/mol against reference.json "
-            "(a TS guess's barrier)")
+            f"({detail}a TS guess's barrier)")
 
 
 def _write_member_xyz(path: Path, atoms, comment: str) -> None:
@@ -817,7 +825,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     worst = explanning.worst_case_points(merged)
     pool_lines = (list(crest_reports) if pool_source == "crest/A"
                   else [explanning.pool_line(record)])
-    ceiling_line = _ceiling_line(ceiling)
+    ceiling_line = _ceiling_line(ceiling, reference or exrecords.read_reference(folder))
     lines = [*pool_lines,
              consent.line(consent.report(document))
              + f"; worst-case points {worst}",
@@ -828,9 +836,8 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
              f"· {len(kept)} Candidates",
              *_driver_line(driver_info["value"]),
              f"new grids: {fresh}"]
-    for rank, pose_number in no_grid:
-        lines.append(f"c{rank} pose {pose_number}: no grid")
-    lines += [f"note: {note}" for note in notes]
+    lines += explanning.plan_tail_lines(
+        [f"c{rank} pose {pose_number}" for rank, pose_number in no_grid], notes)
     extra = {"ceiling": ceiling, "starts": starts,
              "poses": _plan_pose_count(kept_plan, poses),
              "pose_labels": [entry.get("label") for entry in
@@ -1266,7 +1273,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     worst = explanning.worst_case_points(merged)
     pool_lines = [explanning.pool_line(records[name], name)
                   for name in ("A", "B") if name in supplied]
-    ceiling_line = _ceiling_line(ceiling)
+    ceiling_line = _ceiling_line(ceiling, reference or exrecords.read_reference(folder))
     strained = sum(1 for entry in built_entries if entry.get("strained"))
     lines = [*pool_lines, *crest_reports,
              consent.line(consent.report(document))
@@ -1280,9 +1287,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
              f"\u00b7 {len(kept)} Candidates",
              *_driver_line(driver_info["value"]),
              f"new grids: {fresh}"]
-    for rank, start_name in no_grid:
-        lines.append(f"c{rank} start {start_name}: no grid")
-    lines += [f"note: {note}" for note in notes]
+    lines += explanning.plan_tail_lines(
+        [f"c{rank} start {start_name}" for rank, start_name in no_grid], notes)
     extra = {"ceiling": ceiling, "starts": starts,
              "aligned": len(built_entries), "strained": strained,
              "grids": merged, "new_grids": fresh,
