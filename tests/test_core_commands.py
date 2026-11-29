@@ -2955,8 +2955,10 @@ def test_timings_name_every_job():
         lines = [json.loads(line) for line in
                  (folder / "timings.jsonl").read_text().splitlines()]
         kinds = {line["kind"] for line in lines}
-        check("a scan, both stages, the IRC and both ends are timed",
-              code == 0 and {"scan", "ts-active", "full", "irc", "end"} <= kinds,
+        check("a scan, the full OptTS, the IRC and both ends are timed, and "
+              "no TS-active stage",
+              code == 0 and {"scan", "full", "irc", "end"} <= kinds
+              and "ts-active" not in kinds,
               f"{code} {kinds} {(out + err)[:300]}")
         check("every line has end >= start",
               all(line["end"] >= line["start"] for line in lines), f"{lines}")
@@ -3095,7 +3097,7 @@ def test_a_crash_in_one_guess_ends_only_it():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, crashing)
         guesses = sorted(path.parent.name for path in
-                          (folder / "scans").glob("*/ts-active"))
+                          (folder / "scans").glob("*/full"))
         check("the crashed scan ends only its guess",
               code == 0 and guesses == sorted(names[1:]),
               f"exit {code} guesses {guesses} {(out + err)[-300:]}")

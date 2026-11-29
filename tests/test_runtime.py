@@ -2382,8 +2382,8 @@ def test_sigterm_during_a_one_molecule_conf_build_stops_the_member():
 
 
 def test_the_run_cores_reach_the_starts_and_crest():
-    print("\n#358: --cores sets OMP_NUM_THREADS for CREST, and the starts' "
-          "xtb runs take the route's two threads each")
+    print("\n#358, #431: --cores sets OMP_NUM_THREADS for CREST, and the starts' "
+          "xtb runs split the cores between them")
     import tempfile
     from pathlib import Path
 
@@ -2467,9 +2467,14 @@ def test_the_run_cores_reach_the_starts_and_crest():
                 else:
                     os.environ[key] = value
         seen = env_log.read_text().splitlines() if env_log.is_file() else []
-        check("CREST runs at the core count and a start's relaxation at the "
-              "route's two threads",
-              code == 0 and "opt 2" in seen and "crest 4" in seen,
+        relaxations = [line for line in seen if line.startswith("opt ")]
+        # The starts' stage on 4 cores: min(starts, 4) workers of
+        # max(1, min(8, 4 // workers)) threads each (ADR 0074).
+        split = max(1, min(8, 4 // max(1, min(len(relaxations), 4))))
+        check("CREST runs at the core count and each start's relaxation at "
+              "the stage's share of it",
+              code == 0 and "crest 4" in seen and relaxations
+              and all(line == f"opt {split}" for line in relaxations),
               f"{code} {seen} {(out + err)[-300:]}")
 
 

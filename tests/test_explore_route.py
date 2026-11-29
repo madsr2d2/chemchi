@@ -105,7 +105,6 @@ from support.fixtures import (
     bench_arm_standins,
     bench_frame,
     bench_irc10,
-    bench_job,
     bench_opt,
     bench_pair_at,
     bench_pair_atoms,
@@ -3399,7 +3398,7 @@ def test_a_supplied_pool_names_the_runtype_its_toml_states():
 
 
 def test_the_route_runs_a_saddle_end_to_end():
-    print("\n#358: --ts on a planned folder runs a scan, both OptTS stages, "
+    print("\n#358: --ts on a planned folder runs a scan, the full OptTS, "
           "the gate, one IRC and both ends, and --status holds the saddle")
     import json
     import tempfile
@@ -3429,8 +3428,8 @@ def test_the_route_runs_a_saddle_end_to_end():
               code == 0 and record["scan"] == name
               and record["verified"] is True,
               f"{code} {record} {(out + err)[:500]}")
-        check("both OptTS stages ran, the gate passed and one IRC ran",
-              (tree / "ts-active" / "job.out").is_file()
+        check("the full OptTS ran with no TS-active stage, the gate passed and one IRC ran",
+              not (tree / "ts-active").exists()
               and (tree / "full" / "job.out").is_file()
               and (tree / "irc" / "job.out").is_file()
               and record["imaginary"] == -460.0,
@@ -3450,9 +3449,9 @@ def test_the_route_runs_a_saddle_end_to_end():
               f"{code} {saddles} {err[-300:]}")
 
 
-def test_ts_active_uses_the_answering_candidate_atoms():
-    print("\n#358: a shared pose and bond scans once, and TS-active uses the "
-          "lower rank's atoms and set")
+def test_a_shared_grid_answers_to_the_lower_rank():
+    print("\n#358: a shared pose and bond scans once, and its OptTS answers "
+          "to the lower rank's atoms and set")
     import tempfile
     from pathlib import Path
 
@@ -3479,18 +3478,17 @@ def test_ts_active_uses_the_answering_candidate_atoms():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         name = exshared.scan_folder_name(shared)
-        text = (folder / "scans" / name / "ts-active" / "job.inp").read_text()
         answer = json.loads((folder / "scans" / name / "answer.json").read_text())
-        check("TS-active names the lower rank's atoms, 0-based",
-              code == 0 and "TS_Active_Atoms { 0 5 } end" in text,
-              f"{code} {text[:300]}")
+        check("the shared grid's full OptTS ran once",
+              code == 0 and (folder / "scans" / name / "full" / "job.out").is_file(),
+              f"{code} {(out + err)[:300]}")
         check("the scan's recorded answer stays the lower rank",
               answer["answer"] == 1 and answer["atoms"] == [0, 5], f"{answer}")
 
 
-def test_ts_active_failure_does_not_stop_the_full_stage():
-    print("\n#358: a TS-active that wrote no geometry leaves the full stage "
-          "starting from the scan's guess")
+def test_the_full_stage_starts_from_the_grids_top_frame():
+    print("\n#358: the full OptTS starts from the grid's top frame, with no "
+          "TS-active stage before it")
     import tempfile
     from pathlib import Path
 
@@ -3503,10 +3501,6 @@ def test_ts_active_failure_does_not_stop_the_full_stage():
         name = exshared.scan_folder_name(plan["grids"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
-        broken = prepared / "scans" / name / "ts-active"
-        bench_job(broken, "", "! XTB OptTS Freq", bench_pair_at(1.60))
-        (broken / "job.out").write_text(
-            "ORCA finished by error termination in SCF\n")
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
@@ -3519,7 +3513,8 @@ def test_ts_active_failure_does_not_stop_the_full_stage():
             folder / "scans" / name / "xtbscan.log")
         top = profile[grid["guess"][1]][1]
         check("the full stage ran from the grid's top frame",
-              code == 0 and "TS_Active_Atoms" not in
+              code == 0 and not (folder / "scans" / name / "ts-active").exists()
+              and "TS_Active_Atoms" not in
               (folder / "scans" / name / "full" / "job.inp").read_text()
               and all(abs(one[axis] - float(two[axis])) < 1e-6
                       for one, two in zip(guess, top)
@@ -3603,8 +3598,8 @@ def test_a_refused_job_ends_only_its_guess():
 
 
 def test_the_route_runs_jobs_at_the_core_budget():  # noqa: PLR0915
-    print("\n#358: --cores 8 runs four jobs at two threads; --cores 1 runs one "
-          "with no %pal")
+    print("\n#431: --cores 8 never runs more than eight threads at once and splits "
+          "a stage's cores between its jobs; --cores 1 runs one with no %pal")
     import json
     import os
     import tempfile
@@ -3628,16 +3623,21 @@ if source and os.path.isdir(source):
             continue
         shutil.copy2(path, name)
 with open(log, "a") as handle:
-    handle.write(json.dumps({"event": "end", "argv": args}) + "\n")
+    handle.write(json.dumps({"event": "end", "argv": args,
+                             "omp": os.environ.get("OMP_NUM_THREADS")}) + "\n")
 sys.exit(0)
 '''
-    def peak(log):
+    def peak(log, count=lambda event: 1):
+        """The most jobs, or with `count` the most threads, running at once."""
         active = high = 0
         for line in log.read_text().splitlines():
             event = json.loads(line)
-            active += 1 if event["event"] == "start" else -1
+            active += count(event) if event["event"] == "start" else -count(event)
             high = max(high, active)
         return high
+
+    def threads(event):
+        return int(event["omp"])
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3672,15 +3672,22 @@ sys.exit(0)
             events = [json.loads(line) for line in
                       (root / "overlap.jsonl").read_text().splitlines()]
             starts = [event for event in events if event["event"] == "start"]
-            sample = (folder / "scans" / names[0] / "full" / "job.inp").read_text()
-            check("the 8-core run holds at most four jobs at once",
-                  code == 0 and peak(root / "overlap.jsonl") <= 4
-                  and len(starts) >= 4,
-                  f"{code} peak {peak(root / 'overlap.jsonl')} {(out + err)[:300]}")
-            check("each job ran at two threads and named %pal nprocs 2",
-                  all(event["omp"] == "2" for event in starts)
-                  and "%pal nprocs 2 end" in sample,
-                  f"{[event['omp'] for event in starts]} {sample[:200]}")
+            samples = [(folder / "scans" / name / "full" / "job.inp").read_text()
+                       for name in names]
+            log = root / "overlap.jsonl"
+            check("the 8-core run never holds more than eight threads, and runs "
+                  "jobs side by side",
+                  code == 0 and peak(log, threads) <= 8 and peak(log) >= 2,
+                  f"{code} threads {peak(log, threads)} jobs {peak(log)} "
+                  f"{(out + err)[:300]}")
+            # Two grids' full OptTS stage on 8 cores: two workers of
+            # 8 // 2 = 4 threads each (ADR 0074).
+            check("the two grids' full OptTS ran at four threads each with "
+                  "%pal nprocs 4",
+                  len(samples) == 2
+                  and all("%pal nprocs 4 end" in sample for sample in samples)
+                  and sum(1 for event in starts if event["omp"] == "4") >= 2,
+                  f"{[event['omp'] for event in starts]} {samples[0][:200]}")
         finally:
             if saved_path is None:
                 os.environ.pop("PATH", None)
@@ -3822,7 +3829,7 @@ def test_explore_reference_not_ready_says_why():
 
 
 def test_the_orca_inputs_are_the_measured_ones():
-    print("\n#358: TS-active, full OptTS and IRC inputs are the pinned forms")
+    print("\n#358: the full OptTS and IRC inputs are the pinned forms")
     import tempfile
     from pathlib import Path
 
@@ -3841,18 +3848,6 @@ def test_the_orca_inputs_are_the_measured_ones():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         base = folder / "scans" / name
-        active = " ".join(str(atom) for atom in scan["atoms"])
-        expected_active = (
-            "! XTB OptTS Freq\n"
-            "%geom\n"
-            "  Calc_Hess true\n"
-            f"  TS_Active_Atoms {{ {active} }} end\n"
-            "  MaxIter 100\n"
-            "end\n"
-            "%freq\n"
-            f"  Hybrid_Hess {{ {active} }} end\n"
-            "end\n"
-            "* xyzfile 0 1 guess.xyz\n")
         expected_full = (
             "! XTB OptTS Freq\n"
             "%geom\n"
@@ -3871,10 +3866,9 @@ def test_the_orca_inputs_are_the_measured_ones():
             "  DE_Init_Displ 0.1\n"
             "end\n"
             "* xyzfile 0 1 ../full/ts.xyz\n")
-        check("TS-active pins the measured input",
-              code == 0
-              and (base / "ts-active" / "job.inp").read_text() == expected_active,
-              (base / "ts-active" / "job.inp").read_text())
+        check("no TS-active input is written",
+              code == 0 and not (base / "ts-active").exists(),
+              f"{code} {sorted(p.name for p in base.iterdir())}")
         check("full OptTS pins the measured input",
               code == 0
               and (base / "full" / "job.inp").read_text() == expected_full,
@@ -4400,7 +4394,7 @@ def test_the_route_adds_little_between_jobs():
         # that job's kind (#368: "between one job's end and the next job's
         # start on the same slot"). Comparing only same-kind neighbours
         # would count the other stage's job in between as a gap.
-        for kind in ("scan", "ts-active", "full", "irc"):
+        for kind in ("scan", "full", "irc"):
             gaps = []
             for row in rows:
                 if row["kind"] != kind:
@@ -6440,8 +6434,8 @@ TESTS = [
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_route_finds_the_c9_hydration_saddle",
     "test_the_known_limits_name_linear_interpolation",
-    "test_ts_active_uses_the_answering_candidate_atoms",
-    "test_ts_active_failure_does_not_stop_the_full_stage",
+    "test_a_shared_grid_answers_to_the_lower_rank",
+    "test_the_full_stage_starts_from_the_grids_top_frame",
     "test_two_guesses_reaching_one_saddle_get_one_irc",
     "test_a_refused_job_ends_only_its_guess",
     "test_the_route_runs_jobs_at_the_core_budget",
