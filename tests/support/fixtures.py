@@ -5269,9 +5269,10 @@ def bnoh_hpp_tree(root):
     propan-2-ol (C10H16O4, reference -20 Eh) and three verified saddles from
     the start, each to a multi-fragment species:
 
-      s_ald  (115 kJ): benzaldehyde + the hydroperoxide + H2, its IRC forward
-                       path hit MaxIter after descending 0.3 kJ/mol, and its
-                       OptTS converged on ORCA's relaxed rule;
+      s_ald  (115 kJ): benzaldehyde + the hydroperoxide + H2, its IRC short,
+                       and its tight retry's forward path hit MaxIter after
+                       descending 0.3 kJ/mol, and its OptTS converged on
+                       ORCA's relaxed rule;
       s_hyd  (130 kJ): benzaldehyde hydrate + propane-2,2-diol;
       s_alc  ( 60 kJ): benzyl alcohol + acetone + H2O2.
 
@@ -5328,9 +5329,16 @@ def bnoh_hpp_tree(root):
             "rc_energy_eh": -20.0, "pc_energy_eh": -20.01, "barrier_kj": height,
         }, indent=1) + "\n")
         short = scan == "s_ald"
+        # Every IRC reaches the route's step cap on its forward path; only
+        # s_ald's is short, and it stands as the tight retry, its first run
+        # stepped aside as irc-short/.
         (irc / "job.out").write_text(_bnoh_irc_out(
-            ts_energy, 0.3 if short else 60.0, 80.0, maxiter_forward=short))
+            ts_energy, 0.3 if short else 60.0, 80.0, maxiter_forward=True))
         if short:
+            first = folder / "scans" / scan / "irc-short"
+            first.mkdir(parents=True, exist_ok=True)
+            (first / "job.out").write_text(_bnoh_irc_out(
+                ts_energy, 0.2, 80.0, maxiter_forward=False))
             full = folder / "scans" / scan / "full"
             full.mkdir(parents=True, exist_ok=True)
             (full / "job.out").write_text(RELAXED_OPTTS_OUT)

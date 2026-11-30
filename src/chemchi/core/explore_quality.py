@@ -2,12 +2,14 @@
 beyond the verified/unverified verdict.
 
 A saddle is verified once its two IRC ends minimise to different species,
-and that verdict stays as it is. An IRC that stopped at MaxIter, or barely
-moved off the TS before its ends were handed to xtb, runs once more at tight
-thresholds before the verdict; the flags read the IRC that stands, so one
-that stalled again still says so. The OptTS can also have converged on
-ORCA's relaxed rule. Each such fact is a flag carried on the reaction edge,
-so `pot frontier` and `pot species` show it on the species it leads to.
+and that verdict stays as it is. The route's IRC stops at a step cap, as its
+ends are minimised anyway; one that barely moved off the TS before its ends
+were handed to xtb runs once more at tight thresholds before the verdict.
+The flags read the IRC that stands: a retry that is still short, or that
+ran out of cycles before a minimum, says so. The OptTS can also have
+converged on ORCA's relaxed rule. Each such fact is a flag carried on the
+reaction edge, so `pot frontier` and `pot species` show it on the species it
+leads to.
 """
 from __future__ import annotations
 
@@ -39,21 +41,14 @@ def _parsed(out: Path):
     return parser.state
 
 
-def _irc_flags(out: Path, ts_energy: float | None) -> list[dict]:
-    state = _parsed(out)
-    if state is None:
-        return []
-    irc = state.irc
-    flags: list[dict] = []
-    if irc.maxiter:
-        flags.append({"code": "irc_not_converged",
-                      "message": f"IRC {' and '.join(irc.maxiter)} hit MaxIter "
-                                 "before a minimum"})
+def _short_directions(irc, ts_energy: float | None) -> list[str]:
+    """Each direction of the parsed IRC `irc` that printed no points or
+    descended less than IRC_SHORT_KJ below the TS, said in words."""
     energies = [row.energy for rows in irc.rows.values() for row in rows]
     if ts_energy is not None:
         energies.append(ts_energy)
     if not energies:
-        return flags
+        return []
     top = max(energies)
     short: list[str] = []
     for direction in _DIRECTIONS:
@@ -65,16 +60,34 @@ def _irc_flags(out: Path, ts_energy: float | None) -> list[dict]:
         if descent < IRC_SHORT_KJ:
             short.append(f"{direction} descended {descent:.1f} kJ/mol "
                          f"in {len(rows)} points")
+    return short
+
+
+def _irc_flags(out: Path, ts_energy: float | None, retried: bool) -> list[dict]:
+    """The flags of the IRC that stands in `out`. Its step cap is the
+    route's design, so MaxIter is a fault only on the tight retry
+    (`retried`), which runs to its own minimum."""
+    state = _parsed(out)
+    if state is None:
+        return []
+    irc = state.irc
+    flags: list[dict] = []
+    if retried and irc.maxiter:
+        flags.append({"code": "irc_not_converged",
+                      "message": f"IRC {' and '.join(irc.maxiter)} hit MaxIter "
+                                 "on its tight retry before a minimum"})
+    short = _short_directions(irc, ts_energy)
     if short:
         flags.append({"code": "irc_short", "message": "IRC " + "; ".join(short)})
     return flags
 
 
-def irc_stalled(out: Path, ts_energy: float | None) -> bool:
-    """Whether the IRC output `out` hit MaxIter or left a direction short of
-    `IRC_SHORT_KJ` below the TS: what `irc_not_converged` and `irc_short`
-    flag, which the route answers with one retry at tight thresholds."""
-    return bool(_irc_flags(Path(out), ts_energy))
+def irc_short(out: Path, ts_energy: float | None) -> bool:
+    """Whether the IRC output `out` left a direction short of IRC_SHORT_KJ
+    below the TS (or printed none): what `irc_short` flags, and what the
+    route answers with one retry at tight thresholds."""
+    state = _parsed(Path(out))
+    return state is not None and bool(_short_directions(state.irc, ts_energy))
 
 
 def _optts_flags(out: Path) -> list[dict]:
@@ -95,6 +108,7 @@ def saddle_quality(tree: Path | str, record: dict) -> list[dict]:
     full = Path(tree) / job
     energy = record.get("energy_eh")
     ts_energy = float(energy) if isinstance(energy, (int, float)) else None
-    flags = _irc_flags(full.parent / "irc" / "job.out", ts_energy)
+    flags = _irc_flags(full.parent / "irc" / "job.out", ts_energy,
+                       retried=(full.parent / "irc-short").is_dir())
     flags.extend(_optts_flags(full / "job.out"))
     return sorted(flags, key=lambda flag: QUALITY_CODES.index(flag["code"]))

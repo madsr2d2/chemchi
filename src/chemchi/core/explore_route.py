@@ -35,7 +35,7 @@ from . import explore_planning as explanning
 from .explore_planning import partner_jobs
 from . import explore_grid
 from .explore_pools import source_poses
-from .explore_quality import irc_stalled
+from .explore_quality import irc_short
 from .candidates import Candidates, as_candidates
 from .explore_records import (Answer, Pass, Plan, Reference, same_saddle, as_plan,
                               read_reference, read_saddles, read_set,
@@ -143,11 +143,17 @@ def route_scan_paths(tree: Path | str, grid: dict) -> Path:
 ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged",
                  "irc", "irc-short")
 
-# An IRC that hits MaxIter or barely leaves the TS (`explore_quality.
-# irc_stalled`) runs once more with these: ORCA's default gradient thresholds
-# and 50 cycles stall on flat GFN2-xTB surfaces, and these connected the
-# stalled saddles they were measured on. The first run steps aside as
-# IRC_SHORT, and its presence spends the one retry.
+# The route's IRC stops after IRC_MAX_ITER steps each way: its verdict is
+# the xtb minimisation of its ends, and over 678 route IRCs the frame after
+# 10 steps minimised to the same verdict as the 50-step run in 97.8%, the
+# rest being paths that ran on into further chemistry.
+IRC_MAX_ITER = 10
+
+# An IRC that barely leaves the TS (`explore_quality.irc_short`) runs once
+# more with these: ORCA's default gradient thresholds stop it on flat
+# GFN2-xTB surfaces, and these connected the short saddles they were measured
+# on. Reaching the step cap is no reason to retry. The first run steps aside
+# as IRC_SHORT, and its presence spends the one retry.
 IRC_RETRY_MAX_ITER = 500
 IRC_RETRY_TOL_MAXG = "1e-4"
 IRC_RETRY_TOL_RMSG = "3e-5"
@@ -315,8 +321,8 @@ def ts_input(solvent: str | None, charge: int, mult: int, guess: str,  # noqa: P
 
 def irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: PLR0913
               geometry: str, threads: int, tight: bool = False) -> str:
-    """The pinned IRC input: 50 cycles both ways, the full OptTS's Hessian
-    and a 0.1 initial displacement. `tight` is the stalled IRC's retry:
+    """The pinned IRC input: IRC_MAX_ITER steps both ways, the full OptTS's
+    Hessian and a 0.1 initial displacement. `tight` is the short IRC's retry:
     IRC_RETRY_MAX_ITER cycles and the IRC_RETRY_TOL_* gradient thresholds."""
     lines = []
     if threads > 1:
@@ -328,7 +334,7 @@ def irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: P
         lines.append(f"  TolMaxG {IRC_RETRY_TOL_MAXG}")
         lines.append(f"  TolRMSG {IRC_RETRY_TOL_RMSG}")
     else:
-        lines.append("  MaxIter 50")
+        lines.append(f"  MaxIter {IRC_MAX_ITER}")
     lines.append("  Direction Both")
     lines.append("  InitHess Read")
     lines.append(f'  Hess_Filename "{hess}"')
@@ -1692,7 +1698,7 @@ class RouteRun:
         folder = route_scan_paths(self.tree, scan)
         solvent = self.plan.solvent or None
         irc = folder / "irc"
-        # A run cut between the stalled IRC's step-aside and its retry's
+        # A run cut between the short IRC's step-aside and its retry's
         # input still writes the retry's tight one.
         self._write_irc_input(irc, solvent, stage_threads,
                               tight=(folder / IRC_SHORT).is_dir())
@@ -1704,7 +1710,7 @@ class RouteRun:
         active_budget = budget or CoreBudget(self.cores)
         failure = self._run_irc_job(name, irc, stage_threads, active_budget)
         if not failure and not self.stop.is_set():
-            failure = self._retry_stalled_irc(name, folder, pass_record,
+            failure = self._retry_short_irc(name, folder, pass_record,
                                               stage_threads, active_budget)
         if failure:
             self.notes.append(f"{name} irc: {failure}")
@@ -1740,21 +1746,21 @@ class RouteRun:
                                       irc.relative_to(self.tree)))
         return failure
 
-    def _retry_stalled_irc(self, name: str, folder: Path, pass_record: Pass,
+    def _retry_short_irc(self, name: str, folder: Path, pass_record: Pass,
                            stage_threads: int,
                            budget: CoreBudget) -> str | None:
-        """Run a finished IRC that stalled once more with tight thresholds:
+        """Run a finished IRC that is short once more with tight thresholds:
         the first run steps aside as IRC_SHORT, so the retry stands in `irc/`
         for every reader, and its presence spends the one retry. The retry's
         failure, or None, also when no retry was due."""
         irc = folder / "irc"
-        if (folder / IRC_SHORT).is_dir() or not irc_stalled(
+        if (folder / IRC_SHORT).is_dir() or not irc_short(
                 irc / "job.out", pass_record.energy_eh):
             return None
         shutil.move(str(irc), str(folder / IRC_SHORT))
         self._write_irc_input(irc, self.plan.solvent or None, stage_threads,
                               tight=True)
-        self.notes.append(f"{name}: the IRC stalled near the TS, so it runs "
+        self.notes.append(f"{name}: the IRC barely left the TS, so it runs "
                           "once more with tight thresholds")
         return self._run_irc_job(name, irc, stage_threads, budget)
 

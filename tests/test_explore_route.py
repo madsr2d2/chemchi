@@ -3859,7 +3859,7 @@ def test_the_orca_inputs_are_the_measured_ones():
         expected_irc = (
             "! XTB IRC\n"
             "%irc\n"
-            "  MaxIter 50\n"
+            "  MaxIter 10\n"
             "  Direction Both\n"
             "  InitHess Read\n"
             '  Hess_Filename "../full/job.hess"\n'
@@ -4033,6 +4033,46 @@ def test_a_retry_that_stalls_again_is_not_retried_twice():
               "MaxIter 500" in (scan / "irc" / "job.inp").read_text()
               and "MAXIMUM NUMBER" in (scan / "irc" / "job.out").read_text(),
               f"{record}")
+
+
+def test_an_irc_at_its_step_cap_far_below_the_ts_is_not_retried():
+    print("\nan IRC that reaches its 10-step cap well below its TS is the "
+          "design, not a stall: it runs once and its ends give the verdict")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
+                 for scan in plan["grids"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        out_path = prepared / "scans" / name / "irc" / "job.out"
+        text = out_path.read_text()
+        marker = "         *                          BACKWARD IRC"
+        out_path.write_text(text.replace(marker, (
+            "         *  MAXIMUM NUMBER OF ITERATIONS REACHED - STOPPING IRC RUN  *\n\n"
+            "         *************************************************************\n"
+            + marker), 1))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        scan = folder / "scans" / name
+        calls = (root / "orca-calls.log").read_text().splitlines()
+        irc_runs = [line for line in calls if line.split("|")[1:2]
+                    and line.split("|")[1].endswith(f"{name}/irc")]
+        path = scan / "saddle.json"
+        record = json.loads(path.read_text()) if path.is_file() else {}
+        check("the IRC runs once and nothing steps aside",
+              code == 0 and len(irc_runs) == 1 and not (scan / "irc-short").exists()
+              and "MAXIMUM NUMBER" in (scan / "irc" / "job.out").read_text(),
+              f"{code} {irc_runs} {(out + err)[-400:]}")
+        check("its saddle is verified from the capped ends",
+              record.get("verified") is True, f"{record}")
 
 
 def test_a_short_irc_is_retried_once_with_tight_thresholds():
@@ -6572,6 +6612,7 @@ TESTS = [
     "test_ts_then_no_irc_keeps_the_verified_saddle",
     "test_a_saddle_with_two_imaginary_modes_is_not_verified",
     "test_a_short_irc_is_retried_once_with_tight_thresholds",
+    "test_an_irc_at_its_step_cap_far_below_the_ts_is_not_retried",
     "test_a_retry_that_stalls_again_is_not_retried_twice",
     "test_only_a_first_step_prints_a_partners_height",
     "test_an_irc_end_far_below_partners_is_not_a_first_step",
