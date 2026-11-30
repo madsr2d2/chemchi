@@ -792,6 +792,13 @@ outside it is named, never added, so a copied or moved Pot keeps to its own
 steps.
 _Avoid_: workspace, project, session
 
+**Pot step**:
+A Reaction folder registered in a Pot: `pot plan`, `pot ts` and `pot species`
+act on one, and the Pot above it records it as a member. Not a **Step** (an
+edit press) and not a **First step** or **Later step** (a reaction found inside
+one Pot step's network).
+_Avoid_: step (alone, for this meaning), exploration, explore run
+
 **Conditions**:
 The reaction environment stored in the optional `[conditions]` section of
 `pot.toml`: `solvent`, `temperature_k` (default `298.15`), acid-base `medium`
