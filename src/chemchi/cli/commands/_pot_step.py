@@ -38,8 +38,10 @@ from ._shared import Answer, UsageError
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
 # scans, saddles, funnel and reactions, and pins the route row keys; 5 adds
 # `notes`, the scans whose held frame fell back to the pose; 9 renames the
-# plan's and the funnel's `poses` to `aligned` and adds the plan's `strained`.
-STATUS_SCHEMA = 9
+# plan's and the funnel's `poses` to `aligned` and adds the plan's `strained`;
+# 10 adds `unranked`, each saddle without a `ts` number in the array that
+# names why, and `merged`, each pass folded into a kept saddle.
+STATUS_SCHEMA = 10
 
 
 def _ts_text(row: dict) -> str:
@@ -136,7 +138,7 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
                 f"{funnel['under_ceiling']} \u2192 OptTS {funnel['gate_passed']} "
                 f"\u2192 IRC saddles {funnel['saddles']} "
                 f"\u2192 verified {funnel['verified']}")
-        lines += report.later_lines()
+        lines += report.saddle_lines()
         for note in counts.get("notes") or []:
             lines.append(f"note: {note}")
         append_rows()

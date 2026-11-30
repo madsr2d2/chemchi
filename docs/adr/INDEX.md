@@ -63,7 +63,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/pool.py` | `pair_label` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pool.py` | `pair_union` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pot_document.py` | `module` | [0054](0054-the-packages-layers.md) |
-| `src/chemchi/core/pot_folder.py` | `ReactionFolder.write_summary` | [0061](0061-the-ranked-view-is-owned-output.md) |
+| `src/chemchi/core/pot_folder.py` | `ReactionFolder.write_species` | [0079](0079-a-step-writes-no-view-of-itself.md) |
 | `src/chemchi/core/pot_optimise.py` | `partner_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/pot_plan.py` | `_accepted_searches` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `src/chemchi/core/pot_plan.py` | `_make_reference` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
@@ -81,7 +81,6 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/pot_runtime.py` | `environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
 | `src/chemchi/core/pot_shared.py` | `stage_resources` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
 | `src/chemchi/core/pot_status.py` | `ranked_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
-| `src/chemchi/core/pot_status.py` | `route_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/pot_step_route.py` | `_run_orca_job` | [0040](0040-the-scan-routes-waits.md) |
 | `src/chemchi/core/pot_step_route.py` | `_ts_input` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
 | `src/chemchi/core/remote.py` | `module` | [0041](0041-remote-roots-are-a-local-mirror.md) |

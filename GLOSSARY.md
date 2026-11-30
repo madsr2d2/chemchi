@@ -543,7 +543,7 @@ _Avoid_: confirmed, validated
 **Hit**:
 A saddle whose IRC ends are the reaction of any Candidate whose guess is that
 saddle -- its grid's answer, or a guess the merge folded into it -- up to
-symmetry. A verified saddle that is not a hit is still in the table as
+symmetry. A verified saddle that is not a hit is still in `pot status` as
 another reaction.
 _Avoid_: match, success
 
@@ -602,9 +602,8 @@ and `crest/B` for flexible partners, `crest/A` for a flexible molecule, or
 `conf/` for a rigid one), `plan.json`, for two partners each Candidate's
 Aligned ECs, one grid folder per start and Driver list under `scans/`
 (its outer scan, one folder per row, both OptTS stages, one IRC and both
-minimised ends), the reference every
-saddle is measured from, and `reactions.md`, the table of reactions found, which
-the route rewrites from what the folder holds.
+minimised ends), and the reference every
+saddle is measured from. It holds no view of its own: `pot status` reads it.
 _Avoid_: project folder, run folder
 
 **Seed set**:
@@ -614,32 +613,31 @@ _Avoid_: results, final geometries
 
 **First step**:
 An exploration step with one end in the reactants: the step itself makes the
-partners' own reaction. The table counts first steps apart, and a step
+partners' own reaction. `pot status` ranks first steps apart, and a step
 between two products or two unrelated species is not one.
 _Avoid_: primary reaction, entry step
 
 **Later step**:
 An exploration step with one end in a species another connected step already
 reaches. Connection is read through chains, so a later step's own later step
-is still connected. Its start is not the partners, so the table prints its
+is still connected. Its start is not the partners, so `pot status` prints its
 IRC-local barrier and no height from the partners, with `Later step` as a mark.
 _Avoid_: secondary reaction, downstream step
 
 **Not connected**:
 An exploration step neither end of which is the reactants or an end of a
 connected step. It is a saddle between two minima the partners' reaction
-network does not link, so its route is not one the partners can take: the
-table prints its IRC-local barrier and no height from the partners, with
+network does not link, so its route is not one the partners can take:
+`pot status` prints its IRC-local barrier and no height from the partners, with
 `Not connected` as a mark.
 _Avoid_: unrelated reaction, side reaction
 
 **Ranked saddle**:
 A verified First step with a finite stored height, numbered from 1 by that
-height (ties by the barrier the table shows, then the TS energy, then the grid
-name). The number is its `ts`: `ts/1` is the lowest, a relative link
-`../scans/<scan>` in the Reaction folder's `ts/` beside `ts/index.json`, and the
-`ranked` list of a step's `pot status`. Later steps, Not connected, unverified,
-H-atom-lost and no-change saddles are listed in the index but take no number.
+height (ties by its IRC-local barrier, then the TS energy, then the grid
+name). The number is its `ts`: `ts 1` is the lowest, in the `ranked` list of a
+step's `pot status`. Later steps, Not connected, unverified, H-atom-lost and
+no-change saddles are listed under `unranked`, by why, but take no number.
 _Avoid_: rank (a Candidate's), global saddle order
 
 **Reactant complex (RC)**:

@@ -64,7 +64,6 @@ from support.fixtures import (
     _rc_geometry,
     _route_env,
     _route_folder,
-    _route_plan,
     _route_plan_run,
     _route_prepare,
     _route_saddle,
@@ -2294,8 +2293,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         code3, text, err3 = pot_step_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
-        check("--status --json's pool is additive, under STATUS_SCHEMA 9",
-              code2 == 0 and status is not None and status["schema"] == 9
+        check("--status --json's pool is additive, under STATUS_SCHEMA 10",
+              code2 == 0 and status is not None and status["schema"] == 10
               and status["pool"] == {"source": "conf", "members": len(members),
                                      "lowest_eh": lowest},
               f"{code2} {status and status.get('pool')} "
@@ -2847,8 +2846,8 @@ def test_status_before_a_plan_prints():
 
 
 
-def test_an_unplanned_reaction_is_in_the_table():
-    print("\n#358: a saddle whose IRC is another reaction is in the table, "
+def test_an_unplanned_reaction_is_a_reaction():
+    print("\n#358: a saddle whose IRC is another reaction is a reaction, "
           "verified, and not a hit")
     import tempfile
     from pathlib import Path
@@ -2860,17 +2859,12 @@ def test_an_unplanned_reaction_is_in_the_table():
                       bench_pair_atoms(1.40))
         saddles = exrecords.read_saddles(folder)
         groups = exstatus.route_groups(folder, document, saddles)
-        text = exstatus.render_route_table(document, _route_plan(), saddles,
-                                          tree=folder)
-        check("the reaction is in the table and verified",
+        check("the reaction is a reaction and verified",
               len(groups["reactions"]) == 1
               and groups["reactions"][0]["saddles"][0]["verified"] is True,
               f"{groups}")
         check("it is not the plan's own reaction",
-              groups["reactions"][0]["hit"] is False
-              and "not the set's reaction" in text, text[:600])
-        check("the table lists the saddle and its reaction",
-              "scans/p1-0-5/full" in text and "forms C\u2013C" in text, text[:800])
+              groups["reactions"][0]["hit"] is False, f"{groups}")
 
 
 def test_status_without_a_plan_prints_only_the_count():
@@ -2900,8 +2894,8 @@ def test_status_without_a_plan_prints_only_the_count():
               code == 0 and len(rows) == 3, f"{code} {rows}")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
-        check("--json without --all keeps every row under STATUS_SCHEMA 9",
-              code == 0 and status.get("schema") == 9
+        check("--json without --all keeps every row under STATUS_SCHEMA 10",
+              code == 0 and status.get("schema") == 10
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -2955,8 +2949,8 @@ def test_explore_status_names_the_plan_and_saddles():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the status is schema 9",
-              code == 0 and status.get("schema") == 9,
+        check("the status is schema 10",
+              code == 0 and status.get("schema") == 10,
               f"{code} {status and status.get('schema')} {err[-200:]}")
         check("it names the plan's grids, their facts and the saddle",
               status.get("plan", {}).get("grids") == 1
@@ -3598,7 +3592,7 @@ def test_lowering_the_ceiling_narrows_the_plan():
 
 def test_a_scan_out_of_the_plan_takes_no_further_step():
     print("\n#379: a finished scan left out by a lower --ts --starts starts "
-    "no OptTS, and its saddle stays in the table")
+    "no OptTS, and its saddle stays in pot status")
     import json
     import tempfile
     from pathlib import Path
@@ -3639,11 +3633,15 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
         after = {path: path.stat().st_mtime_ns
                  for path in (folder / "scans").rglob("job.out")
                  if path.parent.parent.name in dropped}
-        table = (folder / "reactions.md").read_text()
+        code_status, status, err_status = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "pot", "status", str(folder)])
         check("the out-of-plan scans start no OptTS",
               code == 0 and before == after, f"{code} {before} {after}")
-        check("what they found stays in the table",
-              f"scans/{third}/full" in table, table[:500])
+        check("what they found stays in pot status",
+              code_status == 0 and third in [saddle["scan"] for saddle
+                                             in status["saddles"]],
+              f"{code_status} {err_status[-300:]}")
 
 
 def test_plan_json_carries_the_notes():
@@ -3692,26 +3690,6 @@ def test_plan_json_carries_the_notes():
               and (folder / "plan.json").is_file()
               and "grids" in doc and "consent" in doc,
               f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
-
-
-def test_the_table_after_plan_says_no_scan_has_run():
-    print("\n#379: reactions.md after --plan says no scan has run, not that no "
-          "reaction was found")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
-        table = (folder / "reactions.md").read_text()
-        check("the table says no scan has run",
-              "No scan has run yet." in table,
-              table[:500])
-        check("and does not claim no reaction was found",
-              "No reaction was found." not in table, table[:500])
 
 
 def test_guest_jobs_dock_on_the_hosts_lowest():
@@ -4724,7 +4702,6 @@ BLACK_BOX_TESTS = [
     'test_plan_json_is_schema_eight_with_grids',
     'test_an_old_plan_is_replanned_by_ts_and_by_plan',
     'test_plan_json_carries_the_notes',
-    'test_the_table_after_plan_says_no_scan_has_run',
     'test_guest_jobs_dock_on_the_hosts_lowest',
     'test_propose_enumerate_prints_progress',
     'test_propose_product_bounds_its_search',
@@ -4806,7 +4783,7 @@ TESTS = [
     "test_plan_json_is_schema_eight_with_grids",
     "test_an_old_plan_is_replanned_by_ts_and_by_plan",
     "test_a_one_molecule_plan_catches_a_stopped_crest_step",
-    "test_an_unplanned_reaction_is_in_the_table",
+    "test_an_unplanned_reaction_is_a_reaction",
     "test_explore_status_names_the_plan_and_saddles",
     "test_status_without_a_plan_prints_only_the_count",
     "test_ts_plans_a_folder_with_no_plan",
@@ -4827,7 +4804,6 @@ TESTS = [
     "test_lowering_the_ceiling_narrows_the_plan",
     "test_a_scan_out_of_the_plan_takes_no_further_step",
     "test_plan_json_carries_the_notes",
-    "test_the_table_after_plan_says_no_scan_has_run",
     "test_guest_jobs_dock_on_the_hosts_lowest",
     "test_the_candidates_checkpoint_survives_a_mid_write_failure",
     "test_propose_enumerate_prints_progress",

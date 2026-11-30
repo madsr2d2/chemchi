@@ -1,7 +1,7 @@
 """A Reaction folder read once: its plan, reference, answers, saddles and
 passes, and the projections a tier or a reader takes from them -- the status
-`pot status` prints, the species summary `pot species` and a campaign read,
-and the `reactions.md` table a tier writes when it ends.
+`pot status` prints, and the species summary `pot species` and a campaign
+read, which a tier writes as `species.json` when it ends.
 
 Before a tier runs, `check_ready` refuses a folder it cannot read, as one
 `PotStepError`: a set file or a record of another schema.
@@ -42,13 +42,39 @@ def check_ready(folder: Path | str, tier: str) -> None:
         raise PotStepError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")
 
 
+# Why an unranked saddle takes no `ts` number, as a step's status prints it,
+# by the `unranked` array it is in.
+UNRANKED_WORDS = {"later_step": "Later step", "not_connected": "Not connected",
+                  "unverified": "unverified", "h_atom_lost": "H atom lost",
+                  "no_change": "no change of bonds", "no_height": "no height"}
+
+
+def _kj(label: str, value: float | None) -> str | None:
+    return None if value is None else f"{label} {value:+.2f} kJ/mol"
+
+
+def _saddle_facts(row: dict, saddle: dict, height: bool) -> str:
+    """One saddle's facts after its name: its height when it has one from
+    the reference, its IRC barrier, its Candidate, its TS job with every
+    imaginary mode, and its IRC ends."""
+    modes = ", ".join(f"{mode:.2f}" for mode in saddle.get("imaginary_modes")
+                      or ())
+    ends = saddle.get("ends") or {}
+    parts = [_kj("height", row.get("height_kj")) if height else None,
+             _kj("barrier", row.get("barrier_kj")),
+             f"c{row['candidate']}" if row.get("candidate") is not None
+             else None,
+             f"{row.get('job')} ({modes} cm-1)" if modes else row.get("job"),
+             f"ends {ends['rc']}, {ends['pc']}"
+             if ends.get("rc") and ends.get("pc") else "no IRC ends"]
+    return "  ".join(part for part in parts if part)
+
+
 @dataclass(frozen=True)
 class StatusReport:
     """What `pot status` prints for a folder: the counts and each Candidate's
-    row (the `--json` keys), and each verified saddle's connection state by
-    scan name (`first`, `later` or `not connected`)."""
+    row (the `--json` keys)."""
     counts: dict
-    route_states: dict
 
     def pool_lines(self) -> list[str]:
         """The pool lines: a one-molecule plan's `conf` or supplied source,
@@ -64,12 +90,35 @@ class StatusReport:
         return [exstatus.crest_line(name, record)
                 for name, record in (self.counts.get("crest") or {}).items()]
 
-    def later_lines(self) -> list[str]:
-        """One line for each saddle that is a later step or not connected to
-        the reactants: a first step needs no word."""
-        words = {"later": "Later step", "not connected": "Not connected"}
-        return [f"{scan}: {words[state]}"
-                for scan, state in self.route_states.items() if state in words]
+    def saddle_lines(self) -> list[str]:
+        """One line per ranked saddle, `ts N` in rank order, then one per
+        unranked saddle, flagged with why it takes no number, each followed
+        by the passes merged into it. A Later step and a Not connected saddle
+        print no height: their start is not the partners, so their IRC
+        barrier is their only barrier."""
+        saddles = {saddle.get("scan"): saddle
+                   for saddle in self.counts.get("saddles") or []}
+        merged: dict = {}
+        for item in self.counts.get("merged") or []:
+            merged.setdefault(item["into"], []).append(item)
+        lines: list[str] = []
+
+        def add(head: str, row: dict, height: bool) -> None:
+            facts = _saddle_facts(row, saddles.get(row["scan"]) or {}, height)
+            lines.append(f"{head}  {facts}")
+            for item in merged.get(row["scan"]) or ():
+                modes = ", ".join(f"{mode:.2f}"
+                                  for mode in item["imaginary_modes"])
+                lines.append(f"  {item['job']} merged into {row['job']} "
+                             f"\u00b7 imaginary {modes or 'none'} cm-1")
+
+        for row in self.counts.get("ranked") or []:
+            add(f"ts {row['ts']}  {row['scan']}", row, True)
+        for name, rows in (self.counts.get("unranked") or {}).items():
+            for row in rows:
+                add(f"{row['scan']}: {UNRANKED_WORDS[name]}", row,
+                    name not in ("later_step", "not_connected"))
+        return lines
 
 
 class ReactionFolder:
@@ -98,16 +147,11 @@ class ReactionFolder:
         return exrecords.read_folder_records(self.tree, strict=self.strict)
 
     def status(self) -> StatusReport:
-        """The totals, each Candidate's row and each verified saddle's
-        connection state, from the one read of the records."""
-        records = self.records
-        counts = exstatus.read_status(self.tree, self.document,
-                                      strict=self.strict, records=records)
-        states = (exstatus.route_states(self.tree, self.document,
-                                        records.saddles,
-                                        reference=records.reference)
-                  if records.plan is not None else {})
-        return StatusReport(counts=counts, route_states=states)
+        """The totals, each Candidate's row and every saddle's rank or why it
+        has none, from the one read of the records."""
+        return StatusReport(counts=exstatus.read_status(
+            self.tree, self.document, strict=self.strict,
+            records=self.records))
 
     def species(self) -> dict:
         """The folder's species and reaction-edge summary: `species.json`
@@ -134,35 +178,14 @@ class ReactionFolder:
             self.tree, self.document, records.saddles, marks,
             (records.plan.grids or [], records.answers))
 
-    def write_summary(self, notes: list | tuple = ()) -> list:
-        """Write `reactions.md` from what the folder holds, and return its
-        saddles. A route folder's table is the route's, written from finished
-        saddle records, never from a job that had not finished, and the ranked
-        view and `species.json` are rebuilt beside it; before a plan the
-        Candidates count is all there is."""
+    def write_species(self) -> list:
+        """Write `species.json` from what the folder holds, and return its
+        saddles: finished saddle records, never a job that had not finished.
+        Before a plan there is nothing to summarise and nothing is written."""
         records = self.records
         if records.plan is None:
-            (self.tree / "reactions.md").write_text(
-                "# The exploration route\n\n"
-                f"Candidates {len(self.document.candidates)}\n\n"
-                "No plan exists yet. Run `chemchi pot ts FOLDER --plan-only "
-                "--solvent NAME` for the pool, reference and plan.\n")
             return []
-        # A saddle the view cannot place is a named error, raised only after
-        # the table is written: the saddles that finished and the notes are
-        # never lost to it, and their `ts` cells stay blank.
-        failure: exranked.RankError | None = None
-        try:
-            index: dict | None = exstatus.route_index(
-                self.tree, self.document, records.plan, records.saddles)
-        except exranked.RankError as error:
-            index, failure = None, error
-        (self.tree / "reactions.md").write_text(exstatus.render_route_table(
-            self.document, records.plan, records.saddles, notes=list(notes),
-            tree=self.tree, index=index))
-        if index is None:
-            raise failure or exranked.RankError("the ranked view has no index")
-        exranked.rebuild_view(self.tree, index)
+        index = self._ranked_index()
         exnetwork.write_species_summary(
             self.tree, exnetwork.build_species_summary(
                 self.tree, self.document, records=records, index=index))
@@ -170,10 +193,9 @@ class ReactionFolder:
 
 
 def write_on_stop(write: Callable[[], object]) -> None:
-    """Run a summary write for a run that was interrupted. A ranked-view
-    error is printed, not raised, so the interrupt still ends the command
-    with 130 and the caller resumes next time; the table is already written
-    (`ReactionFolder.write_summary`)."""
+    """Run a summary write for a run that was interrupted. A saddle the
+    ranking cannot place is printed, not raised, so the interrupt still ends
+    the command with 130 and the caller resumes next time."""
     try:
         write()
     except exranked.RankError as error:

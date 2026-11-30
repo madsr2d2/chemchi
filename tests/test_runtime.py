@@ -2552,8 +2552,9 @@ def test_sigterm_during_an_orca_job_stops_the_run():
               stopped and process.returncode == 130,
               f"code {process.returncode} {out[-300:]}")
         check("the wait did not outlive it", not waits, f"{waits}")
-        check("the stopped run wrote reactions.md",
-              (folder / "reactions.md").is_file(), out[-300:])
+        check("the stopped run wrote species.json and no view",
+              (folder / "species.json").is_file()
+              and not (folder / "reactions.md").exists(), out[-300:])
         for line in waits:
             try:
                 os.kill(int(line.split()[0]), signal.SIGKILL)
@@ -2692,10 +2693,10 @@ def test_ctrl_c_stops_the_queue():
                 os.killpg(process.pid, signal.SIGKILL)
                 out = process.communicate()[0]
         total = len(log.read_text().splitlines())
-        table = folder / "reactions.md"
+        summary = folder / "species.json"
         check("Ctrl-C starts no further scan", total == at_signal,
               f"{at_signal} at the signal, {total} in all of {len(plan['grids'])}")
-        check("Ctrl-C writes the table as SIGTERM does", table.is_file(),
+        check("Ctrl-C writes species.json as SIGTERM does", summary.is_file(),
               out[-300:])
         _stop_cleanup(process, folder)
 
@@ -2922,8 +2923,8 @@ def test_a_restarted_job_is_not_read_as_stopped():
 
 
 def test_a_stopped_run_shows_what_finished():
-    print("\n#367: SIGTERM mid-run leaves reactions.md and --status holding the "
-          "finished saddles and not the unfinished one")
+    print("\n#367: SIGTERM mid-run leaves --status holding the finished "
+          "saddles and not the unfinished one")
     import os
     import signal
     import subprocess
@@ -2961,18 +2962,13 @@ def test_a_stopped_run_shows_what_finished():
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 out, _ = process.communicate()
-        table = (folder / "reactions.md").read_text()
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
         saddles = (status or {}).get("saddles") or []
-        check("the interrupted run exits 130 and writes the table",
-              process.returncode == 130 and "interrupted" in out
-              and (folder / "reactions.md").is_file(),
+        check("the interrupted run exits 130",
+              process.returncode == 130 and "interrupted" in out,
               f"exit {process.returncode} {out[-300:]}")
-        check("the table holds the finished saddle, not the hung scan",
-              f"scans/{first}/full" in table and f"scans/{hang}/full" not in table,
-              table[:800])
         check("--status names only the finished saddle",
               code == 0 and len(saddles) == 1
               and saddles[0]["scan"] == first, f"{code} {saddles} {err[-300:]}")
@@ -3022,8 +3018,8 @@ def test_a_stopped_run_resumes_without_repeating():
             code, out, err = _route_ts(root, folder, standins, xtb)
         restarted = [path for path, stamp in finished.items()
                      if path.is_file() and path.stat().st_mtime_ns != stamp]
-        check("the next --ts resumes and writes the table",
-              code == 0 and (folder / "reactions.md").is_file(),
+        check("the next --ts resumes and writes species.json",
+              code == 0 and (folder / "species.json").is_file(),
               f"{code} {(out + err)[-400:]}")
         check("no finished job is started again", not restarted,
               f"{restarted}")

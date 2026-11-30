@@ -70,7 +70,6 @@ from support.fixtures import (
     _normal_modes,
     _one_candidate,
     _one_molecule_flexible_folder,
-    _one_molecule_image_document,
     _one_molecule_route_prepared,
     _one_molecule_ts,
     _opt,
@@ -490,11 +489,6 @@ def _gate_items():
          "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
          "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
     ]
-
-
-def _summary(folder):
-    path = folder / "reactions.md"
-    return path.read_text() if path.is_file() else ""
 
 
 def _grid_with_guess(folder, scan, guess=(0, 0), above=False):
@@ -3182,49 +3176,9 @@ def test_the_pruned_count_counts_candidates():
               f"{out!r}")
 
 
-def test_the_known_limits_name_linear_interpolation():
-    print("\n#421: a Candidate still without its own saddle after the fallback "
-          "adds the linear-interpolation limitation; a found saddle does not")
-    import tempfile
-    from pathlib import Path
-
-    limitation = ("A linear scan interpolates every changed bond linearly, "
-                  "so an asynchronous proton transfer can be missed")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _route_table_folder(root)
-        plan = _route_plan(scans=1, starts=1)
-        _finish_scan(folder, plan["grids"][0])
-        # The route report reads a plan-start marker from the grid's own
-        # `scan/job.out`; write it so this reads the started route.
-        started = (folder / "scans"
-                   / exshared.scan_folder_name(plan["grids"][0]) / "scan")
-        started.mkdir(parents=True)
-        (started / "job.out").write_text("normal termination of xtb\n")
-        missing = exstatus.render_route_table(document, plan, [], tree=folder)
-        check("a started route with no own saddle names the limitation",
-              limitation in missing, missing[-900:])
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _route_table_folder(root)
-        plan = _route_plan(scans=1, starts=1)
-        _finish_scan(folder, plan["grids"][0])
-        started = (folder / "scans"
-                   / exshared.scan_folder_name(plan["grids"][0]) / "scan")
-        started.mkdir(parents=True)
-        (started / "job.out").write_text("normal termination of xtb\n")
-        _route_saddle(folder, "p1-0-5", bench_pair_at(2.0),
-                      bench_pair_at(1.52))
-        found = exstatus.render_route_table(
-            document, plan, exrecords.read_saddles(folder), tree=folder)
-        check("a found own saddle does not add the limitation",
-              limitation not in found, found[-900:])
-
-
 def test_the_route_finds_the_c9_hydration_saddle():
     print("\n#419: the c9 hydration Candidate's Coordinate grid finds its "
-          "own saddle, and the table names the grid")
+          "own saddle")
     import json
     import tempfile
     from pathlib import Path
@@ -3246,7 +3200,6 @@ def test_the_route_finds_the_c9_hydration_saddle():
                                       "--cores", "1")
         saddles = exrecords.read_saddles(folder)
         own = [record for record in saddles if record.verified]
-        table = (folder / "reactions.md").read_text()
         document = json.loads((folder / "candidates.json").read_text())
         row = exstatus.read_status(folder, document)["candidates"][0]
         check("the route exits 0 and records a verified grid saddle",
@@ -3262,9 +3215,6 @@ def test_the_route_finds_the_c9_hydration_saddle():
                              record.reaction["broken"]) == [("C", "H")]
                   for record in own),
               f"{[record.reaction for record in own]}")
-        check("reactions.md has the scan column and a grid row",
-              "| saddle | scan | candidate |" in table
-              and "| grid |" in table, table[:800])
         check("the Candidate's stage is hit", row["stage"] == "hit",
               f"{row}")
 
@@ -4131,7 +4081,7 @@ def test_a_short_irc_is_retried_once_with_tight_thresholds():
 
 
 def test_only_a_first_step_prints_a_partners_height():
-    print("\n#451: the table prints a partners-relative height for a First "
+    print("\n#451: pot status prints a partners-relative height for a First "
           "step only; a Later step and a Not connected saddle print their "
           "IRC-local barrier and their state")
     import tempfile
@@ -4146,33 +4096,21 @@ def test_only_a_first_step_prints_a_partners_height():
                       _bridged_h_atoms(), energy=-75.0002)
         _route_saddle(folder, "p3-0-5", _hh_pair_atoms(),
                       _hh_pair_atoms(second_pair=True), energy=-75.0004)
-        saddles = exrecords.read_saddles(folder)
-        text = exstatus.render_route_table(document, _route_plan(), saddles,
-                                          tree=folder)
-        rows = {}
-        for line in text.splitlines():
-            if not line.startswith("| scans/"):
-                continue
-            cells = [cell.strip() for cell in line.strip("|").split("|")]
-            rows[cells[0]] = cells
-        first = rows.get("scans/p1-0-5/full", [])
-        later = rows.get("scans/p2-0-5/full", [])
-        isolated = rows.get("scans/p3-0-5/full", [])
-        check("the First step keeps its height",
-              len(first) > 4 and first[3] == "+40.0", f"{first}")
-        check("the Later step prints no partners-relative height",
-              len(later) > 4 and later[3] == "", f"{later}")
-        check("the Later step carries its mark",
-              len(later) > 9 and "Later step" in later[9], f"{later}")
-        check("the Not connected saddle prints no partners-relative height",
-              len(isolated) > 4 and isolated[3] == "", f"{isolated}")
-        check("the Not connected saddle carries its mark",
-              len(isolated) > 9 and "Not connected" in isolated[9],
-              f"{isolated}")
-        barriers = [row[4] if len(row) > 4 else None
-                    for row in (first, later, isolated)]
-        check("all three print their IRC-local barrier",
-              barriers == ["+30.0"] * 3, f"{barriers}")
+        exrecords.write_plan(folder, _route_plan())
+        code, out, err = pot_step_route(root, folder, "--status")
+        lines = out.splitlines()
+
+        def shown(start):
+            return any(line.startswith(start) for line in lines)
+
+        check("the First step keeps its height and barrier",
+              shown("ts 1  p1-0-5  height +40.00 kJ/mol  barrier +30.00 kJ/mol"),
+              f"{code} {out[-800:]} {err[-200:]}")
+        check("the Later step prints its mark and barrier, no height",
+              shown("p2-0-5: Later step  barrier +30.00 kJ/mol  c1"), out[-800:])
+        check("the Not connected saddle prints its mark and barrier, no height",
+              shown("p3-0-5: Not connected  barrier +30.00 kJ/mol  c1"),
+              out[-800:])
 
 
 def test_an_irc_end_far_below_partners_is_not_a_first_step():
@@ -4215,20 +4153,16 @@ def test_an_irc_end_far_below_partners_is_not_a_first_step():
         check("RC hundreds of kJ/mol below reference is not first_step",
               m2["first_step"] is False and states.get("p2-0-5") == "not connected",
               f"{m2} {states}")
-        text = exstatus.render_route_table(document, _route_plan(), saddles,
-                                           tree=folder)
-        rows = {}
-        for line in text.splitlines():
-            if line.startswith("| scans/"):
-                cells = [cell.strip() for cell in line.strip("|").split("|")]
-                rows[cells[0]] = cells
-        good = rows.get("scans/p1-0-5/full", [])
-        bogus = rows.get("scans/p2-0-5/full", [])
-        check("table prints height for good first step and blanks height for bogus end",
-              len(good) > 9 and good[3] == "+39.4" and "first step" in good[9]
-              and len(bogus) > 9 and bogus[3] == "" and bogus[4] == "+446.3"
-              and "Not connected" in bogus[9] and "first step" not in bogus[9],
-              f"good={good}\nbogus={bogus}")
+        exrecords.write_plan(folder, _route_plan())
+        code, out, err = pot_step_route(root, folder, "--status")
+        lines = out.splitlines()
+        check("pot status prints the good first step's height and the bogus "
+              "end's barrier with no height",
+              any(line.startswith("ts 1  p1-0-5  height +39.40 kJ/mol")
+                  for line in lines)
+              and any(line.startswith("p2-0-5: Not connected  barrier "
+                                      "+446.30 kJ/mol") for line in lines),
+              f"{code} {out[-800:]} {err[-200:]}")
         index = exstatus.ranked_index(
             folder, document, saddles,
             {"p1-0-5": m1, "p2-0-5": m2},
@@ -4355,9 +4289,9 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
               f"{len(saddles)} saddles")
 
 
-def test_a_merged_ts_stays_readable_in_explore_md():
+def test_a_merged_ts_stays_readable_in_pot_status():
     print("\n#345: a merged TS keeps both jobs and every folded mode in "
-          "reactions.md")
+          "pot status")
     import tempfile
     from pathlib import Path
 
@@ -4384,20 +4318,19 @@ def test_a_merged_ts_stays_readable_in_explore_md():
             code, out, err = _route_ts(root, folder, standins, xtb)
         saddles = exrecords.read_saddles(folder)
         passes = exrecords.read_passes(folder)
-        text = ((folder / "reactions.md").read_text()
-                if (folder / "reactions.md").is_file() else "")
+        _code, text, _err = pot_step_route(root, folder, "--status")
         kept = saddles[0].scan if saddles else None
         folded = next((name for name, _record in passes if name != kept), None)
         check("the guesses wrote one saddle", code == 0 and len(saddles) == 1,
               f"{code} {[s.scan for s in saddles]} {(out + err)[-400:]}")
-        check("reactions.md holds both TS jobs",
+        check("pot status names both TS jobs",
               kept is not None and f"scans/{kept}/full" in text
               and folded is not None and f"scans/{folded}/full" in text,
               f"kept {kept} folded {folded} {text[:400]}")
         line = next((line for line in text.splitlines()
-                     if line.startswith("- ") and folded is not None
+                     if "merged into" in line and folded is not None
                      and f"scans/{folded}/full" in line), "")
-        check("a non-table line names the folded job and every one of its modes",
+        check("a line names the folded job and every one of its modes",
               folded is not None and f"scans/{kept}/full" in line
               and "-460.00" in line and "-20.00" in line,
               line or text[-600:])
@@ -4432,8 +4365,7 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
         folded = [name for name, _record in passes if name not in kept]
         ordered = [name for name, _value in sorted(full.items(),
                                                    key=lambda item: item[1][0])]
-        text = ((folder / "reactions.md").read_text()
-                if (folder / "reactions.md").is_file() else "")
+        _code, text, _err = pot_step_route(root, folder, "--status")
         lines = [line for line in text.splitlines() if "merged into" in line]
         check("the run keeps two saddles and folds the other two passes",
               code == 0 and len(saddles) == 2 and len(folded) == 2,
@@ -4452,8 +4384,9 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
               f"{between} {ordered[:2]} {lines}")
 
 
-def test_explore_every_tier_writes_the_summary():
-    print("\n#358: --plan and --ts each write reactions.md")
+def test_no_tier_writes_a_step_view():
+    print("\n--plan-only and pot ts write no reactions.md and no ts/: pot "
+          "status is the only way to read a step")
     import tempfile
     from pathlib import Path
 
@@ -4463,41 +4396,22 @@ def test_explore_every_tier_writes_the_summary():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        check("no tier has written reactions.md yet",
-              not (folder / "reactions.md").is_file(), "reactions.md exists")
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
+
+        def views():
+            return [name for name in ("reactions.md", "ts")
+                    if (folder / name).exists()]
+
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
-        after_plan = (folder / "reactions.md").read_text()
-        check("--plan rewrote it",
-              code == 0 and "Candidates 1" in after_plan
-              and "## Reactions" in after_plan, f"{code} {after_plan[:300]}")
+        check("--plan-only writes no view",
+              code == 0 and views() == [], f"{code} {views()} {err[-300:]}")
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        after_ts = (folder / "reactions.md").read_text()
-        check("--ts rewrote it",
-              code == 0 and "## Reactions" in after_ts,
-              f"{code} {after_ts[:300]}")
-
-
-def test_a_saddle_row_shows_its_reaction_changes():
-    print("\n#358: a saddle row shows the reaction's changes, not the fallback")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _route_table_folder(root, _explore_entry(True))
-        _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
-                      bench_pair_atoms(1.40))
-        saddles = exrecords.read_saddles(folder)
-        text = exstatus.render_route_table(document, _route_plan(), saddles,
-                                          tree=folder)
-        row = next(line for line in text.splitlines()
-                   if line.startswith("| scans/p1-0-5/full "))
-        check("the row shows forms C-C, not 'no bonds change'",
-              "forms C\u2013C" in row and "no bonds change" not in row, row)
+        check("pot ts writes no view and names none it wrote",
+              code == 0 and views() == [] and "reactions.md" not in out + err,
+              f"{code} {views()} {(out + err)[-300:]}")
 
 
 def test_the_funnel_reads_the_route():
@@ -4527,9 +4441,6 @@ def test_the_funnel_reads_the_route():
         _route_saddle(folder, names[1], bench_pair_atoms(1.80),
                       bench_pair_atoms(1.30), verified=False)
         funnel = exstatus.route_funnel(folder, document, plan)
-        text = exstatus.render_route_table(document, plan,
-                                          exrecords.read_saddles(folder),
-                                          tree=folder)
         check("the counts are Candidates 2, one coordinate for the two grids, "
               "grids 2, guesses 2, under the ceiling 2, gate passed 1, "
               "saddles 2, verified 1",
@@ -4538,51 +4449,6 @@ def test_the_funnel_reads_the_route():
                          "guesses": 2, "gate_passed": 1, "saddles": 2,
                          "verified": 1},
               f"{funnel}")
-        check("the funnel's text is the route's",
-              "Candidates 2 \u2192 coordinates 1 \u2192 grids 2 "
-              "\u2192 guesses under the ceiling 2 \u2192 OptTS 1 "
-              "\u2192 IRC saddles 2 \u2192 verified 1" in text, text[:500])
-
-
-def test_the_route_table_marks_a_symmetry_image():
-    print("\n#399: the route table's candidate cell marks the later symmetry "
-          "image and leaves the earlier one unmarked")
-    import tempfile
-    from pathlib import Path
-
-
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp) / "reaction"
-        folder.mkdir()
-        document = _one_molecule_image_document()
-        plan = {"schema": 8, "solvent": None, "ceiling": 250.0, "starts": 2,
-                "poses": [{"point": 1}, {"point": 2}],
-                "grids": [
-                    {"name": "p1-0-5", "start": "p1", "answer": 2,
-                     "drivers": [[0, 5]], "axes": [], "atoms": [0, 5],
-                     "changes": [], "consequences": [], "set": []},
-                    {"name": "p2-0-5", "start": "p2", "answer": 1,
-                     "drivers": [[0, 5]], "axes": [], "atoms": [0, 5],
-                     "changes": [], "consequences": [], "set": []}]}
-        saddles = []
-        for scan in plan["grids"]:
-            name = exshared.scan_folder_name(scan)
-            saddles.append({
-                "scan": name, "kind": "grid", "answer": scan["answer"],
-                "job": f"scans/{name}/full", "energy_eh": -75.0,
-                "imaginary": -460.0, "imaginary_modes": [-460.0],
-                "height_kj": 40.0, "verified": False, "no_irc": True,
-                "reaction": None, "ends": None, "rc_energy_eh": None,
-                "pc_energy_eh": None, "barrier_kj": None})
-        text = exstatus.render_route_table(document, plan, saddles, tree=folder)
-        later = f"scans/{exshared.scan_folder_name(plan['grids'][0])}/full"
-        earlier = f"scans/{exshared.scan_folder_name(plan['grids'][1])}/full"
-        check("the later image's candidate cell reads cN (symmetry image of cM)",
-              f"| {later} | grid | c2 (symmetry image of c1) |" in text,
-              text[:900])
-        check("the earlier Candidate's cell is unmarked",
-              f"| {earlier} | grid | c1 |" in text
-              and "c1 (symmetry image" not in text, text[:900])
 
 
 def test_the_route_adds_little_between_jobs():
@@ -4778,30 +4644,6 @@ def test_status_returns_each_of_many_grids_under_its_own_candidate():
               f"{[(path, count) for path, count in opened.items() if count > 1][:3]}")
 
 
-def test_a_grid_named_p7_is_not_read_as_pose_7():
-    print("\n#558: nothing parses a pose number from a grid's folder name")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _route_table_folder(root)
-        name = "p7-g-0000000a"
-        plan = {**_route_plan(scans=1, starts=1),
-                "grids": [{**_route_plan(scans=1)["grids"][0],
-                           "name": name, "start": "s-fixture-1"}]}
-        exrecords.write_plan(folder, plan)
-        _route_saddle(folder, name, bench_pair_atoms(2.10),
-                      bench_pair_atoms(1.40), energy=-75.0)
-        saddles = exrecords.read_saddles(folder)
-        text = exstatus.render_route_table(document, plan, saddles, tree=folder)
-        seed = next((line for line in text.splitlines()
-                     if line.startswith(f"- `{name}`")), "")
-        check("the seed-set line names the grid and no pose",
-              bool(seed) and "pose" not in seed and "7" not in seed.split("`")[2],
-              f"{seed!r}")
-
-
 def test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate():
     print("\n#558: a grid's records filter by the plan that now stands: a "
           "Candidate the document no longer names has no start or grid in the "
@@ -4992,7 +4834,7 @@ def test_a_running_optts_is_not_job_failed():
 
 def test_a_gone_candidate_is_not_answered_by_its_old_rank():
     print("\n#379: a saddle whose set has left the document answers to no "
-          "Candidate and stays in the table")
+          "Candidate and stays in pot status")
     import json
     import tempfile
     from pathlib import Path
@@ -5024,11 +4866,14 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         record["kind"] = "grid"
         (tree / "saddle.json").write_text(json.dumps(record, indent=1) + "\n")
         (folder / "candidates.json").write_text(json.dumps(document))
-        table = exstatus.render_route_table(
-            document, plan, exrecords.read_saddles(folder), tree=folder)
-        check("its reaction stays in the table under no Candidate",
-              f"| scans/{name}/full | grid | \u2014 |" in table,
-              table[:800])
+        code_status, status, err_status = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "pot", "status", str(folder)])
+        check("its saddle stays in pot status under no Candidate",
+              code_status == 0
+              and [(row["scan"], row["candidate"]) for row in status["ranked"]]
+              == [(name, None)], f"{code_status} {status and status['ranked']} "
+              f"{err_status[-200:]}")
 
 
 def _status_with_a_lower_ceiling(root, folder, standins, xtb):
@@ -5197,10 +5042,13 @@ def test_lowering_starts_keeps_a_found_ts():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                          "--starts", "1")
             code, out, err = _route_ts(root, folder, standins, xtb)
-        table = (folder / "reactions.md").read_text()
-        check("--starts 1 keeps the saddle in the table",
-              code == 0 and f"scans/{third}/full" in table,
-              f"{code} {(out + err)[-300:]} {table[:500]}")
+        code_status, status, err_status = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "pot", "status", str(folder)])
+        check("--starts 1 keeps the saddle in pot status",
+              code == 0 and code_status == 0
+              and third in [saddle["scan"] for saddle in status["saddles"]],
+              f"{code} {(out + err)[-300:]} {err_status[-200:]}")
 
 
 def test_an_open_exploration_starts_at_two():
@@ -5225,7 +5073,7 @@ def test_an_open_exploration_starts_at_two():
 
 def test_a_known_reaction_reports_its_hit():
     print("\n#369: a saddle whose IRC is the mapped set's reaction reads as a "
-          "hit; another reaction beside it is in the table and isn't")
+          "hit; another reaction beside it isn't")
     import tempfile
     from pathlib import Path
 
@@ -5243,13 +5091,10 @@ def test_a_known_reaction_reports_its_hit():
                       energy=-75.0002)
         groups = exstatus.route_groups(folder, document,
                                       exrecords.read_saddles(folder))
-        text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder), tree=folder)
         hits = [group for group in groups["reactions"] if group["hit"]]
         others = [group for group in groups["reactions"] if not group["hit"]]
         check("the set's own reaction is a hit", len(hits) == 1, f"{groups}")
-        check("another reaction is in the table and is not a hit",
-              len(others) == 1 and "not the set's reaction" in text, text[:800])
+        check("another reaction is not a hit", len(others) == 1, f"{groups}")
 
 
 def test_a_mapped_reaction_has_no_ceiling_on_the_route():
@@ -6586,7 +6431,7 @@ BLACK_BOX_TESTS = [
     'test_derive_push_takes_an_ec_that_lists_b_first',
     'test_derive_push_holds_a_broken_bond_past_its_target',
     'test_explore_reference_refuses_an_unconverged_partner',
-    'test_explore_every_tier_writes_the_summary',
+    'test_no_tier_writes_a_step_view',
     'test_an_open_exploration_starts_at_two',
     'test_a_mapped_reaction_has_no_ceiling_on_the_route',
     'test_explore_refuses_top',
@@ -6676,28 +6521,24 @@ TESTS = [
     "test_a_reaction_and_its_reverse_are_one_group",
     "test_ts_stops_early_after_a_dry_streak_of_driver_sets",
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
-    "test_a_merged_ts_stays_readable_in_explore_md",
+    "test_a_merged_ts_stays_readable_in_pot_status",
     "test_a_folded_ts_is_named_under_the_saddle_it_merged_into",
-    "test_explore_every_tier_writes_the_summary",
+    "test_no_tier_writes_a_step_view",
     "test_a_flexible_one_molecule_route_reaches_hit_from_crest_a",
     "test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool",
     "test_a_supplied_pool_names_the_runtype_its_toml_states",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_route_finds_the_c9_hydration_saddle",
-    "test_the_known_limits_name_linear_interpolation",
     "test_a_shared_grid_answers_to_the_lower_rank",
     "test_the_full_stage_starts_from_the_grids_top_frame",
     "test_two_guesses_reaching_one_saddle_get_one_irc",
     "test_a_refused_job_ends_only_its_guess",
     "test_the_route_runs_jobs_at_the_core_budget",
     "test_a_charged_pair_carries_its_charge_through_the_route",
-    "test_a_saddle_row_shows_its_reaction_changes",
     "test_the_funnel_reads_the_route",
-    "test_the_route_table_marks_a_symmetry_image",
     "test_the_route_adds_little_between_jobs",
     "test_status_is_quick_on_a_large_route",
     "test_status_returns_each_of_many_grids_under_its_own_candidate",
-    "test_a_grid_named_p7_is_not_read_as_pose_7",
     "test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate",
     "test_status_starts_no_process_with_crest_searches",
     "test_lowering_starts_keeps_a_found_ts",

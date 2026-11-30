@@ -679,7 +679,7 @@ def _plan_session(options: PotStepRequest, folder: Path, cores: int,
     resolves the binaries the tier needs and may read the drafts to
     decide them; `body` is the code between the `with`'s colon.
 
-    A stop is kept as a note and the table is rewritten from what finished;
+    A stop is kept as a note and the species summary is rewritten from what finished;
     a timeout stops the jobs the run started and is a usage error; an
     interrupt stops them and ends the command through `KeyboardInterrupt`,
     so the caller sees 130."""
@@ -708,12 +708,12 @@ def _plan_session(options: PotStepRequest, folder: Path, cores: int,
         except exshared.Stopped as stop:
             state.notes.append(str(stop))
             state.stopped = str(stop)
-            ReactionFolder.open(folder, document).write_summary()
+            ReactionFolder.open(folder, document).write_species()
         except KeyboardInterrupt:
             exruntime.stop_jobs(state.arm, folder, state.job_env or {},
                               state.started)
             write_on_stop(lambda: ReactionFolder.open(
-                folder, document).write_summary())
+                folder, document).write_species())
             raise
 
 
@@ -854,7 +854,7 @@ def _plan_one(options: PotStepRequest, document: Candidates | dict, path: Path) 
             "conformers": len(poses),
             "crest": crest_records,
         })
-        ReactionFolder.open(folder, document).write_summary()
+        ReactionFolder.open(folder, document).write_species()
     stopped = state.stopped
     kept_plan = exrecords.read_plan(folder)
     if stopped is not None:
@@ -1110,7 +1110,7 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
     docking and writes `plan.json`.
 
     A stored `starts` is the plan's when no `--starts` is given. A person's
-    stop still exits as a stop and rewrites `reactions.md` from what finished."""
+    stop still exits as a stop and rewrites `species.json` from what finished."""
     document = as_candidates(document)
     folder = path.parent
     if len(document.partners) == 1:
@@ -1281,7 +1281,7 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
             "conformers": None,
             "crest": crest_records,
         })
-        ReactionFolder.open(folder, document).write_summary()
+        ReactionFolder.open(folder, document).write_species()
     stopped = state.stopped
     kept_plan = exrecords.read_plan(folder)
     if stopped is not None:

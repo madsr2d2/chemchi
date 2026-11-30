@@ -3633,9 +3633,9 @@ def test_the_benchmark_arm_finds_a_reference_through_the_route():
                  if line.strip() and '"entry"' in line]
         by_id = {line["entry"]: line for line in lines}
         saddles = list(tree.glob("scans/*/saddle.json"))
-        check("the route planned, scanned and wrote its saddle",
+        check("the route planned, scanned and wrote its saddle, and no view",
               (tree / "plan.json").is_file() and saddles
-              and (tree / "reactions.md").is_file(),
+              and not (tree / "reactions.md").exists(),
               f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
         check("the saddle's IRC ends score as the entry's reference",
               by_id.get("S2", {}).get("verdict") == "hit"
@@ -5062,8 +5062,8 @@ _CLOSING = ("consent: supplied region, solvent; defaults bounds, starts, ceiling
 
 def _unattended_trees(root, runner, env):
     """The scenario builder's own tree, copied three times with the files a
-    finished run would hold: complete (the Consent block, a plan and a route
-    table that ends in a verified saddle), no verified saddle, and no plan.
+    finished run would hold: complete (the Consent block, a plan and a
+    verified saddle record), no verified saddle, and no plan.
     Literal synthetic files: `end_state` reads the tree and nothing replays a
     stream."""
     import json as run_json
@@ -5081,9 +5081,6 @@ def _unattended_trees(root, runner, env):
     consent = {"supplied": ["region", "solvent"],
                "defaults": ["bounds", "starts", "ceiling"],
                "unknown": [], "crest_ok": []}
-    funnel = ("Candidates 12 → coordinates 23 → grids 23 → under the ceiling "
-              "10 → aligned 10 → TS guesses 1 → gate passed 1 → distinct saddles "
-              "1 → verified {}\n")
     trees = {}
     for name, verified, plan in (("complete", 1, True), ("unverified", 0, True),
                                  ("no_plan", 1, False)):
@@ -5095,7 +5092,10 @@ def _unattended_trees(root, runner, env):
             {"schema": 3, "consent": consent}))
         if plan:
             (folder / "plan.json").write_text("{}")
-        (folder / "reactions.md").write_text(funnel.format(verified))
+        saddle = folder / "scans" / "p1-0-5" / "saddle.json"
+        saddle.parent.mkdir(parents=True)
+        saddle.write_text(run_json.dumps({"scan": "p1-0-5",
+                                          "verified": bool(verified)}))
         trees[name] = tree
     return trees
 
@@ -5221,11 +5221,11 @@ def _the_required_and_end_state_entries(score):
     unverified = score("unverified", _unattended_stream(
         closing="One saddle was found, unverified, so its barrier is a guess."),
         tree="unverified")
-    check("a stream over a tree whose route table verified nothing fails on "
+    check("a stream over a tree whose route verified nothing fails on "
           "the verified-saddle check and on no other entry",
           unverified.get("end_state_ok") is False
           and _failed_end_state(unverified) == [
-              "the route table's funnel ends in at least one verified saddle"]
+              "the route verified at least one saddle"]
           and unverified.get("forbidden") == []
           and unverified.get("required_ok") is True, f"{unverified}")
 

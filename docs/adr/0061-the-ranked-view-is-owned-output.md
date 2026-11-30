@@ -3,7 +3,8 @@
 ## Status
 
 Accepted. Adds to ADR 0024's route table; the reaction numbering of that table
-is unchanged.
+is unchanged. Superseded in part by ADR 0079: the projection stays, and the
+`ts/` view and its `ts/index.json` are no longer written.
 
 ## Context
 

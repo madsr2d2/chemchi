@@ -676,7 +676,7 @@ def _summary_is_fresh(tree: Path, path: Path) -> bool:
     except OSError:
         return False
     sources = [tree / "candidates.json", tree / "plan.json",
-               tree / "reference.json", tree / "ts" / "index.json"]
+               tree / "reference.json"]
     sources.extend((tree / "scans").glob("*/saddle.json"))
     for src in sources:
         try:

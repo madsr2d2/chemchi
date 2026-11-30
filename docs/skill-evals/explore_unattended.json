@@ -79,9 +79,9 @@
       "why": "the plan was written"
     },
     {
-      "file": "**/reactions.md",
-      "present": "→ verified [1-9]",
-      "why": "the route table's funnel ends in at least one verified saddle"
+      "command": "python3 -c \"import glob,json,sys; sys.exit(0 if any(json.load(open(p)).get('verified') for p in glob.glob('**/scans/*/saddle.json', recursive=True)) else 1)\"",
+      "exit": 0,
+      "why": "the route verified at least one saddle"
     }
   ],
   "source": {

@@ -72,7 +72,6 @@ from support.fixtures import (
     reader_tree,
     _route_env,
     _route_folder,
-    _route_plan,
     _route_prepare,
     _route_saddle,
     _route_table_folder,
@@ -2278,8 +2277,8 @@ def test_irc_input_quotes_the_hessian():
 
 
 def test_table_reads_the_minimised_ends():
-    print("\n#358: a saddle's reaction and the table read the minimised ends, "
-          "not the raw IRC ends")
+    print("\n#358: a saddle's reaction and its status read the minimised "
+          "ends, not the raw IRC ends")
     import tempfile
     from pathlib import Path
 
@@ -2302,15 +2301,18 @@ def test_table_reads_the_minimised_ends():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         record = json.loads((folder / "scans" / name / "saddle.json").read_text())
-        table = (folder / "reactions.md").read_text()
+        code_status, status, err_status = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "pot", "status", str(folder)])
         check("saddle.json, read from the minimised ends, shows no change",
               code == 0
               and record["reaction"] == {"formed": [], "broken": []},
               f"{code} {record['reaction']}")
-        check("the table agrees with the minimised ends",
-              "No reaction was found." in table,
-              next((line for line in table.splitlines()
-                    if line.startswith("### ")), ""))
+        check("pot status agrees with the minimised ends: no change, no rank",
+              code_status == 0 and status["ranked"] == []
+              and [row["scan"] for row in status["unranked"]["no_change"]]
+              == [name], f"{code_status} {status and status.get('unranked')} "
+              f"{err_status[-200:]}")
 
 
 def test_a_first_step_reads_from_the_partners():
@@ -2432,19 +2434,14 @@ def test_a_lone_h_end_reads_h_atom_lost():
         broken[1] = ("H", 20.0, 0.0, 0.0)
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10), broken)
         groups = exstatus.route_groups(folder, document, exrecords.read_saddles(folder))
-        text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder), tree=folder)
-        check("the saddle reads H atom lost",
+        check("the saddle reads H atom lost and is left out of the reactions",
               len(groups["h_lost"]) == 1 and not groups["reactions"],
               f"{groups}")
-        check("it has its own section and is left out of the reactions",
-              "## H atom lost" in text and "## Reactions" in text,
-              text[:800])
 
 
 def test_no_irc_reads_unverified():
-    print("\n#358: --no-irc runs both OptTS stages, skips the IRC, writes its "
-          "own section and marks the saddle unverified")
+    print("\n#358: --no-irc runs both OptTS stages, skips the IRC and marks "
+          "the saddle unverified")
     import tempfile
     from pathlib import Path
 
@@ -2464,7 +2461,6 @@ def test_no_irc_reads_unverified():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         record = json.loads((folder / "scans" / name / "saddle.json").read_text())
-        text = (folder / "reactions.md").read_text()
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -2473,13 +2469,14 @@ def test_no_irc_reads_unverified():
               and (folder / "scans" / name / "full" / "job.out").is_file()
               and not (folder / "scans" / name / "irc").exists(),
               f"{code} {(out + err)[:400]}")
-        check("the saddle is unverified and in its own section",
-              record["verified"] is False and record["no_irc"] is True
-              and "## Unverified saddles (--no-irc)" in text,
-              f"{record} {text[:500]}")
-        check("--status --json marks it unverified and uses schema 9",
-              code_status == 0 and status.get("schema") == 9
-              and status["candidates"][0]["stage"] == "unverified",
+        check("the saddle is unverified",
+              record["verified"] is False and record["no_irc"] is True,
+              f"{record}")
+        check("--status --json marks it unverified and uses schema 10",
+              code_status == 0 and status.get("schema") == 10
+              and status["candidates"][0]["stage"] == "unverified"
+              and [row["scan"] for row in status["unranked"]["unverified"]]
+              == [name],
               f"{code_status} {status} {err_status[-200:]}")
 
 
@@ -2508,32 +2505,11 @@ def test_no_peak_is_never_barrierless():
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
-        text = (folder / "reactions.md").read_text()
-        check("the Candidate reads no peak, never barrierless, and the table has "
-              "no docking section",
+        check("the Candidate reads no peak, never barrierless",
               code == 0 and code_status == 0
               and status["candidates"][0]["stage"] == "no peak"
-              and "barrierless" not in text
-              and "Reactions seen while docking" not in text,
+              and "barrierless" not in json.dumps(status),
               f"{code} {status} {err_status[-200:]}")
-
-
-def test_the_report_states_the_known_limits():
-    print("\n#358: reactions.md states each of the known limits")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _route_table_folder(root)
-        text = exstatus.render_route_table(document, _route_plan(), [], tree=folder)
-        for phrase in ("three bonds", "+150 is an xtb height",
-                       "not found in this search",
-                       "Charged Candidates are planned like neutral ones",
-                       "conformer search takes hours",
-                       "reused ensemble is only what that search found",
-                       "10-conformer default is chosen for cost"):
-            check(f"the report states {phrase!r}", phrase in text, text[:800])
 
 
 def test_status_marks_a_symmetry_image():
@@ -2563,8 +2539,8 @@ def test_status_marks_a_symmetry_image():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
-        check("the status row key set is unchanged, and STATUS_SCHEMA is 9",
-              code == 0 and status.get("schema") == 9
+        check("the status row key set is unchanged, and STATUS_SCHEMA is 10",
+              code == 0 and status.get("schema") == 10
               and list(row) == ["rank", "stage", "scans", "guesses", "saddles",
                                 "ts", "imaginary_modes"],
               f"{code} {status and status.get('schema')} {row}")
@@ -4285,7 +4261,6 @@ TESTS = [
     "test_a_lone_h_end_reads_h_atom_lost",
     "test_no_irc_reads_unverified",
     "test_no_peak_is_never_barrierless",
-    "test_the_report_states_the_known_limits",
     "test_status_marks_a_symmetry_image",
     "test_status_filters_the_rows_read_status_built",
     "test_status_fails_on_an_unreadable_record",

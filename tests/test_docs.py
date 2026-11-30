@@ -276,8 +276,6 @@ def _skill_edited_line(path):
 
 _SKILL_UNSHIPPED_FILES = {
     "TREE.md": "a project's own layout file at its root, which the skill asks for",
-    "reactions.md": "a step's own summary table, which pot ts writes "
-                  "in the Reaction folder",
 }
 
 

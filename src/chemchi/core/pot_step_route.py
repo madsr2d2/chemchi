@@ -1,6 +1,6 @@
 """The exploration's route: the inputs a scan, a TS and an IRC job need,
 the route runner, and `run_ts`, the TS tier that plans first when it must,
-runs the route and rewrites `reactions.md` when it ends.
+runs the route and rewrites `species.json` when it ends.
 """
 from __future__ import annotations
 
@@ -1849,8 +1849,8 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
                 plan: Plan) -> tuple:
     """The route's TS tier: every planned scan, each guess's two OptTS
     stages, the gate, the merge and one IRC per distinct saddle.
-    A SIGTERM during the tier still writes `reactions.md` from what finished,
-    then the command exits through the interrupt."""
+    A SIGTERM during the tier still writes `species.json` from what
+    finished, then the command exits through the interrupt."""
     folder = Path(options.folder)
     binaries = route_binaries(options, crest=_route_needs_crest(document, plan))
     core_count = cores(options)
@@ -1870,19 +1870,20 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
         interrupted = True
         notes = ["interrupted: the run was stopped"]
     if interrupted:
-        # The table is written; the interrupt still ends the command the
+        # The summary is written; the interrupt still ends the command the
         # way it began, so a caller sees 130 and resumes next time.
         write_on_stop(lambda: ReactionFolder.open(folder, document)
-                      .write_summary(notes))
+                      .write_species())
         raise KeyboardInterrupt
-    saddles = ReactionFolder.open(folder, document).write_summary(notes)
+    saddles = ReactionFolder.open(folder, document).write_species()
     saddles = [saddle.as_dict() for saddle in saddles]
     guesses = result["guesses"]
     scans = result["scans"]
     verified = sum(1 for saddle in saddles if saddle.get("verified"))
     lines = [f"ts: {len(saddles)} saddles \u00b7 {guesses} TS guesses "
              f"\u00b7 {scans} grids",
-             f"verified: {verified} \u00b7 wrote {folder / 'reactions.md'}"]
+             f"verified: {verified} \u00b7 read the step with `chemchi pot status "
+             f"{folder}`"]
     lines += [f"note: {note}" for note in notes]
     extra: dict = {"scans": scans, "guesses": guesses,
                    "saddles": saddles, "verified": verified, "notes": notes}

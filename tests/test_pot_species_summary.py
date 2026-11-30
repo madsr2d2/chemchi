@@ -171,8 +171,8 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
         _route_saddle(folder, "p6-0-5", pair(2.10), pair(2.10), energy=-19.98)
 
         scans_before = _species_tree_digest(folder / "scans")
-        ReactionFolder.open(folder, document).write_summary()
-        check("write_summary leaves scans/ untouched and writes species.json",
+        ReactionFolder.open(folder, document).write_species()
+        check("write_species leaves scans/ untouched and writes species.json",
               _species_tree_digest(folder / "scans") == scans_before
               and (folder / "species.json").is_file())
 
@@ -382,8 +382,8 @@ def test_explore_species_cli_is_readonly_and_strict():
               and "+40.0 kJ/mol" in text and "start" in text,
               f"{text!r}")
 
-        # After write_summary, species.json is on disk and fresh.
-        ReactionFolder.open(folder, document).write_summary()
+        # After write_species, species.json is on disk and fresh.
+        ReactionFolder.open(folder, document).write_species()
         code3, doc3, err3 = run_json(["--root", str(root), "--liveness", "mtime",
                                       "--no-cache", "pot", "species", str(folder)])
         check("--species --json matches species.json when fresh",

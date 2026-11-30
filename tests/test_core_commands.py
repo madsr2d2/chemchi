@@ -72,7 +72,6 @@ from support.fixtures import (
     _proton_entry,
     _route_env,
     _route_folder,
-    _route_plan,
     _route_plan_run,
     _route_prepare,
     _bridged_h_atoms,
@@ -2946,29 +2945,6 @@ def test_hit_is_the_answering_candidates_set():
               marks["hit"] is False, f"hit={marks['hit']}")
 
 
-def test_the_seed_set_is_in_the_table():
-    print("\n#358: reactions.md lists the Seed set: each saddle's pose, TS and "
-          "minimised ends")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _route_table_folder(root)
-        record = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
-                               bench_pair_atoms(1.40))
-        text = exstatus.render_route_table(document, _route_plan(),
-                                          [record], tree=folder)
-        seed = text.split("## Seed set", 1)[-1].split("## Known limits", 1)[0]
-        check("the Seed set names the grid, TS and minimised ends",
-              "## Seed set" in text and "`p1-0-5`" in seed
-              and "pose" not in seed
-              and record["job"] in seed
-              and record["ends"]["rc"] + ".xyz" in seed
-              and record["ends"]["pc"] + ".xyz" in seed,
-              seed[:500])
-
-
 def test_a_charged_candidate_is_planned_like_any_other():
     print("\n#552: a charged Candidate gets a grid like any other, and "
           "--charged-concerted is gone")
@@ -2993,7 +2969,6 @@ def test_a_charged_candidate_is_planned_like_any_other():
                                              "--every-candidate")
         with _route_env(root, folder, root):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        table = (folder / "reactions.md").read_text()
         plan = json.loads((folder / "plan.json").read_text())
         check("the charged Candidate has its own grid, from its own start",
               code == 0 and [grid["answer"] for grid in plan["grids"]] == [1, 2]
@@ -3001,8 +2976,6 @@ def test_a_charged_candidate_is_planned_like_any_other():
               and "charged_skipped" not in plan
               and "charged_concerted" not in plan,
               f"{code} {[(grid['name'], grid['answer']) for grid in plan['grids']]}")
-        check("the table names no removed --charged-concerted option",
-              "--charged-concerted" not in table, table[:800])
 
 
 def test_a_crash_in_one_guess_ends_only_it():
@@ -3119,14 +3092,10 @@ def test_first_steps_are_counted_apart():
                               bench_pair_atoms(1.30), energy=-75.0002)
         checks = [exstatus.route_marks(folder, document, record)
                   for record in (first, later)]
-        text = exstatus.render_route_table(document, _route_plan(), [first, later],
-                                          tree=folder)
         check("the first saddle's partner end makes it a first step",
               checks[0]["first_step"] is True, f"{checks[0]}")
         check("the later saddle has neither end at the partners",
               checks[1]["first_step"] is False, f"{checks[1]}")
-        check("the table counts them apart", "first step" in text
-              and text.count("first step") == 2, text[:800])
 
 
 def test_a_same_graph_reaction_is_counted_and_marked():
@@ -3160,11 +3129,12 @@ def test_a_same_graph_reaction_is_counted_and_marked():
         marks = [exstatus.route_marks(folder, document, record)
                  for record in exrecords.read_saddles(folder)]
         no_change = [mark for mark in marks if mark["no_change"]]
-        text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder), tree=folder)
+        groups = exstatus.route_groups(folder, document,
+                                       exrecords.read_saddles(folder))
         check("a saddle whose ends show no change is not a reaction",
-              len(no_change) == 1 and "## No change of bonds" in text,
-              f"{marks} {text[:600]}")
+              len(no_change) == 1 and len(groups["no_change"]) == 1
+              and [group["saddles"][0]["scan"] for group in groups["reactions"]]
+              == ["p1-0-5"], f"{marks} {groups}")
 
 
 def test_status_text_prints_only_findings_unless_all():
@@ -4192,7 +4162,6 @@ TESTS = [
     "test_a_partner_of_unknown_charge_is_a_one_line_refusal",
     "test_a_refused_or_missing_partner_is_a_usage_error",
     "test_hit_is_the_answering_candidates_set",
-    "test_the_seed_set_is_in_the_table",
     "test_a_charged_candidate_is_planned_like_any_other",
     "test_a_crash_in_one_guess_ends_only_it",
     "test_timings_hold_only_jobs_started",

@@ -56,7 +56,7 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except a step's `pot status`: its document carries its own `schema`,
-currently 9. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 10. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy a step reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
@@ -73,15 +73,15 @@ ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `compu
 Aligned ECs the plan holds (0 for one molecule, whose starts are its
 conformers), and adds the plan's `strained`. A Candidate row's `stage` reads
 `same Drivers as c<N>` when the plan gridded c<N> for its Driver set instead of it
-(ADR 0071). The plan document, which `pot ts --plan-only --json` prints with
-`tier` `plan`, carries `driver_sets`: `candidates`, `gridded`,
-`same_drivers`, `images` and `every_candidate`. `pot ts`, planning or not,
-also writes
-`ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
-same projection (`schema`, `ranked`, `later_step`, `not_connected`,
-`unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
-table's `ts` column and each reaction heading's `ts/N` read it. The folder `ts/`
-is the view's own: one holding anything else is refused by name.
+(ADR 0071). Schema 10 adds `unranked`, every saddle that takes no `ts`
+number, in the array that names why: `later_step`, `not_connected`,
+`unverified`, `h_atom_lost`, `no_change` and `no_height`, always present, each
+row keyed as a `ranked` row without `ts`; and `merged`, each pass the merge
+folded into a kept saddle (`scan`, `into`, `job`, `imaginary_modes`), so a
+merge hides no TS job and no mode. A step writes no view of itself: `pot
+status` is the only reader. The plan document, which `pot ts --plan-only
+--json` prints with `tier` `plan`, carries `driver_sets`: `candidates`,
+`gridded`, `same_drivers`, `images` and `every_candidate`.
 `pot add --json` carries `outside`, the absolute paths of recorded ancestors
 the provenance walk left out for lying outside the pot (`[]` when none). A
 supplied pool's `pool/provenance.json` stores its `source` relative to that

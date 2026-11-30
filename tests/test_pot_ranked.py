@@ -1,6 +1,6 @@
 """The ranked saddles: the projection that numbers a route's First-step
-saddles by their stored height, the table's `ts` column, `--status`' `ranked`,
-and the owned `ts/` folder that shows the projection as a filesystem view."""
+saddles by their stored height, which a step's `pot status` prints as its
+`ranked` saddles and the `unranked` ones by why they take no number."""
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -17,10 +17,10 @@ from support.fixtures import (
     _route_plan,
     _route_saddle,
     _route_table_folder,
-    bench_job,
     bench_pair_atoms,
     one_molecule_plan,
     one_molecule_rigid_folder,
+    run_chemchi,
     run_json,
 )
 import hashlib
@@ -99,7 +99,6 @@ def _row(scan, height, barrier, verified=True, ts=None):
 # Written out by hand from the spec, never read back from the code: the
 # ranked saddles by stored height, the others in the array that names why.
 _EXPECTED_INDEX = {
-    "schema": 1,
     "ranked": [_row("p1-0-6", 12.25, 20.0, ts=1),
                _row("p1-0-7", 30.0, 25.0, ts=2),
                _row("p1-0-5", 55.5, 30.0, ts=3)],
@@ -110,12 +109,6 @@ _EXPECTED_INDEX = {
     "no_change": [_row("p6-0-5", 40.0, 30.0)],
     "no_height": [_row("p7-0-5", None, 30.0)],
 }
-
-
-def _write_table(folder, document):
-    from chemchi.core.pot_folder import ReactionFolder
-
-    return ReactionFolder.open(folder, document).write_summary()
 
 
 def _digest(folder):
@@ -138,70 +131,64 @@ def _status(root, folder):
                      "pot", "status", str(folder)])
 
 
+def _status_text(root, folder):
+    return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "pot", "status", str(folder)])
+
+
+def _unranked(index):
+    return {name: rows for name, rows in index.items() if name != "ranked"}
+
+
 def test_ts_one_is_the_lowest_first_step():
-    print("\n#430: ts/1 is the First-step saddle with the lowest stored "
-          "height; the other saddles are listed by why they have no rank")
+    print("\nts 1 is the First-step saddle with the lowest stored height; "
+          "pot status lists the others by why they have no rank, and writes "
+          "no view")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _ranked_folder(root)
-        scans_before = _digest(folder / "scans")
-        _write_table(folder, document)
-        index = json.loads((folder / "ts" / "index.json").read_text())
-        check("the index is schema 1 with the keys in the spec's order",
-              list(index) == ["schema", "ranked", "later_step", "not_connected",
-                              "unverified", "h_atom_lost", "no_change",
-                              "no_height"], f"{list(index)}")
-        check("the index is exactly the hand-written one: three ranked "
-              "First-step saddles by height, and every other class in its array",
-              index == _EXPECTED_INDEX, f"{json.dumps(index)[:1500]}")
-        check("a ranked row ends with ts and never carries a rank",
-              [list(row) for row in index["ranked"]] == [
-                  ["scan", "height_kj", "barrier_kj", "candidate", "verified",
-                   "job", "ts"]] * 3, f"{[list(r) for r in index['ranked']]}")
-        names = sorted(path.name for path in (folder / "ts").iterdir())
-        check("ts/ holds the index and one link per ranked saddle",
-              names == ["1", "2", "3", "index.json"], f"{names}")
-        links = {name: os.readlink(folder / "ts" / name) for name in "123"}
-        check("each link is the relative ../scans/<scan> of its saddle",
-              links == {"1": "../scans/p1-0-6", "2": "../scans/p1-0-7",
-                        "3": "../scans/p1-0-5"}, f"{links}")
-        check("each link resolves to the stable scan folder",
-              all((folder / "ts" / name).resolve()
-                  == (folder / "scans" / scan).resolve()
-                  for name, scan in (("1", "p1-0-6"), ("2", "p1-0-7"),
-                                     ("3", "p1-0-5"))))
-        check("no scan folder was renamed or written",
-              _digest(folder / "scans") == scans_before)
-        text = (folder / "reactions.md").read_text()
-        headings = [line for line in text.splitlines() if line.startswith("### ")]
-        check("the headings keep their numbering and order, and carry ts/N for "
-              "a reaction's lowest ranked saddle",
-              [heading.split(" · ")[0] for heading in headings] == [
-                  "### 1. forms C–C", "### 2. forms C–C",
-                  "### 3. forms H–C", "### 4. forms H–H"]
-              and headings[0].endswith(" · ts/1")
-              and headings[1].endswith(" · ts/2")
-              and "ts/" not in headings[2] and "ts/" not in headings[3],
-              f"{headings}")
-        cells = {}
-        for line in text.splitlines():
-            if line.startswith("| scans/"):
-                row = [cell.strip() for cell in line.strip("|").split("|")]
-                cells[row[0]] = row[-1]
-        check("the table's ts column is blank for every unranked saddle",
-              cells == {"scans/p1-0-6/full": "ts/1", "scans/p1-0-7/full": "ts/2",
-                        "scans/p1-0-5/full": "ts/3", "scans/p7-0-5/full": "",
-                        "scans/p2-0-5/full": "", "scans/p3-0-5/full": "",
-                        "scans/p4-0-5/full": "", "scans/p5-0-5/full": "",
-                        "scans/p6-0-5/full": ""}, f"{cells}")
+        before = _digest(folder)
         code, status, err = _status(root, folder)
-        check("--status carries the same ranked rows, and still the ts count "
-              "and each Candidate's ts path",
+        check("--json carries the hand-written ranked rows, and still the ts "
+              "count and each Candidate's ts path",
               code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and status["schema"] == 9 and status["ts"] == 9
+              and status["schema"] == 10 and status["ts"] == 9
               and [row["ts"] for row in status["candidates"]]
               == ["scans/p7-0-5/full"],
               f"{code} {status and status.get('ranked')} {err[-200:]}")
+        check("--json carries every unranked saddle in the array that names "
+              "why, in the spec's order",
+              code == 0 and list(status["unranked"]) == [
+                  "later_step", "not_connected", "unverified", "h_atom_lost",
+                  "no_change", "no_height"]
+              and status["unranked"] == _unranked(_EXPECTED_INDEX),
+              f"{status and status.get('unranked')}")
+        code, out, err = _status_text(root, folder)
+        lines = out.splitlines()
+        ranked = [line for line in lines if line.startswith("ts ")]
+        check("the text lists the ranked saddles in order, each with its "
+              "height, barrier, TS job with its imaginary mode, and IRC ends",
+              code == 0 and len(ranked) == 3
+              and ranked[0] == ("ts 1  p1-0-6  height +12.25 kJ/mol  "
+                                "barrier +20.00 kJ/mol  c1  "
+                                "scans/p1-0-6/full (-460.00 cm-1)  ends "
+                                "scans/p1-0-6/irc/minF.xtbopt, "
+                                "scans/p1-0-6/irc/minB.xtbopt")
+              and ranked[1].startswith("ts 2  p1-0-7  height +30.00 kJ/mol")
+              and ranked[2].startswith("ts 3  p1-0-5  height +55.50 kJ/mol"),
+              f"{code} {ranked} {err[-200:]}")
+        flags = {line.split(":")[0]: line.split(":", 1)[1].split("  ")[0].strip()
+                 for line in lines if line.split(":")[0] in (
+                     "p2-0-5", "p3-0-5", "p4-0-5", "p5-0-5", "p6-0-5",
+                     "p7-0-5")}
+        check("the text flags each unranked saddle by why",
+              flags == {"p2-0-5": "Later step", "p3-0-5": "Not connected",
+                        "p4-0-5": "unverified", "p5-0-5": "H atom lost",
+                        "p6-0-5": "no change of bonds",
+                        "p7-0-5": "no height"}, f"{flags} {out}")
+        check("status wrote nothing: no reactions.md, no ts/",
+              _digest(folder) == before,
+              f"{sorted(set(_digest(folder)) - set(before))}")
 
 
 def test_ranked_classes_take_the_first_that_applies():
@@ -231,10 +218,9 @@ def test_ranked_classes_take_the_first_that_applies():
             "imaginary_modes": [-460.0], "pairs": [],
             "merged_into": "p1-0-5"}))
         (folder / "plan.json").write_text(json.dumps(_route_plan()))
-        _write_table(folder, document)
-        index = json.loads((folder / "ts" / "index.json").read_text())
-        where = {name: [row["scan"] for row in index[name]]
-                 for name in index if name != "schema"}
+        code, status, err = _status(root, folder)
+        index = {"ranked": status["ranked"], **status["unranked"]}
+        where = {name: [row["scan"] for row in index[name]] for name in index}
         check("each saddle is in the first array that applies, and the folded "
               "pass is in none",
               where == {"ranked": ["p1-0-5"], "later_step": [],
@@ -246,35 +232,10 @@ def test_ranked_classes_take_the_first_that_applies():
         # scan, not a row that disappears.
         _route_saddle(folder, "p9-0-5", pair(2.10), pair(1.40))
         (folder / "scans" / "p9-0-5" / "irc" / "minF.xtbopt.xyz").unlink()
-        digest = _digest(folder / "ts")
         code, doc, err = _status(root, folder)
         check("--status names the scan whose IRC end cannot be read",
               code == 2 and "scan p9-0-5" in err and "cannot be read" in err,
               f"{code} {err[-300:]}")
-        try:
-            _write_table(folder, document)
-        except Exception as exc:
-            check("the table writer raises the same named error and leaves ts/ "
-                  "as it was",
-                  type(exc).__name__ == "RankError" and "p9-0-5" in str(exc)
-                  and _digest(folder / "ts") == digest, f"{exc!r}")
-        else:
-            check("the table writer raises the named error", False, "no error")
-        (folder / "scans" / "p9-0-5" / "saddle.json").unlink()
-
-        # A write that fails is visible: a read-only ts/ is not skipped.
-        _write_table(folder, document)
-        (folder / "ts").chmod(0o555)
-        try:
-            _write_table(folder, document)
-        except Exception as exc:
-            check("an index write error names ts/ and is raised",
-                  type(exc).__name__ == "RankError" and "ts/" in str(exc),
-                  f"{exc!r}")
-        else:
-            check("an index write error is raised", False, "no error")
-        finally:
-            (folder / "ts").chmod(0o755)
 
 
 def _entry(scan, height, barrier=None, energy=None, kind="first"):
@@ -379,8 +340,7 @@ def test_rank_ties_break_by_barrier_then_energy_then_name():
             record["rc_energy_eh"], record["pc_energy_eh"] = rc, pc
             path.write_text(json.dumps(record))
         (folder / "plan.json").write_text(json.dumps(_route_plan()))
-        _write_table(folder, document)
-        index = json.loads((folder / "ts" / "index.json").read_text())
+        code, index, err = _status(root, folder)
         reverse = (-75.0 - -75.02) * 2625.4996394799
         check("a saddle whose partners are at its PC end is ranked by the "
               "barrier the table shows from them, not its stored one",
@@ -389,254 +349,9 @@ def test_rank_ties_break_by_barrier_then_energy_then_name():
               f"{index['ranked']} expected {reverse}")
 
 
-def _generation(*scans):
-    """An index document that ranks `scans`, in that order."""
-    return {"schema": 1,
-            "ranked": [{"scan": scan, "height_kj": float(number),
-                        "barrier_kj": None, "candidate": 1, "verified": True,
-                        "job": f"scans/{scan}/full", "ts": number}
-                       for number, scan in enumerate(scans, 1)],
-            "later_step": [], "not_connected": [], "unverified": [],
-            "h_atom_lost": [], "no_change": [], "no_height": []}
-
-
-def _scans(folder, *names):
-    for name in names:
-        (folder / "scans" / name).mkdir(parents=True, exist_ok=True)
-        (folder / "scans" / name / "saddle.json").write_text(name + "\n")
-
-
-def test_a_stale_rank_link_is_removed():
-    print("\n#430: a rebuild removes the rank links the new generation does "
-          "not want, keeps the right ones, and repairs a partial build")
-    from chemchi.core import pot_ranked
-
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp) / "reaction"
-        outside = Path(tmp) / "outside"
-        outside.mkdir()
-        (outside / "sentinel.txt").write_text("keep\n")
-        _scans(folder, "x", "y", "z")
-        pot_ranked.rebuild_view(folder, _generation("x", "y", "z"))
-        scans = _digest(folder / "scans")
-        pot_ranked.rebuild_view(folder, _generation("z", "x"))
-        links = {path.name: os.readlink(path)
-                 for path in sorted((folder / "ts").iterdir())
-                 if path.is_symlink()}
-        check("ts/3 is gone and ts/1 and ts/2 name the new order",
-              links == {"1": "../scans/z", "2": "../scans/x"},
-              f"{links} {sorted(p.name for p in (folder / 'ts').iterdir())}")
-        index = json.loads((folder / "ts" / "index.json").read_text())
-        check("the index is the new generation's",
-              index == _generation("z", "x"), f"{index}")
-        check("every scan folder is untouched",
-              _digest(folder / "scans") == scans)
-        # A link pointing outside the folder is not a rank link in generated
-        # form: the view refuses and leaves the target alone.
-        (folder / "ts" / "2").unlink()
-        (folder / "ts" / "2").symlink_to(outside)
-        before = _digest(folder)
-        try:
-            pot_ranked.rebuild_view(folder, _generation("x"))
-        except pot_ranked.RankError as exc:
-            check("a link out of the folder is refused by name",
-                  "ts/2" in str(exc), f"{exc}")
-        else:
-            check("a link out of the folder is refused", False, "no error")
-        check("the outside target and the rest of the view are untouched",
-              _digest(folder) == before
-              and (outside / "sentinel.txt").read_text() == "keep\n")
-        (folder / "ts" / "2").unlink()
-        # A partial build: generated-form links and no index is repaired.
-        (folder / "ts" / "index.json").unlink()
-        (folder / "ts" / "7").symlink_to("../scans/y")
-        pot_ranked.rebuild_view(folder, _generation("y"))
-        names = sorted(path.name for path in (folder / "ts").iterdir())
-        check("a partial build with only generated links and no index is "
-              "repaired: stale links gone, the complete index back",
-              names == ["1", "index.json"]
-              and os.readlink(folder / "ts" / "1") == "../scans/y",
-              f"{names}")
-
-
-# What a person (or another tool) may already have put at the view's paths:
-# each case is the steps that make it, a file, a folder holding a file, or a
-# link; "@outside" is a folder beside the Reaction folder.
-_UNOWNED = {
-    "ts is a regular file": [("file", "ts", "mine\n")],
-    "ts is a symlink to a folder outside": [("link", "ts", "@outside")],
-    "index.json is a symlink": [("dir", "ts"),
-                                ("link", "ts/index.json", "@outside")],
-    "index.json is a directory": [("dir", "ts/index.json")],
-    "index.json has another schema": [("dir", "ts"),
-                                      ("file", "ts/index.json", '{"schema": 7}')],
-    "index.json is not JSON": [("dir", "ts"),
-                               ("file", "ts/index.json", "{not json")],
-    "ts/1 is a real file": [("dir", "ts"), ("file", "ts/1", "mine\n")],
-    "ts/1 is a real directory with content": [
-        ("dir", "ts/1"), ("file", "ts/1/keep.txt", "keep\n")],
-    "ts/2 links to a folder outside": [("dir", "ts"),
-                                       ("link", "ts/2", "@outside")],
-    "ts/2 links to a folder with another prefix": [
-        ("dir", "ts"), ("link", "ts/2", "../elsewhere/x")],
-    "ts holds an unknown file": [("dir", "ts"), ("file", "ts/notes.txt", "x\n")],
-    "ts holds an unknown subdirectory": [
-        ("dir", "ts/sub"), ("file", "ts/sub/keep.txt", "keep\n")],
-    "ts holds a leading-zero number": [("dir", "ts"),
-                                       ("link", "ts/01", "../scans/x")],
-    "the managed temporary name is a directory": [
-        ("dir", "ts/.index.json.partial")],
-}
-
-
-def _build(folder, outside, steps):
-    for kind, name, *rest in steps:
-        path = folder / name
-        if kind == "dir":
-            path.mkdir(parents=True, exist_ok=True)
-        elif kind == "file":
-            path.write_text(rest[0])
-        else:
-            path.symlink_to(outside if rest[0] == "@outside" else rest[0])
-
-
-def test_rank_view_refuses_unowned_paths():
-    print("\n#430: the ranked view refuses a ts/ it does not own, names the "
-          "path, and changes nothing")
-    from chemchi.core import pot_ranked
-
-    with tempfile.TemporaryDirectory() as tmp:
-        for number, (name, steps) in enumerate(_UNOWNED.items()):
-            folder = Path(tmp) / f"reaction{number}"
-            outside = Path(tmp) / f"outside{number}"
-            outside.mkdir()
-            (outside / "sentinel.txt").write_text("keep\n")
-            _scans(folder, "x", "y")
-            _build(folder, outside, steps)
-            before, outside_before = _digest(folder), _digest(outside)
-            try:
-                pot_ranked.rebuild_view(folder, _generation("x", "y"))
-            except pot_ranked.RankError as exc:
-                check(f"{name}: refused, naming ts/", "ts/" in str(exc),
-                      f"{exc}")
-            else:
-                check(f"{name}: refused", False, "no error")
-            check(f"{name}: nothing changed, nothing outside touched, nothing "
-                  "deleted recursively",
-                  _digest(folder) == before and _digest(outside) == outside_before,
-                  f"{sorted(set(_digest(folder).items()) ^ set(before.items()))}")
-
-
-def test_rank_index_is_invalidated_before_link_mutation():
-    print("\n#430: an interrupted rebuild leaves no index, never yesterday's; "
-          "a retry completes a generation and repairs only its own output")
-    from chemchi.core import pot_ranked
-
-    faults = [
-        ("after the old index is removed", pot_ranked, "_remove_stale",
-         OSError(28, "no space")),
-        ("after the stale links are removed", pot_ranked, "_create_links",
-         OSError(28, "no space")),
-        ("after the new links are made", pot_ranked, "_install",
-         OSError(28, "no space")),
-        ("before the index is installed", os, "replace",
-         OSError(28, "no space")),
-    ]
-    for label, owner, name, error in faults:
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "reaction"
-            _scans(folder, "x", "y", "z")
-            pot_ranked.rebuild_view(folder, _generation("x", "y"))
-            scans = _digest(folder / "scans")
-            index = folder / "ts" / "index.json"
-            check(f"{label}: yesterday's generation is complete first",
-                  index.is_file() and os.readlink(folder / "ts" / "2")
-                  == "../scans/y")
-            with mock.patch.object(owner, name, side_effect=error):
-                try:
-                    pot_ranked.rebuild_view(folder, _generation("z", "x"))
-                except pot_ranked.RankError as exc:
-                    raised = "ts/" in str(exc)
-                else:
-                    raised = False
-            check(f"{label}: the failure is raised, naming ts/", raised)
-            check(f"{label}: there is no index, yesterday's included",
-                  not index.exists(),
-                  f"{sorted(path.name for path in (folder / 'ts').iterdir())}")
-            pot_ranked.rebuild_view(folder, _generation("z", "x"))
-            links = {path.name: os.readlink(path)
-                     for path in (folder / "ts").iterdir() if path.is_symlink()}
-            check(f"{label}: the retry installs the complete generation and "
-                  "leaves no managed leftover",
-                  json.loads(index.read_text()) == _generation("z", "x")
-                  and links == {"1": "../scans/z", "2": "../scans/x"}
-                  and sorted(path.name for path in (folder / "ts").iterdir())
-                  == ["1", "2", "index.json"]
-                  and _digest(folder / "scans") == scans, f"{links}")
-
-
-def test_rank_view_rebuilds_on_every_table_write():
-    print("\n#430: planning, a second plan, a finished TS run and an "
-          "interrupted one each rewrite the view with the table")
-    import shutil
-    from chemchi.core import pot_step_route as exroute
-    from support.fixtures import (_route_env, _route_folder, _route_plan_run,
-                                  _route_ts, _explore_entry, bench_pair_at)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
-        pair = bench_pair_atoms
-        # Two First-step saddles far below anything a stand-in run records.
-        for scan, height in (("p1-0-5", -2.0e6), ("p1-0-6", -1.0e6)):
-            _route_saddle(folder, scan, pair(2.10), pair(1.40), height=height)
-        wanted = ["../scans/p1-0-5", "../scans/p1-0-6"]
-
-        def view_links():
-            ts = folder / "ts"
-            return [os.readlink(ts / name) for name in ("1", "2")
-                    if (ts / name).is_symlink()]
-
-        def reset():
-            shutil.rmtree(folder / "ts", ignore_errors=True)
-
-        reset()
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = _route_plan_run(root, folder, standins, xtb)
-        check("--plan writes the view with the table",
-              code == 0 and view_links() == wanted
-              and (folder / "ts" / "index.json").is_file(),
-              f"{code} {view_links()} {(out + err)[-300:]}")
-        reset()
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = _route_plan_run(root, folder, standins, xtb)
-        check("a second --plan re-renders the table and the view",
-              code == 0 and view_links() == wanted, f"{code} {view_links()} "
-              f"{(out + err)[-300:]}")
-        reset()
-        finished = {"notes": [], "guesses": 0, "scans": 0}
-        with _route_env(root, folder, root / "prepared"), \
-                mock.patch.object(exroute, "run_route", return_value=finished):
-            code, out, err = _route_ts(root, folder, standins, xtb)
-        check("a finished --ts rewrites the view",
-              code == 0 and view_links() == wanted,
-              f"{code} {view_links()} {(out + err)[-300:]}")
-        reset()
-        with _route_env(root, folder, root / "prepared"), \
-                mock.patch.object(exroute, "run_route",
-                                  side_effect=KeyboardInterrupt):
-            code, out, err = _route_ts(root, folder, standins, xtb)
-        check("an interrupted --ts rewrites the view and exits 130",
-              code == 130 and view_links() == wanted,
-              f"{code} {view_links()} {(out + err)[-300:]}")
-
-
-def test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt():
-    print("\n#430: a saddle the view cannot place is a named error raised after "
-          "reactions.md is written, and an interrupted --ts still exits 130")
+def test_an_unplaceable_saddle_still_keeps_the_interrupt():
+    print("\nan interrupted pot ts over a saddle the ranking cannot place "
+          "names the scan and still exits 130")
     from chemchi.core import pot_step_route as exroute
     from support.fixtures import (_route_env, _route_folder, _route_ts,
                                   _explore_entry, bench_pair_at)
@@ -644,27 +359,6 @@ def test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt():
     pair = bench_pair_atoms
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, document = _route_table_folder(root)
-        _route_saddle(folder, "p1-0-5", pair(2.10), pair(1.40),
-                      energy=-75.0, height=40.0)
-        (folder / "plan.json").write_text(json.dumps(_route_plan()))
-        _write_table(folder, document)
-        # A second saddle finishes; its IRC end then cannot be read.
-        _route_saddle(folder, "p9-0-5", pair(2.10), pair(1.40))
-        (folder / "scans" / "p9-0-5" / "irc" / "minF.xtbopt.xyz").unlink()
-        try:
-            _write_table(folder, document)
-        except Exception as exc:
-            raised = exc
-        else:
-            raised = None
-        table = (folder / "reactions.md").read_text()
-        check("the named error is raised and reactions.md lists the new saddle",
-              type(raised).__name__ == "RankError" and "p9-0-5" in str(raised)
-              and "p9-0-5" in table, f"{raised!r} {'p9-0-5' in table}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
         folder, _plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -675,70 +369,35 @@ def test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt():
                 mock.patch.object(exroute, "run_route",
                                   side_effect=KeyboardInterrupt):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        check("an interrupted --ts over an unplaceable saddle exits 130, names "
-              "the scan and writes the table",
-              code == 130 and "p9-0-5" in err
-              and "p9-0-5" in (folder / "reactions.md").read_text(),
-              f"{code} {(out + err)[-300:]}")
-        (folder / "scans" / "p9-0-5" / "saddle.json").unlink()
-        (folder / "ts").mkdir(exist_ok=True)
-        (folder / "ts" / "notes.txt").write_text("mine")
-        with _route_env(root, folder, root / "prepared"), \
-                mock.patch.object(exroute, "run_route",
-                                  side_effect=KeyboardInterrupt):
-            code, out, err = _route_ts(root, folder, standins, xtb)
-        check("an interrupted --ts over a foreign ts/ exits 130 and keeps the file",
-              code == 130 and "ts/" in err
-              and (folder / "ts" / "notes.txt").read_text() == "mine",
-              f"{code} {(out + err)[-300:]}")
+        check("an interrupted pot ts over an unplaceable saddle exits 130 and "
+              "names the scan",
+              code == 130 and "p9-0-5" in err, f"{code} {(out + err)[-300:]}")
 
 
-def test_status_computes_ranked_without_touching_the_view():
-    print("\n#430: --status builds `ranked` from the records, never from the "
-          "view, and writes nothing")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _ranked_folder(root)
-        records = _digest(folder / "scans")
-        code, status, err = _status(root, folder)
-        check("with no ts/ at all, ranked is the three First-step saddles by "
-              "height and ts/ is not created",
-              code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and not (folder / "ts").exists(), f"{code} {err[-200:]}")
-        _write_table(folder, document)
-        # A stale view: a different generation with a link of its own.
-        (folder / "ts" / "1").unlink()
-        (folder / "ts" / "1").symlink_to("../scans/p5-0-5")
-        (folder / "ts" / "index.json").write_text(json.dumps(
-            _generation("p5-0-5")))
-        stale = _digest(folder / "ts")
-        code, status, err = _status(root, folder)
-        check("a stale index and link change nothing: ranked is still the "
-              "records' and the view is byte for byte as it was",
-              code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and _digest(folder / "ts") == stale, f"{code} {err[-200:]}")
-        (folder / "ts" / "index.json").write_text("{corrupt")
-        corrupt = _digest(folder / "ts")
-        code, status, err = _status(root, folder)
-        check("a corrupt index is neither read nor repaired",
-              code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and _digest(folder / "ts") == corrupt, f"{code} {err[-200:]}")
-        check("the scan records are unchanged", _digest(folder / "scans") == records)
+def test_status_of_a_folder_with_no_saddle_ranks_nothing():
+    print("\na plan with no saddles, and a folder with no plan, rank nothing")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
         (folder / "plan.json").write_text(json.dumps(_route_plan()))
+        empty = {name: [] for name in ("later_step", "not_connected",
+                                       "unverified", "h_atom_lost",
+                                       "no_change", "no_height")}
         code, status, err = _status(root, folder)
-        check("a plan with no saddles has ranked: [] and no ts/",
-              code == 0 and status["ranked"] == [] and not (folder / "ts").exists(),
+        check("a plan with no saddles has ranked: [] and every unranked "
+              "array empty",
+              code == 0 and status["ranked"] == []
+              and status["unranked"] == empty,
               f"{code} {status and status.get('ranked')} {err[-200:]}")
         (folder / "plan.json").unlink()
         code, status, err = _status(root, folder)
-        check("an unplanned folder has ranked: []",
-              code == 0 and status["ranked"] == [], f"{code} {err[-200:]}")
+        check("an unplanned folder has ranked: [] and every unranked array "
+              "empty",
+              code == 0 and status["ranked"] == []
+              and status["unranked"] == empty, f"{code} {err[-200:]}")
 
 
-def test_one_molecule_gets_the_same_ranked_view():
+def test_one_molecule_ranks_from_the_pool_lowest_conformer():
     print("\n#430: a one-molecule exploration ranks by the height its table "
           "prints, from the pool's lowest conformer")
     import re
@@ -764,51 +423,19 @@ def test_one_molecule_gets_the_same_ranked_view():
             _route_saddle(folder, scan, rc, stretched,
                           energy=lowest + above,
                           height=above * 2625.4996394799)
-        document = json.loads((folder / "candidates.json").read_text())
-        _write_table(folder, document)
-        index = json.loads((folder / "ts" / "index.json").read_text())
+        code, index, err = _status(root, folder)
         expected = {"p1-0-2": 0.010 * 2625.4996394799,
                     "p1-0-1": 0.020 * 2625.4996394799}
-        check("the first step with the lower stored height is ts/1, and each "
+        check("the first step with the lower stored height is ts 1, and each "
               "height is the TS's energy above the pool's lowest conformer",
               [row["scan"] for row in index["ranked"]] == ["p1-0-2", "p1-0-1"]
               and all(abs(row["height_kj"] - expected[row["scan"]]) < 1e-9
-                      for row in index["ranked"])
-              and os.readlink(folder / "ts" / "1") == "../scans/p1-0-2",
-              f"{index['ranked']}")
-        table = (folder / "reactions.md").read_text()
-        check("the table prints the same heights and its ts column",
-              "+26.3" in table and "+52.5" in table
-              and "ts/1" in table and "ts/2" in table, table[-1500:])
-        code, status, err = _status(root, folder)
-        check("--status reports the same ranked rows",
-              code == 0 and [row["scan"] for row in status["ranked"]]
-              == ["p1-0-2", "p1-0-1"]
-              and status["ranked"] == index["ranked"], f"{code} {err[-200:]}")
-
-
-def test_discovery_lists_a_ranked_saddle_once():
-    print("\n#430: a ts/1 link to a scan folder holding a job never lists the "
-          "job a second time")
-    from chemchi.core import discovery
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        atoms = bench_pair_atoms(2.0)
-        bench_job(root / "reaction" / "scans" / "p1-0-6", "full",
-                  "! XTB OptTS", atoms)
-        ts = root / "reaction" / "ts"
-        ts.mkdir()
-        (ts / "1").symlink_to("../scans/p1-0-6")
-        (ts / "index.json").write_text("{}\n")
-        labels = [ref.label for ref in discovery.discover(root)]
-        check("discover lists the job once, under its scan folder",
-              labels == ["reaction/scans/p1-0-6/full"], f"{labels}")
-        listing = discovery.Listing(root)
-        listed = [ref.label for ref in listing.refresh()]
-        check("a Listing lists it once too, before and after a refresh",
-              listed == ["reaction/scans/p1-0-6/full"]
-              and [ref.label for ref in listing.refs()] == listed, f"{listed}")
+                      for row in index["ranked"]),
+              f"{code} {index and index['ranked']} {err[-200:]}")
+        code, out, err = _status_text(root, folder)
+        check("the text prints the same heights by rank",
+              code == 0 and "ts 1  p1-0-2  height +26.25 kJ/mol" in out
+              and "ts 2  p1-0-1  height +52.51 kJ/mol" in out, out[-1500:])
 
 
 SLOW_TESTS = []
@@ -817,14 +444,9 @@ TESTS = [
     "test_ts_one_is_the_lowest_first_step",
     "test_ranked_classes_take_the_first_that_applies",
     "test_rank_ties_break_by_barrier_then_energy_then_name",
-    "test_a_stale_rank_link_is_removed",
-    "test_rank_view_refuses_unowned_paths",
-    "test_rank_index_is_invalidated_before_link_mutation",
-    "test_rank_view_rebuilds_on_every_table_write",
-    "test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt",
-    "test_status_computes_ranked_without_touching_the_view",
-    "test_one_molecule_gets_the_same_ranked_view",
-    "test_discovery_lists_a_ranked_saddle_once",
+    "test_an_unplaceable_saddle_still_keeps_the_interrupt",
+    "test_status_of_a_folder_with_no_saddle_ranks_nothing",
+    "test_one_molecule_ranks_from_the_pool_lowest_conformer",
 ]
 
 BLACK_BOX_TESTS = []

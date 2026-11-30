@@ -1,6 +1,6 @@
 """A Reaction folder an older version planned: `--status` and `--ts` refuse
 its plan and name the plan to rerun, and `--plan` replaces it with grids and
-keeps the finished saddles, which `--status`, `ts/` and `reactions.md` then show."""
+keeps the finished saddles, which `--status` then shows."""
 import json
 import os
 import sys
@@ -94,17 +94,15 @@ def test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent():
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
         written = json.loads((folder / "plan.json").read_text())
-        index = json.loads((folder / "ts" / "index.json").read_text())
-        table = (folder / "reactions.md").read_text()
         check("--plan writes schema 8 grids and keeps the old scan folder",
               code == 0 and written["schema"] == 8 and "grids" in written
               and (folder / "scans" / "p0-3-7" / "saddle.json").is_file(),
               f"{code} {written.get('schema')} {(out + err)[-300:]}")
-        check("the ts index and reactions.md still list the old saddle",
-              [row["scan"] for row in index["ranked"]] == ["p0-3-7"]
-              and "p0-3-7" in table,
-              f"{index['ranked']}")
         code, document, err = _old_status(root, folder)
+        check("--status still ranks the old saddle",
+              code == 0 and [row["scan"] for row in
+                             (document or {}).get("ranked") or []]
+              == ["p0-3-7"], f"{code} {document and document.get('ranked')}")
         check("--status still lists it beside the grid plan",
               code == 0 and [row["scan"] for row in
                              (document or {}).get("saddles") or []]

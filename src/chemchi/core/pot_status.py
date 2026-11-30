@@ -1,5 +1,5 @@
-"""The exploration's status and rendering: the route table, the funnel, the
-status rows and the CREST facts they print.
+"""A step's status: the reactions its saddles show, the ranked saddles, the
+funnel, the status rows and the CREST facts `pot status` prints.
 """
 from __future__ import annotations
 
@@ -17,13 +17,12 @@ from . import pot_drivers as exdrivers
 from . import pot_ranked as exranked
 from .pot_drivers import SAME_DRIVERS
 from .pot_pools import pool_record, source_poses
-from .pot_shared import (ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS,
+from .pot_shared import (StatusRecordError, FAILURE_MARKERS,
                              end_matches_reference_energy, scan_folder_name)
 from .candidates import Candidates, as_candidates
 from .pot_document import Document
 from .pot_records import (FolderRecords, Plan, Reference, as_plan,
                               record_name, same_saddle, answer_ranks,
-                              read_answers,
                               read_folder_records, read_passes, read_plan,
                               read_reference, read_saddles, saddle_members)
 from .pot_records import (attempt_count, attempt_indices,
@@ -33,10 +32,8 @@ from .pot_shared import comment_energy
 from .pot_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, reactant_species, same_species
 
 def _plain(record: dict | Document) -> dict:
-    """A record as the plain mapping a table reads, or the mapping itself."""
+    """A record as a plain mapping, or the mapping itself."""
     return record.as_dict() if isinstance(record, Document) else record
-
-
 
 
 def route_marks(tree: Path | str, document: Candidates | dict, record: dict | Document,  # noqa: PLR0913
@@ -181,35 +178,9 @@ def _group_state(saddles: list) -> str | None:
         return "later"
     return "not connected"
 
-def _state_mark(state: str) -> str:
-    return "Later step" if state == "later" else "Not connected"
-
-def _linear_limit(document: Candidates | dict, saddles: list, ranks: dict,  # noqa: PLR0913
-                  members: dict, marks: dict, tree) -> str | None:
-    """The linear-interpolation Known limit when a planned Candidate still
-    has no saddle of its own after the fallback, or None when every planned
-    Candidate found one (or the route has not started)."""
-    if not any((Path(tree) / "scans").glob("*/scan/job.out")):
-        return None
-    saddles = [_plain(record) for record in saddles]
-    planned = {rank for rank in ranks.values() if rank is not None}
-    for record in saddles:
-        planned |= set(members.get(record.get("scan")) or ())
-    found = set()
-    for record in saddles:
-        if not record.get("verified"):
-            continue
-        if (marks.get(record.get("scan")) or {}).get("hit"):
-            found |= set(members.get(record.get("scan")) or ())
-    if not planned or planned <= found:
-        return None
-    return ("A linear scan interpolates every changed bond linearly, so "
-            "an asynchronous proton transfer can be missed; a Candidate "
-            "still without its own saddle after the fallback may be one.")
-
 def route_groups(tree: Path | str, document: Candidates | dict, saddles: list,
                  precomputed: dict | None = None) -> dict:
-    """The saddles split as the table shows them: reactions grouped by their
+    """The saddles split as the status counts them: reactions grouped by their
     condensed graph, unverified saddles, H atom lost, and no change.
     `precomputed` is a render's one marks read per saddle."""
     reactions: list = []
@@ -388,48 +359,10 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         "verified": sum(1 for record in saddles if record.get("verified")),
     }
 
-def _changes_words(changes: dict) -> str:
-    words = []
-    for kind, word in (("formed", "forms"), ("broken", "breaks")):
-        for first, second in changes.get(kind) or []:
-            words.append(f"{word} {first}\u2013{second}")
-    return " \u00b7 ".join(words) or "no bonds change"
-
-def _scan_kind(record: dict) -> str:
-    """A saddle's scan kind, from its record or, on an older record, its
-    folder name."""
-    kind = record.get("kind")
-    if kind:
-        return kind
-    name = record.get("scan") or ""
-    if "-proton-" in name:
-        return "proton-transfer"
-    if "-nested-" in name:
-        return "nested"
-    if "-all-" in name:
-        return "concerted"
-    return "one-bond"
-
-def route_index(tree: Path | str, document: Candidates | dict,
-                plan: Plan | dict | None, saddles: list) -> dict:
-    """The ranked index of the saddles a route table lists, read as
-    `read_status` reads them: the table writer numbers `ts` from it and
-    `rebuild_view` shows it."""
-    plain = [_plain(record) for record in saddles]
-    answers = read_answers(tree)
-    # A saddle's `hit` is not read: ranking needs only what its ends say.
-    marks = {record.get("scan"): route_marks(tree, document, record, answers,
-                                             set()) for record in plain}
-    stored = as_plan(plan)
-    planned = stored.grids if stored else []
-    return ranked_index(tree, document, plain, marks, (planned, answers))
-
-
 def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
                  marks: dict, known: tuple) -> dict:
     """The ranked index of a route's saddles, as `pot status` reports its
-    `ranked` and the table writer numbers `ts`: the same projection
-    over the same records, read from them and never from the view on disk.
+    `ranked` and the species summary numbers `ts`, read from the records.
     `known` is the plan's scans and the answers its Candidates gave them."""
     scans, answers = known
     plain = [_plain(record) for record in saddles]
@@ -445,12 +378,12 @@ def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
 def _folded_passes(saddles: list, passes: list) -> dict:
     """Each saddle's scan name mapped to the passes the merge folded into it,
     as `(scan name, pass record)`: a guess that is the same saddle as the
-    table row but whose own TS job the row does not show.
+    saddle's own record but whose TS job that record does not name.
 
     A pass names the saddle that absorbed it, so a pass within the rule's
     thresholds of two saddles is shown under the one the merge kept, not
     both. A record written before that field names the first saddle it
-    matches in the table's order, which is the merge's order within one run.
+    matches in the saddles' order, which is the merge's order within one run.
     """
     saddles = [_plain(saddle) for saddle in saddles]
     passes = [(name, _plain(record)) for name, record in passes]
@@ -467,198 +400,17 @@ def _folded_passes(saddles: list, passes: list) -> dict:
             found.setdefault(into, []).append((name, record))
     return found
 
-def _folded_lines(records: list, folded: dict) -> list:
-    """The non-table lines naming each folded TS and every imaginary mode it
-    found, so a merge hides no job and no mode."""
-    lines = []
-    for record in records:
-        kept = record.get("scan")
-        for name, pass_record in folded.get(kept) or ():
-            modes = ", ".join(f"{mode:.2f}" for mode in
-                              _plain(pass_record).get("imaginary_modes") or ())
-            lines.append(f"- `scans/{name}/full` merged into "
-                         f"`scans/{kept}/full` \u00b7 imaginary "
-                         f"{modes or 'none'} cm-1")
-    return lines
 
-def _saddle_rows(records: list, images: dict | None = None,
-                 ts: dict | None = None) -> list:
-    records = [_plain(record) for record in records]
-    lines = ["| saddle | scan | candidate | height (kJ/mol) | "
-             "IRC barrier (kJ/mol) | E(RC) (Eh) | E(PC) (Eh) | "
-             "imaginary (cm-1) | verified | reaction | ts |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
-    for record in records:
-        shown = (record.get("reaction") or {})
-        changes = shown.get("changes") or shown
-        modes = ", ".join(f"{mode:.2f}"
-                          for mode in record.get("imaginary_modes") or [])
-        state = record.get("state")
-        marks = []
-        if record.get("first_step"):
-            marks.append("first step")
-        elif state in ("later", "not connected"):
-            marks.append(_state_mark(state))
-        if record.get("same_graph"):
-            marks.append("same graph")
-        if record.get("hit"):
-            marks.append("hit")
-        reaction = _changes_words(changes)
-        if marks:
-            reaction += " (" + ", ".join(marks) + ")"
-        candidate = record.get("candidate", record.get("answer"))
-        shown_candidate = f"c{candidate}" if candidate is not None else "\u2014"
-        if images is not None and candidate in images:
-            shown_candidate += (f" (symmetry image of "
-                                f"c{images[candidate]})")
-        lines.append(
-            f"| {record.get('job')} | {_scan_kind(record)} | "
-            f"{shown_candidate} | "
-            f"{'' if state in ('later', 'not connected') else _number(record.get('height_kj'), '+')} | "
-            f"{_number(record.get('barrier_kj'), '+')} | "
-            f"{_number(record.get('rc_energy_eh'))} | "
-            f"{_number(record.get('pc_energy_eh'))} | {modes} | "
-            f"{'yes' if record.get('verified') else 'no'} | {reaction} | "
-            f"{_ts_cell(record, ts)} |")
-    return lines
+def merged_passes(saddles: list, passes: list) -> list:
+    """Every pass the merge folded into a kept saddle, as `pot status`
+    reports it: its grid, the saddle it went into, its own TS job and every
+    imaginary mode it found, so a merge hides no job and no mode."""
+    return [{"scan": name, "into": kept, "job": f"scans/{name}/full",
+             "imaginary_modes": list(_plain(record).get("imaginary_modes")
+                                     or [])}
+            for kept, found in _folded_passes(saddles, passes).items()
+            for name, record in found]
 
-
-def _ts_cell(record: dict, ts: dict | None) -> str:
-    """A saddle's `ts` cell: `ts/N` when it is ranked, blank otherwise."""
-    number = (ts or {}).get(record.get("scan"))
-    return "" if number is None else f"ts/{number}"
-
-def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
-                       plan: Plan | dict | None, saddles: list,
-                       notes: list | None = None,
-                       tree: Path | str | None = None,
-                       index: dict | None = None) -> str:
-    """`reactions.md` for the route: the funnel, every reaction its saddles'
-    IRCs show, the unverified, H-atom-lost and no-change saddles, and the
-    route's known limits. With the ranked `index` (`route_index`) each ranked
-    saddle's `ts` cell and its reaction's heading carry its number."""
-    document = as_candidates(document)
-    stored = as_plan(plan)
-    tree = Path(tree or ".")
-    images: dict = {}
-    if len(document.partners or []) == 1:
-        from ..build import enumeration
-        images = enumeration.symmetry_images(document)
-    scans = stored.grids if stored else []
-    names = {scan_folder_name(scan) for scan in scans}
-    recorded = (_plain(record).get("scan") for record in saddles)
-    names |= {name for name in recorded if isinstance(name, str)}
-    answers = read_answers(tree)
-    saddle_scans = [{"scan": _plain(record).get("scan"),
-                     "answer": _plain(record).get("answer")} for record in saddles]
-    ranks = answer_ranks(document, [*scans, *saddle_scans], answers)
-    saddles = [{**_plain(record), "candidate": ranks.get(_plain(record).get("scan"))}
-               for record in saddles]
-    passes = read_passes(tree)
-    members = saddle_members(document, saddles, answers, passes)
-    folded = _folded_passes(saddles, passes)
-    marks = {record.get("scan"): route_marks(
-                 tree, document, record, answers,
-                 members.get(record.get("scan")))
-             for record in saddles}
-    ts = {row["scan"]: row["ts"] for row in (index or {}).get("ranked", [])}
-    groups = route_groups(tree, document, saddles, precomputed=marks)
-    linear_limit = _linear_limit(document, saddles, ranks, members, marks, tree)
-    funnel = route_funnel(tree, document, stored, saddles=saddles)
-    lines = ["# The exploration route", ""]
-    lines += [f"Candidates {funnel['candidates']} \u2192 coordinates "
-              f"{funnel['coordinates']} \u2192 grids {funnel['grids']} "
-              f"\u2192 guesses under the ceiling {funnel['under_ceiling']} "
-              f"\u2192 OptTS {funnel['gate_passed']} \u2192 IRC saddles "
-              f"{funnel['saddles']} \u2192 verified {funnel['verified']}", ""]
-    lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC) from the "
-              "xtb-minimised ends, and a First step's height is E(TS) \u2212 "
-              "E(separated partners); a Later step and a Not connected saddle "
-              "print their IRC-local barrier alone. \u0394G\u2021 appears only "
-              "if an ORCA Opt Freq ran.",
-              "", "## Reactions", ""]
-    started = any((tree / "scans").glob("*/scan/job.out"))
-    if not groups["reactions"]:
-        if scans and not started and not saddles:
-            lines += ["No scan has run yet. Run `chemchi pot ts FOLDER` "
-                      "to start the planned scans.", ""]
-        else:
-            lines += ["No reaction was found.", ""]
-    for position, group in enumerate(groups["reactions"], 1):
-        height = min((record.get("height_kj") for record in group["saddles"]
-                      if record.get("height_kj") is not None), default=None)
-        heading = f"### {position}. {_changes_words(group['reaction']['changes'])}"
-        state = group.get("state")
-        if group["first_step"]:
-            if height is not None:
-                heading += f" \u00b7 {_number(height, '+')} kJ/mol"
-            heading += " \u00b7 first step"
-        elif state in ("later", "not connected"):
-            # A step between two minima carries no partners-relative height:
-            # its IRC-local barrier is its only barrier.
-            barrier = min((record.get("barrier_kj")
-                           for record in group["saddles"]
-                           if record.get("barrier_kj") is not None),
-                          default=None)
-            if barrier is not None:
-                heading += (f" \u00b7 IRC-local {_number(barrier, '+')} kJ/mol")
-            heading += " \u00b7 " + _state_mark(state)
-        else:
-            if height is not None:
-                heading += f" \u00b7 {_number(height, '+')} kJ/mol"
-        if group["same_graph"]:
-            heading += " \u00b7 same graph"
-        heading += " \u00b7 hit" if group["hit"] else " \u00b7 not the set's reaction"
-        lowest = min((ts[record["scan"]] for record in group["saddles"]
-                      if record.get("scan") in ts), default=None)
-        if lowest is not None:
-            heading += f" \u00b7 ts/{lowest}"
-        lines += [heading, ""]
-        lines += _saddle_rows(group["saddles"], images, ts)
-        lines += _folded_lines(group["saddles"], folded)
-        lines.append("")
-    if groups["unverified"]:
-        lines += ["## Unverified saddles (--no-irc)", "",
-                  "These ran both OptTS stages and stopped at the merge; no "
-                  "IRC read their reactions.", ""]
-        lines += _saddle_rows(groups["unverified"], images, ts)
-        lines += _folded_lines(groups["unverified"], folded)
-        lines.append("")
-    if groups["h_lost"]:
-        lines += ["## H atom lost", "",
-                  "These saddles' IRC ends hold a lone hydrogen, so they are "
-                  "left out of the reactions.", ""]
-        lines += _saddle_rows(groups["h_lost"], images, ts)
-        lines += _folded_lines(groups["h_lost"], folded)
-        lines.append("")
-    if groups["no_change"]:
-        lines += ["## No change of bonds", ""]
-        lines += _saddle_rows(groups["no_change"], images, ts)
-        lines += _folded_lines(groups["no_change"], folded)
-        lines.append("")
-    if saddles:
-        lines += ["## Seed set", "",
-                  "Each distinct saddle's TS and minimised IRC ends.", ""]
-        for record in saddles:
-            scan = record.get("scan") or ""
-            ends = record.get("ends") or {}
-            if ends.get("rc") and ends.get("pc"):
-                end_text = f"`{ends['rc']}.xyz`, `{ends['pc']}.xyz`"
-            else:
-                end_text = "no IRC"
-            lines.append(f"- `{scan}`: {_scan_kind(record)} \u00b7 TS "
-                         f"`{record.get('job')}` \u00b7 ends {end_text}")
-        lines.append("")
-    lines += ["## Known limits", ""]
-    if linear_limit is not None:
-        lines.append(f"- {linear_limit}")
-    lines += [f"- {limit}" for limit in ROUTE_LIMITS]
-    lines.append("")
-    for note in notes or []:
-        lines.append(f"Note: {note}")
-    if notes:
-        lines.append("")
-    return "\n".join(lines)
 
 def crest_lowest(reader: chain.Reader, job: str):
     """A CREST job's lowest conformer energy, read from the run's own
@@ -776,11 +528,6 @@ def _status_crest(tree, plan: Plan | dict, strict: bool = False) -> dict:
                                    record.get("state") or "reused",
                                    record.get("floor"), strict=strict)
     return fresh
-
-def _number(value, sign: str = "") -> str:
-    if value is None:
-        return "\u2014"
-    return f"{value:{sign}.1f}"
 
 def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0913
                   saddles: list | None = None,
@@ -1068,6 +815,8 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
         "kept": len(document.candidates), "pushed": 0, "reached": 0,
         "searched": 0, "ts": 0,
         "reactions": 0, "neb": 0, "notes": [], "ranked": [],
+        "unranked": {name: [] for name, _kind in exranked.EXCLUDED},
+        "merged": [],
     }
     plan, answers, saddles = records.plan, records.answers, records.saddles
     # A record that does not parse is refused with or without a plan.
@@ -1086,8 +835,11 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
                  tree, document, record, answers,
                  members.get(record.scan))
              for record in saddles}
-    counts["ranked"] = ranked_index(tree, document, saddles, marks,
-                                    (all_scans, answers))["ranked"]
+    index = ranked_index(tree, document, saddles, marks, (all_scans, answers))
+    counts["ranked"] = index["ranked"]
+    counts["unranked"] = {name: index[name]
+                          for name, _kind in exranked.EXCLUDED}
+    counts["merged"] = merged_passes(saddles, passes)
     _route_counts(tree, document, counts, saddles=saddles, marks=marks,
                   plan=plan)
     counts["crest"] = _status_crest(tree, plan, strict=strict)

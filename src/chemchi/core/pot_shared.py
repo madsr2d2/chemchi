@@ -218,21 +218,6 @@ ROUTE_ENERGY = 0.4      # kJ/mol, the merge's energy
 
 ROUTE_FREQUENCY = 5.0   # cm-1, the merge's lowest imaginary mode
 
-ROUTE_LIMITS = (
-    "A reaction forming three bonds has no set. R76 and R82 are missed, at "
-    "unknown height. R80 and R81 are not found by this route either, and R101 "
-    "has a set but is not reached from the partners.",
-    "+150 is an xtb height for choosing what to look at, not a chemical "
-    "barrier.",
-    "A clean result means not found in this search, not ruled out.",
-    "Charged Candidates are planned like neutral ones; the published "
-    "measurements are on neutral singlets.",
-    "The conformer search takes hours on a large partner, and the "
-    "10-conformer default is chosen for cost, not proven.",
-    "A reused ensemble is only what that search found: its conformer count "
-    "and energy window are the search's, not a promise about the whole "
-    "conformational space.",
-)
 
 
 
