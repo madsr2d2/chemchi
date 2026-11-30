@@ -22,13 +22,13 @@ from functools import cached_property
 from pathlib import Path
 
 from . import cresttoml
-from . import explore_network as exnetwork
-from . import explore_records as exrecords
-from . import explore_species as exspecies
+from . import pot_network as exnetwork
+from . import pot_records as exrecords
+from . import pot_species as exspecies
 from . import geometry, orca_input, selection
 from . import pot_manifest as pmanifest
-from .explore_folder import ReactionFolder
-from .explore_shared import REFERENCE_LEVEL, StatusRecordError
+from .pot_folder import ReactionFolder
+from .pot_shared import REFERENCE_LEVEL, StatusRecordError
 from .pot_manifest import STATE_JOB_KINDS, Member, PotError, PotManifest, PrepEdge
 
 _ENERGY_RE = re.compile(r"(?:energy:\s*|^\s*)(-?\d+\.\d+)", re.IGNORECASE)

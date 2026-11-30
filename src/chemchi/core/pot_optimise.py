@@ -11,8 +11,8 @@ import tempfile
 from pathlib import Path
 from typing import Protocol
 
-from . import explore_pools as expools
-from .explore_shared import ExploreError
+from . import pot_pools as expools
+from .pot_shared import PotStepError
 from .geometry import read_xyz
 
 
@@ -97,7 +97,7 @@ def partner_forms(item: dict, chemistry: _Forms) -> list:
     open, and the partner's energy is measured from the lowest that holds."""
     smiles = item.get("smiles")
     if not smiles:
-        raise ExploreError(f"partner {item['label']} has no SMILES on its lineage: "
+        raise PotStepError(f"partner {item['label']} has no SMILES on its lineage: "
                          "the partner cannot be optimised")
     # A partner goes to xtb at the charge and unpaired electrons its SMILES
     # states: an anion optimised neutral shifts every barrier of the pair.
@@ -110,6 +110,6 @@ def partner_forms(item: dict, chemistry: _Forms) -> list:
     else:
         forms = []
     if not forms:
-        raise ExploreError(f"partner {item['label']} ({smiles}) could not be embedded: "
+        raise PotStepError(f"partner {item['label']} ({smiles}) could not be embedded: "
                          "the reference cannot optimise it")
     return forms

@@ -1,6 +1,6 @@
 """Charge-separation filter, stabilised heteroatom zwitterions and gas-phase
-gating (`core.candidates`, `build.enumeration`, `core.explore_drivers`,
-`core.explore_priority`)."""
+gating (`core.candidates`, `build.enumeration`, `core.pot_drivers`,
+`core.pot_priority`)."""
 import os
 import sys
 
@@ -9,8 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from support.runner import FAILURES, check, run_script
 
 from chemchi.build import enumeration
-from chemchi.core import explore_drivers as exdrivers
-from chemchi.core import explore_priority as expriority
+from chemchi.core import pot_drivers as exdrivers
+from chemchi.core import pot_priority as expriority
 from chemchi.core.candidates import (
     as_candidates,
     candidate_needs_solvent,

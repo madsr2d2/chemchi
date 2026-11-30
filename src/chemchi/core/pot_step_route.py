@@ -1,6 +1,6 @@
 """The exploration's route: the inputs a scan, a TS and an IRC job need,
 the route runner, and `run_ts`, the TS tier that plans first when it must,
-runs the route and rewrites `explore.md` when it ends.
+runs the route and rewrites `reactions.md` when it ends.
 """
 from __future__ import annotations
 
@@ -21,29 +21,29 @@ from . import chain, orca_input
 from .geometry import bonds, read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
-from . import explore_records as exrecords
-from . import explore_shared as shared
-from .explore_shared import (CoreBudget, ExploreError, INTERRUPTED,
+from . import pot_records as exrecords
+from . import pot_shared as shared
+from .pot_shared import (CoreBudget, PotStepError, INTERRUPTED,
                              PLAN_SCHEMA, USAGE, child_env, comment_energy,
                              end_matches_reference_energy, scan_xyz,
                              stage_resources)
-from . import explore_aligned as explaligned
-from . import explore_grid
-from .explore_folder import ReactionFolder, write_on_stop
-from .explore_plan import route_arm, route_binaries, run_plan
-from .explore_pools import source_poses
-from .explore_quality import irc_short
+from . import pot_aligned as explaligned
+from . import pot_grid
+from .pot_folder import ReactionFolder, write_on_stop
+from .pot_plan import route_arm, route_binaries, run_plan
+from .pot_pools import source_poses
+from .pot_quality import irc_short
 from .candidates import Candidates, as_candidates
-from .explore_records import (ATTEMPT_PARTS, Answer, Pass, Plan, Reference,
+from .pot_records import (ATTEMPT_PARTS, Answer, Pass, Plan, Reference,
                               as_plan, attempt_indices, has_standard_attempt,
                               kept_sets, read_reference,
                               read_saddles, route_grid_entries, same_saddle,
                               saddle_path, write_answer, write_pass,
                               write_saddle)
-from .explore_runtime import (Arm, ExploreRequest, clear_route_stopped, cores,
+from .pot_runtime import (Arm, PotStepRequest, clear_route_stopped, cores,
                               folder_lock, normal_termination, pair_charge_mult,
                               signal_handlers, stop_jobs, write_route_stopped)
-from .explore_species import (graph_mapping, reactant_species,
+from .pot_species import (graph_mapping, reactant_species,
                               reaction_between, record_reaction, same_species)
 
 
@@ -57,7 +57,7 @@ def _route_scan_paths(tree: Path | str, grid: dict) -> Path:
 # rest being paths that ran on into further chemistry.
 IRC_MAX_ITER = 10
 
-# An IRC that barely leaves the TS (`explore_quality.irc_short`) runs once
+# An IRC that barely leaves the TS (`pot_quality.irc_short`) runs once
 # more with these: ORCA's default gradient thresholds stop it on flat
 # GFN2-xTB surfaces, and these connected the short saddles they were measured
 # on. Reaching the step cap is no reason to retry. The first run steps aside
@@ -102,7 +102,7 @@ def axis_scan_input(axis: dict, atoms: list, points: int,
     and its donor bond, as one `mode=concerted` scan. Each held pair follows,
     fixed at its value in A, or `auto` when the row starts from the pose."""
     lines = ["$constrain", "  force constant=1.0"]
-    for first, second in explore_grid.axis_pairs(axis):
+    for first, second in pot_grid.axis_pairs(axis):
         lines.append(f"  distance: {first + 1}, {second + 1}, auto")
     for pair in held or []:
         first, second = pair["atoms"]
@@ -114,11 +114,11 @@ def axis_scan_input(axis: dict, atoms: list, points: int,
     lines.append("$scan")
     if axis.get("donor"):
         lines.append("  mode=concerted")
-    ends = [(explore_grid.axis_value(axis, 0),
-             explore_grid.axis_value(axis, points - 1))]
+    ends = [(pot_grid.axis_value(axis, 0),
+             pot_grid.axis_value(axis, points - 1))]
     if axis.get("donor"):
-        ends.append((explore_grid.donor_value(axis, 0),
-                     explore_grid.donor_value(axis, points - 1)))
+        ends.append((pot_grid.donor_value(axis, 0),
+                     pot_grid.donor_value(axis, points - 1)))
     for number, (begin, end) in enumerate(ends, 1):
         lines.append(f"  {number}: {begin:.6f}, {end:.6f}, {points}")
     lines.append("$end")
@@ -130,7 +130,7 @@ def _held_pairs(axis: dict, frame: list | None) -> list:
     return [{"atoms": pair,
              "value": None if frame is None
              else math.dist(frame[pair[0]][1:], frame[pair[1]][1:])}
-            for pair in explore_grid.axis_pairs(axis)]
+            for pair in pot_grid.axis_pairs(axis)]
 
 def _scan_command(xtb: Path, solvent: str | None, charge: int, mult: int) -> list:
     """The command a grid's axis runs: xtb on the pose with its own input."""
@@ -341,7 +341,7 @@ class _RouteRun:
         self.document = as_candidates(inputs.document)
         plan = as_plan(inputs.plan)
         if plan is None:  # a route reads a plan its caller replanned first
-            raise ExploreError("pot ts: the plan could not be written")
+            raise PotStepError("pot ts: the plan could not be written")
         self.plan = plan
         self.binaries = inputs.binaries
         self.cores = inputs.cores
@@ -592,7 +592,7 @@ class _RouteRun:
         source = (self.plan.pool or {}).get("source")
         if isinstance(source, str):
             for pose in source_poses(self.tree, source):
-                found[explore_grid.pose_start(pose.index)] = _Begin(
+                found[pot_grid.pose_start(pose.index)] = _Begin(
                     pose.atoms, pose.label)
         for entry in self.plan.aligned or []:
             atoms = explaligned.read_start_atoms(self.tree, entry["name"])
@@ -623,7 +623,7 @@ class _RouteRun:
         for path in inputs:
             nprocs = _preserved_threads(path)
             if nprocs is not None and nprocs > self.cores:
-                raise ExploreError(
+                raise PotStepError(
                     f"pot ts: {path} requests {nprocs} threads, "
                     f"exceeding --cores {self.cores}; rerun with --cores "
                     f"{nprocs} or in a fresh folder")
@@ -970,9 +970,9 @@ class _RouteRun:
         name = grid["folder"]
         elements = [atom[0] for atom in pose.atoms]
         cutoff = (None if self.plan.ceiling is None
-                  else self.plan.ceiling + explore_grid.GUESS_MARGIN)
+                  else self.plan.ceiling + pot_grid.GUESS_MARGIN)
         e_stop = (None if cutoff is None or self.reference is None
-                  else cutoff + explore_grid.E_STOP_MARGIN)
+                  else cutoff + pot_grid.E_STOP_MARGIN)
 
         def above(energy):
             barrier = _scan_barrier_kj(energy, self.reference)
@@ -987,7 +987,7 @@ class _RouteRun:
         outer_energies = self._energies(outer_profile, outer["points"])
         extra_meta: dict = {}
         if (inner is not None and failure is None
-                and explore_grid.should_use_coarse(axes)):
+                and pot_grid.should_use_coarse(axes)):
             ctx = {"folder": folder, "pose": pose, "outer": outer,
                    "outer_profile": outer_profile,
                    "outer_energies": outer_energies, "above": above}
@@ -1022,16 +1022,16 @@ class _RouteRun:
                 return None
             computed, not_computed = self._count_points(matrix)
             product = (set() if failure is not None else
-                       set(explore_grid.product_region(axes, geometries, elements)))
+                       set(pot_grid.product_region(axes, geometries, elements)))
             recorded = self._record_guesses(
-                explore_grid.guesses(
+                pot_grid.guesses(
                     matrix, product, above=self._over_ceiling_fn(cutoff)),
                 geometries, cutoff, folder)
         first = recorded[0] if recorded else None
         document = {
             "schema": 1, "name": name, "start": grid["start"],
             "drivers": grid["drivers"],
-            "axes": [explore_grid.axis_record(axis) for axis in axes],
+            "axes": [pot_grid.axis_record(axis) for axis in axes],
             "e_stop": e_stop, "rows": rows,
             "computed": computed, "not_computed": not_computed,
             "guess": None if first is None else list(first["point"]),
@@ -1085,16 +1085,16 @@ class _RouteRun:
         elements = [atom[0] for atom in ctx["pose"].atoms]
         over = self._over_ceiling_fn(cutoff)
 
-        c_rows = explore_grid.coarse_indices(outer["points"])
-        c_inner = explore_grid.coarse_axis(inner)
+        c_rows = pot_grid.coarse_indices(outer["points"])
+        c_inner = pot_grid.coarse_axis(inner)
         c_matrix, c_geoms, c_failure = self._run_selected_rows(
             ctx, c_rows, c_inner, "coarse-row")
         if self.stop.is_set():
             return None
-        coarse_axes = [explore_grid.coarse_axis(outer), c_inner]
+        coarse_axes = [pot_grid.coarse_axis(outer), c_inner]
         c_product = (set() if c_failure is not None else
-                     set(explore_grid.product_region(coarse_axes, c_geoms, elements)))
-        c_found = explore_grid.guesses(c_matrix, c_product, above=over)
+                     set(pot_grid.product_region(coarse_axes, c_geoms, elements)))
+        c_found = pot_grid.guesses(c_matrix, c_product, above=over)
         viable = [g for g in c_found if not g["above_ceiling"]]
         c_comp, _ = self._count_points(c_matrix)
         full_total = outer["points"] * inner["points"]
@@ -1108,7 +1108,7 @@ class _RouteRun:
                     c_failure, {"coarse_to_fine": True, "coarse_rows": c_rows,
                                 "refined_rows": []})
 
-        fine_rows = explore_grid.refinement_rows(
+        fine_rows = pot_grid.refinement_rows(
             c_rows, [g["point"][0] for g in viable], outer["points"])
         f_matrix, f_geoms, f_failure = self._run_selected_rows(
             ctx, fine_rows, inner, "row")
@@ -1120,10 +1120,10 @@ class _RouteRun:
             full_matrix[r] = f_matrix[pos]
             full_geoms[r] = f_geoms[pos]
         full_prod = (set() if f_failure is not None else
-                     set(explore_grid.product_region(axes, full_geoms, elements)))
+                     set(pot_grid.product_region(axes, full_geoms, elements)))
         row_pos = {r: pos for pos, r in enumerate(fine_rows)}
         sub_prod = {(row_pos[r], c) for r, c in full_prod if r in row_pos}
-        refined = explore_grid.refined_guesses(
+        refined = pot_grid.refined_guesses(
             f_matrix, sub_prod, (fine_rows, outer["points"]), above=over)
         recorded = (self._record_guesses(refined, full_geoms, cutoff, folder)
                     if refined
@@ -1257,7 +1257,7 @@ class _RouteRun:
         if guesses[0].get("above_ceiling"):
             self.notes.append(f"{name}: the guess's barrier {barrier:.1f} "
                               f"kJ/mol is above the ceiling {self.plan.ceiling:g} "
-                              f"plus the guess margin {explore_grid.GUESS_MARGIN:g}; "
+                              f"plus the guess margin {pot_grid.GUESS_MARGIN:g}; "
                               "no OptTS")
             return False
         return True
@@ -1851,11 +1851,11 @@ def _route_needs_crest(document: Candidates | dict, plan: Plan | None) -> bool:
                for name, source in sources.items())
 
 
-def _route_tier(options: ExploreRequest, document: Candidates | dict,
+def _route_tier(options: PotStepRequest, document: Candidates | dict,
                 plan: Plan) -> tuple:
     """The route's TS tier: every planned scan, each guess's two OptTS
     stages, the gate, the merge and one IRC per distinct saddle.
-    A SIGTERM during the tier still writes `explore.md` from what finished,
+    A SIGTERM during the tier still writes `reactions.md` from what finished,
     then the command exits through the interrupt."""
     folder = Path(options.folder)
     binaries = route_binaries(options, crest=_route_needs_crest(document, plan))
@@ -1888,7 +1888,7 @@ def _route_tier(options: ExploreRequest, document: Candidates | dict,
     verified = sum(1 for saddle in saddles if saddle.get("verified"))
     lines = [f"ts: {len(saddles)} saddles \u00b7 {guesses} TS guesses "
              f"\u00b7 {scans} grids",
-             f"verified: {verified} \u00b7 wrote {folder / 'explore.md'}"]
+             f"verified: {verified} \u00b7 wrote {folder / 'reactions.md'}"]
     lines += [f"note: {note}" for note in notes]
     extra: dict = {"scans": scans, "guesses": guesses,
                    "saddles": saddles, "verified": verified, "notes": notes}
@@ -1897,7 +1897,7 @@ def _route_tier(options: ExploreRequest, document: Candidates | dict,
     return lines, extra
 
 
-def _needs_plan(options: ExploreRequest, plan: Plan | None) -> bool:
+def _needs_plan(options: PotStepRequest, plan: Plan | None) -> bool:
     """Whether `pot ts` plans before it searches: the folder holds no plan
     this chemchi reads, an older plan schema, or a flag that changes the
     plan was given."""
@@ -1912,7 +1912,7 @@ def _needs_plan(options: ExploreRequest, plan: Plan | None) -> bool:
             or options.crest_ok is not None)
 
 
-def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:
+def run_ts(options: PotStepRequest, document: Candidates | dict, path: Path) -> tuple:
     """The route's TS tier. It plans first when the folder holds no current
     plan or a flag changes the plan, and shows the planning tier's lines with
     the route's; a plan that stops (a conformer search that waits for consent
@@ -1927,7 +1927,7 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
             return plan_lines, plan_extra
         plan = exrecords.read_plan(folder)
     if plan is None:
-        raise ExploreError("pot ts: the plan could not be written")
+        raise PotStepError("pot ts: the plan could not be written")
     lines, extra = _route_tier(options, document, plan)
     # A pot ts that plans carries the plan's notes and grids in its JSON.
     extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]

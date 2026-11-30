@@ -1,10 +1,10 @@
 """A Reaction folder read once: its plan, reference, answers, saddles and
 passes, and the projections a tier or a reader takes from them -- the status
 `pot status` prints, the species summary `pot species` and a campaign read,
-and the `explore.md` table a tier writes when it ends.
+and the `reactions.md` table a tier writes when it ends.
 
 Before a tier runs, `check_ready` refuses a folder it cannot read, as one
-`ExploreError`: a set file or a record of another schema.
+`PotStepError`: a set file or a record of another schema.
 """
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ from functools import cached_property
 from pathlib import Path
 
 from . import bondset, candidates
-from . import explore_network as exnetwork
-from . import explore_ranked as exranked
-from . import explore_records as exrecords
-from . import explore_status as exstatus
-from .explore_pools import pool_line
-from .explore_shared import ExploreError
+from . import pot_network as exnetwork
+from . import pot_ranked as exranked
+from . import pot_records as exrecords
+from . import pot_status as exstatus
+from .pot_pools import pool_line
+from .pot_shared import PotStepError
 
 # The tiers that only read a folder: they refuse a plan an older chemchi
 # wrote, which a writing tier replans over.
@@ -35,11 +35,11 @@ def check_ready(folder: Path | str, tier: str) -> None:
     try:
         exrecords.refuse_unknown_sets(folder)
     except bondset.SetFileError as exc:
-        raise ExploreError(str(exc)) from None
+        raise PotStepError(str(exc)) from None
     problem = exrecords.unsupported_tree(folder,
                                          plan_older_ok=tier not in READ_TIERS)
     if problem is not None:
-        raise ExploreError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")
+        raise PotStepError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")
 
 
 @dataclass(frozen=True)
@@ -136,14 +136,14 @@ class ReactionFolder:
             (records.plan.grids or [], records.answers))
 
     def write_summary(self, notes: list | tuple = ()) -> list:
-        """Write `explore.md` from what the folder holds, and return its
+        """Write `reactions.md` from what the folder holds, and return its
         saddles. A route folder's table is the route's, written from finished
         saddle records, never from a job that had not finished, and the ranked
         view and `species.json` are rebuilt beside it; before a plan the
         Candidates count is all there is."""
         records = self.records
         if records.plan is None:
-            (self.tree / "explore.md").write_text(
+            (self.tree / "reactions.md").write_text(
                 "# The exploration route\n\n"
                 f"Candidates {len(self.document.candidates)}\n\n"
                 "No plan exists yet. Run `chemchi pot ts FOLDER --plan-only "
@@ -158,7 +158,7 @@ class ReactionFolder:
                 self.tree, self.document, records.plan, records.saddles)
         except exranked.RankError as error:
             index, failure = None, error
-        (self.tree / "explore.md").write_text(exstatus.render_route_table(
+        (self.tree / "reactions.md").write_text(exstatus.render_route_table(
             self.document, records.plan, records.saddles, notes=list(notes),
             tree=self.tree, index=index))
         if index is None:

@@ -75,7 +75,7 @@ def _dump_reference(folder, energy_eh=-20.0, solvent=None, level="GFN2-xTB",
 
 def test_canonical_species_id_invariance_and_separation():
     print("\nspecies_id: invariant to atom/fragment order, separates isomers/charge/mult")
-    from chemchi.core import explore_species as exspecies
+    from chemchi.core import pot_species as exspecies
     from chemchi.core.geometry import bonds
 
     ethanol = _embed_smiles("CCO")
@@ -128,8 +128,8 @@ def test_canonical_species_id_invariance_and_separation():
 
 def test_species_summary_builds_minimax_and_filters_artifacts():
     print("\nspecies.json: minimax heights across 2 steps, orientation, and artifact filtering")
-    from chemchi.core import explore_network as exnetwork
-    from chemchi.core.explore_folder import ReactionFolder
+    from chemchi.core import pot_network as exnetwork
+    from chemchi.core.pot_folder import ReactionFolder
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -231,7 +231,7 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
 
 def test_species_summary_handles_unimolecular_multifragment_and_perception_failure():
     print("\nspecies.json: unimolecular multi-fragment product and graceful RDKit failure")
-    from chemchi.core import explore_network as exnetwork
+    from chemchi.core import pot_network as exnetwork
     from chemchi.core.geometry import bonds
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -352,7 +352,7 @@ def test_a_partner_with_no_geometry_file_reads_by_connectivity():
 
 def test_explore_species_cli_is_readonly_and_strict():
     print("\nexplore --species: read-only text & JSON, uses cache when fresh, refuses corrupt file")
-    from chemchi.core.explore_folder import ReactionFolder
+    from chemchi.core.pot_folder import ReactionFolder
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

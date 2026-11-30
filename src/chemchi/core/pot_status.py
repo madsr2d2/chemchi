@@ -13,24 +13,24 @@ from .dispatch import new_parser
 from .parser import update_job
 from .units import EH_TO_KJ_PER_MOL
 
-from . import explore_drivers as exdrivers
-from . import explore_ranked as exranked
-from .explore_drivers import SAME_DRIVERS
-from .explore_pools import pool_record, source_poses
-from .explore_shared import (ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS,
+from . import pot_drivers as exdrivers
+from . import pot_ranked as exranked
+from .pot_drivers import SAME_DRIVERS
+from .pot_pools import pool_record, source_poses
+from .pot_shared import (ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS,
                              end_matches_reference_energy, scan_folder_name)
 from .candidates import Candidates, as_candidates
-from .explore_document import Document
-from .explore_records import (FolderRecords, Plan, Reference, as_plan,
+from .pot_document import Document
+from .pot_records import (FolderRecords, Plan, Reference, as_plan,
                               record_name, same_saddle, answer_ranks,
                               kept_sets, read_answers,
                               read_folder_records, read_passes, read_plan,
                               read_reference, read_saddles, saddle_members)
-from .explore_records import (attempt_count, attempt_indices,
+from .pot_records import (attempt_count, attempt_indices,
                               has_standard_attempt)
-from .explore_runtime import route_owner
-from .explore_shared import comment_energy
-from .explore_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, reactant_species, same_species
+from .pot_runtime import route_owner
+from .pot_shared import comment_energy
+from .pot_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, reactant_species, same_species
 
 def _plain(record: dict | Document) -> dict:
     """A record as the plain mapping a table reads, or the mapping itself."""
@@ -540,7 +540,7 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
                        notes: list | None = None,
                        tree: Path | str | None = None,
                        index: dict | None = None) -> str:
-    """`explore.md` for the route: the funnel, every reaction its saddles'
+    """`reactions.md` for the route: the funnel, every reaction its saddles'
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
     route's known limits. With the ranked `index` (`route_index`) each ranked
     saddle's `ts` cell and its reaction's heading carry its number."""

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from ...core import bondset, cresttoml, draft, explore_records, paths, runner, selection
+from ...core import bondset, cresttoml, draft, paths, pot_records, runner, selection
 from ...core import commandjob
 from ...core.describe import CREST_PROTOMERS, crest_runtype
 from ...core.draft import Resources, exponent_text
@@ -659,7 +659,7 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list | None:  # 
     if args.stage is None:
         raise UsageError("--from-set needs --stage: aligned or target")
     try:
-        document = explore_records.read_set(args.from_set)
+        document = pot_records.read_set(args.from_set)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
     if document.resolved is None:

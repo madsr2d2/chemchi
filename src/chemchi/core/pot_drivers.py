@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 from . import bondorders
-from . import explore_records as exrecords
+from . import pot_records as exrecords
 from . import graph as cgr
 from .candidates import Candidates, as_candidates, candidate_needs_solvent
 from .geometry import read_xyz

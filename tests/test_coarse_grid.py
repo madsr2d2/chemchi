@@ -1,5 +1,5 @@
-"""Two-pass coarse-to-fine 2D coordinate grids (`core/explore_grid.py` and
-`core/explore_route.py`, ADR 0076).
+"""Two-pass coarse-to-fine 2D coordinate grids (`core/pot_grid.py` and
+`core/pot_step_route.py`, ADR 0076).
 """
 import os
 import sys
@@ -11,7 +11,7 @@ from support.runner import FAILURES, check, run_script
 
 def test_coarse_grid_arithmetic_and_short_axis_bypass():
     print("\ncoarse grid: should_use_coarse, coarse_indices, refinement_rows")
-    from chemchi.core import explore_grid as eg
+    from chemchi.core import pot_grid as eg
 
     # 1D and small 2D grids (<= 7 points on either axis) bypass coarse-to-fine.
     check("1D grid does not use coarse",
@@ -41,7 +41,7 @@ def test_coarse_grid_arithmetic_and_short_axis_bypass():
 
 def test_refined_guesses_maps_band_peak_to_full_grid_coordinates():
     print("\ncoarse grid: refined_guesses finds minimax crossing across a mid-grid band")
-    from chemchi.core import explore_grid as eg
+    from chemchi.core import pot_grid as eg
 
     # Fine band for outer rows [4, 5, 6, 7, 8] of a 15-row grid, 5 inner columns.
     # A ridge runs along sub-row 2 (fine row 6) with its lowest saddle at col 3 (energy 2.0).

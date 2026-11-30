@@ -18,7 +18,7 @@ from ...core import pot_provenance as pprov
 from ...core import pot_route as proute
 from ...core import pot_target as ptarget
 from ...core.pot_graph import PotGraph
-from ...core.explore_runtime import ExploreRequest
+from ...core.pot_runtime import PotStepRequest
 from . import _pot_lines as pot_lines
 from . import _pot_propose as pot_propose
 from . import _pot_step as pot_step
@@ -571,10 +571,10 @@ def _shown(path: Path) -> str:
 
 
 def _explore_request(req: PotRequest, folder: Path, solvent: str | None,
-                     ) -> ExploreRequest:
+                     ) -> PotStepRequest:
     """The tier request `pot ts`, `species` or a step's `status` runs."""
     args = req.args
-    return ExploreRequest(
+    return PotStepRequest(
         root=req.common.root,
         liveness=req.common.liveness,
         quiet_after=req.common.quiet_after,

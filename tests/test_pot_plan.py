@@ -82,7 +82,7 @@ from support.fixtures import (
     bench_arm_standins,
     bench_pair_at,
     bench_pair_atoms,
-    explore_route,
+    pot_step_route,
     new_smiles_job,
     one_molecule_plan,
     one_molecule_rigid_folder,
@@ -99,9 +99,9 @@ import signal
 import subprocess
 import sys
 import tempfile
-from chemchi.core import explore_records as exrecords, explore_shared as exshared, explore_status as exstatus
-from chemchi.core import explore_runtime as exruntime
-from chemchi.core import explore_records
+from chemchi.core import pot_records as exrecords, pot_shared as exshared, pot_status as exstatus
+from chemchi.core import pot_runtime as exruntime
+from chemchi.core import pot_records
 
 def _cumulative_docker_job(root):
     """An ORCA-DOCKER job with two guests docked cumulatively: each section's
@@ -598,7 +598,7 @@ def test_propose_refuses_what_is_not_a_reaction_of_two_partners():
         bad = root / "schema1.json"
         bad.write_text('{"schema": 1, "partners": [], "changes": []}')
         try:
-            explore_records.read_set(bad)
+            pot_records.read_set(bad)
         except bondset.SetFileError as exc:
             message = str(exc)
         else:
@@ -1271,7 +1271,7 @@ def test_propose_pick_writes_candidate_n_as_a_set():
             "pot", "propose", "--pick", "1", "--candidates", str(root / "candidates.json"),
             "--out", str(picked)])
         try:
-            set_document = explore_records.read_set(picked).as_dict()
+            set_document = pot_records.read_set(picked).as_dict()
         except bondset.SetFileError as exc:
             set_document = None
             message = str(exc)
@@ -1464,7 +1464,7 @@ def test_plan_starts_no_orca():
         saved = os.environ.get("CHEMCHI_TEST_CALLS")
         os.environ["CHEMCHI_TEST_CALLS"] = str(calls)
         try:
-            code, out, err = explore_route(root, folder, "--plan",
+            code, out, err = pot_step_route(root, folder, "--plan",
                                       "--xtb", str(standins["xtb"]),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
@@ -1505,7 +1505,7 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
         saved = os.environ.get("ROUTE_XTB_CALLS")
         os.environ["ROUTE_XTB_CALLS"] = str(calls)
         try:
-            code, out, err = explore_route(root, folder, "--plan",
+            code, out, err = pot_step_route(root, folder, "--plan",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -1579,7 +1579,7 @@ def test_plan_runs_in_order():
         os.environ["ROUTE_CREST_PREPARED"] = str(prepared)
         os.environ["ROUTE_XTB_CALLS"] = str(calls)
         try:
-            code, out, err = explore_route(root, folder, "--plan",
+            code, out, err = pot_step_route(root, folder, "--plan",
                                       "--solvent", "none",
                                       "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
@@ -1622,7 +1622,7 @@ def test_the_plan_names_five_gridless_starts_and_notes_and_counts_the_rest():
     print("\nthe plan's no-grid and note lines stay a few however many there are")
     # No stand-in plan yields more than five gridless starts or notes short of
     # a far larger run, so the renderer both plan paths share is read here.
-    from chemchi.core.explore_plan import plan_tail_lines
+    from chemchi.core.pot_plan import plan_tail_lines
 
     starts = [f"c{rank} start s{rank}" for rank in range(1, 9)]
     notes = [f"note number {index}" for index in range(1, 8)]
@@ -1681,7 +1681,7 @@ def test_plan_reuses_a_matching_crest_search():
               and plan["crest"]["A"]["conformers"] == 7
               and plan["crest"]["A"]["version"] == "3.0.2",
               f"{plan.get('crest')}")
-        code, status, err = explore_route(root, folder, "--status")
+        code, status, err = pot_step_route(root, folder, "--status")
         check("--status prints the reuse line for each search",
               code == 0
               and "crest/A: reused · 7 conformers · lowest -12.51000 Eh · "
@@ -1694,7 +1694,7 @@ def test_plan_reuses_a_matching_crest_search():
         (folder / "crest" / "A" / "job.out").write_text(
             BENCH_CREST_LOG.replace("-12.51000", "-13.00000").replace(
                 "COUNT", "9"))
-        code, status, err = explore_route(root, folder, "--status")
+        code, status, err = pot_step_route(root, folder, "--status")
         check("--status reads what the search holds now, not plan.json's copy",
               code == 0 and "crest/A: reused · 9 conformers · lowest "
                             "-13.00000 Eh" in status
@@ -1945,7 +1945,7 @@ def test_ts_stops_at_the_conformer_search_it_was_not_given_consent_for():
               and not (folder / "scans").exists(),
               f"{code} {text[-400:]}")
         for flag in ("--no-irc", "--no-early-stop"):
-            code, out, err = explore_route(root, folder, "--plan", flag,
+            code, out, err = pot_step_route(root, folder, "--plan", flag,
                                            "--solvent", "none")
             check(f"--plan-only refuses {flag}, a flag of the search",
                   code == 2 and f"{flag} applies to the search" in err
@@ -2108,7 +2108,7 @@ def test_the_plan_prints_its_grids_and_worst_case_points():
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        code, out, err = explore_route(root, folder, "--plan",
+        code, out, err = pot_step_route(root, folder, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -2292,7 +2292,7 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
               f"{reference}")
         code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
                                      "--no-cache", "pot", "status", str(folder)])
-        code3, text, err3 = explore_route(root, folder, "--status")
+        code3, text, err3 = pot_step_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
         check("--status --json's pool is additive, under STATUS_SCHEMA 9",
@@ -2356,7 +2356,7 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
                   "energy_eh": -12.51}]
               and reference.get("energy_eh") == -12.51,
               f"{reference}")
-        code2, status_text, err2 = explore_route(root, folder, "--status")
+        code2, status_text, err2 = pot_step_route(root, folder, "--status")
         check("--status prints the same supplied line",
               code2 == 0 and line in status_text,
               f"{code2} {status_text[-500:]} {(err2 or '')[:200]}")
@@ -2452,7 +2452,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
                   {"label": "B", "job": "pool/B", "source": "supplied",
                    "energy_eh": -30.25}],
               f"{reference['partners']}")
-        code2, status_text, err2 = explore_route(root, folder, "--status")
+        code2, status_text, err2 = pot_step_route(root, folder, "--status")
         check("--status prints the supplied partner's line",
               code2 == 0 and line in status_text,
               f"{code2} {status_text[-500:]} {(err2 or '')[:200]}")
@@ -2573,7 +2573,7 @@ def test_a_pair_runs_no_search_for_a_supplied_pool():
 def _ts_without_crest(root, folder, standins, xtb, *extra):
     missing = root / "no-such-crest"
     with _route_env(root, folder, root / "prepared"):
-        code, out, err = explore_route(
+        code, out, err = pot_step_route(
             root, folder, "--ts", "--orca", str(standins["orca"]),
             "--xtb", str(xtb), "--crest", str(missing), "--cores", "1",
             *extra)
@@ -2834,7 +2834,7 @@ def test_status_before_a_plan_prints():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        code, out, err = explore_route(root, folder, "--status")
+        code, out, err = pot_step_route(root, folder, "--status")
         check("text --status on a screened folder with no plan works",
               code == 0 and "candidates: 1" in out
               and "plan: not run" in out,
@@ -2887,14 +2887,14 @@ def test_status_without_a_plan_prints_only_the_count():
         folder.mkdir()
         (folder / "candidates.json").write_text(
             json.dumps(_one_molecule_image_document(), indent=1))
-        code, out, err = explore_route(root, folder, "--status")
+        code, out, err = pot_step_route(root, folder, "--status")
         check("no quiet Candidate prints a row",
               code == 0 and not any(line.startswith(("c1 ", "c2 ", "c3 "))
                                     for line in out.splitlines()),
               f"{code} {out!r} {(err or '')[-200:]}")
         check("the closing line names all three",
               "3 more Candidates with nothing to report (--all)" in out, out)
-        code, out, err = explore_route(root, folder, "--status", "--all")
+        code, out, err = pot_step_route(root, folder, "--status", "--all")
         rows = [line for line in out.splitlines()
                 if line.startswith(("c1 ", "c2 ", "c3 "))]
         check("--all restores the three no-plan rows",
@@ -2906,7 +2906,7 @@ def test_status_without_a_plan_prints_only_the_count():
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
-        code, out, err = explore_route(root, folder, "--plan", "--all")
+        code, out, err = pot_step_route(root, folder, "--plan", "--all")
         check("a tier other than status refuses --all",
               code == 2 and "unrecognized arguments: --all" in (out + err),
               f"{code} {(out + err)[-300:]}")
@@ -2919,13 +2919,13 @@ def test_status_without_a_plan_prints_only_the_count():
         crowded = root / "many"
         crowded.mkdir()
         (crowded / "candidates.json").write_text(json.dumps(many, indent=1))
-        code, out, err = explore_route(root, crowded, "--status")
+        code, out, err = pot_step_route(root, crowded, "--status")
         check("120 quiet Candidates print a bounded text",
               code == 0 and len(out.splitlines()) <= 6,
               f"{code} {len(out.splitlines())} {out[-300:]}")
         check("its closing line counts all 120",
               "120 more Candidates with nothing to report (--all)" in out, out)
-        code, out, err = explore_route(root, crowded, "--status", "--all",
+        code, out, err = pot_step_route(root, crowded, "--status", "--all",
                                   "--max-lines", "500")
         rows = [line for line in out.splitlines()
                 if line.startswith("c") and line.split()[0][1:].isdigit()]
@@ -2950,7 +2950,7 @@ def test_explore_status_names_the_plan_and_saddles():
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            explore_route(root, folder, "--ts",
+            pot_step_route(root, folder, "--ts",
                      "--orca", str(standins["orca"]), "--xtb", str(xtb),
                      "--crest", str(standins["crest"]), "--cores", "1")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
@@ -3033,7 +3033,7 @@ def test_a_candidates_poses_come_from_different_conformers():
         root = Path(tmp)
         folder, _entries = _explore_folder(
             root, [{"rank": 1, "entry": _explore_entry(False)}], None)
-        document = explore_records.read_set(folder / "c1" / "set.json")
+        document = pot_records.read_set(folder / "c1" / "set.json")
         poses = [pool.Pose(1, bench_pair_at(2.0), -41.0, guest=1,
                            structure=1),
                  pool.Pose(2, bench_pair_at(2.01), -41.1, guest=1,
@@ -3116,7 +3116,7 @@ def test_pair_pool_readers_preserve_pins_and_freshness():
             [{"rank": 1, "entry": _explore_entry(False),
               "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        code, out, err = explore_route(root / "planned", folder, "--status")
+        code, out, err = pot_step_route(root / "planned", folder, "--status")
         check("explore --status reads the pool and writes no pool.json",
               code == 0 and not (folder / "dock" / "pool.json").exists(),
               f"{code} {(out + err)[-200:]}")
@@ -3124,7 +3124,7 @@ def test_pair_pool_readers_preserve_pins_and_freshness():
         # The shortlist spreads over (a, b), not over a side.
         folder2, _entries2 = _explore_folder(
             root / "two", [{"rank": 1, "entry": _explore_entry(False)}], None)
-        document = explore_records.read_set(folder2 / "c1" / "set.json")
+        document = pot_records.read_set(folder2 / "c1" / "set.json")
         poses = [pool.Pose(1, bench_pair_at(2.0), -41.0, structure=1, a=1, b=1),
                  pool.Pose(2, bench_pair_at(2.01), -41.1, structure=2, a=1, b=1),
                  pool.Pose(3, bench_pair_at(2.2), -41.2, structure=1, a=2, b=1)]
@@ -3183,7 +3183,7 @@ def _refused_by_name(root, folder, engines, named):
     with _route_env(root, folder, root / "prepared") as calls:
         for route in _ROUTES:
             started = calls.stat().st_size if calls.exists() else 0
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, *route, "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -3208,7 +3208,7 @@ def _old_plan_refusals(root, folder, engines, named):
     with _route_env(root, folder, root / "prepared") as calls:
         digest = _tree_digest(folder)
         started = calls.stat().st_size if calls.exists() else 0
-        code, out, err = explore_route(
+        code, out, err = pot_step_route(
             root, folder, "--status", "--orca", str(standins["orca"]),
             "--xtb", str(xtb), "--crest", str(standins["crest"]),
             "--cores", "1")
@@ -3239,7 +3239,7 @@ def _invalid_plan_refusals(root, folder, engines, named):
     with _route_env(root, folder, root / "prepared") as calls:
         for route in (("--plan",), ("--ts",), ("--status",)):
             started = calls.stat().st_size if calls.exists() else 0
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, *route, "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -3414,7 +3414,7 @@ def test_a_record_of_another_schema_is_refused_by_name():
         (current / "dock" / "pool.json").write_text(
             '{"schema": 2, "poses": [{"point": 1, "a": 1, "b": 1, "structure": 1}]}')
         with _route_env(root, current, root / "prepared"):
-            code, out, err = explore_route(root, current, "--status")
+            code, out, err = pot_step_route(root, current, "--status")
         check("a tree whose two records are literal schema 8 and 2 is read",
               code == 0, f"{code} {(out + err)[-300:]}")
         _check_old_records(fresh, root, engines)
@@ -3640,7 +3640,7 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
         after = {path: path.stat().st_mtime_ns
                  for path in (folder / "scans").rglob("job.out")
                  if path.parent.parent.name in dropped}
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         check("the out-of-plan scans start no OptTS",
               code == 0 and before == after, f"{code} {before} {after}")
         check("what they found stays in the table",
@@ -3696,7 +3696,7 @@ def test_plan_json_carries_the_notes():
 
 
 def test_the_table_after_plan_says_no_scan_has_run():
-    print("\n#379: explore.md after --plan says no scan has run, not that no "
+    print("\n#379: reactions.md after --plan says no scan has run, not that no "
           "reaction was found")
     import tempfile
     from pathlib import Path
@@ -3707,7 +3707,7 @@ def test_the_table_after_plan_says_no_scan_has_run():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         check("the table says no scan has run",
               "No scan has run yet." in table,
               table[:500])
@@ -3766,7 +3766,7 @@ def test_the_candidates_checkpoint_survives_a_mid_write_failure():
 
     from unittest import mock
 
-    from chemchi.core import explore_records
+    from chemchi.core import pot_records
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3787,7 +3787,7 @@ def test_the_candidates_checkpoint_survives_a_mid_write_failure():
 
         with mock.patch.object(Path, "write_text", half_then_fail):
             try:
-                explore_records.write_candidates(path, document)
+                pot_records.write_candidates(path, document)
             except Exception:
                 pass
         check("the previous checkpoint's bytes are intact",
@@ -3795,10 +3795,10 @@ def test_the_candidates_checkpoint_survives_a_mid_write_failure():
         check("no half-written temporary is left beside it",
               not list(root.glob("*.tmp")), f"{list(root.iterdir())}")
 
-        with mock.patch.object(explore_records.json, "dumps",
+        with mock.patch.object(pot_records.json, "dumps",
                                side_effect=ValueError("a value that cannot be written")):
             try:
-                explore_records.write_candidates(path, document)
+                pot_records.write_candidates(path, document)
             except Exception:
                 pass
         check("a record that cannot be serialised leaves the file too",
@@ -3903,7 +3903,7 @@ def test_explore_arm_resolves_xtbexe_like_run():
     import tempfile
     from pathlib import Path
     from types import SimpleNamespace
-    from chemchi.core.explore_plan import route_arm as explore_arm
+    from chemchi.core.pot_plan import route_arm as explore_arm
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3964,8 +3964,8 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
               document is not None
               and list(document) == SET_TOP_KEYS and document["schema"] == 2
               and document["resolved"]["job"] == "ec"
-              and document["partners"] == explore_records.read_set(root / "set.json").partners
-              and document["changes"] == explore_records.read_set(root / "set.json").changes,
+              and document["partners"] == pot_records.read_set(root / "set.json").partners
+              and document["changes"] == pot_records.read_set(root / "set.json").changes,
               f"{document and list(document)}")
         check("the printed set shows each change's EC numbers beside the partners'",
               code == 0 and "[EC 2–6]" in out and "[EC 0–3]" in out
@@ -3974,7 +3974,7 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
 
         # The resolved copy plans the same reaction as the partner set: the
         # package's graph module and `changes`'s own comparison both say so.
-        original = explore_records.read_set(root / "set.json")
+        original = pot_records.read_set(root / "set.json")
         check("the copy's planned CGR is isomorphic to the partner set's",
               document is not None
               and graph.mapping(bondset.planned_graph(original),
@@ -4055,7 +4055,7 @@ def test_propose_resolve_keeps_each_partner_in_one_molecule():
              ("O", 2.90, 0.0, 0.0), ("H", 1.95, 0.0, 0.0), ("H", 3.14, 0.93, 0.0)]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        explore_records.write_set(root / "set.json", document)
+        pot_records.write_set(root / "set.json", document)
         failed = _rc_geometry(root, "ec", atoms)
         code, out, err = _resolve(root, "ec")
         path = root / "ec.json"
@@ -4092,7 +4092,7 @@ def test_propose_resolve_counts_a_bond_formed_inside_a_partner():
                                  "kind": "formed"}],
                     "source": {"kind": "given"},
                     "resolved": None}
-        explore_records.write_set(root / "set.json", document)
+        pot_records.write_set(root / "set.json", document)
         # Two waters. Their hydrogens are 1.852 A apart in the first and 1.92 A
         # in the second: the mapping that puts B's formed H-H on the first is
         # the closer one, and the one the base branch's zero-total tie breaks
@@ -4509,7 +4509,7 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
         standins = bench_arm_standins(root)
         xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--plan", "--solvent", "water",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
@@ -4525,7 +4525,7 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
               "solvent" in (candidates.get("consent") or {}).get("supplied", []),
               f"{candidates.get('consent')}")
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--plan", "--solvent", "toluene",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
@@ -4533,7 +4533,7 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
               code == 2 and "this folder's solvent is water" in (out + err),
               f"{code} {(out + err)[-300:]}")
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--solvent", "toluene",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
@@ -4571,7 +4571,7 @@ def test_the_candidates_file_drops_the_screen_and_reads_an_old_one():
             candidate["screen"] = {"stable": True, "product_energy_kj": -1.0,
                                    "above_ceiling": None, "open_shell": False}
         (folder / "candidates.json").write_text(json.dumps(old, indent=1))
-        code, out, err = explore_route(root, folder, "--status")
+        code, out, err = pot_step_route(root, folder, "--status")
         check("a schema-3 file with screen records is still read",
               code == 0 and "candidates: 1" in out,
               f"{code} {(out + err)[-300:]}")
@@ -4591,7 +4591,7 @@ def test_the_default_ceiling_is_a_barrier_the_plan_prints():
         standins = bench_arm_standins(root)
         xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--plan",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")

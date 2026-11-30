@@ -110,7 +110,7 @@ from support.fixtures import (
     bench_pair_at,
     bench_pair_atoms,
     bench_ts,
-    explore_route,
+    pot_step_route,
     multilayer_job,
     new_smiles_job,
     one_molecule_plan,
@@ -253,10 +253,10 @@ def _explore_ts_folder(root, items, source=None):
         "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0},
         "CCO|0|0": {"energy": -29.84}})
     with screen_env(root):
-        explore_route(root, folder, "--screen", "--solvent", "none",
+        pot_step_route(root, folder, "--screen", "--solvent", "none",
                  "--xtb", str(screen), "--cores", "1")
     with _explore_chain_env(root, folder, prepared):
-        explore_route(root, folder, "--push", *_explore_binaries(root, standins),
+        pot_step_route(root, folder, "--push", *_explore_binaries(root, standins),
                  "--cores", "1")
     for item in prepared_entries:
         if item.get("ts"):
@@ -280,9 +280,9 @@ import os
 import subprocess
 import sys
 import tempfile
-from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_status as exstatus
-from chemchi.core import explore_runtime as exruntime
-from chemchi.core import explore_shared as exshared
+from chemchi.core import pot_records as exrecords, pot_step_route as exroute, pot_status as exstatus
+from chemchi.core import pot_runtime as exruntime
+from chemchi.core import pot_shared as exshared
 from chemchi.core.units import EH_TO_KJ_PER_MOL
 
 _NUMFREQ_INPUT = "! B97-3c NumFreq\n* xyz 0 1\nO 0 0 0\n*\n"
@@ -453,7 +453,7 @@ def _a_second_tier_leaves_the_folder(tier, *flags):
         folder, _plan, standins, xtb = _one_candidate(root)
         exruntime.write_route_pid(folder)
         before = snapshot(folder)
-        code, out, err = explore_route(root, folder, tier, *flags,
+        code, out, err = pot_step_route(root, folder, tier, *flags,
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -470,7 +470,7 @@ def _fixture_searched(root, name, items, source=None, extra=("--ts",)):
     def build(where):
         folder, prepared, standins = _explore_ts_folder(where, items, source)
         with _explore_chain_env(where, folder, prepared):
-            code, out, err = explore_route(where, folder, *extra,
+            code, out, err = pot_step_route(where, folder, *extra,
                                       *_explore_binaries(where, standins),
                                       "--cores", "1")
         if code != 0:
@@ -494,7 +494,7 @@ def _gate_items():
 
 
 def _summary(folder):
-    path = folder / "explore.md"
+    path = folder / "reactions.md"
     return path.read_text() if path.is_file() else ""
 
 
@@ -3240,14 +3240,14 @@ def test_the_route_finds_the_c9_hydration_saddle():
                  for grid in plan["grids"]}
         prepared = _proton_route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         saddles = exrecords.read_saddles(folder, kept_for(folder))
         own = [record for record in saddles if record.verified]
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         document = json.loads((folder / "candidates.json").read_text())
         row = exstatus.read_status(folder, document)["candidates"][0]
         check("the route exits 0 and records a verified grid saddle",
@@ -3263,7 +3263,7 @@ def test_the_route_finds_the_c9_hydration_saddle():
                              record.reaction["broken"]) == [("C", "H")]
                   for record in own),
               f"{[record.reaction for record in own]}")
-        check("explore.md has the scan column and a grid row",
+        check("reactions.md has the scan column and a grid row",
               "| saddle | scan | candidate |" in table
               and "| grid |" in table, table[:800])
         check("the Candidate's stage is hit", row["stage"] == "hit",
@@ -3359,7 +3359,7 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
                   "energy_eh": lowest}]
               and reference.get("energy_eh") == lowest,
               f"{reference}")
-        code2, text, err2 = explore_route(root, folder, "--status")
+        code2, text, err2 = pot_step_route(root, folder, "--status")
         check("--status prints the search's own line",
               code2 == 0 and "crest/A: ran · 2 conformers" in text,
               f"{code2} {text!r} {(err2 or '')[:200]}")
@@ -3419,7 +3419,7 @@ def test_the_route_runs_a_saddle_end_to_end():
                  for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -3474,7 +3474,7 @@ def test_a_shared_grid_answers_to_the_lower_rank():
         modes[exshared.scan_folder_name(shared)] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -3504,7 +3504,7 @@ def test_the_full_stage_starts_from_the_grids_top_frame():
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -3547,7 +3547,7 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
             third: (-75.0002, -460.0),
         })
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -3585,7 +3585,7 @@ def test_a_refused_job_ends_only_its_guess():
         bad.mkdir(parents=True, exist_ok=True)
         (bad / "job.inp").write_text("! XTB OptTS Freq\n")
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -3666,7 +3666,7 @@ sys.exit(0)
         try:
             with _route_env(root, folder, prepared, modes):
                 os.environ["ROUTE_OVERLAP"] = str(root / "overlap.jsonl")
-                code, out, err = explore_route(root, folder, "--ts",
+                code, out, err = pot_step_route(root, folder, "--ts",
                                           "--orca", str(orca),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
@@ -3706,7 +3706,7 @@ sys.exit(0)
         prepared2 = _route_prepare(root / "one", folder2, plan2, modes2)
         with _route_env(root / "one", folder2, prepared2, modes2):
             os.environ["ROUTE_OVERLAP"] = str(root / "one" / "overlap.jsonl")
-            code2, out2, err2 = explore_route(root / "one", folder2, "--ts",
+            code2, out2, err2 = pot_step_route(root / "one", folder2, "--ts",
                                          "--orca", str(orca),
                                          "--xtb", str(xtb2),
                                          "--crest", str(standins2["crest"]),
@@ -3742,7 +3742,7 @@ def test_a_charged_pair_carries_its_charge_through_the_route():
         prepared = _route_prepare(root, folder, plan, modes)
         calls = root / "route-xtb-calls.log"
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -3801,7 +3801,7 @@ def test_explore_reference_not_ready_says_why():
           "why, naming the job")
     import tempfile
     from pathlib import Path
-    from chemchi.core.explore_plan import _ReferenceNotReady, _make_reference
+    from chemchi.core.pot_plan import _ReferenceNotReady, _make_reference
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -4265,8 +4265,8 @@ def test_ts_stops_early_after_a_dry_streak_of_driver_sets():
     import tempfile
     from pathlib import Path
 
-    from chemchi.core.explore_route import EARLY_STOP_MIN_PATIENCE
-    from chemchi.core.explore_shared import scan_folder_name
+    from chemchi.core.pot_step_route import EARLY_STOP_MIN_PATIENCE
+    from chemchi.core.pot_shared import scan_folder_name
 
     total = EARLY_STOP_MIN_PATIENCE + 5
     with tempfile.TemporaryDirectory() as tmp:
@@ -4286,11 +4286,11 @@ def test_ts_stops_early_after_a_dry_streak_of_driver_sets():
               f"{len(plan['grids'])} grids, ceiling {plan['ceiling']}")
         with _route_env(root, folder, root / "prepared",
                         modes={name: "first" for name in names}):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--json", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
-            text_code, text, text_err = explore_route(
+            text_code, text, text_err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -4358,7 +4358,7 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
 
 def test_a_merged_ts_stays_readable_in_explore_md():
     print("\n#345: a merged TS keeps both jobs and every folded mode in "
-          "explore.md")
+          "reactions.md")
     import tempfile
     from pathlib import Path
 
@@ -4385,13 +4385,13 @@ def test_a_merged_ts_stays_readable_in_explore_md():
             code, out, err = _route_ts(root, folder, standins, xtb)
         saddles = exrecords.read_saddles(folder, kept_for(folder))
         passes = exrecords.read_passes(folder, kept_for(folder))
-        text = ((folder / "explore.md").read_text()
-                if (folder / "explore.md").is_file() else "")
+        text = ((folder / "reactions.md").read_text()
+                if (folder / "reactions.md").is_file() else "")
         kept = saddles[0].scan if saddles else None
         folded = next((name for name, _record in passes if name != kept), None)
         check("the guesses wrote one saddle", code == 0 and len(saddles) == 1,
               f"{code} {[s.scan for s in saddles]} {(out + err)[-400:]}")
-        check("explore.md holds both TS jobs",
+        check("reactions.md holds both TS jobs",
               kept is not None and f"scans/{kept}/full" in text
               and folded is not None and f"scans/{folded}/full" in text,
               f"kept {kept} folded {folded} {text[:400]}")
@@ -4433,8 +4433,8 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
         folded = [name for name, _record in passes if name not in kept]
         ordered = [name for name, _value in sorted(full.items(),
                                                    key=lambda item: item[1][0])]
-        text = ((folder / "explore.md").read_text()
-                if (folder / "explore.md").is_file() else "")
+        text = ((folder / "reactions.md").read_text()
+                if (folder / "reactions.md").is_file() else "")
         lines = [line for line in text.splitlines() if "merged into" in line]
         check("the run keeps two saddles and folds the other two passes",
               code == 0 and len(saddles) == 2 and len(folded) == 2,
@@ -4454,7 +4454,7 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
 
 
 def test_explore_every_tier_writes_the_summary():
-    print("\n#358: --plan and --ts each write explore.md")
+    print("\n#358: --plan and --ts each write reactions.md")
     import tempfile
     from pathlib import Path
 
@@ -4464,19 +4464,19 @@ def test_explore_every_tier_writes_the_summary():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        check("no tier has written explore.md yet",
-              not (folder / "explore.md").is_file(), "explore.md exists")
+        check("no tier has written reactions.md yet",
+              not (folder / "reactions.md").is_file(), "reactions.md exists")
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
-        after_plan = (folder / "explore.md").read_text()
+        after_plan = (folder / "reactions.md").read_text()
         check("--plan rewrote it",
               code == 0 and "Candidates 1" in after_plan
               and "## Reactions" in after_plan, f"{code} {after_plan[:300]}")
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        after_ts = (folder / "explore.md").read_text()
+        after_ts = (folder / "reactions.md").read_text()
         check("--ts rewrote it",
               code == 0 and "## Reactions" in after_ts,
               f"{code} {after_ts[:300]}")
@@ -4620,7 +4620,7 @@ def test_the_route_adds_little_between_jobs():
         os.environ["PATH"] = str(root / "bin") + os.pathsep + (saved_path or "")
         try:
             with _route_env(root, folder, prepared, modes):
-                code, out, err = explore_route(root, folder, "--ts",
+                code, out, err = pot_step_route(root, folder, "--ts",
                                           "--orca", str(standins["orca"]),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
@@ -5036,13 +5036,13 @@ def _status_with_a_lower_ceiling(root, folder, standins, xtb):
     arms = ["--orca", str(standins["orca"]), "--xtb", str(xtb),
             "--crest", str(standins["crest"]), "--cores", "1"]
     with _route_env(root, folder, root / "prepared"):
-        code, out, err = explore_route(root, folder, "--plan", "--ceiling",
+        code, out, err = pot_step_route(root, folder, "--plan", "--ceiling",
                                         "250", *arms)
         assert code == 0, (out + err)[-400:]
-        code, document, err = explore_route(root, folder, "--status", "--json",
+        code, document, err = pot_step_route(root, folder, "--status", "--json",
                                             *arms)
         assert code == 0, (document + err)[-400:]
-        text_code, text, text_err = explore_route(root, folder, "--status",
+        text_code, text, text_err = pot_step_route(root, folder, "--status",
                                                   *arms)
     return json.loads(document), text, text_code != 0 or bool(text_err)
 
@@ -5086,7 +5086,7 @@ def test_a_second_ts_leaves_the_first_routes_record():
         folder, _plan, standins, xtb = _one_candidate(root)
         exruntime.write_route_pid(folder)   # this process stands in for a live route
         before = (folder / "route.pid").read_text()
-        code, out, err = explore_route(root, folder, "--ts",
+        code, out, err = pot_step_route(root, folder, "--ts",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -5198,7 +5198,7 @@ def test_lowering_starts_keeps_a_found_ts():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                          "--starts", "1")
             code, out, err = _route_ts(root, folder, standins, xtb)
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         check("--starts 1 keeps the saddle in the table",
               code == 0 and f"scans/{third}/full" in table,
               f"{code} {(out + err)[-300:]} {table[:500]}")
@@ -5268,7 +5268,7 @@ def test_a_mapped_reaction_has_no_ceiling_on_the_route():
         plan = json.loads((root / "plan.json").read_text())
         modes = {"__none__": "last"}
         with _route_env(root, root, root / "prepared", modes):
-            code, out, err = explore_route(root, root, "--ts",
+            code, out, err = pot_step_route(root, root, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -5289,7 +5289,7 @@ def test_explore_refuses_top():
         root = Path(tmp)
         folder = _screen_folder(root, [{"smiles": "CO", "charge": 0,
                                         "unpaired": 0}])
-        code, out, err = explore_route(root, folder, "--ts", "--top", "1")
+        code, out, err = pot_step_route(root, folder, "--ts", "--top", "1")
         check("--top is refused as an unknown argument",
               code == 2 and "--top" in (out + err), f"exit {code} {out + err!r}")
 

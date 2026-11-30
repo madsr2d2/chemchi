@@ -603,7 +603,7 @@ and `crest/B` for flexible partners, `crest/A` for a flexible molecule, or
 Aligned ECs, one grid folder per start and Driver list under `scans/`
 (its outer scan, one folder per row, both OptTS stages, one IRC and both
 minimised ends), the reference every
-saddle is measured from, and `explore.md`, the table of reactions found, which
+saddle is measured from, and `reactions.md`, the table of reactions found, which
 the route rewrites from what the folder holds.
 _Avoid_: project folder, run folder
 

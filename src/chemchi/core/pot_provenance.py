@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import explore_records as exrecords
+from . import pot_records as exrecords
 from . import legacy
 from . import pot_manifest as pmanifest
 from .pot_graph import (

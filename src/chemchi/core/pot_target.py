@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..build import BuildError
-from . import explore_species as exspecies
+from . import pot_species as exspecies
 from . import pot_manifest as pmanifest
 from . import pot_route as proute
 from .pot_graph import LayerKey, PotGraph, SpeciesNode

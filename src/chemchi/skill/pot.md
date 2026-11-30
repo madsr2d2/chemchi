@@ -29,7 +29,7 @@ and not a complete search; a reaction not found is not ruled out.
 - Use the core count the person states with `--cores N`; never replace it
   with `nproc` or `lscpu`.
 - Read a step with `chemchi pot status FOLDER` and `chemchi pot species
-  FOLDER`, never by printing the folder's `explore.md`, `plan.json` or
+  FOLDER`, never by printing the folder's `reactions.md`, `plan.json` or
   `candidates.json`. The flags below are the ones a step needs; do not walk
   `--help` for them.
 - `pot ts`, with or without `--plan-only`, takes minutes to hours: run it in

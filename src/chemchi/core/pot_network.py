@@ -19,13 +19,13 @@ import os
 from pathlib import Path
 
 from . import candidates
-from . import explore_quality as exquality
-from . import explore_records as exrecords
-from . import explore_species as exspecies
-from . import explore_status as exstatus
+from . import pot_quality as exquality
+from . import pot_records as exrecords
+from . import pot_species as exspecies
+from . import pot_status as exstatus
 from . import orca_input, selection
 from .geometry import read_xyz
-from .explore_shared import REFERENCE_LEVEL, StatusRecordError
+from .pot_shared import REFERENCE_LEVEL, StatusRecordError
 from .units import EH_TO_KJ_PER_MOL
 
 SPECIES_FILE = "species.json"

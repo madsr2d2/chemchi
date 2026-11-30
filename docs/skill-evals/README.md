@@ -412,7 +412,7 @@ guesses`, `gate passed`, `distinct saddles`, `verified`, `grid points
 computed`, `grid points stopped` and `reference reached`.
 `--dry --entries R4` prints those three tiers.
 
-The scorer reads one finished reaction folder in `explore.md`'s layout, or
+The scorer reads one finished Reaction folder as `pot ts` writes it, or
 a bonds-level input, and prints an entry's verdict and the stage it reached:
 
 ```bash

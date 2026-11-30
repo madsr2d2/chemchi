@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import barrier as barriermath
-from . import atomorder, bondorders, bondset, commandjob, cresttoml, diff, edit, explore_records
+from . import atomorder, bondorders, bondset, commandjob, cresttoml, diff, edit, pot_records
 from . import graph, legacy, paths, rings, selection, vibrations, wavefunction
 from .errors import UsageError
 from .geometry import FileGeometry, bonds
@@ -782,7 +782,7 @@ def read_changes(request: ChangesRequest) -> ChangesAnswer:
     against = None
     if request.against is not None:
         try:
-            setdoc = explore_records.read_set(request.against)
+            setdoc = pot_records.read_set(request.against)
         except bondset.SetFileError as exc:
             raise UsageError(str(exc)) from None
         observed = graph.cgr([atom[0] for atom in a_atoms], before, after)

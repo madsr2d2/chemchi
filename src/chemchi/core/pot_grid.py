@@ -15,7 +15,7 @@ from typing import Callable
 from . import bondset, pool
 from . import graph as cgr
 from .candidates import Candidates, as_candidates
-from .explore_shared import set_signature
+from .pot_shared import set_signature
 from .geometry import bond_limit
 
 # The measured step of the dioxirane O-insertion test: 0.15 A is the coarsest

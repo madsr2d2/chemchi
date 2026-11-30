@@ -40,9 +40,9 @@ EXPECTED_CONSENT = {"supplied": ["solvent"], "defaults": ["ceiling"],
 
 
 def _records():
-    from chemchi.core import explore_records
+    from chemchi.core import pot_records
 
-    return explore_records
+    return pot_records
 
 
 def test_each_document_record_round_trips_its_base_bytes():
@@ -216,15 +216,15 @@ def test_each_derived_record_round_trips_its_base_bytes():
     import tempfile
     from pathlib import Path
 
-    from chemchi.core import explore_shared
-    from chemchi.core import explore_records as records
+    from chemchi.core import pot_shared
+    from chemchi.core import pot_records as records
 
     base = Path(DATA)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         answer_raw = json.loads((base / "answer.json").read_text())
-        kept = explore_shared.Kept(
-            {explore_shared.set_signature(answer_raw.get("set"))}, {1})
+        kept = pot_shared.Kept(
+            {pot_shared.set_signature(answer_raw.get("set"))}, {1})
         scan = tree / "scans" / "p1-0-5"
         scan.mkdir(parents=True)
         (scan / "answer.json").write_bytes((base / "answer.json").read_bytes())

@@ -308,7 +308,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
     import time
 
     from . import record, scorer, store
-    from chemchi.core.explore_folder import ReactionFolder
+    from chemchi.core.pot_folder import ReactionFolder
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)

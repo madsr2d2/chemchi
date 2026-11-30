@@ -100,7 +100,7 @@ from support.fixtures import (
     bench_pair_at,
     bench_pair_atoms,
     bench_write_set,
-    explore_route,
+    pot_step_route,
     feed_state,
     irc_tree,
     job_cycle,
@@ -142,8 +142,8 @@ import json
 import os
 import sys
 import tempfile
-from chemchi.core import explore_records as exrecords, explore_shared as exshared, explore_status as exstatus
-from chemchi.core import explore_records
+from chemchi.core import pot_records as exrecords, pot_shared as exshared, pot_status as exstatus
+from chemchi.core import pot_records
 
 _JOBS_LIST_MODULES = ("chemchi.tui.jobslist", "chemchi.tui.jobtree")
 
@@ -315,7 +315,7 @@ def test_a_reacted_xtb_pose_is_never_a_start():
         pair_dock_job(dock, 1, 1, [(-41.0, bench_pair_atoms(1.20)),
                                 (-40.9, bench_pair_atoms(1.20)),
                                 (-40.8, bench_pair_at(2.0))])
-        setdoc = explore_records.read_set(tree / "c1" / "set.json")
+        setdoc = pot_records.read_set(tree / "c1" / "set.json")
         poses = dock_poses(dock)
         starts = pool.shortlist(setdoc, poses)
         check("the reacted poses are not a start",
@@ -1829,7 +1829,7 @@ def test_the_chain_refuses_a_schema_1_set_by_name():
                 "reacting_pair": 0,
                 "source": {"kind": "given"}, "resolved": None}))
         for tier in ("--status", "--ts"):
-            code, out, err = explore_route(root, folder, tier)
+            code, out, err = pot_step_route(root, folder, tier)
             check(f"explore {tier} exits non-zero naming schema 1",
                   code != 0 and "schema 1" in (out + err),
                   f"exit {code} {(out + err).strip()[:300]}")
@@ -2012,7 +2012,7 @@ def test_the_set_file_keys_are_stable():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_mapped(root, reaction)
-        document = explore_records.read_set(root / "set.json").as_dict()
+        document = pot_records.read_set(root / "set.json").as_dict()
         check("the two partner drafts were written", failed is None, f"{failed}")
         check("the set's top-level keys are exactly these",
               list(document) == SET_TOP_KEYS and document["schema"] == 2,
@@ -2799,7 +2799,7 @@ def test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search():
         root = Path(tmp)
         folder = _plan_two_flexible(root)
         source = _finished_supplied_search(root, folder, conformers=2)
-        code, out, err = explore_route(root, folder, "--plan",
+        code, out, err = pot_step_route(root, folder, "--plan",
                                   "--xtb", str(route_xtb(root)),
                                   "--cores", "1", "--pool", str(source))
         text = out + err
@@ -2808,7 +2808,7 @@ def test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search():
               and "--pool A=DIR" in text,
               f"{code} {text[-500:]}")
         for flag in ("--crest-ok", "--refresh-crest"):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--plan", "--xtb", str(route_xtb(root)),
                 "--cores", "1", "--pool", f"B={source}", flag, "B")
             text = out + err
@@ -2832,7 +2832,7 @@ def test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair():
         folder = _plan_two_flexible(root)
         # Partner A's molecule (a 7-carbon alcohol), offered for B (propanol).
         other = _finished_supplied_search(root, folder, conformers=2)
-        code, out, err = explore_route(root, folder, "--plan",
+        code, out, err = pot_step_route(root, folder, "--plan",
                                   "--crest", str(bench_arm_standins(root)["crest"]),
                                   "--xtb", str(route_xtb(root)),
                                   "--cores", "1", "--pool", f"B={other}")
@@ -2857,7 +2857,7 @@ def test_ts_pool_replans_and_checks_the_pool_before_any_scan():
         root = Path(tmp)
         folder = _plan_two_flexible(root)
         source = _finished_supplied_search(root, folder, conformers=2)
-        code, out, err = explore_route(root, folder, "--ts",
+        code, out, err = pot_step_route(root, folder, "--ts",
                                        "--pool", f"B={source}")
         text = out + err
         check("pot ts --pool reads the pool in its plan and refuses this one "
@@ -2865,7 +2865,7 @@ def test_ts_pool_replans_and_checks_the_pool_before_any_scan():
               code == 2 and "the search is of another molecule" in text
               and not (folder / "scans").exists(),
               f"exit {code} {text}")
-        code2, out2, err2 = explore_route(root, folder, "--status",
+        code2, out2, err2 = pot_step_route(root, folder, "--status",
                                           "--pool", f"B={source}")
         check("pot status --pool is refused as an unknown option",
               code2 == 2 and "unrecognized arguments: --pool" in (out2 + err2),
@@ -2888,7 +2888,7 @@ def test_timings_name_every_job():
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -2948,7 +2948,7 @@ def test_hit_is_the_answering_candidates_set():
 
 
 def test_the_seed_set_is_in_the_table():
-    print("\n#358: explore.md lists the Seed set: each saddle's pose, TS and "
+    print("\n#358: reactions.md lists the Seed set: each saddle's pose, TS and "
           "minimised ends")
     import tempfile
     from pathlib import Path
@@ -2994,7 +2994,7 @@ def test_a_charged_candidate_is_planned_like_any_other():
                                              "--every-candidate")
         with _route_env(root, folder, root):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         plan = json.loads((folder / "plan.json").read_text())
         check("the charged Candidate has its own grid, from its own start",
               code == 0 and [grid["answer"] for grid in plan["grids"]] == [1, 2]
@@ -3177,7 +3177,7 @@ def test_status_text_prints_only_findings_unless_all():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, _document = _status_findings_folder(root)
-        code, out, err = explore_route(root, folder, "--status")
+        code, out, err = pot_step_route(root, folder, "--status")
         lines = out.splitlines()
         rows = [line for line in lines if line.startswith(("c1 ", "c2 ", "c3 "))]
         check("a Candidate with a waiting grid is printed, with its stage",
@@ -3195,7 +3195,7 @@ def test_status_text_prints_only_findings_unless_all():
               f"{lines}")
         check("the text stays bounded: counts, findings and the closing line",
               len(lines) <= 8, f"{len(lines)} {lines}")
-        code, out, err = explore_route(root, folder, "--status", "--all")
+        code, out, err = pot_step_route(root, folder, "--status", "--all")
         rows = [line for line in out.splitlines()
                 if line.startswith(("c1 ", "c2 ", "c3 "))]
         check("--all prints every row as before",
@@ -3354,7 +3354,7 @@ def test_a_mapped_reaction_runs_two_starts():
             modes = {exshared.scan_folder_name(scan): "last"
                      for scan in plan["grids"]}
             with _route_env(root, root, root / "prepared", modes):
-                code, out, err = explore_route(root, root, "--ts",
+                code, out, err = pot_step_route(root, root, "--ts",
                                           "--orca", str(standins["orca"]),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),

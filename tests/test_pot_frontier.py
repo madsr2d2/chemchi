@@ -315,7 +315,7 @@ def test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss():
 def test_quality_and_proximity_edge_cases():
     print("\nsaddle quality with missing outputs or a missing IRC direction; SMILES proximity on one fragment")
     from chemchi.build.frontier import smiles_target_proximity
-    from chemchi.core.explore_quality import saddle_quality
+    from chemchi.core.pot_quality import saddle_quality
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)

@@ -20,7 +20,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, candidates, consent, explore_records, geometry, graph, selection
+from ...core import bondset, candidates, consent, pot_records, geometry, graph, selection
 from ...core.bondset import BondSet
 from ...core.reads import provenance_smiles
 from ._shared import Common, UsageError, load_job, read_common
@@ -1002,7 +1002,7 @@ def _prior_candidates(out: str) -> candidates.Candidates | None:
     if not Path(out).exists():
         return None
     try:
-        return explore_records.read_candidates(out)
+        return pot_records.read_candidates(out)
     except candidates.CandidatesFileError as exc:
         raise UsageError(f"--enumerate: {exc}") from None
 
@@ -1079,7 +1079,7 @@ def candidate_table(document: dict, path: str) -> list[str]:
 def _written(out: str, document: dict) -> bool:
     """Write the set to `out`, refusing by name a path it cannot write."""
     try:
-        return explore_records.write_set(out, document)
+        return pot_records.write_set(out, document)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
 
@@ -1089,14 +1089,14 @@ def _picked(flags: ProposeRequest) -> dict:
     if flags.pick is None:  # `_picked` answers a `--pick` request
         raise UsageError("--pick needs a Candidate number")
     try:
-        document = explore_records.read_candidates(flags.candidates)
+        document = pot_records.read_candidates(flags.candidates)
     except candidates.CandidatesFileError as exc:
         raise UsageError(str(exc)) from None
     try:
         item = candidates.candidate(document, flags.pick)
     except candidates.CandidatesFileError as exc:
         raise UsageError(f"--pick: {exc}") from None
-    return explore_records.candidate_set(document, item).as_dict()
+    return pot_records.candidate_set(document, item).as_dict()
 
 
 def _resolved(opts, set_path: str, argument: str) -> dict:
@@ -1104,7 +1104,7 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
     from ...core import pool
 
     try:
-        document = explore_records.read_set(set_path)
+        document = pot_records.read_set(set_path)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
     if document.resolved is not None:
@@ -1301,7 +1301,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
             document["consent"] = consent.enumeration(
                 prior, bounds=flags.mapped is not None or flags.bounds_supplied(),
                 region=bool(flags.atoms))
-            replaced = explore_records.write_candidates(out, document)
+            replaced = pot_records.write_candidates(out, document)
             lines = _enumerate_lines(document, pruned, unchanged, widen,
                                      catalysed)
             if (not flags.atoms and not flags.all_atoms

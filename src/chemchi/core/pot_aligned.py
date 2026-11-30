@@ -23,10 +23,10 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import chain, explore_pools as expools
+from . import chain, pot_pools as expools
 from .candidates import Candidates
 from . import graph as graphs
-from .explore_shared import child_env, set_signature, stage_resources
+from .pot_shared import child_env, set_signature, stage_resources
 from .geometry import read_xyz
 
 # The fit's held relaxation: xtb's `$constrain` force constant.

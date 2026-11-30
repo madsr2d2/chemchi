@@ -2,7 +2,7 @@
 
 The screen's own consent rows are gone with the screen tier: a plan records
 the solvent, the ceiling, the conformer search and the bounds it was given, and
-`tests/test_explore_plan.py` and `tests/test_explore_crest_consent.py` pin
+`tests/test_pot_plan.py` and `tests/test_pot_crest_consent.py` pin
 those records.
 """
 import os

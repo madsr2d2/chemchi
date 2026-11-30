@@ -11,9 +11,9 @@ and plans the route; the TS search runs the planned work; the status prints
 the folder's counts, one row per Candidate.
 
 The work of each tier lives in the exploration's core: the plan in
-`core/explore_plan.py`, the route in `core/explore_route.py`, the folder's
-lock and the request in `core/explore_runtime.py`, and the folder's checks,
-status, species and the summary each writes in `core/explore_folder.py`. This
+`core/pot_plan.py`, the route in `core/pot_step_route.py`, the folder's
+lock and the request in `core/pot_runtime.py`, and the folder's checks,
+status, species and the summary each writes in `core/pot_folder.py`. This
 module reads the flags, calls the tier under the folder's lock and renders its
 report.
 """
@@ -23,14 +23,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import chain
-from ...core import explore_plan as explantier
-from ...core import explore_route as exroute
-from ...core import explore_runtime as exruntime
-from ...core import explore_shared as exshared
+from ...core import pot_plan as explantier
+from ...core import pot_step_route as exroute
+from ...core import pot_runtime as exruntime
+from ...core import pot_shared as exshared
 from ...core.candidates import Candidates, as_candidates
-from ...core.explore_drivers import SAME_DRIVERS
-from ...core.explore_folder import ReactionFolder, StatusReport, check_ready
-from ...core.explore_runtime import ExploreRequest
+from ...core.pot_drivers import SAME_DRIVERS
+from ...core.pot_folder import ReactionFolder, StatusReport, check_ready
+from ...core.pot_runtime import PotStepRequest
 from ._shared import Answer, UsageError
 
 # A step's `pot status --json` has its own schema, apart from the outer one every
@@ -204,31 +204,31 @@ def _ceiling_kj(document: Candidates | dict):
 
 
 @dataclass(frozen=True)
-class ExploreAnswer(Answer):
+class PotStepAnswer(Answer):
     """A step action's answer: one tier's report, as a document and as lines; the
     status prints capped, every other tier whole."""
     uncapped: bool = True
 
 
-def _species_answer(folder: Path, document: Candidates) -> ExploreAnswer:
+def _species_answer(folder: Path, document: Candidates) -> PotStepAnswer:
     """Read-only `pot species` answer for one Reaction folder."""
     try:
         summary = ReactionFolder.open(folder, document, strict=True).species()
     except exshared.StatusRecordError as exc:
         raise UsageError(str(exc)) from None
-    return ExploreAnswer(document={"folder": str(folder),
+    return PotStepAnswer(document={"folder": str(folder),
                                    "tier": "species", **summary},
                          lines=_species_lines(summary), uncapped=False)
 
 
 def _status_answer(folder: Path, document: Candidates,
-                   show_all: bool) -> ExploreAnswer:
+                   show_all: bool) -> PotStepAnswer:
     """Read-only step `pot status` answer for one Reaction folder."""
     try:
         report = ReactionFolder.open(folder, document, strict=True).status()
     except exshared.StatusRecordError as exc:
         raise UsageError(str(exc)) from None
-    return ExploreAnswer(document={"schema": STATUS_SCHEMA,
+    return PotStepAnswer(document={"schema": STATUS_SCHEMA,
                                    "folder": str(folder), "tier": "status",
                                    "ceiling": _ceiling_kj(document),
                                    **report.counts},
@@ -236,7 +236,7 @@ def _status_answer(folder: Path, document: Candidates,
                          uncapped=False)
 
 
-def _refuse_search_flags(flags: ExploreRequest) -> None:
+def _refuse_search_flags(flags: PotStepRequest) -> None:
     """Refuse a flag of the search given with `--plan-only`, which stops
     before the search and would otherwise drop it unread."""
     if not flags.plan_only:
@@ -248,7 +248,7 @@ def _refuse_search_flags(flags: ExploreRequest) -> None:
                              "which --plan-only does not run")
 
 
-def run_step(flags: ExploreRequest) -> ExploreAnswer:
+def run_step(flags: PotStepRequest) -> PotStepAnswer:
     """Run the tier the request asks for: the plan, the TS search, or a
     report of where the folder stands."""
     chain.reset_children()
@@ -276,10 +276,10 @@ def run_step(flags: ExploreRequest) -> ExploreAnswer:
                 tier = "plan"
             else:
                 lines, extra = exroute.run_ts(flags, document, path)
-        return ExploreAnswer(document={"folder": str(Path(flags.folder)),
+        return PotStepAnswer(document={"folder": str(Path(flags.folder)),
                                        "tier": tier,
                                        "candidates": len(document.candidates),
                                        "ceiling": _ceiling_kj(document), **extra},
                              lines=lines)
-    except exshared.ExploreError as exc:
+    except exshared.PotStepError as exc:
         raise UsageError(str(exc)) from None

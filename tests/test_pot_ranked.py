@@ -113,7 +113,7 @@ _EXPECTED_INDEX = {
 
 
 def _write_table(folder, document):
-    from chemchi.core.explore_folder import ReactionFolder
+    from chemchi.core.pot_folder import ReactionFolder
 
     return ReactionFolder.open(folder, document).write_summary()
 
@@ -172,7 +172,7 @@ def test_ts_one_is_the_lowest_first_step():
                                      ("3", "p1-0-5"))))
         check("no scan folder was renamed or written",
               _digest(folder / "scans") == scans_before)
-        text = (folder / "explore.md").read_text()
+        text = (folder / "reactions.md").read_text()
         headings = [line for line in text.splitlines() if line.startswith("### ")]
         check("the headings keep their numbering and order, and carry ts/N for "
               "a reaction's lowest ranked saddle",
@@ -284,15 +284,15 @@ def _entry(scan, height, barrier=None, energy=None, kind="first"):
 
 
 def _order(items):
-    from chemchi.core import explore_ranked
+    from chemchi.core import pot_ranked
 
-    return [row["scan"] for row in explore_ranked.project(items)["ranked"]]
+    return [row["scan"] for row in pot_ranked.project(items)["ranked"]]
 
 
 def test_rank_ties_break_by_barrier_then_energy_then_name():
     print("\n#430: ranks sort by height, then barrier, then TS energy, then "
           "scan name; a null follows a number and a nonfinite value is a null")
-    from chemchi.core import explore_ranked
+    from chemchi.core import pot_ranked
 
     permutations = [(0, 1, 2), (2, 1, 0), (1, 2, 0)]
 
@@ -325,7 +325,7 @@ def test_rank_ties_break_by_barrier_then_energy_then_name():
              _entry("b", 12.25, 2.0, -1.0), _entry("c", 12.25, 1.0, -1.0)],
             ["c", "b", "a"], "heights compare at full precision")
     inf, nan = float("inf"), float("nan")
-    index = explore_ranked.project([
+    index = pot_ranked.project([
         _entry("a", inf, 1.0, -1.0), _entry("b", 5.0, nan, -1.0),
         _entry("c", 5.0, 1.0, -1.0), _entry("d", nan, 1.0, -1.0),
         _entry("e", 5.0, inf, inf)])
@@ -339,23 +339,23 @@ def test_rank_ties_break_by_barrier_then_energy_then_name():
     check("and the index serialises with no NaN or Infinity",
           "NaN" not in json.dumps(index, allow_nan=False)
           and json.dumps(index, allow_nan=False) is not None)
-    repeated = explore_ranked.project([_entry("a", 3.0, 1.0, -1.0),
+    repeated = pot_ranked.project([_entry("a", 3.0, 1.0, -1.0),
                                        _entry("a", 3.0, 1.0, -1.0),
                                        _entry("b", 4.0, 1.0, -1.0)])
     check("an identical repeated scan is ranked once",
           [(row["scan"], row["ts"]) for row in repeated["ranked"]]
           == [("a", 1), ("b", 2)], f"{repeated['ranked']}")
     try:
-        explore_ranked.project([_entry("a", 3.0, 1.0, -1.0),
+        pot_ranked.project([_entry("a", 3.0, 1.0, -1.0),
                                 _entry("a", 4.0, 1.0, -1.0)])
-    except explore_ranked.RankError as exc:
+    except pot_ranked.RankError as exc:
         check("two different records of one scan are a named error, in either "
               "order",
               "scan a" in str(exc), f"{exc}")
         try:
-            explore_ranked.project([_entry("a", 4.0, 1.0, -1.0),
+            pot_ranked.project([_entry("a", 4.0, 1.0, -1.0),
                                     _entry("a", 3.0, 1.0, -1.0)])
-        except explore_ranked.RankError as other:
+        except pot_ranked.RankError as other:
             check("the error does not depend on input order",
                   str(other) == str(exc), f"{other}")
         else:
@@ -409,7 +409,7 @@ def _scans(folder, *names):
 def test_a_stale_rank_link_is_removed():
     print("\n#430: a rebuild removes the rank links the new generation does "
           "not want, keeps the right ones, and repairs a partial build")
-    from chemchi.core import explore_ranked
+    from chemchi.core import pot_ranked
 
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "reaction"
@@ -417,9 +417,9 @@ def test_a_stale_rank_link_is_removed():
         outside.mkdir()
         (outside / "sentinel.txt").write_text("keep\n")
         _scans(folder, "x", "y", "z")
-        explore_ranked.rebuild_view(folder, _generation("x", "y", "z"))
+        pot_ranked.rebuild_view(folder, _generation("x", "y", "z"))
         scans = _digest(folder / "scans")
-        explore_ranked.rebuild_view(folder, _generation("z", "x"))
+        pot_ranked.rebuild_view(folder, _generation("z", "x"))
         links = {path.name: os.readlink(path)
                  for path in sorted((folder / "ts").iterdir())
                  if path.is_symlink()}
@@ -437,8 +437,8 @@ def test_a_stale_rank_link_is_removed():
         (folder / "ts" / "2").symlink_to(outside)
         before = _digest(folder)
         try:
-            explore_ranked.rebuild_view(folder, _generation("x"))
-        except explore_ranked.RankError as exc:
+            pot_ranked.rebuild_view(folder, _generation("x"))
+        except pot_ranked.RankError as exc:
             check("a link out of the folder is refused by name",
                   "ts/2" in str(exc), f"{exc}")
         else:
@@ -450,7 +450,7 @@ def test_a_stale_rank_link_is_removed():
         # A partial build: generated-form links and no index is repaired.
         (folder / "ts" / "index.json").unlink()
         (folder / "ts" / "7").symlink_to("../scans/y")
-        explore_ranked.rebuild_view(folder, _generation("y"))
+        pot_ranked.rebuild_view(folder, _generation("y"))
         names = sorted(path.name for path in (folder / "ts").iterdir())
         check("a partial build with only generated links and no index is "
               "repaired: stale links gone, the complete index back",
@@ -503,7 +503,7 @@ def _build(folder, outside, steps):
 def test_rank_view_refuses_unowned_paths():
     print("\n#430: the ranked view refuses a ts/ it does not own, names the "
           "path, and changes nothing")
-    from chemchi.core import explore_ranked
+    from chemchi.core import pot_ranked
 
     with tempfile.TemporaryDirectory() as tmp:
         for number, (name, steps) in enumerate(_UNOWNED.items()):
@@ -515,8 +515,8 @@ def test_rank_view_refuses_unowned_paths():
             _build(folder, outside, steps)
             before, outside_before = _digest(folder), _digest(outside)
             try:
-                explore_ranked.rebuild_view(folder, _generation("x", "y"))
-            except explore_ranked.RankError as exc:
+                pot_ranked.rebuild_view(folder, _generation("x", "y"))
+            except pot_ranked.RankError as exc:
                 check(f"{name}: refused, naming ts/", "ts/" in str(exc),
                       f"{exc}")
             else:
@@ -530,14 +530,14 @@ def test_rank_view_refuses_unowned_paths():
 def test_rank_index_is_invalidated_before_link_mutation():
     print("\n#430: an interrupted rebuild leaves no index, never yesterday's; "
           "a retry completes a generation and repairs only its own output")
-    from chemchi.core import explore_ranked
+    from chemchi.core import pot_ranked
 
     faults = [
-        ("after the old index is removed", explore_ranked, "_remove_stale",
+        ("after the old index is removed", pot_ranked, "_remove_stale",
          OSError(28, "no space")),
-        ("after the stale links are removed", explore_ranked, "_create_links",
+        ("after the stale links are removed", pot_ranked, "_create_links",
          OSError(28, "no space")),
-        ("after the new links are made", explore_ranked, "_install",
+        ("after the new links are made", pot_ranked, "_install",
          OSError(28, "no space")),
         ("before the index is installed", os, "replace",
          OSError(28, "no space")),
@@ -546,7 +546,7 @@ def test_rank_index_is_invalidated_before_link_mutation():
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "reaction"
             _scans(folder, "x", "y", "z")
-            explore_ranked.rebuild_view(folder, _generation("x", "y"))
+            pot_ranked.rebuild_view(folder, _generation("x", "y"))
             scans = _digest(folder / "scans")
             index = folder / "ts" / "index.json"
             check(f"{label}: yesterday's generation is complete first",
@@ -554,8 +554,8 @@ def test_rank_index_is_invalidated_before_link_mutation():
                   == "../scans/y")
             with mock.patch.object(owner, name, side_effect=error):
                 try:
-                    explore_ranked.rebuild_view(folder, _generation("z", "x"))
-                except explore_ranked.RankError as exc:
+                    pot_ranked.rebuild_view(folder, _generation("z", "x"))
+                except pot_ranked.RankError as exc:
                     raised = "ts/" in str(exc)
                 else:
                     raised = False
@@ -563,7 +563,7 @@ def test_rank_index_is_invalidated_before_link_mutation():
             check(f"{label}: there is no index, yesterday's included",
                   not index.exists(),
                   f"{sorted(path.name for path in (folder / 'ts').iterdir())}")
-            explore_ranked.rebuild_view(folder, _generation("z", "x"))
+            pot_ranked.rebuild_view(folder, _generation("z", "x"))
             links = {path.name: os.readlink(path)
                      for path in (folder / "ts").iterdir() if path.is_symlink()}
             check(f"{label}: the retry installs the complete generation and "
@@ -579,7 +579,7 @@ def test_rank_view_rebuilds_on_every_table_write():
     print("\n#430: planning, a second plan, a finished TS run and an "
           "interrupted one each rewrite the view with the table")
     import shutil
-    from chemchi.core import explore_route as exroute
+    from chemchi.core import pot_step_route as exroute
     from support.fixtures import (_route_env, _route_folder, _route_plan_run,
                                   _route_ts, _explore_entry, bench_pair_at)
 
@@ -636,8 +636,8 @@ def test_rank_view_rebuilds_on_every_table_write():
 
 def test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt():
     print("\n#430: a saddle the view cannot place is a named error raised after "
-          "explore.md is written, and an interrupted --ts still exits 130")
-    from chemchi.core import explore_route as exroute
+          "reactions.md is written, and an interrupted --ts still exits 130")
+    from chemchi.core import pot_step_route as exroute
     from support.fixtures import (_route_env, _route_folder, _route_ts,
                                   _explore_entry, bench_pair_at)
 
@@ -658,8 +658,8 @@ def test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt():
             raised = exc
         else:
             raised = None
-        table = (folder / "explore.md").read_text()
-        check("the named error is raised and explore.md lists the new saddle",
+        table = (folder / "reactions.md").read_text()
+        check("the named error is raised and reactions.md lists the new saddle",
               type(raised).__name__ == "RankError" and "p9-0-5" in str(raised)
               and "p9-0-5" in table, f"{raised!r} {'p9-0-5' in table}")
 
@@ -678,7 +678,7 @@ def test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt():
         check("an interrupted --ts over an unplaceable saddle exits 130, names "
               "the scan and writes the table",
               code == 130 and "p9-0-5" in err
-              and "p9-0-5" in (folder / "explore.md").read_text(),
+              and "p9-0-5" in (folder / "reactions.md").read_text(),
               f"{code} {(out + err)[-300:]}")
         (folder / "scans" / "p9-0-5" / "saddle.json").unlink()
         (folder / "ts").mkdir(exist_ok=True)
@@ -742,7 +742,7 @@ def test_one_molecule_gets_the_same_ranked_view():
     print("\n#430: a one-molecule exploration ranks by the height its table "
           "prints, from the pool's lowest conformer")
     import re
-    from chemchi.core import explore_pools as expools
+    from chemchi.core import pot_pools as expools
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -776,7 +776,7 @@ def test_one_molecule_gets_the_same_ranked_view():
                       for row in index["ranked"])
               and os.readlink(folder / "ts" / "1") == "../scans/p1-0-2",
               f"{index['ranked']}")
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         check("the table prints the same heights and its ts column",
               "+26.3" in table and "+52.5" in table
               and "ts/1" in table and "ts/2" in table, table[-1500:])

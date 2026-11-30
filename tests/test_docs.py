@@ -276,7 +276,7 @@ def _skill_edited_line(path):
 
 _SKILL_UNSHIPPED_FILES = {
     "TREE.md": "a project's own layout file at its root, which the skill asks for",
-    "explore.md": "a step's own summary table, which pot ts writes "
+    "reactions.md": "a step's own summary table, which pot ts writes "
                   "in the Reaction folder",
 }
 
@@ -2930,7 +2930,7 @@ def test_the_aligned_ec_text_states_the_codes_constants():
 
     from chemchi.build import aligned
     from chemchi.core import bondset
-    from chemchi.core import explore_aligned as explaligned
+    from chemchi.core import pot_aligned as explaligned
 
     glossary = " ".join(_doc("GLOSSARY.md").split())
     adr = " ".join(_doc("docs/adr/0065-a-grid-starts-from-its-candidates-"
@@ -3244,7 +3244,7 @@ def test_ring_warning_documentation_states_its_limits():
     leaked = [name for name, text in [("core/rings.py", rings), *skill.items()]
               if "different molecule" in text]
     check("nothing calls a changed reading a different molecule", not leaked, f"{leaked}")
-    explore = " ".join((root / "src" / "chemchi" / "core" / "explore_plan.py")
+    explore = " ".join((root / "src" / "chemchi" / "core" / "pot_plan.py")
                        .read_text(encoding="utf-8").split())
     check("the composition refusal keeps its different-molecules wording",
           "different molecules" in explore, "the composition refusal is missing")
@@ -3367,7 +3367,7 @@ def test_the_skill_states_the_unattended_path():
     check("no command has an unattended flag or mode", "unattended" not in cli.lower(),
           "the CLI names one")
     records = " ".join((root / "src" / "chemchi" / "core" / name).read_text(
-        encoding="utf-8") for name in ("candidates.py", "explore_records.py"))
+        encoding="utf-8") for name in ("candidates.py", "pot_records.py"))
     check("the Candidates records have no `mode` key", '"mode"' not in records,
           "a record names a mode")
 

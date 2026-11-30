@@ -23,10 +23,10 @@ from typing import TYPE_CHECKING, Protocol
 from . import cresttoml
 from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
-from .status import Status
-from .explore_records import read_provenance
 from .pool import (PAIR_JOB, POOL_SCHEMA, DockingPool, pair_label, read_pool,
                    write_pool)
+from .pot_records import read_provenance
+from .status import Status
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from .jobface import JobLike
 from .parser import Program

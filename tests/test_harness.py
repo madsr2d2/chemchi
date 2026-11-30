@@ -62,13 +62,13 @@ from support.fixtures import (
     run_json,
 )
 from chemchi.core import (
-    explore_folder,
-    explore_grid,
-    explore_records,
-    explore_route,
-    explore_shared,
-    explore_species,
-    explore_status,
+    pot_folder,
+    pot_grid,
+    pot_records,
+    pot_step_route,
+    pot_shared,
+    pot_species,
+    pot_status,
 )
 
 
@@ -1874,8 +1874,8 @@ def test_the_benchmark_keeps_the_old_chains_stage_rules():
           and getattr(scorer, "STAGES", None) is stages.STAGES
           and getattr(scorer, "rank", None) is stages.rank,
           f"{getattr(scorer, 'ec_stage', None)} {getattr(scorer, 'STAGES', None)}")
-    modules = (explore_folder, explore_grid, explore_records, explore_route,
-               explore_shared, explore_species, explore_status)
+    modules = (pot_folder, pot_grid, pot_records, pot_step_route,
+               pot_shared, pot_species, pot_status)
     found = [(module.__name__, name) for module in modules
              for name in ("ec_stage", "rank") if hasattr(module, name)]
     check("the package no longer defines them", not found, f"{found}")
@@ -3635,7 +3635,7 @@ def test_the_benchmark_arm_finds_a_reference_through_the_route():
         saddles = list(tree.glob("scans/*/saddle.json"))
         check("the route planned, scanned and wrote its saddle",
               (tree / "plan.json").is_file() and saddles
-              and (tree / "explore.md").is_file(),
+              and (tree / "reactions.md").is_file(),
               f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
         check("the saddle's IRC ends score as the entry's reference",
               by_id.get("S2", {}).get("verdict") == "hit"
@@ -4995,7 +4995,7 @@ def test_a_benchmark_arms_reads_run_that_arms_code():
         root = Path(tmp)
         bin_dir, src, environment = _benchmark_read_arm(root)
         tree = _benchmark_read_tree(root)
-        reader = scorer.ReactionReader(explore_route.Arm(bin_dir, environment), tree)
+        reader = scorer.ReactionReader(pot_step_route.Arm(bin_dir, environment), tree)
         done = reader.command("show", "opt", "--json")
         real = subprocess.run([str(bin_dir / "chemchi"), "show", "opt", "--json"],
                               cwd=tree, env=environment, capture_output=True,
@@ -5095,7 +5095,7 @@ def _unattended_trees(root, runner, env):
             {"schema": 3, "consent": consent}))
         if plan:
             (folder / "plan.json").write_text("{}")
-        (folder / "explore.md").write_text(funnel.format(verified))
+        (folder / "reactions.md").write_text(funnel.format(verified))
         trees[name] = tree
     return trees
 

@@ -22,8 +22,8 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
-from .explore_document import MISSING, Document, to_json
-from .explore_shared import Kept, ScanIdentity, SetIdentity, scan_folder_name, set_signature, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .pot_document import MISSING, Document, to_json
+from .pot_shared import Kept, ScanIdentity, SetIdentity, scan_folder_name, set_signature, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 @overload

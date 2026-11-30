@@ -1,6 +1,6 @@
 """A Reaction folder an older version planned: `--status` and `--ts` refuse
 its plan and name the plan to rerun, and `--plan` replaces it with grids and
-keeps the finished saddles, which `--status`, `ts/` and `explore.md` then show."""
+keeps the finished saddles, which `--status`, `ts/` and `reactions.md` then show."""
 import json
 import os
 import sys
@@ -10,7 +10,7 @@ from support.runner import FAILURES, check, run_script, suite_tmpdir
 from support.fixtures import (
     _route_env,
     bench_arm_standins,
-    explore_route,
+    pot_step_route,
     old_reaction_folder,
     route_xtb,
     run_json,
@@ -33,7 +33,7 @@ def test_old_status_refuses_a_schema_six_plan_and_names_the_plan():
         folder = old_reaction_folder(root)
         before = {path: path.read_bytes()
                   for path in folder.rglob("*") if path.is_file()}
-        code, out, err = explore_route(root, folder, "--status")
+        code, out, err = pot_step_route(root, folder, "--status")
         text = (out + err).strip()
         after = {path: path.read_bytes()
                  for path in folder.rglob("*") if path.is_file()}
@@ -58,7 +58,7 @@ def test_old_ts_replans_the_folder_and_keeps_its_saddle():
         standins = bench_arm_standins(root)
         xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--no-irc",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
@@ -83,24 +83,24 @@ def test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent():
         folder = old_reaction_folder(root)
         standins = bench_arm_standins(root)
         xtb = route_xtb(root)
-        refused, out, err = explore_route(
+        refused, out, err = pot_step_route(
             root, folder, "--plan", "--solvent", "water")
         check("a different solvent is refused, naming the folder's none",
               refused == 2 and "this folder's solvent is none" in (out + err),
               f"{refused} {(out + err)[-300:]}")
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--plan", "--solvent", "none",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
         written = json.loads((folder / "plan.json").read_text())
         index = json.loads((folder / "ts" / "index.json").read_text())
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         check("--plan writes schema 8 grids and keeps the old scan folder",
               code == 0 and written["schema"] == 8 and "grids" in written
               and (folder / "scans" / "p0-3-7" / "saddle.json").is_file(),
               f"{code} {written.get('schema')} {(out + err)[-300:]}")
-        check("the ts index and explore.md still list the old saddle",
+        check("the ts index and reactions.md still list the old saddle",
               [row["scan"] for row in index["ranked"]] == ["p0-3-7"]
               and "p0-3-7" in table,
               f"{index['ranked']}")

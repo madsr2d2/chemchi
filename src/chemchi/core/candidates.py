@@ -39,7 +39,7 @@ from typing import overload
 import re
 from dataclasses import dataclass, field
 
-from .explore_document import MISSING, Document, Missing
+from .pot_document import MISSING, Document, Missing
 
 SCHEMA = 5
 READABLE_SCHEMAS = (2, 3, 4, 5)

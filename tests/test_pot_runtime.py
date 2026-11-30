@@ -2,7 +2,7 @@
 import seam that keeps the plan and status tiers off the route.
 
 The lock's refusal through the command line is pinned in
-`tests/test_explore_route.py` (`test_a_second_ts_leaves_the_first_routes_record`);
+`tests/test_pot_step_route.py` (`test_a_second_ts_leaves_the_first_routes_record`);
 these tests pin what only the lock itself can show: that a tier nested in
 the same process takes the record over and hands it back.
 """
@@ -19,8 +19,8 @@ from support.runner import (
     run_script,
 )
 
-from chemchi.core import explore_runtime as exruntime
-from chemchi.core.explore_shared import ExploreError
+from chemchi.core import pot_runtime as exruntime
+from chemchi.core.pot_shared import PotStepError
 
 _CORE = Path(__file__).resolve().parents[1] / "src" / "chemchi" / "core"
 
@@ -40,7 +40,7 @@ def test_a_folder_lock_refuses_a_live_owner_and_keeps_its_record():
         try:
             with exruntime.folder_lock(folder, "plan"):
                 entered = True
-        except ExploreError as exc:
+        except PotStepError as exc:
             entered, message = False, str(exc)
         else:
             message = ""
@@ -92,7 +92,7 @@ def test_a_folder_lock_that_cannot_write_holds_nothing():
         try:
             with exruntime.folder_lock(folder, "plan"):
                 refused = False
-        except ExploreError:
+        except PotStepError:
             refused = True
         check("the unwritable lock raises", failed, "no error")
         check("the next lock on the folder still refuses a live owner",
@@ -101,12 +101,12 @@ def test_a_folder_lock_that_cannot_write_holds_nothing():
 
 
 def test_the_plan_and_status_tiers_do_not_import_the_route():
-    print("\nruntime: explore_plan and explore_status reach the runtime, "
+    print("\nruntime: pot_plan and pot_status reach the runtime, "
           "never the route")
     # An import graph is the invariant: no command output shows which module
     # a helper lives in, and the route may import the plan only while the
     # plan does not import it back.
-    for name in ("explore_plan", "explore_status"):
+    for name in ("pot_plan", "pot_status"):
         tree = ast.parse((_CORE / f"{name}.py").read_text())
         found = set()
         for node in ast.walk(tree):
@@ -116,8 +116,8 @@ def test_the_plan_and_status_tiers_do_not_import_the_route():
                              for alias in node.names)
             elif isinstance(node, ast.Import):
                 found.update(alias.name for alias in node.names)
-        hits = sorted(item for item in found if "explore_route" in item)
-        check(f"{name} imports nothing from explore_route", not hits, f"{hits}")
+        hits = sorted(item for item in found if "pot_step_route" in item)
+        check(f"{name} imports nothing from pot_step_route", not hits, f"{hits}")
 
 
 SLOW_TESTS = []

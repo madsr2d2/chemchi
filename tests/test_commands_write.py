@@ -72,7 +72,7 @@ from support.fixtures import (
     bench_arm_standins,
     bench_pair_at,
     docker_job,
-    explore_route,
+    pot_step_route,
     first_geometry_orders_job,
     irc_tree,
     new_smiles_job,
@@ -88,8 +88,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from chemchi.core import explore_shared as exshared
-from chemchi.core import explore_records
+from chemchi.core import pot_shared as exshared
+from chemchi.core import pot_records
 
 def _docker_input_without_a_result(root):
     """A hand-written `%DOCKER` input of the kind `chemchi dock` drafts, with
@@ -107,7 +107,7 @@ def _docker_input_without_a_result(root):
 def _slow_plan_with_timeout(root, folder, standins, slow, timeout, *extra):
     return subprocess.Popen(
         [sys.executable, "-c",
-         "import sys; from chemchi.core import explore_shared as exshared; "
+         "import sys; from chemchi.core import pot_shared as exshared; "
          f"exshared.STEP_TIMEOUT_S = {timeout}; "
          "from chemchi.cli import main; sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -2334,7 +2334,7 @@ def test_changes_refuses_two_different_systems():
         check("a set of schema 1 exits 2 with the reader's refusal naming it",
               code == 2 and "schema 1" in (out + err), f"{code} {(out + err).strip()[:200]}")
         try:
-            explore_records.read_set(bad)
+            pot_records.read_set(bad)
         except bondset.SetFileError as exc:
             message = str(exc)
         else:
@@ -2676,7 +2676,7 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
-            code, out, err = explore_route(root, folder, "--plan",
+            code, out, err = pot_step_route(root, folder, "--plan",
                                       "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),

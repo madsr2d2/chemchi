@@ -79,11 +79,12 @@ def plan_timeout(name: str) -> str:
     conformer search gets one chunk, every other step `STEP_TIMEOUT_S`."""
     return str(CREST_CHUNK_S if name == "CREST_TIMEOUT" else STEP_TIMEOUT_S)
 
-class ExploreError(Exception):
-    """An exploration step cannot run: a missing file, a partner it cannot
-    read, or a job that failed."""
+class PotStepError(Exception):
+    """A Pot step cannot run: a missing file, a partner it cannot read, or a
+    job that failed. `pot_manifest.PotError` is the pot's own manifest
+    failing, not one step's."""
 
-class StatusRecordError(ExploreError):
+class StatusRecordError(PotStepError):
     """A route record `pot status` cannot read: the file exists but does not
     parse. Only `pot status` is strict; a render and the TUI skip it."""
 

@@ -22,7 +22,7 @@ from support.fixtures import (
     _prepare_crest,
     _with_prepared_crest,
     bench_arm_standins,
-    explore_route,
+    pot_step_route,
     one_molecule_plan,
     one_molecule_rigid_folder,
     route_xtb,
@@ -314,7 +314,7 @@ def _the_ts_planning_branches(root):
 
 def _ts_text(root, folder, *flags):
     with _with_prepared_crest(root, root / "prepared"):
-        return explore_route(root, folder, "--ts", *flags, *_ts_tools(root))
+        return pot_step_route(root, folder, "--ts", *flags, *_ts_tools(root))
 
 
 def _the_one_molecule_branch(root):
@@ -347,7 +347,7 @@ def _status_writes_nothing(root):
     for label, target in (("schema-3", folder), ("schema-2", older)):
         path = target / "candidates.json"
         before = (path.read_bytes(), path.stat().st_mtime_ns)
-        code, text, err = explore_route(root, target, "--status")
+        code, text, err = pot_step_route(root, target, "--status")
         check(f"--status over a {label} folder leaves candidates.json "
               "byte-identical, mtime included, and prints no consent line",
               code == 0 and "consent:" not in text

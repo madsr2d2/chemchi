@@ -18,7 +18,7 @@ import re
 import stat
 from pathlib import Path
 
-from .explore_shared import ExploreError
+from .pot_shared import PotStepError
 
 INDEX_SCHEMA = 1
 VIEW_DIR = "ts"
@@ -38,7 +38,7 @@ _NUMBER = re.compile(r"[1-9][0-9]*")
 _TARGET = re.compile(r"\.\./scans/[^/]+")
 
 
-class RankError(ExploreError):
+class RankError(PotStepError):
     """A saddle record the ranked view cannot place, or a `ts/` folder that is
     not this view's: named, so the person can fix it, never a dropped row."""
 

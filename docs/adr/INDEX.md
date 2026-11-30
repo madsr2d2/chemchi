@@ -40,29 +40,6 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/edit.py` | `module` | [0043](0043-a-geometry-edit-returns-new-atoms.md) |
 | `src/chemchi/core/envfile.py` | `module` | [0005](0005-a-per-root-environment-file-for-run.md) |
 | `src/chemchi/core/envfile.py` | `root_environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
-| `src/chemchi/core/explore_document.py` | `module` | [0054](0054-the-packages-layers.md) |
-| `src/chemchi/core/explore_folder.py` | `ReactionFolder.write_summary` | [0061](0061-the-ranked-view-is-owned-output.md) |
-| `src/chemchi/core/explore_plan.py` | `_accepted_searches` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `src/chemchi/core/explore_plan.py` | `_make_reference` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
-| `src/chemchi/core/explore_plan.py` | `_plan_one` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
-| `src/chemchi/core/explore_plan.py` | `_pool_specs` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
-| `src/chemchi/core/explore_plan.py` | `_read_supplied_search` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
-| `src/chemchi/core/explore_plan.py` | `_record_consent` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `src/chemchi/core/explore_plan.py` | `module` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
-| `src/chemchi/core/explore_pools.py` | `conf_pool` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
-| `src/chemchi/core/explore_pools.py` | `module` | [0054](0054-the-packages-layers.md) |
-| `src/chemchi/core/explore_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
-| `src/chemchi/core/explore_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
-| `src/chemchi/core/explore_records.py` | `consent_shape_ok` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `src/chemchi/core/explore_records.py` | `kept_sets` | [0054](0054-the-packages-layers.md) |
-| `src/chemchi/core/explore_records.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
-| `src/chemchi/core/explore_route.py` | `_run_orca_job` | [0040](0040-the-scan-routes-waits.md) |
-| `src/chemchi/core/explore_optimise.py` | `partner_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
-| `src/chemchi/core/explore_route.py` | `_ts_input` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
-| `src/chemchi/core/explore_runtime.py` | `environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
-| `src/chemchi/core/explore_shared.py` | `stage_resources` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
-| `src/chemchi/core/explore_status.py` | `ranked_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
-| `src/chemchi/core/explore_status.py` | `route_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/geometry.py` | `bond_limit` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/core/geometry.py` | `bonds` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/core/geometry.py` | `module` | [0038](0038-the-drawing-vocabulary.md), [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
@@ -85,6 +62,29 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/pool.py` | `module` | [0023](0023-the-start-pool-and-the-push-chosen-start.md), [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md), [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pool.py` | `pair_label` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pool.py` | `pair_union` | [0060](0060-the-docking-is-named-by-its-pair.md) |
+| `src/chemchi/core/pot_document.py` | `module` | [0054](0054-the-packages-layers.md) |
+| `src/chemchi/core/pot_folder.py` | `ReactionFolder.write_summary` | [0061](0061-the-ranked-view-is-owned-output.md) |
+| `src/chemchi/core/pot_optimise.py` | `partner_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
+| `src/chemchi/core/pot_plan.py` | `_accepted_searches` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
+| `src/chemchi/core/pot_plan.py` | `_make_reference` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
+| `src/chemchi/core/pot_plan.py` | `_plan_one` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
+| `src/chemchi/core/pot_plan.py` | `_pool_specs` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
+| `src/chemchi/core/pot_plan.py` | `_read_supplied_search` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
+| `src/chemchi/core/pot_plan.py` | `_record_consent` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
+| `src/chemchi/core/pot_plan.py` | `module` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
+| `src/chemchi/core/pot_pools.py` | `conf_pool` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
+| `src/chemchi/core/pot_pools.py` | `module` | [0054](0054-the-packages-layers.md) |
+| `src/chemchi/core/pot_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
+| `src/chemchi/core/pot_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
+| `src/chemchi/core/pot_records.py` | `consent_shape_ok` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
+| `src/chemchi/core/pot_records.py` | `kept_sets` | [0054](0054-the-packages-layers.md) |
+| `src/chemchi/core/pot_records.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
+| `src/chemchi/core/pot_runtime.py` | `environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
+| `src/chemchi/core/pot_shared.py` | `stage_resources` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
+| `src/chemchi/core/pot_status.py` | `ranked_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
+| `src/chemchi/core/pot_status.py` | `route_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
+| `src/chemchi/core/pot_step_route.py` | `_run_orca_job` | [0040](0040-the-scan-routes-waits.md) |
+| `src/chemchi/core/pot_step_route.py` | `_ts_input` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
 | `src/chemchi/core/remote.py` | `module` | [0041](0041-remote-roots-are-a-local-mirror.md) |
 | `src/chemchi/core/resolve.py` | `_from_path` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
 | `src/chemchi/core/runner.py` | `find_orca` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md) |
@@ -143,13 +143,13 @@ Each code site below cited an ADR before citations left the code.
 | `tests/test_core.py` | `test_only_a_live_crest_search_is_provisional` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
 | `tests/test_core.py` | `test_supplied_bond_mol_adapter_preserves_its_contract` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `tests/test_core.py` | `test_the_covalent_bond_rule` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
-| `tests/test_explore_consent.py` | `module` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `tests/test_explore_crest_consent.py` | `module` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `tests/test_explore_plan.py` | `test_the_env_file_also_resolves_the_binary` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md) |
-| `tests/test_explore_route.py` | `test_deleting_a_job_removes_its_row_live` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `tests/test_geometry.py` | `test_the_jobs_list_stays_linear_in_the_job_count` | [0050](0050-the-jobs-pane-stays-linear-in-the-tree.md) |
 | `tests/test_geometry.py` | `test_the_jobs_list_stays_linear_in_the_job_count.Counted` | [0050](0050-the-jobs-pane-stays-linear-in-the-tree.md) |
 | `tests/test_layers.py` | `module` | [0054](0054-the-packages-layers.md) |
+| `tests/test_pot_consent.py` | `module` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
+| `tests/test_pot_crest_consent.py` | `module` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
+| `tests/test_pot_plan.py` | `test_the_env_file_also_resolves_the_binary` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md) |
+| `tests/test_pot_step_route.py` | `test_deleting_a_job_removes_its_row_live` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `tests/test_tui.py` | `test_the_jobs_pane_rebuilds_once_a_pass_ends` | [0050](0050-the-jobs-pane-stays-linear-in-the-tree.md) |
 | `tests/test_tui.py` | `test_the_tui_follows_a_running_crest_searchs_conformers.drive` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
 | `tests/test_tui_parts.py` | `test_a_render_while_the_scan_holds_the_job_shows_its_last_snapshot` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |

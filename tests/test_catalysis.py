@@ -1,5 +1,5 @@
 """Catalysed Candidates (Relay proton shuttle and Spectator H-bonded
-rearrangements) in `build.catalysis`, `build.enumeration`, `core.explore_aligned`,
+rearrangements) in `build.catalysis`, `build.enumeration`, `core.pot_aligned`,
 and `cli.commands.propose`."""
 import json
 import os
@@ -13,7 +13,7 @@ from support.fixtures import run_chemchi
 from support.runner import FAILURES, check, run_script
 
 from chemchi.build import catalysis, enumeration
-from chemchi.core import explore_aligned
+from chemchi.core import pot_aligned
 from chemchi.core.candidates import as_candidates
 
 
@@ -137,12 +137,12 @@ def test_spectator_docking_pairs_and_propose_catalyst_cli():
         "schema": 5, "partners": [h2o2, bridge],
         "candidates": [{"rank": 1, "changes": spec_change, "products": []}],
     })
-    sym = explore_aligned.Symmetry(doc)
+    sym = pot_aligned.Symmetry(doc)
     check("Spectator Candidate has no cross-partner forming_pairs but gets an H-bond docking anchor",
-          explore_aligned.forming_pairs(spec_change) == []
-          and len(explore_aligned.docking_pairs(sym, spec_change)) == 1,
-          f"docking={explore_aligned.docking_pairs(sym, spec_change)}")
-    a_idx, b_idx = explore_aligned.docking_pairs(sym, spec_change)[0]
+          pot_aligned.forming_pairs(spec_change) == []
+          and len(pot_aligned.docking_pairs(sym, spec_change)) == 1,
+          f"docking={pot_aligned.docking_pairs(sym, spec_change)}")
+    a_idx, b_idx = pot_aligned.docking_pairs(sym, spec_change)[0]
     check("docking anchor pairs catalyst protic H with substrate acceptor O",
           h2o2["elements"][a_idx] == "H" and bridge["elements"][b_idx] == "O",
           f"A:{a_idx}({h2o2['elements'][a_idx]}) B:{b_idx}({bridge['elements'][b_idx]})")

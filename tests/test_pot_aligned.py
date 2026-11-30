@@ -31,13 +31,13 @@ from support.fixtures import (
     _route_plan_run,
     _two_heavy_entry,
     bench_arm_standins,
-    explore_route,
+    pot_step_route,
     route_xtb,
 )
 
 from chemchi.build import aligned
-from chemchi.core import explore_aligned as explaligned
-from chemchi.core import explore_shared as exshared
+from chemchi.core import pot_aligned as explaligned
+from chemchi.core import pot_shared as exshared
 
 # Cordero radii, as the spec's evidence quotes them.
 RADII = {"H": 0.31, "C": 0.76, "N": 0.71, "O": 0.66}
@@ -676,7 +676,7 @@ def test_explore_ts_runs_a_grid_from_its_starts_relaxed_geometry():
         plan = _read(folder)
         grid = plan["grids"][0]
         with _route_env(root, folder, root / "prepared", {}):
-            code2, out2, err2 = explore_route(
+            code2, out2, err2 = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -731,7 +731,7 @@ def test_a_dead_start_build_is_not_a_clean_empty_plan():
               and not (folder / "plan.json").is_file(),
               f"{code} {(out + err)[-300:]}")
         with _route_env(root, folder, root / "prepared"):
-            t_code, t_out, t_err = explore_route(
+            t_code, t_out, t_err = pot_step_route(
                 root, folder, "--ts", "--solvent", "none",
                 "--orca", str(standins["orca"]),
                 "--xtb", str(dying), "--crest", str(standins["crest"]),
@@ -781,7 +781,7 @@ def test_a_plan_holds_the_folder_and_a_stop_ends_its_builds():
                     time.sleep(0.2)
                 check("the stand-in reached the hanging build",
                       marker.is_file(), "")
-                code, out, err = explore_route(
+                code, out, err = pot_step_route(
                     root, folder, "--plan", "--starts", "1",
                     "--orca", str(standins["orca"]), "--xtb", str(xtb),
                     "--crest", str(standins["crest"]), "--cores", "1")

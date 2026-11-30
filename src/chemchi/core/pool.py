@@ -39,7 +39,7 @@ from .bondset import BondSet
 from .candidates import as_candidates
 from . import graph as graphs
 from .geometry import bonds
-from .explore_document import Document, to_json
+from .pot_document import Document, to_json
 from .units import EH_TO_KJ_PER_MOL
 
 # A docking folder's `pool.json` and its schema: rows `point, a, b, structure`.

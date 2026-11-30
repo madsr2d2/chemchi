@@ -155,11 +155,11 @@ def test_a_route_crosses_layers_only_by_a_declared_preparation_edge():
 
 def _pg_species_id(smiles):
     from chemchi.build import structure
-    from chemchi.core import explore_species
+    from chemchi.core import pot_species
 
     elements, bonds, charge, mult, _canonical = structure.smiles_species(smiles)
-    return explore_species.species_id(
-        explore_species.species_of(elements, bonds), charge, mult)
+    return pot_species.species_id(
+        pot_species.species_of(elements, bonds), charge, mult)
 
 
 def test_a_smiles_target_is_found_and_ranked_by_its_route():
@@ -269,7 +269,7 @@ def test_each_pot_query_reads_each_reaction_folder_once():
     counts the species-summary reads of each query in this process."""
     print("\npot graph: status, frontier, target and route each read every "
           "Reaction folder's species summary once")
-    from chemchi.core.explore_folder import ReactionFolder
+    from chemchi.core.pot_folder import ReactionFolder
 
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     peroxide = [("O", 0.0, 0.0, 0.0), ("O", 1.45, 0.0, 0.0),

@@ -32,19 +32,19 @@ from support.fixtures import (
     bench_irc10,
     bench_pair_atoms,
     bench_pair_at,
-    explore_route,
+    pot_step_route,
     one_molecule_plan,
     one_molecule_rigid_folder,
     route_xtb,
     run_json,
 )
 
-from chemchi.core import explore_grid
-from chemchi.core import explore_records as exrecords
-from chemchi.core import explore_route as exroute
-from chemchi.core import explore_runtime as exruntime
-from chemchi.core import explore_shared as exshared
-from chemchi.core import explore_status as exstatus
+from chemchi.core import pot_grid
+from chemchi.core import pot_records as exrecords
+from chemchi.core import pot_step_route as exroute
+from chemchi.core import pot_runtime as exruntime
+from chemchi.core import pot_shared as exshared
+from chemchi.core import pot_status as exstatus
 from chemchi.core.geometry import COVALENT_RADII
 
 
@@ -60,7 +60,7 @@ def test_a_donor_never_ends_past_the_start_h_acceptor_distance():
              ("O", 2.37, 0.0, 0.0)]
     changes = [{"bond": [0, 1], "kind": "broken"},
                {"bond": [1, 2], "kind": "formed"}]
-    hydrogen = explore_grid.classify(changes, atoms)["drivers"][0]
+    hydrogen = pot_grid.classify(changes, atoms)["drivers"][0]
     check("the donor ends at the start's H...O, 1.40 A",
           hydrogen["hydrogen"] and math.isclose(hydrogen["donor"]["end"], 1.40),
           f"{hydrogen}")
@@ -78,7 +78,7 @@ def test_an_h_h_donor_keeps_the_start_h_acceptor_end():
     changes = [{"bond": [0, 1], "kind": "formed"},
                {"bond": [0, 2], "kind": "formed"},
                {"bond": [1, 2], "kind": "broken"}]
-    drivers = explore_grid.classify(changes, atoms)["drivers"]
+    drivers = pot_grid.classify(changes, atoms)["drivers"]
     ends = [(driver["donor"]["end"], math.dist(atoms[driver["bond"][0]][1:],
                                                atoms[driver["bond"][1]][1:]))
             for driver in drivers if driver.get("donor")]
@@ -98,7 +98,7 @@ def test_classification_h_transfer_has_the_heavy_and_h_formed_bonds():
     changes = [{"bond": [0, 1], "kind": "broken"},
                {"bond": [0, 2], "kind": "formed"},
                {"bond": [1, 2], "kind": "formed"}]
-    found = explore_grid.classify(changes, atoms)
+    found = pot_grid.classify(changes, atoms)
     drivers = [tuple(driver["bond"]) for driver in found["drivers"]]
     check("the O insertion drives C-O and the transferred H's O-H",
           drivers == [(0, 2), (1, 2)]
@@ -130,7 +130,7 @@ def test_a_dropped_hydrogen_driver_leaves_its_donor_bond_a_consequence():
                {"bond": [1, 4], "kind": "formed"},
                {"bond": [2, 4], "kind": "formed"},
                {"bond": [3, 4], "kind": "formed"}]
-    found = explore_grid.classify(changes, atoms)
+    found = pot_grid.classify(changes, atoms)
     kept = {tuple(driver["donor"]["atoms"]) for driver in found["drivers"]}
     left = {tuple(change["bond"]) for change in found["consequences"]}
     check("two hydrogens are Drivers and the third's two changes are Consequences",
@@ -148,7 +148,7 @@ def test_classification_an_h_h_bond_formed_by_two_transferred_hydrogens_is_one_d
     changes = [{"bond": [0, 2], "kind": "broken"},
                {"bond": [0, 3], "kind": "broken"},
                {"bond": [2, 3], "kind": "formed"}]
-    found = explore_grid.classify(changes, atoms)
+    found = pot_grid.classify(changes, atoms)
     drivers = [tuple(driver["bond"]) for driver in found["drivers"]]
     check("the H-H bond is the one Driver, never twice", drivers == [(2, 3)],
           f"{found['drivers']}")
@@ -160,7 +160,7 @@ def test_classification_two_formed_heavy_bonds_are_both_drivers():
              ("C", 0.0, 3.0, 0.0), ("C", 3.0, 3.0, 0.0)]
     changes = [{"bond": [0, 2], "kind": "formed"},
                {"bond": [1, 3], "kind": "formed"}]
-    found = explore_grid.classify(changes, atoms)
+    found = pot_grid.classify(changes, atoms)
     check("both formed heavy bonds are Drivers",
           [tuple(driver["bond"]) for driver in found["drivers"]]
           == [(0, 2), (1, 3)] and not found["consequences"],
@@ -170,7 +170,7 @@ def test_classification_two_formed_heavy_bonds_are_both_drivers():
 def test_classification_one_formed_bond_is_the_only_driver():
     print("\nclassification: one formed bond is one Driver")
     atoms = [("C", 0.0, 0.0, 0.0), ("O", 3.0, 0.0, 0.0)]
-    found = explore_grid.classify([{"bond": [0, 1], "kind": "formed"}], atoms)
+    found = pot_grid.classify([{"bond": [0, 1], "kind": "formed"}], atoms)
     check("the one formed bond is the Driver",
           [tuple(driver["bond"]) for driver in found["drivers"]] == [(0, 1)]
           and not found["consequences"], f"{found}")
@@ -184,7 +184,7 @@ def test_classification_keeps_the_two_largest_changes():
     changes = [{"bond": [0, 1], "kind": "formed"},
                {"bond": [0, 2], "kind": "formed"},
                {"bond": [0, 3], "kind": "formed"}]
-    found = explore_grid.classify(changes, atoms)
+    found = pot_grid.classify(changes, atoms)
     check("the two largest changes are kept, the smallest becomes a Consequence",
           [tuple(driver["bond"]) for driver in found["drivers"]]
           == [(0, 1), (0, 2)]
@@ -197,7 +197,7 @@ def test_classification_a_dissociation_drives_the_broken_bond_to_one_point_six()
     print("\nclassification: with no formed bond the largest broken heavy bond "
           "is a Driver to 1.6 x its covalent sum")
     atoms = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0)]
-    found = explore_grid.classify([{"bond": [0, 1], "kind": "broken"}], atoms)
+    found = pot_grid.classify([{"bond": [0, 1], "kind": "broken"}], atoms)
     driver = found["drivers"][0]
     check("the broken C-C is the Driver",
           tuple(driver["bond"]) == (0, 1) and driver["kind"] == "broken",
@@ -214,7 +214,7 @@ def test_classification_serves_one_molecule_and_two_partners():
     changes = [{"bond": [0, 1], "kind": "broken"},
                {"bond": [0, 2], "kind": "formed"},
                {"bond": [1, 2], "kind": "formed"}]
-    found = explore_grid.classify(changes, atoms)
+    found = pot_grid.classify(changes, atoms)
     check("the H transfer still drives the heavy and H formed bonds",
           [tuple(driver["bond"]) for driver in found["drivers"]]
           == [(0, 2), (1, 2)], f"{found['drivers']}")
@@ -230,14 +230,14 @@ def test_a_driver_is_formed_at_its_axis_end_or_within_the_bond_limit():
         return [("C", 0.0, 0.0, 0.0), ("O", distance, 0.0, 0.0)]
 
     check("the axis end counts as formed even though it is past the rule's limit",
-          explore_grid.satisfied_on(axis, frame(end), ["C", "O"])
+          pot_grid.satisfied_on(axis, frame(end), ["C", "O"])
           and end > 1.2 * _covalent("C", "O"),
           f"{end} against {1.2 * _covalent('C', 'O')}")
     check("a geometry inside the bond limit is formed too",
-          explore_grid.satisfied_on(axis, frame(1.60), ["C", "O"]),
-          f"{explore_grid.axis_value(axis, 0)}")
+          pot_grid.satisfied_on(axis, frame(1.60), ["C", "O"]),
+          f"{pot_grid.axis_value(axis, 0)}")
     check("a geometry past both the end and the limit is not formed",
-          not explore_grid.satisfied_on(axis, frame(1.80), ["C", "O"]),
+          not pot_grid.satisfied_on(axis, frame(1.80), ["C", "O"]),
           "1.80")
 
 
@@ -250,7 +250,7 @@ def test_bottleneck_takes_the_longer_lower_max_route():
                 [1, 2, 9, 9],
                 [9, 2, 2, 1],
                 [9, 9, 2, 0]]
-    found = explore_grid.guess(energies, {(3, 3)})
+    found = pot_grid.guess(energies, {(3, 3)})
     check("the guess is the lower route's maximum, 2",
           found is not None and found["energy"] == 2
           and max(energies[row][column]
@@ -263,7 +263,7 @@ def test_bottleneck_takes_the_longer_lower_max_route():
 def test_bottleneck_a_cliff_gives_the_last_point_before_it():
     print("\nbottleneck: a cliff is not crossed when the product region ends before it")
     energies = [[0, 1, 2, 10, 0]]
-    found = explore_grid.guess(energies, {(0, 2)})
+    found = pot_grid.guess(energies, {(0, 2)})
     check("the guess is the point before the cliff",
           found is not None and found["point"] == (0, 2)
           and found["energy"] == 2, f"{found}")
@@ -272,13 +272,13 @@ def test_bottleneck_a_cliff_gives_the_last_point_before_it():
 def test_bottleneck_with_no_product_region_gives_no_peak():
     print("\nbottleneck: no product region gives no guess")
     check("there is no path, so no guess",
-          explore_grid.guess([[0, 1], [1, 2]], set()) is None)
+          pot_grid.guess([[0, 1], [1, 2]], set()) is None)
 
 
 def test_bottleneck_with_the_pose_as_the_highest_gives_no_peak():
     print("\nbottleneck: a surface whose highest point is the pose gives no guess")
     check("the pose is the maximum, so the grid gives no peak",
-          explore_grid.guess([[5]], {(0, 0)}) is None)
+          pot_grid.guess([[5]], {(0, 0)}) is None)
 
 
 def test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling():
@@ -291,7 +291,7 @@ def test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling():
                 [9, 5, 9, 8, 9],
                 [0, 0, 0, 0, 0],
                 [0, 0, 0, 0, 0]]
-    found = explore_grid.guesses(energies, {(4, 4)})
+    found = pot_grid.guesses(energies, {(4, 4)})
     check("guess 1 is the lower door's highest point",
           [guess["point"] for guess in found] == [(2, 1), (2, 3)]
           and [guess["energy"] for guess in found] == [5, 8],
@@ -299,13 +299,13 @@ def test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling():
     check("the first guess is not above a ceiling it is under",
           [guess["above_ceiling"] for guess in found] == [False, False],
           f"{found}")
-    found = explore_grid.guesses(energies, {(4, 4)},
+    found = pot_grid.guesses(energies, {(4, 4)},
                                  above=lambda energy: energy >= 8)
     check("a guess above the ceiling ends the list",
           [guess["point"] for guess in found] == [(2, 1), (2, 3)]
           and [guess["above_ceiling"] for guess in found] == [False, True],
           f"{[(guess['point'], guess['above_ceiling']) for guess in found]}")
-    found = explore_grid.guesses([[0, 5, 0]], {(0, 2)})
+    found = pot_grid.guesses([[0, 5, 0]], {(0, 2)})
     check("one narrow pass gives one guess",
           [guess["point"] for guess in found] == [(0, 1)], f"{found}")
 
@@ -365,7 +365,7 @@ def test_plan_writes_one_grid_per_start_with_the_worst_case_point_count():
               and "scans" not in doc and "nested_bound" not in doc
               and "charged_skipped" not in doc,
               f"{code} {doc and sorted(doc)} {err[-300:]}")
-        code, out, err = explore_route(
+        code, out, err = pot_step_route(
             root, folder, "--plan", "--solvent", "none",
             "--orca", str(standins["orca"]), "--xtb", str(xtb),
             "--crest", str(standins["crest"]), "--cores", "1", "--every-candidate")
@@ -389,7 +389,7 @@ def test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start():
         modes = {exshared.scan_folder_name(grid): "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -449,7 +449,7 @@ def _retry_run(root, unconverged_exists=False):
     if unconverged_exists:
         (folder / "scans" / name / "full-unconverged").mkdir(parents=True)
     with _route_env(root, folder, prepared, modes):
-        code, out, err = explore_route(
+        code, out, err = pot_step_route(
             root, folder, "--ts", "--orca", str(standins["orca"]),
             "--xtb", str(xtb), "--crest", str(standins["crest"]),
             "--cores", "1")
@@ -555,7 +555,7 @@ def test_failed_optts_attempts_cap_at_two_while_irc_step_asides_keep_going():
         try:
             with _scan_energies(root, energies):
                 with _route_env(root, folder, prepared, modes):
-                    code, out, err = explore_route(
+                    code, out, err = pot_step_route(
                         root, folder, "--ts", "--orca", str(standins["orca"]),
                         "--xtb", str(xtb), "--crest", str(standins["crest"]),
                         "--cores", "1")
@@ -654,7 +654,7 @@ def test_a_failed_attempt_moves_aside_and_the_next_guess_runs():
         try:
             with _scan_energies(root, energies):
                 with _route_env(root, folder, prepared, modes):
-                    code, out, err = explore_route(
+                    code, out, err = pot_step_route(
                         root, folder, "--ts", "--orca", str(standins["orca"]),
                         "--xtb", str(xtb), "--crest", str(standins["crest"]),
                         "--cores", "1")
@@ -704,7 +704,7 @@ def test_an_attempt_that_passes_runs_no_second_attempt():
         prepared = _route_prepare(root, folder, plan, modes)
         with _scan_energies(root, energies):
             with _route_env(root, folder, prepared, modes):
-                code, out, err = explore_route(
+                code, out, err = pot_step_route(
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
@@ -760,7 +760,7 @@ def _two_door_route(root, unchanged_irc, first="still", solvent=None):
                          "0 seconds 0 msec\n")
     with _scan_energies(root, energies):
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -877,7 +877,7 @@ def test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess():
                          "0 seconds 0 msec\n")
         with _scan_energies(root, energies):
             with _route_env(root, folder, prepared, modes):
-                code, out, err = explore_route(
+                code, out, err = pot_step_route(
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
@@ -919,7 +919,7 @@ def _one_proton_route(root, irc_first, fail_full=False):
             os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(root / "failed")
         try:
             with _route_env(root, folder, prepared, modes):
-                return explore_route(
+                return pot_step_route(
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
@@ -1082,7 +1082,7 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
         try:
             with _scan_energies(root, energies):
                 with _route_env(root, folder, prepared, modes):
-                    code, out, err = explore_route(
+                    code, out, err = pot_step_route(
                         root, folder, "--ts", "--orca", str(standins["orca"]),
                         "--xtb", str(xtb), "--crest", str(standins["crest"]),
                         "--cores", "1")
@@ -1111,7 +1111,7 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
         check("--status --json counts the attempts",
               code_s == 0 and facts[0].get("attempts") == 2,
               f"{code_s} {facts[0]} {(err_s or '')[-200:]}")
-        code_t, text, err_t = explore_route(root, folder, "--status")
+        code_t, text, err_t = pot_step_route(root, folder, "--status")
         check("the status text names the grid that needed two attempts",
               code_t == 0 and "2 attempts" in text,
               f"{code_t} {text[-500:]} {(err_t or '')[-200:]}")
@@ -1200,7 +1200,7 @@ def test_a_rerun_continues_the_attempt_it_stopped_in():
         before = len(jobs())
         with _scan_energies(root, energies):
             with _route_env(root, folder, prepared, modes):
-                code, out2, err2 = explore_route(
+                code, out2, err2 = pot_step_route(
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
@@ -1237,7 +1237,7 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
                  f"{name}/row-1": "high", f"{name}/row-2": "last"}
         prepared = root / "prepared"
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -1291,14 +1291,14 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
         prepared = root / "prepared"
         calls = root / "route-xtb-calls.log"
         with _route_env(root, folder, prepared, modes):
-            explore_route(root, folder, "--ts", "--orca", str(standins["orca"]),
+            pot_step_route(root, folder, "--ts", "--orca", str(standins["orca"]),
                           "--xtb", str(xtb), "--crest", str(standins["crest"]),
                           "--cores", "1")
         before = [line for line in calls.read_text().splitlines()
                   if f"scans/{name}/row-" in line] if calls.is_file() else []
         rows_before = _row_folders(folder, name)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--ceiling", "5000",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
@@ -1334,7 +1334,7 @@ def test_old_plan_schema_is_replaced_by_the_plan():
         old["nested_bound"] = 0
         path.write_text(json.dumps(old, indent=1) + "\n")
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--plan", "--solvent", "none",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
@@ -1356,7 +1356,7 @@ def test_charged_concerted_is_an_unknown_option():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        code, out, err = explore_route(root, folder, "--plan",
+        code, out, err = pot_step_route(root, folder, "--plan",
                                        "--charged-concerted")
         check("--charged-concerted exits 2 as an unknown option",
               code == 2 and "unrecognized arguments: --charged-concerted" in err,
@@ -1384,7 +1384,7 @@ def test_the_old_scan_kinds_are_gone_from_the_package():
 # --------------------------------------------------------------------------
 def test_the_axis_inputs_are_the_measured_ones():
     print("\ninput: the scanned axis is constraint 1 and a held value is in A")
-    from chemchi.core.explore_route import axis_scan_input
+    from chemchi.core.pot_step_route import axis_scan_input
 
     atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
              ("O", 3.0, 0.0, 0.0)]
@@ -1437,7 +1437,7 @@ def test_the_stand_in_places_each_frame_at_its_constraint():
     import tempfile
     from pathlib import Path
 
-    from chemchi.core.explore_route import read_scan_profile
+    from chemchi.core.pot_step_route import read_scan_profile
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1448,7 +1448,7 @@ def test_the_stand_in_places_each_frame_at_its_constraint():
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
         with _route_env(root, folder, root / "prepared", {name: "last"}):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -1479,7 +1479,7 @@ def test_the_stand_in_places_each_frame_at_its_constraint():
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
         with _route_env(root, folder, root / "prepared", {name: "last"}):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -1513,7 +1513,7 @@ def test_the_product_region_is_read_from_the_returned_geometry():
     # The plan's last value is the axis end; the run came back at 2.40 there
     # and at the end on the middle point.
     geometries = [[frame(2.0), frame(1.82), frame(2.40)]]
-    region = explore_grid.product_region(axes, geometries, ["C", "C"])
+    region = pot_grid.product_region(axes, geometries, ["C", "C"])
     check("the region follows the returned frames",
           region == [(0, 1)], f"{region}")
 
@@ -1528,15 +1528,15 @@ def test_a_strained_axis_end_short_of_its_target_is_still_the_product():
     def frame(distance):
         return [("C", 0.0, 0.0, 0.0), ("O", distance, 0.0, 0.0)]
 
-    region = explore_grid.product_region(
+    region = pot_grid.product_region(
         axes, [[frame(3.0), frame(2.36), frame(1.79)]], ["C", "O"])
     check("the axis end that came back 0.07 A short is the product region",
           region == [(0, 2)], f"{region}")
-    region = explore_grid.product_region(
+    region = pot_grid.product_region(
         axes, [[frame(3.0), frame(1.79), frame(2.36)]], ["C", "O"])
     check("the same distance away from the axis end is not",
           region == [], f"{region}")
-    region = explore_grid.product_region(
+    region = pot_grid.product_region(
         axes, [[frame(3.0), frame(2.36), frame(1.90)]], ["C", "O"])
     check("an axis end more than one step short of its target is not",
           region == [], f"{region}")
@@ -1544,7 +1544,7 @@ def test_a_strained_axis_end_short_of_its_target_is_still_the_product():
 
 def test_bottleneck_a_stopped_point_on_the_only_route_gives_no_guess():
     print("\nearly stop: a point that was stopped to None cuts the only route")
-    found = explore_grid.guess([[0, 1], [1, 2], [None, None]], {(2, 1)})
+    found = pot_grid.guess([[0, 1], [1, 2], [None, None]], {(2, 1)})
     check("the product is unreachable through a stopped point",
           found is None, f"{found}")
 
@@ -1554,8 +1554,8 @@ def test_early_stop_keeps_the_same_guess_under_the_ceiling():
     full = [[0, 1], [1, 2], [2, 3], [9, 9], [9, 9]]
     stopped = [[0, 1], [1, 2], [2, 3], [None, None], [None, None]]
     product = {(2, 1)}
-    before = explore_grid.guess(full, product)
-    after = explore_grid.guess(stopped, product)
+    before = pot_grid.guess(full, product)
+    after = pot_grid.guess(stopped, product)
     print("guess", before and before["point"], before and before["energy"],
           "with rows 3-4 stopped")
     check("the same guess comes back with and without the early stop",
@@ -1604,7 +1604,7 @@ def test_a_grid_whose_xtb_failed_reads_job_failed():
         failing = _failing_xtb(root, xtb)
         name = exshared.scan_folder_name(plan["grids"][0])
         with _route_env(root, folder, root / "prepared", {name: "interior"}):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(failing), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -1631,7 +1631,7 @@ def test_a_grid_whose_xtb_failed_reads_job_failed():
         failing = _failing_xtb(root, xtb)
         name = exshared.scan_folder_name(plan["grids"][0])
         with _route_env(root, folder, root / "prepared", {name: "last"}):
-            explore_route(root, folder, "--ts",
+            pot_step_route(root, folder, "--ts",
                           "--orca", str(standins["orca"]),
                           "--xtb", str(failing),
                           "--crest", str(standins["crest"]), "--cores", "1")
@@ -1711,7 +1711,7 @@ def test_rows_run_in_parallel_across_the_workers():
         os.environ["ROUTE_SCAN_SLEEP"] = "0.3"
         try:
             with _route_env(root, folder, root / "prepared", {name: "last"}):
-                code, out, err = explore_route(
+                code, out, err = pot_step_route(
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "2")
@@ -1818,7 +1818,7 @@ def test_a_died_grid_reads_job_failed_while_the_route_runs_on():
         second_name = exshared.scan_folder_name(second)
         failing = _failing_xtb(root, xtb, only=first_name)
         with _route_env(root, folder, root / "prepared", {}):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(failing), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -1849,7 +1849,7 @@ def test_a_failed_grid_starts_no_optts():
         failing = _failing_xtb(root, xtb)
         name = exshared.scan_folder_name(plan["grids"][0])
         with _route_env(root, folder, root / "prepared", {name: "interior"}):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(failing), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -1897,7 +1897,7 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
         name = exshared.scan_folder_name(plan["grids"][0])
         modes = {name: "last", f"{name}/row-3": "high"}
         with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -1917,7 +1917,7 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
         facts = ((status or {}).get("grids") or [{}])[0]
         check("the grid's own facts agree that it is above the ceiling",
               facts.get("above_ceiling") is True, f"{facts}")
-        code_t, text, _err_t = explore_route(root, folder, "--status", "--all")
+        code_t, text, _err_t = pot_step_route(root, folder, "--status", "--all")
         line = next((item for item in text.splitlines()
                      if item.startswith(f"grid {name}")), "")
         check("the grid's text line does not read no peak",
@@ -1952,7 +1952,7 @@ def test_the_stopping_row_is_the_third_row():
         name = exshared.scan_folder_name(plan["grids"][0])
         modes = {name: "last", f"{name}/row-2": "high"}
         with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
@@ -2093,7 +2093,7 @@ def test_a_failed_grid_reads_job_failed_while_the_route_lives():
         failing = _failing_xtb(root, xtb)
         name = exshared.scan_folder_name(plan["grids"][0])
         with _route_env(root, folder, root / "prepared", {name: "interior"}):
-            explore_route(root, folder, "--ts", "--orca", str(standins["orca"]),
+            pot_step_route(root, folder, "--ts", "--orca", str(standins["orca"]),
                           "--xtb", str(failing), "--crest", str(standins["crest"]),
                           "--cores", "1")
         record = json.loads((folder / "scans" / name / "grid.json").read_text())
@@ -2128,7 +2128,7 @@ def test_two_one_d_grids_share_the_workers():
         os.environ["ROUTE_SCAN_SLEEP"] = "0.5"
         try:
             with _route_env(root, folder, root / "prepared", {}):
-                code, out, err = explore_route(
+                code, out, err = pot_step_route(
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "4")
@@ -2179,15 +2179,15 @@ def _read_scan_input(path):
 
 def _start_atoms(folder, grid):
     """The relaxed geometry of the Aligned EC a grid starts from."""
-    from chemchi.core import explore_aligned
+    from chemchi.core import pot_aligned
 
-    return explore_aligned.read_start_atoms(folder, grid["start"])
+    return pot_aligned.read_start_atoms(folder, grid["start"])
 
 
 def _run_ts_last(root, folder, plan, standins, xtb):
     name = exshared.scan_folder_name(plan["grids"][0])
     with _route_env(root, folder, root / "prepared", {name: "last"}):
-        code, out, err = explore_route(
+        code, out, err = pot_step_route(
             root, folder, "--ts", "--orca", str(standins["orca"]),
             "--xtb", str(xtb), "--crest", str(standins["crest"]),
             "--cores", "1")
@@ -2346,7 +2346,7 @@ def test_a_one_molecule_grid_writes_the_same_concerted_axis():
         standins = bench_arm_standins(root)
         name = exshared.scan_folder_name(grid)
         with _route_env(root, folder, root / "prepared", {name: "last"}):
-            code, out, err = explore_route(
+            code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(route_xtb(root)), "--cores", "1")
         written = _read_scan_input(folder / "scans" / name / "scan.inp")
@@ -2402,7 +2402,7 @@ def test_formed_reads_the_h_acceptor_pair_and_never_the_donor():
 
     def region(h_acceptor, donor):
         # Only the last point is the one asked about.
-        return explore_grid.product_region(
+        return pot_grid.product_region(
             axes, [[frame(1.91, 1.09), frame(1.5, 1.5),
                     frame(h_acceptor, donor)]], elements)
 
@@ -2418,8 +2418,8 @@ def test_the_donor_pair_is_never_a_driver():
              ("O", 3.0, 0.0, 0.0)]
     changes = [{"bond": [0, 1], "kind": "broken"},
                {"bond": [1, 2], "kind": "formed"}]
-    found = explore_grid.classify(changes, atoms)
-    axes = explore_grid.axes_for(found["drivers"])
+    found = pot_grid.classify(changes, atoms)
+    axes = pot_grid.axes_for(found["drivers"])
     check("the grid has one axis and its donor pair is not among the Drivers",
           len(axes) == 1 and [tuple(d["bond"]) for d in found["drivers"]]
           == [(1, 2)] and axes[0]["donor"]["atoms"] == [0, 1],
@@ -2428,7 +2428,7 @@ def test_the_donor_pair_is_never_a_driver():
 
 def test_a_hydrogen_axis_input_names_both_distances_and_the_held_pair():
     print("\ninput: a hydrogen axis writes a concerted scan of two distances")
-    from chemchi.core.explore_route import axis_scan_input
+    from chemchi.core.pot_step_route import axis_scan_input
 
     atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
              ("O", 3.0, 0.0, 0.0)]
@@ -2471,7 +2471,7 @@ def test_resumed_optts_preserves_pal_and_refuses_over_budget():
         preserved = "%pal\n  nprocs 4\nend\n! XTB OptTS Freq\n* xyzfile 0 1 guess.xyz\n"
         (full_dir / "job.inp").write_text(preserved)
         with _route_env(root, folder, prepared, modes):
-            code_bad, out_bad, err_bad = explore_route(
+            code_bad, out_bad, err_bad = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "2")
@@ -2481,7 +2481,7 @@ def test_resumed_optts_preserves_pal_and_refuses_over_budget():
               and (full_dir / "job.inp").read_text() == preserved,
               f"{code_bad} {(out_bad + err_bad)[-400:]}")
         with _route_env(root, folder, prepared, modes):
-            code_ok, out_ok, err_ok = explore_route(
+            code_ok, out_ok, err_ok = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "4")
@@ -2495,7 +2495,7 @@ def test_a_replan_keeps_two_candidates_grids_on_one_start_apart():
     """Two one-molecule Candidates on one pool member with the same Driver and
     different broken bonds own two grids; a replan that adds the second keeps
     both, and one that swaps them carries the new Candidate's grid."""
-    from chemchi.core import explore_grid as ep
+    from chemchi.core import pot_grid as ep
     from chemchi.core import graph as cgr
     atoms = (("C", 0.0, 0.0, 0.0), ("C", 1.54, 0.0, 0.0),
              ("C", 3.08, 0.0, 0.0), ("O", 0.0, 3.0, 0.0))
@@ -2539,7 +2539,7 @@ def test_a_plan_grids_one_candidate_per_driver_set():
         check("only the lower-ranked Candidate is gridded when neither breaks a bond",
               plan["grids"] and {grid["answer"] for grid in plan["grids"]} == {1},
               f"{[(grid['name'], grid['answer']) for grid in plan['grids']]}")
-        code, out, err = explore_route(
+        code, out, err = pot_step_route(
             root, folder, "--plan", "--solvent", "none",
             "--orca", str(standins["orca"]), "--xtb", str(xtb),
             "--crest", str(standins["crest"]), "--cores", "1")
@@ -2555,7 +2555,7 @@ def test_a_plan_grids_one_candidate_per_driver_set():
               code == 0 and rows.get(2, {}).get("stage") == "same Drivers as c1"
               and rows.get(2, {}).get("scans") == 0,
               f"{code} {rows} {err[-200:]}")
-        code, out, err = explore_route(root, folder, "--status")
+        code, out, err = pot_step_route(root, folder, "--status")
         check("its text row is quiet, like a Candidate with nothing to report",
               code == 0 and "same Drivers as" not in out
               and "1 more Candidates with nothing to report" in out,
@@ -2566,7 +2566,7 @@ def test_a_plan_grids_one_candidate_per_driver_set():
               and {grid["answer"] for grid in doc["grids"]} == {1, 2}
               and doc["driver_sets"]["every_candidate"] is True,
               f"{code} {doc and doc.get('driver_sets')} {err[-300:]}")
-        code, out, err = explore_route(root, folder, "--status", "--every-candidate")
+        code, out, err = pot_step_route(root, folder, "--status", "--every-candidate")
         check("--every-candidate is refused by a read tier",
               code == 2 and "unrecognized arguments: --every-candidate" in err,
               f"{code} {err[-200:]}")
@@ -2592,7 +2592,7 @@ def _driver_document(broken_second):
 def test_the_candidate_breaking_the_weakest_bonds_stands_for_its_driver_set():
     print("\ndriver sets: the Candidate whose broken bonds have the lowest Wiberg "
           "order is gridded, else the lowest rank")
-    from chemchi.core import explore_drivers as exdrivers
+    from chemchi.core import pot_drivers as exdrivers
 
     document = _driver_document((0, 2))
     check("two Candidates forming the same bond share a Driver set",

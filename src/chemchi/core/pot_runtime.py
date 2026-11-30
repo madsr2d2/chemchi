@@ -22,15 +22,15 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from . import candidates, chain, consent, envfile, liveness, runner
-from .explore_shared import (ExploreError, Failure, INTERRUPTED, ROUTE_PID,
+from .pot_shared import (PotStepError, Failure, INTERRUPTED, ROUTE_PID,
                              ROUTE_STOPPED, Refused, Stopped, TIMEOUT,
                              TimedOut, USAGE)
-from .explore_records import (Plan, partner_jobs, read_candidates,
+from .pot_records import (Plan, partner_jobs, read_candidates,
                               write_candidates)
 
 
 @dataclass(frozen=True)
-class ExploreRequest:
+class PotStepRequest:
     """What a `pot` step action asks for, as plain values."""
     root: Path
     liveness: str
@@ -58,7 +58,7 @@ class ExploreRequest:
     species: bool = False
 
 
-def environment(options: ExploreRequest) -> tuple[Path, dict[str, str]]:
+def environment(options: PotStepRequest) -> tuple[Path, dict[str, str]]:
     """The environment a binary is resolved in for a command that is not
     `run`: the nearest `.chemchi.env` at or above the root, merged UNDER the
     process environment so the process still wins on a clash. Returns `(the file looked for, the mapping)`. A
@@ -67,25 +67,25 @@ def environment(options: ExploreRequest) -> tuple[Path, dict[str, str]]:
     try:
         values = envfile.read(path)
     except envfile.EnvFileError as exc:
-        raise ExploreError(str(exc)) from None
+        raise PotStepError(str(exc)) from None
     return path, {**(values or {}), **os.environ}
 
 
-def read_document(options: ExploreRequest) -> candidates.Candidates:
+def read_document(options: PotStepRequest) -> candidates.Candidates:
     """The folder's Candidates document, or an error naming the file."""
     path = Path(options.folder) / "candidates.json"
     try:
         return read_candidates(path)
     except candidates.CandidatesFileError as exc:
-        raise ExploreError(str(exc)) from None
+        raise PotStepError(str(exc)) from None
 
 
-def cores(options: ExploreRequest) -> int:
+def cores(options: PotStepRequest) -> int:
     """The physical cores an exploration divides between its single-core
     xtb processes: `--cores` when given, else the machine's."""
     if options.cores is not None:
         if options.cores < 1:
-            raise ExploreError("--cores takes at least 1")
+            raise PotStepError("--cores takes at least 1")
         return options.cores
     from .inputcheck import physical_cores
 
@@ -101,7 +101,7 @@ def name_of(value: str | None) -> str | None:
                                     "gasphase") else name
 
 
-def plan_solvent(options: ExploreRequest, document: candidates.Candidates,
+def plan_solvent(options: PotStepRequest, document: candidates.Candidates,
                  plan: Plan | None) -> tuple[str | None, str | None]:
     """The run's ALPB solvent, None for gas phase, and how this plan knows it:
     `consent.SUPPLIED` when `--solvent` named it, `consent.DEFAULT` when a
@@ -112,7 +112,7 @@ def plan_solvent(options: ExploreRequest, document: candidates.Candidates,
     if options.solvent is not None:
         named = name_of(options.solvent)
         if plan is not None and named != held:
-            raise ExploreError(f"pot ts: this folder's solvent is "
+            raise PotStepError(f"pot ts: this folder's solvent is "
                                f"{held or 'none'}: later plans read it from "
                                "plan.json")
         return named, consent.SUPPLIED
@@ -124,17 +124,17 @@ def plan_solvent(options: ExploreRequest, document: candidates.Candidates,
         # An older folder chose the solvent before a plan could, gas phase
         # included; its own record is the evidence that it did.
         return None, None
-    raise ExploreError("pot ts needs the solvent: --solvent NAME "
+    raise PotStepError("pot ts needs the solvent: --solvent NAME "
                        "(ALPB) or --solvent none (gas phase)")
 
 
-def record_starts(options: ExploreRequest, document: candidates.Candidates,
+def record_starts(options: PotStepRequest, document: candidates.Candidates,
                   path: Path) -> None:
     """Store `--starts N` in candidates.json before a tier reads it."""
     if options.starts is None:
         return
     if options.starts < 1:
-        raise ExploreError("--starts takes at least 1")
+        raise PotStepError("--starts takes at least 1")
     document.starts = options.starts
     consent.note(document, "starts", consent.SUPPLIED)
     write_candidates(path, document)
@@ -280,7 +280,7 @@ def folder_lock(tree: Path | str, kind: str) -> Iterator[None]:
     if kinds is None:
         owner = _folder_owner(tree)
         if owner is not None:
-            raise ExploreError(f"pot ts: {_owner_text(owner)} is running on "
+            raise PotStepError(f"pot ts: {_owner_text(owner)} is running on "
                                f"{tree}; wait for it, or stop it, before "
                                "running a tier that writes")
         kinds = _HELD[key] = []

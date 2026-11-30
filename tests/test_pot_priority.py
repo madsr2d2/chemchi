@@ -1,5 +1,5 @@
 """Priority-ordered Driver sets and resumable wave-based adaptive early
-stopping (`explore_priority` and `explore_route`)."""
+stopping (`pot_priority` and `pot_step_route`)."""
 import os
 import sys
 from pathlib import Path
@@ -8,11 +8,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
-from chemchi.core import explore_priority as expriority
-from chemchi.core import explore_route as exroute
-from chemchi.core import explore_runtime as exruntime
+from chemchi.core import pot_priority as expriority
+from chemchi.core import pot_step_route as exroute
+from chemchi.core import pot_runtime as exruntime
 from chemchi.core.candidates import Candidates, as_candidates
-from chemchi.core.explore_records import Plan, Reference
+from chemchi.core.pot_records import Plan, Reference
 from chemchi.core.units import EH_TO_KJ_PER_MOL
 
 
@@ -257,7 +257,7 @@ def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides
     import json
     import tempfile
 
-    from chemchi.core import explore_status as exstatus
+    from chemchi.core import pot_status as exstatus
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)

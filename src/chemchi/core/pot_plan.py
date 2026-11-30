@@ -18,27 +18,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import bondset, chain, crestsearch, cresttoml
-from . import explore_records as exrecords
-from . import explore_runtime as exruntime
-from . import explore_shared as exshared
-from . import explore_status as exstatus
-from . import explore_drivers as exdrivers
-from . import explore_priority as expriority
-from . import explore_grid as exgrid, explore_pools as expools
-from . import explore_aligned as explaligned
+from . import pot_records as exrecords
+from . import pot_runtime as exruntime
+from . import pot_shared as exshared
+from . import pot_status as exstatus
+from . import pot_drivers as exdrivers
+from . import pot_priority as expriority
+from . import pot_grid as exgrid, pot_pools as expools
+from . import pot_aligned as explaligned
 from . import pool, runner
-from .explore_optimise import SPECIES_TIMEOUT_S, optimise, partner_forms
+from .pot_optimise import SPECIES_TIMEOUT_S, optimise, partner_forms
 from . import consent
 from .candidates import Candidates, as_candidates
-from .explore_records import (Plan, Reference, as_plan, write_candidates)
-from .explore_runtime import (ExploreRequest, cores, environment,
+from .pot_records import (Plan, Reference, as_plan, write_candidates)
+from .pot_runtime import (PotStepRequest, cores, environment,
                               plan_solvent)
-from .explore_shared import DEFAULT_CEILING, ExploreError
-from .explore_folder import ReactionFolder, write_on_stop
+from .pot_shared import DEFAULT_CEILING, PotStepError
+from .pot_folder import ReactionFolder, write_on_stop
 from .geometry import bonds
 
 
-def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
+def _plan_binaries(options: PotStepRequest, crest: bool = True) -> dict:
     """The xtb and, when the plan runs a search, CREST a planning tier runs.
     It starts no ORCA job, so an ORCA need not be installed for
     `pot ts --plan-only`; a rigid molecule resolves xtb only, so a host without CREST can
@@ -54,10 +54,10 @@ def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
         return found
     except (runner.RunError, OSError) as exc:
         wanted = "xtb and CREST" if crest else "xtb"
-        raise ExploreError(f"pot ts needs {wanted} ({exc})") from None
+        raise PotStepError(f"pot ts needs {wanted} ({exc})") from None
 
 
-def _plan_arm(options: ExploreRequest, binaries: dict):
+def _plan_arm(options: PotStepRequest, binaries: dict):
     """The arm a planning tier runs with: xtb and CREST named, and no ORCA,
     since no ORCA job is started."""
     env = exruntime.step_environment()
@@ -69,7 +69,7 @@ def _plan_arm(options: ExploreRequest, binaries: dict):
     return exruntime.Arm(None, env)
 
 
-def route_binaries(options: ExploreRequest, crest: bool = True) -> dict:
+def route_binaries(options: PotStepRequest, crest: bool = True) -> dict:
     """The ORCA, xtb and, when the chain runs a search, CREST a chain tier
     runs, by flag or by the person's own variables, as `run` resolves them. A
     one-molecule route starts no search, so it needs no CREST."""
@@ -87,10 +87,10 @@ def route_binaries(options: ExploreRequest, crest: bool = True) -> dict:
         return found
     except (runner.RunError, OSError) as exc:
         wanted = "ORCA, xtb and CREST" if crest else "ORCA and xtb"
-        raise ExploreError(f"an exploration's chain needs {wanted} ({exc})") from None
+        raise PotStepError(f"an exploration's chain needs {wanted} ({exc})") from None
 
 
-def route_arm(options: ExploreRequest, binaries: dict):
+def route_arm(options: PotStepRequest, binaries: dict):
     """The chain's arm: an environment naming the binaries the chain's steps
     run. `XTBEXE` is resolved in `run`'s order -- the process, else the root's
     `.chemchi.env`, else the xtb binary -- so a project's wrapper reaches an
@@ -120,7 +120,7 @@ def drafts_for(arm: chain.ArmLike, tree: Path | str,
         atoms = [(atom[0], atom[1], atom[2], atom[3])
                  for atom in shown.get("atoms") or []]
         if not atoms:
-            raise ExploreError(f"{job}: the partner's geometry cannot be read")
+            raise PotStepError(f"{job}: the partner's geometry cannot be read")
         data = (reader.input(job) or {}).get("input") or {}
         reactivity = reader.reactivity(job) or {}
         rigid = bool((reactivity.get("flexibility") or {}).get("rigid", True))
@@ -213,7 +213,7 @@ def _crest_identity(plan: chain.Plan | _OneCrestPlan, name: str) -> dict:
     if draft.charge is None or draft.mult is None:
         # A partner without an ORCA input (a standalone xtb job) has no charge
         # or multiplicity to read, and a search needs both.
-        raise ExploreError(f"pot ts: {plan.job(name)}: the partner's "
+        raise PotStepError(f"pot ts: {plan.job(name)}: the partner's "
                          "charge and multiplicity are not known; a conformer "
                          "search needs both")
     return crestsearch.expected(
@@ -279,17 +279,17 @@ def _crest_flag_names(values, flag: str,
             elif part in ("a", "b"):
                 name = part.upper()
                 if name not in allowed:
-                    raise ExploreError(
+                    raise PotStepError(
                         f"pot ts: {flag} {name} is not this folder's "
                         f"search: it has only {', '.join(allowed)}")
                 names.add(name)
             else:
-                raise ExploreError(f"pot ts: {flag} {part!r} is not "
+                raise PotStepError(f"pot ts: {flag} {part!r} is not "
                                  "A, B or all")
     return names
 
 
-def _how_ceiling(options: ExploreRequest) -> str:
+def _how_ceiling(options: PotStepRequest) -> str:
     """How the ceiling this plan applies came to be: supplied when `--ceiling`
     names it, else the implementation's default."""
     return consent.SUPPLIED if options.ceiling is not None else consent.DEFAULT
@@ -338,7 +338,7 @@ def _crest_floor_refusal(job: str, name: str, conformers, floor: int) -> str:
             f"{floor} (--refresh-crest {name} runs it again)")
 
 
-def _plan_crest(options: ExploreRequest, plan: chain.Plan | _OneCrestPlan,  # noqa: PLR0913
+def _plan_crest(options: PotStepRequest, plan: chain.Plan | _OneCrestPlan,  # noqa: PLR0913
                 folder: Path, view, preexisting: set,
                 old_plan: Plan | None) -> tuple:
     """The conformer searches the plan decides, from each search's own files.
@@ -373,7 +373,7 @@ def _plan_crest(options: ExploreRequest, plan: chain.Plan | _OneCrestPlan,  # no
             # A refresh asks again, however old the consent: the flag is the
             # acceptance, and nothing moves without it.
             if name not in accepted:
-                raise ExploreError(_crest_consent(name, identity))
+                raise PotStepError(_crest_consent(name, identity))
             archive = _free_crest_archive(folder, job)
             lines.append(chain.Move(job, archive))
             reports.append(f"{job}: archived as {archive}")
@@ -385,17 +385,17 @@ def _plan_crest(options: ExploreRequest, plan: chain.Plan | _OneCrestPlan,  # no
         if exists:
             recorded, reason = crestsearch.recorded(folder / job)
             if recorded is None:
-                raise ExploreError(_crest_unverified(job, name, reason))
+                raise PotStepError(_crest_unverified(job, name, reason))
             decision = crestsearch.compare(recorded, identity)
             if decision.kind == "refuse":
-                raise ExploreError(_crest_mismatch(job, name, decision))
+                raise PotStepError(_crest_mismatch(job, name, decision))
             if view.finished(job):
                 record = exstatus.crest_record(name, identity, view.reader,
                                               folder, "reused", floor)
                 if floor is not None and (
                         record["conformers"] is None
                         or record["conformers"] < floor):
-                    raise ExploreError(_crest_floor_refusal(
+                    raise PotStepError(_crest_floor_refusal(
                         job, name, record["conformers"], floor))
                 records[name] = record
                 reports.append(exstatus.crest_line(name, record))
@@ -410,7 +410,7 @@ def _plan_crest(options: ExploreRequest, plan: chain.Plan | _OneCrestPlan,  # no
         # a resume that was cut between consent and the search folder.
         if name not in accepted and not crestsearch.consent_matches(
                 folder, name, identity_digest):
-            raise ExploreError(_crest_consent(name, identity))
+            raise PotStepError(_crest_consent(name, identity))
         consents.append((name, identity_digest))
         lines += [chain.Mkdir("crest"),
                   chain.DeriveCrest(name, plan.solvent, plan.cores,
@@ -448,7 +448,7 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
         reports.append(exstatus.crest_line(name, record))
 
 
-def _gridded(options: ExploreRequest, folder: Path, document: Candidates,
+def _gridded(options: PotStepRequest, folder: Path, document: Candidates,
              state: _PlanState, notes: list) -> tuple[list, dict, dict, dict]:
     """The Candidates this plan grids, what the `driver sets` line says, and
     the partner bond orders and shared-Driver mapping used to order them: one
@@ -530,7 +530,7 @@ def _optimise_member(binary, member: Path, charge: int, mult: int,  # noqa: PLR0
                               capture_output=True, text=True,
                               timeout=SPECIES_TIMEOUT_S, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ExploreError(f"pot ts: {member.relative_to(member.parents[1])}: "
+        raise PotStepError(f"pot ts: {member.relative_to(member.parents[1])}: "
                          f"the member could not be optimised ({exc})") from None
     (member / "job.out").write_text(done.stdout + done.stderr)
 
@@ -546,7 +546,7 @@ def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: PL
     from ..build import ensemble
 
     if draft.charge is None or draft.mult is None:
-        raise ExploreError(f"pot ts: partners/{draft.name}: the charge and "
+        raise PotStepError(f"pot ts: partners/{draft.name}: the charge and "
                          "multiplicity are not known; the conf ensemble needs both")
     identity = {"schema": 1, "atoms": len(draft.atoms),
                 "elements": [atom[0] for atom in draft.atoms],
@@ -583,7 +583,7 @@ def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: PL
         json.dumps(identity, indent=1) + "\n")
 
 
-def _one_crest_flags(options: ExploreRequest) -> None:
+def _one_crest_flags(options: PotStepRequest) -> None:
     """A one-molecule folder has one search, A: a B-named consent or refresh
     is a usage error naming A."""
     _crest_flag_names(options.crest_ok, "--crest-ok", ("A",))
@@ -602,19 +602,19 @@ def _pool_specs(values, partners: int) -> dict:
         if sep and name.strip().upper() in ("A", "B"):
             name, directory = name.strip().upper(), directory.strip()
             if not directory:
-                raise ExploreError(f"pot ts: --pool {text}: {name}= "
+                raise PotStepError(f"pot ts: --pool {text}: {name}= "
                                  "needs a finished search's directory")
             if partners == 1 and name != "A":
-                raise ExploreError("pot ts: --pool B= names no partner: "
+                raise PotStepError("pot ts: --pool B= names no partner: "
                                  "a one-molecule plan has only A")
         elif partners == 1:
             name, directory = "A", text
         else:
-            raise ExploreError(
+            raise PotStepError(
                 "pot ts: --pool DIR names no partner: a two-partner "
                 "plan takes PARTNER=DIR (--pool A=DIR or --pool B=DIR)")
         if name in found:
-            raise ExploreError(f"pot ts: --pool names {name} twice: "
+            raise PotStepError(f"pot ts: --pool names {name} twice: "
                              "give one finished search per partner")
         found[name] = directory
     return found
@@ -665,12 +665,12 @@ def _opened(state: _PlanState) -> tuple:
     before its body runs."""
     if (state.arm is None or state.env is None or state.job_env is None
             or state.view is None):
-        raise ExploreError("explore: the plan session did not open")
+        raise PotStepError("explore: the plan session did not open")
     return state.arm, state.env, state.job_env, state.view
 
 
 @contextlib.contextmanager
-def _plan_session(options: ExploreRequest, folder: Path, cores: int,
+def _plan_session(options: PotStepRequest, folder: Path, cores: int,
                   document: Candidates | dict,
                   prepare):
     """The wrapper every plan runs in: one arm, one
@@ -699,12 +699,12 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int,
             finally:
                 state.view = None
         except exshared.Refused as stop:
-            raise ExploreError(f"pot ts: {stop}") from None
+            raise PotStepError(f"pot ts: {stop}") from None
         except exshared.TimedOut as stop:
             # The jobs this run started are stopped through `chemchi stop`.
             exruntime.stop_jobs(state.arm, folder, state.job_env or {},
                               state.started)
-            raise ExploreError(f"pot ts: {stop}") from None
+            raise PotStepError(f"pot ts: {stop}") from None
         except exshared.Stopped as stop:
             state.notes.append(str(stop))
             state.stopped = str(stop)
@@ -717,7 +717,7 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int,
             raise
 
 
-def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
+def _plan_one(options: PotStepRequest, document: Candidates | dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """A one-molecule plan: its Start pool is its conformers. A rigid
     molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
     one `crest/A` search, read directly; a run given `--pool` uses the
@@ -742,7 +742,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             and (folder / "pool" / "conformers.xyz").is_file()))
     if supplied and (options.crest_ok or options.refresh_crest
                      or options.crest_floor is not None):
-        raise ExploreError("pot ts: a supplied pool runs no conformer "
+        raise PotStepError("pot ts: a supplied pool runs no conformer "
                          "search, so --crest-ok, --crest-floor and "
                          "--refresh-crest name nothing")
     notes: list = []
@@ -762,11 +762,11 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         reader_arm = exruntime.Arm(None, exruntime.step_environment())
         try:
             drafts = drafts_for(reader_arm, folder, document)
-        except exshared.ExploreError as exc:
-            raise ExploreError(str(exc)) from None
+        except exshared.PotStepError as exc:
+            raise PotStepError(str(exc)) from None
         draft = drafts.get("A")
         if draft is None:
-            raise ExploreError("pot ts: the document names no partner A")
+            raise PotStepError("pot ts: the document names no partner A")
         state.draft = draft
         return _plan_binaries(options, crest=not draft.rigid and not supplied)
 
@@ -774,7 +774,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         notes = state.notes
         draft = state.draft
         if draft is None:  # `prepare` stored partner A's draft
-            raise ExploreError("pot ts: the document names no partner A")
+            raise PotStepError("pot ts: the document names no partner A")
         arm, env, job_env, view = _opened(state)
         changed_pool = False
         if supplied:
@@ -785,14 +785,14 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             pool_source = "supplied"
             poses = expools.supplied_pool(folder / "pool")
             if not poses:
-                raise ExploreError("pot ts: the supplied pool holds no "
+                raise PotStepError("pot ts: the supplied pool holds no "
                                  "frame that states an energy")
         elif draft.rigid:
             _build_conf_pool(folder, draft, state.binaries, job_env,
                              document.solvent, state.started)
             poses = expools.conf_pool(folder / "conf")
             if not poses:
-                raise ExploreError("pot ts: the conf ensemble holds no "
+                raise PotStepError("pot ts: the conf ensemble holds no "
                                  "member whose optimisation kept its bonds")
         else:
             pool_source = "crest/A"
@@ -965,21 +965,21 @@ def _read_supplied_search(given: str, draft) -> _SuppliedSearch:  # noqa: C901
         source = Path.cwd() / source
     frames_path = source / "crest_conformers.xyz"
     if not frames_path.is_file():
-        raise ExploreError(f"pot ts: {source} holds no crest_conformers.xyz: "
+        raise PotStepError(f"pot ts: {source} holds no crest_conformers.xyz: "
                          "--pool takes a finished conformer search")
     try:
         raw = frames_path.read_text()
         frames = _xyz_frames(raw)
         atoms = [_row_atoms(rows) for _comment, rows in frames]
     except (OSError, ValueError, IndexError) as exc:
-        raise ExploreError(f"pot ts: {frames_path} cannot be read "
+        raise PotStepError(f"pot ts: {frames_path} cannot be read "
                          f"({exc})") from None
     if not frames:
-        raise ExploreError(f"pot ts: {frames_path} holds no conformer")
+        raise PotStepError(f"pot ts: {frames_path} holds no conformer")
     wanted = [atom[0] for atom in draft.atoms]
     observed = [atom[0] for atom in atoms[0]]
     if sorted(observed) != sorted(wanted):
-        raise ExploreError(
+        raise PotStepError(
             f"pot ts: {frames_path}: the search is of another "
             f"molecule: its frame holds {len(observed)} atoms "
             f"({_composition(observed)}) and this molecule holds "
@@ -992,7 +992,7 @@ def _read_supplied_search(given: str, draft) -> _SuppliedSearch:  # noqa: C901
                if graphs.identity_isomorphism(plan_graph, frame_graph)
                else next(iter(graphs.mappings(plan_graph, frame_graph)), None))
     if mapping is None:
-        raise ExploreError(
+        raise PotStepError(
             f"pot ts: {frames_path}: the search's bond graph is not "
             "this molecule's, so its conformers cannot start a scan")
     energies = []
@@ -1002,7 +1002,7 @@ def _read_supplied_search(given: str, draft) -> _SuppliedSearch:  # noqa: C901
         except (ValueError, IndexError):
             continue
     if not energies:
-        raise ExploreError(f"pot ts: {frames_path}: no frame states an "
+        raise PotStepError(f"pot ts: {frames_path}: no frame states an "
                          "energy")
     written = []
     for comment, rows in frames:
@@ -1060,7 +1060,7 @@ def _copy_supplied_pool(folder: Path, name: str | None,
         charge=draft.charge, mult=draft.mult))
 
 
-def _one_crest_pool(options: ExploreRequest, document: Candidates | dict, folder: Path, view, arm,  # noqa: PLR0913
+def _one_crest_pool(options: PotStepRequest, document: Candidates | dict, folder: Path, view, arm,  # noqa: PLR0913
                     job_env: dict, draft, cores: int, notes: list,
                     reports: list, records: dict, started: set) -> list:
     """A flexible one-molecule pool: run or reuse its one `crest/A` search
@@ -1087,30 +1087,30 @@ def _one_crest_pool(options: ExploreRequest, document: Candidates | dict, folder
             notes.append(f"crest: {failure.reason}")
     if not view.finished("crest/A"):
         detail = "; ".join(notes)
-        raise ExploreError("pot ts: CREST did not finish for crest/A"
+        raise PotStepError("pot ts: CREST did not finish for crest/A"
                          + (f": {detail}" if detail else ""))
     _finish_crest(pending, records, reports, folder, view)
     poses = expools.crest_pool(folder / "crest" / "A")
     if not poses:
-        raise ExploreError("pot ts: crest/A holds no conformer")
+        raise PotStepError("pot ts: crest/A holds no conformer")
     return poses
 
 
-def run_plan(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:
+def run_plan(options: PotStepRequest, document: Candidates | dict, path: Path) -> tuple:
     """The plan tier, holding the folder's route record while it runs, so a
     second writing tier refuses during CREST and the docking too."""
     with exruntime.folder_lock(path.parent, "plan"):
         return _plan_steps(options, document, path)
 
 
-def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
+def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, then each kept Candidate's Aligned ECs and the
     Coordinate grids planned from them. It starts no ORCA job, runs no
     docking and writes `plan.json`.
 
     A stored `starts` is the plan's when no `--starts` is given. A person's
-    stop still exits as a stop and rewrites `explore.md` from what finished."""
+    stop still exits as a stop and rewrites `reactions.md` from what finished."""
     document = as_candidates(document)
     folder = path.parent
     if len(document.partners) == 1:
@@ -1131,7 +1131,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                          ("--refresh-crest", options.refresh_crest)):
         refuse = _crest_flag_names(values, flag, ("A", "B")) & supplied
         if refuse:
-            raise ExploreError(
+            raise PotStepError(
                 f"pot ts: {flag} {', '.join(sorted(refuse))} names a "
                 "supplied pool, which runs no conformer search")
     merged: list = []
@@ -1149,14 +1149,14 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         reader_arm = exruntime.Arm(None, exruntime.step_environment())
         try:
             drafts = drafts_for(reader_arm, folder, document)
-        except exshared.ExploreError as exc:
-            raise ExploreError(str(exc)) from None
+        except exshared.PotStepError as exc:
+            raise PotStepError(str(exc)) from None
         for name in sorted(supplied):
             if name not in drafts:
-                raise ExploreError(
+                raise PotStepError(
                     f"pot ts: the document names no partner {name}")
             if drafts[name].rigid:
-                raise ExploreError(
+                raise PotStepError(
                     f"pot ts: {name} is rigid, and its own draft is "
                     "already its pose: --pool supplies a conformer search")
         derived = [name for name in ("A", "B")
@@ -1179,8 +1179,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         changed_pool = state.changed_pool
         try:
             plan = _plan_crew(document, view, core_count, supplied)
-        except exshared.ExploreError as exc:
-            raise ExploreError(str(exc)) from None
+        except exshared.PotStepError as exc:
+            raise PotStepError(str(exc)) from None
         # Each partner's own pool: a supplied search the folder copied in, a
         # search this plan derives, or a rigid partner's own draft.
         partner_pools = {
@@ -1190,7 +1190,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             for name in ("A", "B") if name in plan.drafts}
         if (options.crest_floor is not None and supplied
                 and not _crest_names(plan)):
-            raise ExploreError(
+            raise PotStepError(
                 "pot ts: --crest-floor names no conformer search: "
                 "every flexible partner's pool is supplied")
         preexisting = exruntime.preexisting_jobs(folder)
@@ -1219,7 +1219,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             if not view.finished(f"crest/{name}")]
         if unfinished:
             detail = "; ".join(notes)
-            raise ExploreError(
+            raise PotStepError(
                 "pot ts: CREST did not finish for "
                 + ", ".join(unfinished)
                 + (f": {detail}" if detail else ""))
@@ -1363,7 +1363,7 @@ def _build_aligned(document, plan: chain.Plan, kept: list, sets: dict,  # noqa: 
     built, failures = explaligned.build_starts(context, tasks, core_count)
     if tasks and not built:
         detail = "; ".join(failures)
-        raise ExploreError("pot ts: no Aligned EC could be built"
+        raise PotStepError("pot ts: no Aligned EC could be built"
                            + (f": {detail}" if detail else ""))
     return built, [*notes, *failures]
 
@@ -1392,7 +1392,7 @@ def _make_reference(arm, folder: Path, document: Candidates | dict, binaries: di
         if drafts[name].rigid:
             try:
                 forms = partner_forms(item, chemistry)
-            except ExploreError as exc:
+            except PotStepError as exc:
                 raise _ReferenceNotReady(str(exc)) from None
             results = [optimise(binaries["xtb"], found,
                                  document.solvent, env)

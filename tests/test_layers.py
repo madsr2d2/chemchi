@@ -453,7 +453,7 @@ def test_core_imports_no_private_name_across_modules():
             "core/__init__.py": "",
             "core/geometry.py": "def _normalize(v):\n    return v\n\n"
                                 "def bonds(atoms):\n    return []\n",
-            "core/explore_route.py": "def _route_owner(tree):\n    return 'running'\n",
+            "core/pot_step_route.py": "def _route_owner(tree):\n    return 'running'\n",
         })
         rows = [
             ("a top-level import", "from .geometry import _normalize\n", ["_normalize"]),
@@ -471,13 +471,13 @@ def test_core_imports_no_private_name_across_modules():
             ("an absolute import",
              "from chemchi.core.geometry import _normalize\n", ["_normalize"]),
             ("an attribute through `from . import`",
-             "from . import explore_route as exroute\n\n"
+             "from . import pot_step_route as exroute\n\n"
              "def f(tree):\n    return exroute._route_owner(tree)\n", ["_route_owner"]),
             ("an attribute through `import`",
              "import chemchi.core.geometry as geo\n\n"
              "def f(v):\n    return geo._normalize(v)\n", ["_normalize"]),
             ("a string annotation",
-             "from . import explore_route as exroute\n\n"
+             "from . import pot_step_route as exroute\n\n"
              "def f(x: \"exroute._route_owner\"):\n    return x\n", ["_route_owner"]),
             ("a default value through an imported module",
              "from . import geometry as geo\n\n"
@@ -500,10 +500,10 @@ def test_core_imports_no_private_name_across_modules():
             ("a public import", "from .geometry import bonds\n\n"
                                 "def f(atoms):\n    return bonds(atoms)\n", []),
             ("a parameter shadowing an imported module",
-             "from . import explore_route as exroute\n\n"
+             "from . import pot_step_route as exroute\n\n"
              "def f(exroute):\n    return exroute._route_owner()\n", []),
             ("a local shadowing an imported module",
-             "from . import explore_route as exroute\n\n"
+             "from . import pot_step_route as exroute\n\n"
              "def f():\n    exroute = object()\n    return exroute._route_owner\n", []),
         ]
         subject = root / "core" / "subject.py"
@@ -540,7 +540,7 @@ def test_chain_and_exploration_share_no_function_name():
     core = Path(CHECKOUT) / "src" / "chemchi" / "core"
     chain = (core / "chain.py").read_text(encoding="utf-8")
     exploration = [path.read_text(encoding="utf-8")
-                   for path in sorted(core.glob("explore_*.py"))]
+                   for path in sorted(core.glob("pot_*.py"))]
     check("the scan sees exploration's modules", len(exploration) > 5, f"{len(exploration)}")
     shared = shared_function_names(chain, exploration)
     check("no top-level function name is in both", not shared, f"{shared}")

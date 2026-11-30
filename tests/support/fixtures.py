@@ -1081,7 +1081,7 @@ def pot_tier_argv(folder, *extra):
     return ["pot", tier, str(folder), *rest]
 
 
-def explore_route(root, folder, *extra):
+def pot_step_route(root, folder, *extra):
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                         *pot_tier_argv(folder, *extra)])
 
@@ -1356,7 +1356,7 @@ def one_molecule_rigid_folder(root, smiles="C1CC1"):
 
 def one_molecule_plan(root, folder, *extra, xtb=None):
     solvent = () if "--solvent" in extra else ("--solvent", "none")
-    return explore_route(root, folder, "--plan", *solvent,
+    return pot_step_route(root, folder, "--plan", *solvent,
                     "--xtb", str(xtb or route_xtb(root)),
                     "--cores", "1", *extra)
 
@@ -2229,8 +2229,8 @@ import subprocess
 import tempfile
 import textwrap
 from support.runner import HERE
-from chemchi.core import explore_records as exrecords, explore_species as exspecies
-from chemchi.core import explore_shared as exshared
+from chemchi.core import pot_records as exrecords, pot_species as exspecies
+from chemchi.core import pot_shared as exshared
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
               "numpy", "PIL", "psutil")
@@ -3574,7 +3574,7 @@ def _route_folder(root, entries, poses, partner_atoms=None, every_candidate=True
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
     with _route_env(root, folder, prepared):
-        code, out, err = explore_route(root, folder, "--plan",
+        code, out, err = pot_step_route(root, folder, "--plan",
                                   "--solvent", "none",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
@@ -3600,7 +3600,7 @@ def _flexible_route_folder(root, conformers=4, starts=2):
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
     with _route_env(root, folder, prepared):
-        code, out, err = explore_route(
+        code, out, err = pot_step_route(
             root, folder, "--plan", "--solvent", "none",
             "--orca", str(standins["orca"]), "--xtb", str(xtb),
             "--crest", str(standins["crest"]), "--cores", "1",
@@ -3805,7 +3805,7 @@ def _one_molecule_ts(root, folder, prepared, name, *extra):
     standins = bench_arm_standins(root)
     with _route_env(root, folder, prepared,
                     {name: "interior"}):
-        return explore_route(root, folder, "--ts",
+        return pot_step_route(root, folder, "--ts",
                         "--orca", str(standins["orca"]),
                         "--xtb", str(route_xtb(root)),
                         "--cores", "1", *extra)
@@ -4016,7 +4016,7 @@ def _one_molecule_image_document():
 
 
 def _route_ts(root, folder, standins, xtb, *extra):
-    return explore_route(root, folder, "--ts",
+    return pot_step_route(root, folder, "--ts",
                     "--orca", str(standins["orca"]),
                     "--xtb", str(xtb),
                     "--crest", str(standins["crest"]),
@@ -4025,7 +4025,7 @@ def _route_ts(root, folder, standins, xtb, *extra):
 
 def _route_plan_run(root, folder, standins, xtb, *extra):
     solvent = () if "--solvent" in extra else ("--solvent", "none")
-    return explore_route(root, folder, "--plan", *solvent,
+    return pot_step_route(root, folder, "--plan", *solvent,
                     "--orca", str(standins["orca"]),
                     "--xtb", str(xtb),
                     "--crest", str(standins["crest"]),
@@ -4533,7 +4533,7 @@ def _given_reaction_route(root, propose):
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
     with _route_env(root, root, prepared):
-        code, out, err = explore_route(root, root, "--plan",
+        code, out, err = pot_step_route(root, root, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -5351,11 +5351,11 @@ def kept_for(tree):
     """Every Candidate a folder's document names and every scan its plan
     lists: the kept set a test hands a record reader, or an empty one when the
     folder holds no readable Candidates."""
-    from chemchi.core import candidates, explore_records
+    from chemchi.core import candidates, pot_records
 
     try:
-        document = explore_records.read_candidates(Path(tree) / "candidates.json")
+        document = pot_records.read_candidates(Path(tree) / "candidates.json")
     except candidates.CandidatesFileError:
-        return explore_records.kept_sets(None)
-    return explore_records.kept_sets(
-        document, plan=explore_records.read_plan(tree), tree=tree)
+        return pot_records.kept_sets(None)
+    return pot_records.kept_sets(
+        document, plan=pot_records.read_plan(tree), tree=tree)

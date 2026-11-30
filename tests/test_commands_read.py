@@ -91,7 +91,7 @@ from support.fixtures import (
     bench_arm_standins,
     bench_pair_at,
     bench_pair_atoms,
-    explore_route,
+    pot_step_route,
     first_geometry_orders_job,
     irc_tree,
     partner_drafts,
@@ -108,8 +108,8 @@ from support.fixtures import (
 import json
 import os
 import tempfile
-from chemchi.core import explore_records as exrecords, explore_shared as exshared, explore_status as exstatus
-from chemchi.core import explore_runtime as exruntime
+from chemchi.core import pot_records as exrecords, pot_shared as exshared, pot_status as exstatus
+from chemchi.core import pot_runtime as exruntime
 
 _ITERATION_LIMIT_BOX = (
     "       The optimization did not converge but reached the maximum number of\n"
@@ -2303,7 +2303,7 @@ def test_table_reads_the_minimised_ends():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         record = json.loads((folder / "scans" / name / "saddle.json").read_text())
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         check("saddle.json, read from the minimised ends, shows no change",
               code == 0
               and record["reaction"] == {"formed": [], "broken": []},
@@ -2407,7 +2407,7 @@ def test_status_cost_on_a_large_document():
         # How often a record is opened is not something a command's output
         # shows, so the count is pinned here: one opened folder answers its
         # status and builds its species summary from a single read.
-        from chemchi.core.explore_folder import ReactionFolder
+        from chemchi.core.pot_folder import ReactionFolder
 
         reads.clear()
         with mock.patch.object(Path, "read_text", counted):
@@ -2459,13 +2459,13 @@ def test_no_irc_reads_unverified():
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts", "--no-irc",
+            code, out, err = pot_step_route(root, folder, "--ts", "--no-irc",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         record = json.loads((folder / "scans" / name / "saddle.json").read_text())
-        text = (folder / "explore.md").read_text()
+        text = (folder / "reactions.md").read_text()
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -2501,7 +2501,7 @@ def test_no_peak_is_never_barrierless():
                  for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
+            code, out, err = pot_step_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -2509,7 +2509,7 @@ def test_no_peak_is_never_barrierless():
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
-        text = (folder / "explore.md").read_text()
+        text = (folder / "reactions.md").read_text()
         check("the Candidate reads no peak, never barrierless, and the table has "
               "no docking section",
               code == 0 and code_status == 0
@@ -2520,7 +2520,7 @@ def test_no_peak_is_never_barrierless():
 
 
 def test_the_report_states_the_known_limits():
-    print("\n#358: explore.md states each of the known limits")
+    print("\n#358: reactions.md states each of the known limits")
     import tempfile
     from pathlib import Path
 
@@ -2550,7 +2550,7 @@ def test_status_marks_a_symmetry_image():
         folder.mkdir()
         document = _one_molecule_image_document()
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        code, out, err = explore_route(root, folder, "--status", "--all")
+        code, out, err = pot_step_route(root, folder, "--status", "--all")
         rows = {line.split()[0]: line for line in out.splitlines()
                 if line.startswith(("c1", "c2", "c3"))}
         check("the later image's text row ends with its mark",
@@ -2598,7 +2598,7 @@ def test_status_filters_the_rows_read_status_built():
         (folder / "candidates.json").write_text(
             json.dumps(_one_molecule_image_document(), indent=1))
         with mock.patch.object(exstatus, "read_status", return_value=counts) as read:
-            code, out, err = explore_route(root, folder, "--status")
+            code, out, err = pot_step_route(root, folder, "--status")
         printed = {int(line.split()[0][1:]) for line in out.splitlines()
                    if line.startswith("c") and line.split()[0][1:].isdigit()}
         check("every stage but the three quiet ones is a finding",

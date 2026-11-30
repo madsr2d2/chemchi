@@ -27,7 +27,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import explore_drivers as exdrivers
+from . import pot_drivers as exdrivers
 from . import graph as cgr
 from .candidates import (
     Candidates,
@@ -35,7 +35,7 @@ from .candidates import (
     baseline_charge_separation,
     charge_separation,
 )
-from .explore_records import Reference
+from .pot_records import Reference
 from .geometry import read_xyz
 from .units import EH_TO_KJ_PER_MOL
 

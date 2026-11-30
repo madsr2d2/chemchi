@@ -112,7 +112,7 @@ def test_an_irc_end_reads_an_h_h_pair_as_bonded():
     import tempfile
     from pathlib import Path
 
-    from chemchi.core import explore_species as exspecies
+    from chemchi.core import pot_species as exspecies
 
     # The reactant end holds H2 at 0.9 Å beside a lone C-H; the product end
     # has pulled the pair to 1.4 Å. The step breaks one H-H bond.
@@ -167,7 +167,7 @@ def test_the_conformer_pool_drops_a_member_whose_h_h_bond_formed():
     import tempfile
     from pathlib import Path
 
-    from chemchi.core import explore_pools as expools
+    from chemchi.core import pot_pools as expools
 
     with tempfile.TemporaryDirectory() as tmp:
         conf = Path(tmp) / "conf"

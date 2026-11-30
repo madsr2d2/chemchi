@@ -79,7 +79,7 @@
       "why": "the plan was written"
     },
     {
-      "file": "**/explore.md",
+      "file": "**/reactions.md",
       "present": "→ verified [1-9]",
       "why": "the route table's funnel ends in at least one verified saddle"
     }

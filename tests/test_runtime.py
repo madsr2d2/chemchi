@@ -77,7 +77,7 @@ from support.fixtures import (
     bench_pair_at,
     bench_pair_atoms,
     docker_job,
-    explore_route,
+    pot_step_route,
     multilayer_job,
     new_smiles_job,
     one_guest_docker_job,
@@ -117,8 +117,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from chemchi.core import explore_shared as exshared, explore_status as exstatus
-from chemchi.core import explore_runtime as exruntime
+from chemchi.core import pot_shared as exshared, pot_status as exstatus
+from chemchi.core import pot_runtime as exruntime
 
 def _start_route(root, folder, standins, xtb, env):
     return subprocess.Popen(
@@ -2454,7 +2454,7 @@ def test_the_run_cores_reach_the_starts_and_crest():
                  for key in ("ROUTE_CREST_PREPARED",)}
         os.environ["ROUTE_CREST_PREPARED"] = str(prepared)
         try:
-            code, out, err = explore_route(root, folder, "--plan",
+            code, out, err = pot_step_route(root, folder, "--plan",
                                       "--solvent", "none",
                                       "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
@@ -2552,8 +2552,8 @@ def test_sigterm_during_an_orca_job_stops_the_run():
               stopped and process.returncode == 130,
               f"code {process.returncode} {out[-300:]}")
         check("the wait did not outlive it", not waits, f"{waits}")
-        check("the stopped run wrote explore.md",
-              (folder / "explore.md").is_file(), out[-300:])
+        check("the stopped run wrote reactions.md",
+              (folder / "reactions.md").is_file(), out[-300:])
         for line in waits:
             try:
                 os.kill(int(line.split()[0]), signal.SIGKILL)
@@ -2692,7 +2692,7 @@ def test_ctrl_c_stops_the_queue():
                 os.killpg(process.pid, signal.SIGKILL)
                 out = process.communicate()[0]
         total = len(log.read_text().splitlines())
-        table = folder / "explore.md"
+        table = folder / "reactions.md"
         check("Ctrl-C starts no further scan", total == at_signal,
               f"{at_signal} at the signal, {total} in all of {len(plan['grids'])}")
         check("Ctrl-C writes the table as SIGTERM does", table.is_file(),
@@ -2922,7 +2922,7 @@ def test_a_restarted_job_is_not_read_as_stopped():
 
 
 def test_a_stopped_run_shows_what_finished():
-    print("\n#367: SIGTERM mid-run leaves explore.md and --status holding the "
+    print("\n#367: SIGTERM mid-run leaves reactions.md and --status holding the "
           "finished saddles and not the unfinished one")
     import os
     import signal
@@ -2961,14 +2961,14 @@ def test_a_stopped_run_shows_what_finished():
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 out, _ = process.communicate()
-        table = (folder / "explore.md").read_text()
+        table = (folder / "reactions.md").read_text()
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
         saddles = (status or {}).get("saddles") or []
         check("the interrupted run exits 130 and writes the table",
               process.returncode == 130 and "interrupted" in out
-              and (folder / "explore.md").is_file(),
+              and (folder / "reactions.md").is_file(),
               f"exit {process.returncode} {out[-300:]}")
         check("the table holds the finished saddle, not the hung scan",
               f"scans/{first}/full" in table and f"scans/{hang}/full" not in table,
@@ -3023,7 +3023,7 @@ def test_a_stopped_run_resumes_without_repeating():
         restarted = [path for path, stamp in finished.items()
                      if path.is_file() and path.stat().st_mtime_ns != stamp]
         check("the next --ts resumes and writes the table",
-              code == 0 and (folder / "explore.md").is_file(),
+              code == 0 and (folder / "reactions.md").is_file(),
               f"{code} {(out + err)[-400:]}")
         check("no finished job is started again", not restarted,
               f"{restarted}")

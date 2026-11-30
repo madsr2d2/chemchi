@@ -21,7 +21,7 @@ from typing import overload
 
 from dataclasses import dataclass
 
-from .explore_document import Document
+from .pot_document import Document
 
 SCHEMA = 2
 

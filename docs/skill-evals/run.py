@@ -3660,8 +3660,8 @@ def _benchmark_plan(args, listing, procedure) -> int:
 
 def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:  # noqa: C901, PLR0913
     """A route Reaction folder's plan as `--dry --tree` prints it."""
-    from chemchi.core import (explore_pools, explore_records,
-                              explore_shared, explore_status)
+    from chemchi.core import (pot_pools, pot_records,
+                              pot_shared, pot_status)
 
     if not wanted:
         raise SystemExit("--benchmark --arm procedure --dry --tree needs --entries")
@@ -3672,29 +3672,29 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     if entry["scope"] != benchmark_code().IN_SCOPE:
         raise SystemExit(f"--benchmark: {entry['id']} is out of scope")
     try:
-        reaction = explore_records.read_candidates(tree / "candidates.json")
-    except explore_records.candidates.CandidatesFileError as exc:
+        reaction = pot_records.read_candidates(tree / "candidates.json")
+    except pot_records.candidates.CandidatesFileError as exc:
         raise SystemExit(f"--benchmark: --tree needs a Reaction folder ({exc})")
     if not reaction.candidates:
         raise SystemExit("--benchmark: --tree's Reaction folder has no Candidate")
     print(f"# reaction {reaction.candidates[0]['rank']}: "
           f"{' + '.join(entry['smiles'])}")
     print(f"#   serves {entry['id']}")
-    plan = explore_records.read_plan(tree)
+    plan = pot_records.read_plan(tree)
     if plan is None:
         print("# no plan.json: run chemchi pot ts --plan-only first")
         return 0
     source = (plan.pool or {}).get("source")
     if source in ("conf", "supplied"):
-        print(explore_pools.pool_line(explore_pools.pool_record(tree, source)))
+        print(pot_pools.pool_line(pot_pools.pool_record(tree, source)))
     elif source == "crest/A":
         for name, record in (plan.crest or {}).items():
-            print(explore_status.crest_line(name, record))
+            print(pot_status.crest_line(name, record))
     for grid in plan.grids:
         axes = ", ".join(
             f"{axis['atoms'][0]}-{axis['atoms'][1]} {axis['begin']:.3f}"
             f"->{axis['end']:.3f}" for axis in grid["axes"])
-        print(f"grid {explore_shared.scan_folder_name(grid)}: start "
+        print(f"grid {pot_shared.scan_folder_name(grid)}: start "
               f"{grid['start']} axes {axes}")
     return 0
 

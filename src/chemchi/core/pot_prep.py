@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import cresttoml, envfile, explore_optimise, explore_species as exspecies
+from . import cresttoml, envfile, pot_optimise, pot_species as exspecies
 from . import geometry, runner, selection
 from . import pot_manifest as pmanifest
 from . import pot_graph as pgraph
@@ -27,7 +27,7 @@ from .pot_manifest import (
     PotError,
 )
 from .errors import UsageError
-from .explore_shared import REFERENCE_LEVEL
+from .pot_shared import REFERENCE_LEVEL
 from .units import EH_TO_KJ_PER_MOL
 
 R_KJ_PER_MOL_K = 8.314462618 / 1000.0
@@ -305,7 +305,7 @@ def _compute_ref_energy_xtb(
 
     best_energy: float | None = None
     for form in forms:
-        result = explore_optimise.optimise(binary, form, solvent, env)
+        result = pot_optimise.optimise(binary, form, solvent, env)
         energy = result.get("energy")
         if result.get("converged") and energy is not None:
             if best_energy is None or float(energy) < best_energy:

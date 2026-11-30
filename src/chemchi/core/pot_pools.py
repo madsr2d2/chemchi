@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from . import pool
-from .explore_records import provenance_source, read_provenance
+from .pot_records import provenance_source, read_provenance
 from .geometry import read_xyz, read_xyz_frames
 
 
