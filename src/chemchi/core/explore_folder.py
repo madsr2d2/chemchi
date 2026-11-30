@@ -4,8 +4,7 @@ passes, and the projections a tier or a reader takes from them -- the status
 and the `explore.md` table a tier writes when it ends.
 
 Before a tier runs, `check_ready` refuses a folder it cannot read, as one
-`ExploreError`: a set file or a record of another schema, and, for a tier
-that only reads, a folder the removed chain left.
+`ExploreError`: a set file or a record of another schema.
 """
 from __future__ import annotations
 
@@ -24,31 +23,23 @@ from .explore_pools import pool_line
 from .explore_shared import ExploreError
 
 # The tiers that only read a folder: they refuse a plan an older chemchi
-# wrote, which a writing tier replans over, and a folder the removed chain
-# left rather than print a plan it does not have.
+# wrote, which a writing tier replans over.
 READ_TIERS = ("status", "species")
 
 
 def check_ready(folder: Path | str, tier: str) -> None:
     """Refuse a Reaction folder `tier` cannot read: a `set.json` of a schema
     this chemchi does not read, a record of another schema (a writing tier
-    accepts an older plan, which it replaces), or, for a read tier, a folder
-    the removed chain left. Each refusal names the file and the remedy."""
+    accepts an older plan, which it replaces). Each refusal names the file
+    and the remedy."""
     try:
         exrecords.refuse_unknown_sets(folder)
     except bondset.SetFileError as exc:
         raise ExploreError(str(exc)) from None
-    reads = tier in READ_TIERS
-    problem = exrecords.unsupported_tree(folder, plan_older_ok=not reads)
+    problem = exrecords.unsupported_tree(folder,
+                                         plan_older_ok=tier not in READ_TIERS)
     if problem is not None:
         raise ExploreError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")
-    removed = exstatus.removed_chain_folder(folder) if reads else None
-    if removed is not None:
-        raise ExploreError(
-            f"pot {tier}: {removed} was made by the removed route "
-            "(the Aligned EC, push, Target complex and NEB-TS chain), "
-            "which chemchi no longer reads: start a new exploration "
-            "folder with `pot plan --solvent`, then `pot ts`")
 
 
 @dataclass(frozen=True)

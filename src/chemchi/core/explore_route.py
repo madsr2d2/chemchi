@@ -2077,22 +2077,6 @@ def preexisting_jobs(tree: Path | str) -> set:
             found.add(str(path.parent.relative_to(tree)))
     return found
 
-def _refuse(tree, step, done) -> str:
-    """`pot propose` refused a set: write its message beside the set it could not
-    write, where the table's miss stage reads it."""
-    path = Path(tree) / step.out
-    text = "" if done is None else (done.stdout + done.stderr).strip()[-300:]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    (path.parent / "set.refused").write_text(text + "\n")
-    return text
-
-def _reason(view, job: str, fallback: str = "") -> str:
-    """Why a failed job failed, from its own diagnostics (`chain.job_end`):
-    its iteration limit, else the failed flag's message (a lost NEB image names
-    its xtb error there), else `fallback`, else "failed". The reason is
-    always short: never `wait`'s printout."""
-    return chain.job_end(view, job).reason or fallback or "failed"
-
 def _ended(view, job: str, fallback: str = "") -> Failure | None:
     """The `Failure` a job that ended badly makes, or None when it did not:
     `failed` for an ORCA error, `killed` for a job stopped from outside."""
@@ -2155,11 +2139,6 @@ def drive(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: C901
             # tree's, and the run line refuses it.
             if (Path(tree) / job).resolve() not in running_at_start:
                 on_start(job)
-        if isinstance(step, chain.Pick):
-            done = chain.execute(arm, tree, env, step)
-            if done is not None and done.returncode != 0:
-                return Failure("", _refuse(tree, step, done))
-            continue
         draft = step.draft if derived else ""
         done = chain.execute(arm, tree, env, step)
         if verb == "wait" and job in (chunked or ()):
@@ -2206,8 +2185,9 @@ def drive(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: C901
                         f"{job}: the wait stopped before it finished"
                         f" ({text or shown})")
                 return ended
-            return Failure(job or line, _reason(view, job, text)
-                           if job else text or "failed")
+            # A writer the chain ran refused (a `pot propose --pick`): its
+            # own message is the reason.
+            return Failure(job or line, text or "refused")
         if verb == "wait":
             ended = _ended(view, job)
             if ended is not None:
@@ -2226,7 +2206,8 @@ def write_set(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: 
 
     A wider region renumbers the Candidates, so a rank's set may now be a
     different one: a set whose changes are not this Candidate's is written
-    again."""
+    again. A pick that refuses returns its `Failure`, so the caller never
+    reads a set an earlier numbering left as this Candidate's."""
     document = as_candidates(document)
     path = Path(tree) / f"c{candidate['rank']}" / "set.json"
     if path.is_file():

@@ -88,13 +88,11 @@ class StatusRecordError(ExploreError):
 
 @dataclass(frozen=True)
 class Failure:
-    """A chain line that ended its job badly: the job it names and why. `job`
-    is empty for a writer the chain could not run (a refused set), which no
-    per-EC failure file records. `kind` is `failed` (the job's output shows an
-    ORCA error) or `killed` (it ended with no ORCA error, as when stopped from
-    outside: nothing is recorded and the next call runs it again). The reason
-    is one line, so a table row
-    holds it."""
+    """A chain line that ended its job badly: the job it names and why.
+    `kind` is `failed` (the job's output shows an ORCA error) or `killed` (it
+    ended with no ORCA error, as when stopped from outside: nothing is
+    recorded and the next call runs it again). The reason is one line, so a
+    table row holds it."""
     job: str
     reason: str
     kind: str = "failed"
@@ -138,7 +136,7 @@ class SetIdentity:
 class ScanIdentity:
     """A grid's identity: its folder name, its start and the Candidate the
     standing plan says it belongs to."""
-    answer: int
+    answer: int | None
     name: str = ""
     start: str = ""
 
@@ -153,7 +151,7 @@ class Kept:
 
     def __init__(self, signatures: Iterable = (), ranks: Iterable = (),
                  known_signatures: Iterable = (), known_ranks: Iterable = (),
-                 scans: Callable[[str, int], ScanIdentity] | None = None
+                 scans: Callable[[str, int | None], ScanIdentity] | None = None
                  ) -> None:
         self.signatures = frozenset(signatures)
         self.ranks = frozenset(ranks)
@@ -187,7 +185,7 @@ class Kept:
             return True
         return rank not in self.known_ranks
 
-    def scan_identity(self, name: str, answer: int) -> ScanIdentity:
+    def scan_identity(self, name: str, answer: int | None) -> ScanIdentity:
         """The identity of the grid in folder `name`: its standing plan row's
         start and Candidate, else the rank the record itself names."""
         if self.scans is not None:
@@ -205,8 +203,7 @@ class Kept:
 def set_signature(changes: list) -> str:
     """A Bond-change set's canonical signature: its changes as sorted JSON,
     so two records of one set compare equal whatever order the file lists
-    them in. A Nested folder name carries the same string, so one
-    signature names both a set and the folder that answers to it."""
+    them in."""
     return json.dumps(
         sorted(changes or [], key=lambda change: json.dumps(change,
                                                             sort_keys=True)),
@@ -323,19 +320,6 @@ REFERENCE_SCHEMA = 1
 REFERENCE_LEVEL = "GFN2-xTB"
 
 
-
-# The chain the xtb-scan route replaced wrote its jobs under `c<rank>/ec-<G>/`,
-# or `ec-<G>/` for a plan that carried no Candidate rank. The scan route writes
-# `scans/` and never these, so a folder holding one was made by the removed
-# route and its jobs say nothing the scan route can resume, unless the folder
-# also holds a `plan.json`: then the folder is this route's, the old jobs are
-# ignored as every route reader ignores them, and the status read reports a
-# plan it cannot read.
-REMOVED_CHAIN_JOBS = tuple(
-    f"{prefix}ec-*/{stage}/job.inp"
-    for prefix in ("c*/", "")
-    for stage in ("opt", "align/s*", "aligned", "aligned-constrained",
-                  "push/s*", "push/ts", "target", "ts"))
 
 FAILURE_MARKERS = ("ORCA finished by error termination",
                     "ORCA TERMINATED ABNORMALLY",

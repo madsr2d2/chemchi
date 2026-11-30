@@ -126,10 +126,6 @@ class Reader:
         return self._read(job, lambda found: reads.FreqsRequest(job=found, mode=mode),
                           reads.read_freqs)
 
-    def energies(self, job: str):
-        return self._read(job, lambda found: reads.EnergiesRequest(job=found),
-                          reads.read_energies)
-
     def reactivity(self, job: str):
         """`describe`'s reactivity read with no engine: the flexibility, sites
         and flags, which need no xtb."""
@@ -139,9 +135,6 @@ class Reader:
         return self._read(job, lambda found: reads.ReactivityRequest(
             job=found, root=self._where, environment=dict(self.env), load=load),
             reads.read_reactivity)
-
-    def exists(self, job: str) -> bool:
-        return (self.tree / job / "job.inp").is_file()
 
     def imaginary(self, job: str):
         """The imaginary modes of a job, or None when it has no frequency
@@ -284,10 +277,6 @@ class Pick(Step):
         return ["pot", "propose", "--pick", str(self.rank), "--candidates",
                 "candidates.json", "--out", f"c{self.rank}/set.json"]
 
-    @property
-    def out(self) -> str:
-        return f"c{self.rank}/set.json"
-
 
 class Draft:
     """One partner's draft: what `new --smiles` wrote, its geometry's bonds
@@ -303,10 +292,6 @@ class Draft:
         self.bonds = bonds
         self.rigid = rigid
         self.mult_given = None   # the --mult the draft was rebuilt with, if any
-
-    @property
-    def count(self) -> int:
-        return len(self.atoms)
 
 
 class View:
@@ -329,11 +314,6 @@ class View:
 
     def finished(self, job: str) -> bool:
         return self.status(job) == "finished"
-
-
-    def scan(self, job: str) -> list:
-        document = self.reader.energies(job)
-        return (document or {}).get("rows") or []
 
 
     def final_energy(self, job: str):

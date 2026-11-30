@@ -1076,6 +1076,14 @@ def candidate_table(document: dict, path: str) -> list[str]:
     return rows
 
 
+def _written(out: str, document: dict) -> bool:
+    """Write the set to `out`, refusing by name a path it cannot write."""
+    try:
+        return explore_records.write_set(out, document)
+    except bondset.SetFileError as exc:
+        raise UsageError(str(exc)) from None
+
+
 def _picked(flags: ProposeRequest) -> dict:
     """Candidate N of the Candidates file as an ordinary set."""
     if flags.pick is None:  # `_picked` answers a `--pick` request
@@ -1223,7 +1231,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                 f"--pick: --out and --candidates both name {out}: the picked set "
                 "would overwrite the Candidates file; pass --out")
         document = _picked(flags)
-        replaced = explore_records.write_set(out, document)
+        replaced = _written(out, document)
         lines = bondset.lines(document)
         lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
         return ProposeAnswer({"path": out, "replaced": replaced, "set": document},
@@ -1328,7 +1336,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
             raise UsageError("pot propose needs one source for the set: --mapped "
                              "REACTION, --product SMILES, --resolve EC_JOB or "
                              "--enumerate")
-    replaced = explore_records.write_set(out, document)
+    replaced = _written(out, document)
     lines = bondset.lines(document)
     if flags.resolve is None:
         lines += [f"warning: {warning}" for warning in warnings]

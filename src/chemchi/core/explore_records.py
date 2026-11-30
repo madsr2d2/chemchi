@@ -14,8 +14,7 @@ from __future__ import annotations
 
 import json
 import os
-import re
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, fields
 from typing import overload
 from pathlib import Path
 
@@ -232,10 +231,6 @@ def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
     return _plan_from(document)
 
 
-# What an exploration entry refuses beside the record schemas: a docking entry
-# of the old role-named tree, `dock/g<N>` or `dock/h<N>`.
-_OLD_DOCK_ENTRY = re.compile(r"[gh][0-9]+")
-
 # The remedy every refusal of `unsupported_tree` ends with.
 FRESH_FOLDER = "rerun the plan in a fresh folder"
 
@@ -270,26 +265,15 @@ def _record_problem(path: Path, name: str, schemas: tuple,
 def unsupported_tree(tree: Path | str, *,
                      plan_older_ok: bool = False) -> str | None:
     """What makes a Reaction folder unreadable by this version, or None: a
-    direct `dock/g<N>` or `dock/h<N>` entry of whatever kind (a link is not
-    followed), or a pool or plan record of another schema, or one
-    that exists and is malformed or unreadable. An absent record is normal.
-    The text names the entry, record or schema; an explore entry adds
-    `FRESH_FOLDER` to it.
+    pool or plan record of another schema, or one that exists and is
+    malformed or unreadable. An absent record is normal. The text names the
+    record and its schema; an explore entry adds `FRESH_FOLDER` to it.
 
     `plan_older_ok` admits a plan older than this version, which `pot plan`
     replaces and `pot ts` and `pot status` name `pot plan` for; a newer, wrong or
     malformed plan is still refused by every tier."""
     tree = Path(tree)
     dock = tree / "dock"
-    try:
-        with os.scandir(dock) as entries:
-            old = sorted(entry.name for entry in entries
-                         if _OLD_DOCK_ENTRY.fullmatch(entry.name))
-    except OSError:
-        old = []
-    if old:
-        return (f"dock/{old[0]} is an entry of the old docking tree, which "
-                "names jobs by guest and host and not by their pair")
     records: list[tuple] = [
         (plan_path(tree), (PLAN_SCHEMA,), PLAN_SCHEMA, plan_older_ok),
         (dock / POOL_FILE, (POOL_SCHEMA,), POOL_SCHEMA, False)]
@@ -479,22 +463,12 @@ def scan_folder(tree: Path | str, name: str) -> Path:
     return Path(tree) / "scans" / name
 
 
-def _sibling_set(tree, name: str, strict: bool):
-    """The Bond-change set the scan folder's `answer.json` names, for a record
-    that does not carry one, or None when there is no answer."""
-    path = scan_folder(tree, name) / "answer.json"
-    document = _read_record(tree, path, strict)
-    if not isinstance(document, dict):
-        return MISSING, None
-    return document.get("set"), document.get("answer")
-
-
 def saddle_path(tree: Path | str, scan: dict) -> Path:
     return scan_folder(tree, scan_folder_name(scan)) / "saddle.json"
 
 
 # --------------------------------------------------------------------------
-# The four derived records: answer, pass, saddle and the Nested record
+# The three derived records: answer, pass and saddle
 # --------------------------------------------------------------------------
 @dataclass
 class Answer(Document):
@@ -520,7 +494,6 @@ class Pass(Document):
     start: str = "guess"
     attempt: int = 1
     merged_into: object = MISSING
-    scan_set: object = field(default=MISSING, metadata={"derived": True})
 
 
 @dataclass
@@ -540,7 +513,6 @@ class Saddle(Document):
     rc_energy_eh: float | None
     pc_energy_eh: float | None
     barrier_kj: float | None
-    scan_set: object = field(default=MISSING, metadata={"derived": True})
 
 
 def _answer_from(document: dict) -> Answer:
@@ -549,7 +521,7 @@ def _answer_from(document: dict) -> Answer:
                   set=document.get("set"))
 
 
-def _pass_from(document: dict, scan_set=MISSING) -> Pass:
+def _pass_from(document: dict) -> Pass:
     return Pass(scan=document.get("scan"), kind=document.get("kind"),
                 answer=document.get("answer"),
                 energy_eh=document.get("energy_eh"),
@@ -558,11 +530,10 @@ def _pass_from(document: dict, scan_set=MISSING) -> Pass:
                 pairs=document.get("pairs") or [],
                 start=document.get("start") or "guess",
                 attempt=int(document.get("attempt") or 1),
-                merged_into=document.get("merged_into", MISSING),
-                scan_set=scan_set)
+                merged_into=document.get("merged_into", MISSING))
 
 
-def _saddle_from(document: dict, scan_set=MISSING) -> Saddle:
+def _saddle_from(document: dict) -> Saddle:
     return Saddle(scan=document.get("scan"), kind=document.get("kind"),
                   answer=document.get("answer"), job=document.get("job"),
                   energy_eh=document.get("energy_eh"),
@@ -575,8 +546,7 @@ def _saddle_from(document: dict, scan_set=MISSING) -> Saddle:
                   ends=document.get("ends"),
                   rc_energy_eh=document.get("rc_energy_eh"),
                   pc_energy_eh=document.get("pc_energy_eh"),
-                  barrier_kj=document.get("barrier_kj"),
-                  scan_set=scan_set)
+                  barrier_kj=document.get("barrier_kj"))
 
 
 def read_answers(tree: Path | str, kept: Kept, *, strict: bool = False) -> dict:
@@ -593,30 +563,8 @@ def read_answers(tree: Path | str, kept: Kept, *, strict: bool = False) -> dict:
     return found
 
 
-def _record_set(tree, folder_name: str, strict: bool, answers):
-    """The set a record's sibling `answer.json` names, from a reader's one
-    read of the answers when it has them, else from the file."""
-    if answers is not None:
-        answer = answers.get(folder_name)
-        return answer.set if answer is not None else MISSING
-    return _sibling_set(tree, folder_name, strict)[0]
-
-
-def _record_identity(kept, folder_name: str, answer, scan_set):
-    """A grid's record is identified by its folder and the Candidate the
-    standing plan's row for it names; a Nested record answers to its own
-    Candidate's set signature."""
-    if scan_set is not MISSING:
-        return SetIdentity(set_signature(scan_set))
-    return kept.scan_identity(folder_name, answer)
-
-
-def _is_nested(name: str, document: dict) -> bool:
-    return document.get("kind") == "nested" or "-nested-" in name
-
-
 def read_passes(tree: Path | str, kept: Kept, *,
-                strict: bool = False, answers: dict | None = None) -> list:
+                strict: bool = False) -> list:
     """Every gate pass the route recorded that belongs to the kept set, as
     `(scan name, pass record)`. A guess that merged into another Candidate's
     saddle still holds its own pass, which is how a saddle knows every
@@ -627,18 +575,14 @@ def read_passes(tree: Path | str, kept: Kept, *,
         if not isinstance(document, dict):
             continue
         name = document.get("scan") or path.parent.name
-        scan_set = MISSING
-        if _is_nested(path.parent.name, document):
-            scan_set = _record_set(tree, path.parent.name, strict, answers)
-        record = _pass_from(document, scan_set)
-        if kept.holds(_record_identity(kept, path.parent.name, record.answer,
-                                       scan_set)):
+        record = _pass_from(document)
+        if kept.holds(kept.scan_identity(path.parent.name, record.answer)):
             found.append((name, record))
     return found
 
 
-def read_saddles(tree: Path | str, kept: Kept, *, strict: bool = False,
-                 answers: dict | None = None) -> list:
+def read_saddles(tree: Path | str, kept: Kept, *,
+                 strict: bool = False) -> list:
     """Every saddle the route finished that belongs to the kept set, from
     each scan folder's `saddle.json`, ordered by energy. `pot status` reads
     them strictly."""
@@ -647,12 +591,8 @@ def read_saddles(tree: Path | str, kept: Kept, *, strict: bool = False,
         document = _read_record(tree, path, strict)
         if not isinstance(document, dict):
             continue
-        scan_set = MISSING
-        if _is_nested(path.parent.name, document):
-            scan_set = _record_set(tree, path.parent.name, strict, answers)
-        record = _saddle_from(document, scan_set)
-        if kept.holds(_record_identity(kept, path.parent.name, record.answer,
-                                       scan_set)):
+        record = _saddle_from(document)
+        if kept.holds(kept.scan_identity(path.parent.name, record.answer)):
             found.append(record)
     found.sort(key=lambda item: (item.energy_eh is None, item.energy_eh or 0.0,
                                  item.scan or ""))
@@ -848,15 +788,9 @@ def kept_sets(document: candidates.Candidates | dict | None, *,
 
 
 def refuse_unknown_sets(tree: Path | str) -> None:
-    """Refuse a `c<rank>/set.json` or `c<rank>/ec-<G>/set.json` this chemchi
-    does not read, naming its schema. The chain's raw reads and the
-    shortlist's read an unknown schema as `None`, which a tier would report
-    as `not pushed`; a folder written by another schema is refused before a
-    tier reads it."""
-    tree = Path(tree)
-    paths = [*sorted(tree.glob("c*/set.json")),
-             *sorted(tree.glob("c*/ec-*/set.json"))]
-    for path in paths:
+    """Refuse a `c<rank>/set.json` this chemchi does not read, naming its
+    schema, before a tier reads a folder written by another schema."""
+    for path in sorted(Path(tree).glob("c*/set.json")):
         read_set(path)
 
 
@@ -887,7 +821,7 @@ def read_folder_records(tree: Path | str,
     answers = read_answers(tree, kept, strict=strict)
     return FolderRecords(
         plan=plan, reference=reference, kept=kept, answers=answers,
-        saddles=read_saddles(tree, kept, strict=strict, answers=answers))
+        saddles=read_saddles(tree, kept, strict=strict))
 
 
 # --------------------------------------------------------------------------

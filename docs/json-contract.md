@@ -149,10 +149,9 @@ a Candidate, and `[]` otherwise. `view --json` carries `as_region`, the string
 else `null`.
 
 `pot plan`, `pot ts` and a step's `pot status` refuse a folder an older version
-planned, before they write or start anything: a `dock/g<N>` or `dock/h<N>`
-entry, or a `pool.json` or `plan.json` of another schema or
-one that is malformed or unreadable, is named and the message ends `rerun the
-plan in a fresh folder`. A `plan.json` of an older schema is the one
+planned, before they write or start anything: a `pool.json` or `plan.json`
+of another schema or one that is malformed or unreadable, is named and the
+message ends `rerun the plan in a fresh folder`. A `plan.json` of an older schema is the one
 exception for `pot plan`, which replaces it with grids, and for `pot ts`, which
 exits 2 and names `pot plan FOLDER`; `pot ts` never replans by itself.
 `pot status` reads no older plan: it exits 2 naming the plan's schema and ends

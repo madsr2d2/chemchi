@@ -4257,6 +4257,62 @@ def test_a_reaction_and_its_reverse_are_one_group():
               f"{len(groups['reactions'])} reactions")
 
 
+def test_ts_stops_early_after_a_dry_streak_of_driver_sets():
+    print("\npot ts: past the patience threshold of Driver sets, a dry streak "
+          "of waves stops the route early, named in a note and the JSON")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core.explore_route import EARLY_STOP_MIN_PATIENCE
+    from chemchi.core.explore_shared import scan_folder_name
+
+    total = EARLY_STOP_MIN_PATIENCE + 5
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Every Candidate is its own Driver set; their grids share Drivers,
+        # so they share one scan folder, whose scan falls from its first
+        # point: no grid has a guess, so every wave is dry.
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": rank, "entry": _explore_entry(False, f"c{rank}"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}
+                   for rank in range(1, total + 1)],
+            poses=[bench_pair_at(2.0)])
+        names = {scan_folder_name(grid) for grid in plan["grids"]}
+        check("the plan grids one Driver set per Candidate, under a ceiling",
+              len({grid["answer"] for grid in plan["grids"]}) == total
+              and plan["ceiling"] is not None,
+              f"{len(plan['grids'])} grids, ceiling {plan['ceiling']}")
+        with _route_env(root, folder, root / "prepared",
+                        modes={name: "first" for name in names}):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--json", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+            text_code, text, text_err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+        document = json.loads(out) if code == 0 else {}
+        stopped = document.get("early_stopped") or {}
+        check("the JSON names the early stop: sets run, total, basins, dry streak",
+              code == 0 and stopped.get("total") == total
+              and 0 < stopped.get("ran", 0) < total
+              and stopped.get("basins") == 0
+              and stopped.get("dry") == stopped.get("ran")
+              and stopped.get("dry", 0) >= EARLY_STOP_MIN_PATIENCE,
+              f"{code} {stopped} {err[-300:]}")
+        check("the notes carry the early stop and its remedy",
+              any(note.startswith(f"early stop: ran {stopped.get('ran')} of "
+                                  f"{total} Driver sets")
+                  and "--no-early-stop" in note
+                  for note in document.get("notes") or []),
+              f"{document.get('notes')}")
+        check("the text output prints the note",
+              text_code == 0 and "note: early stop: ran" in text,
+              f"{text_code} {(text + text_err)[-400:]}")
+
+
 def test_a_lower_pass_in_a_later_run_is_one_saddle():
     print("\n#358: a lower pass in a later run is the same saddle, with one IRC")
     import tempfile
@@ -6618,6 +6674,7 @@ TESTS = [
     "test_only_a_first_step_prints_a_partners_height",
     "test_an_irc_end_far_below_partners_is_not_a_first_step",
     "test_a_reaction_and_its_reverse_are_one_group",
+    "test_ts_stops_early_after_a_dry_streak_of_driver_sets",
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
     "test_a_merged_ts_stays_readable_in_explore_md",
     "test_a_folded_ts_is_named_under_the_saddle_it_merged_into",

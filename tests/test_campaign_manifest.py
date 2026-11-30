@@ -307,6 +307,37 @@ def test_campaign_explicit_prep_edges_and_level_mismatch():
               f"{code3} {st_doc and st_doc.get('mismatches')} {st_txt!r} {err3!r}")
 
 
+def test_an_endpoint_geometry_with_no_energy_reads_its_reaction_folder():
+    print("\ncampaign: a prep-edge endpoint whose geometry comment holds no "
+          "energy takes its species' energy from the enclosing Reaction folder")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        eth = _camp_smiles_atoms("CCO")
+        exp = _camp_explore_folder(
+            root / "exp", [("A", eth, 0, 1, "# chemchi new: smiles CCO")],
+            solvent="water", ref_energy=-11.5)
+        # The partner's geometry as `new --smiles` writes it: no energy.
+        _camp_write_xyz(exp / "partners" / "A" / "job.xyz", eth,
+                        comment="CCO")
+        other = _camp_explore_folder(
+            root / "other", [("A", eth, 0, 1, None)],
+            solvent=None, ref_energy=-11.4)
+        camp = root / "camp"
+        run_json(["--root", str(root), "pot", "init", str(camp)])
+        code, add_doc, err = run_json(
+            ["--root", str(root), "pot", "add", str(camp), str(other),
+             "--no-walk", "--edge", "supplied",
+             "--from", str(exp / "partners" / "A" / "job.xyz"),
+             "--to", str(other)])
+        code2, status, err2 = run_json(
+            ["--root", str(root), "pot", "status", str(camp)])
+        edges = (status or {}).get("prep_edges") or []
+        check("the endpoint's energy is the Reaction folder's start energy",
+              code == 0 and code2 == 0 and len(edges) == 1
+              and edges[0]["parent_info"]["energy_eh"] == -11.5,
+              f"{code} {err!r} {code2} {err2!r} {edges}")
+
+
 def test_campaign_refuses_missing_moved_or_malformed():
     print("\ncampaign: named errors for missing/moved members, bad schema, and bad endpoints")
     import shutil
@@ -428,6 +459,7 @@ SLOW_TESTS = []
 TESTS = [
     "test_campaign_init_add_walk_and_readonly_members",
     "test_campaign_explicit_prep_edges_and_level_mismatch",
+    "test_an_endpoint_geometry_with_no_energy_reads_its_reaction_folder",
     "test_campaign_refuses_missing_moved_or_malformed",
     "test_a_copied_pot_registers_only_its_own_steps",
     "test_derive_from_crest_deprotonate_preserves_provenance_and_charge",

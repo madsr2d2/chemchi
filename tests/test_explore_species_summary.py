@@ -305,6 +305,51 @@ def test_species_summary_handles_unimolecular_multifragment_and_perception_failu
               f"{weird_row}")
 
 
+def test_a_partner_with_no_geometry_file_reads_by_connectivity():
+    print("\npot species: a partner folder with no .xyz (an ORCA input with "
+          "inline coordinates) gives the start its formula and no SMILES")
+    from chemchi.core.geometry import bonds
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "inline"
+        (folder / "partners" / "A").mkdir(parents=True)
+        eth = _embed_smiles("CCO")
+        (folder / "partners" / "A" / "job.inp").write_text(
+            "! XTB Opt\n* xyz 0 1\n"
+            + "".join(f"{el} {x:.6f} {y:.6f} {z:.6f}\n" for el, x, y, z in eth)
+            + "*\n")
+        doc = {
+            "schema": 5,
+            "partners": [{
+                "label": "A", "job": "partners/A",
+                "elements": [a[0] for a in eth],
+                "bonds": [list(pair) for pair in bonds(eth)],
+            }],
+            "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+            "region": None,
+            "source": {"kind": "enumerated"},
+            "solvent": None,
+            "ceiling": 150.0,
+            "starts": 1,
+            "candidates": [{"rank": 1, "changes": [], "products": []}],
+        }
+        (folder / "candidates.json").write_text(json.dumps(doc, indent=1) + "\n")
+        _dump_reference(folder, energy_eh=-20.5, solvent=None,
+                        partners=[{"label": "A", "job": "conf", "source": "conf",
+                                   "energy_eh": -20.5}])
+        code, summary, err = run_json(["--root", str(root), "--no-cache",
+                                       "pot", "species", str(folder)])
+        start = ((summary or {}).get("species") or [{}])[0]
+        check("the start row carries its formula by connectivity and no SMILES",
+              code == 0 and start.get("is_start") is True
+              and start.get("formula") == "C2H6O"
+              and start.get("smiles") is None
+              and start.get("inchikey_fixed_h") is None
+              and start.get("geometry") is None,
+              f"{code} {err!r} {start}")
+
+
 def test_explore_species_cli_is_readonly_and_strict():
     print("\nexplore --species: read-only text & JSON, uses cache when fresh, refuses corrupt file")
     from chemchi.core.explore_folder import ReactionFolder
@@ -363,6 +408,7 @@ TESTS = [
     "test_species_summary_builds_minimax_and_filters_artifacts",
     "test_species_summary_handles_unimolecular_multifragment_and_perception_failure",
     "test_explore_species_cli_is_readonly_and_strict",
+    "test_a_partner_with_no_geometry_file_reads_by_connectivity",
 ]
 
 

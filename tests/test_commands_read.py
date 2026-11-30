@@ -236,7 +236,6 @@ def test_the_chains_reads_answer_what_the_commands_print():
             ("freqs", ("freqs", "opt"), reader.freqs("opt")),
             ("freqs of a mode", ("freqs", "opt", "--mode", "6"),
              reader.freqs("opt", mode=6)),
-            ("energies", ("energies", "scan"), reader.energies("scan")),
         ]
         for name, argv, document in cases:
             code, printed, err = run_json(["--root", str(tree), *argv])

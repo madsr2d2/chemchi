@@ -826,8 +826,8 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         for candidate in kept:
             refused = exroute.write_set(arm, folder, env, view,
                                         document, candidate)
-            if refused:
-                notes.append(f"c{candidate['rank']}: {refused}")
+            if refused is not None:
+                notes.append(f"c{candidate['rank']}: {refused.reason}")
                 continue
             try:
                 sets[candidate["rank"]] = read_set(
@@ -1261,9 +1261,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         for candidate in kept:
             refused = exroute.write_set(arm, folder, env, view,
                                         document, candidate)
-            if refused:
-                notes.append(f"c{candidate['rank']}: "
-                             f"{refused}")
+            if refused is not None:
+                notes.append(f"c{candidate['rank']}: {refused.reason}")
                 continue
             try:
                 sets[candidate["rank"]] = read_set(

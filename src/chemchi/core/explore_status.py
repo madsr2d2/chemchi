@@ -17,14 +17,13 @@ from . import explore_drivers as exdrivers
 from . import explore_ranked as exranked
 from .explore_drivers import SAME_DRIVERS
 from .explore_pools import pool_record, source_poses
-from .explore_shared import (REMOVED_CHAIN_JOBS,
-                             ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS,
+from .explore_shared import (ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS,
                              end_matches_reference_energy, scan_folder_name)
 from .candidates import Candidates, as_candidates
 from .explore_document import Document
 from .explore_records import (FolderRecords, Plan, Reference, as_plan,
                               record_name, same_saddle, answer_ranks,
-                              kept_sets, plan_path, read_answers,
+                              kept_sets, read_answers,
                               read_folder_records, read_passes, read_plan,
                               read_reference, read_saddles, saddle_members)
 from .explore_route import (attempt_count, attempt_indices, comment_energy,
@@ -784,21 +783,6 @@ def _status_crest(tree, plan: Plan | dict, strict: bool = False) -> dict:
                                    record.get("floor"), strict=strict)
     return fresh
 
-def removed_chain_folder(tree: Path | str) -> str | None:
-    """The first job folder the removed chain left under `tree`, or None,
-    and None when `tree` holds a `plan.json`, which the status read judges.
-
-    `pot status` refuses such a folder rather than print a plan it does
-    not have: the chain that made it (the Aligned EC, the push, the Target
-    complex and the NEB-TS) is gone, so its jobs are not this route's."""
-    tree = Path(tree)
-    if plan_path(tree).exists():
-        return None
-    for pattern in REMOVED_CHAIN_JOBS:
-        for path in sorted(tree.glob(pattern)):
-            return record_name(tree, path.parent)
-    return None
-
 def _number(value, sign: str = "") -> str:
     if value is None:
         return "\u2014"
@@ -1093,7 +1077,7 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
     }
     plan, answers, saddles = records.plan, records.answers, records.saddles
     # A record that does not parse is refused with or without a plan.
-    passes = read_passes(tree, records.kept, strict=strict, answers=answers)
+    passes = read_passes(tree, records.kept, strict=strict)
     if plan is None:
         counts["candidates"] = [
             {"rank": candidate["rank"], "stage": "no plan", "scans": 0,

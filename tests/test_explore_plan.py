@@ -3143,15 +3143,14 @@ _ROUTES = (("--plan",), ("--plan", "--starts", "3"), ("--plan", "--ceiling", "10
            ("--status",))
 
 
-def _refused_by_name(root, folder, engines, named, outside=None):
+def _refused_by_name(root, folder, engines, named):
     """Run every route over `folder`: each must exit 2 naming one of `named`
-    and ending with the fresh-folder remedy, leaving the tree (and the
-    `outside` folder a link points at) byte for byte as it was and starting
-    no engine. `engines` is the stand-ins and the xtb. Returns the failures."""
+    and ending with the fresh-folder remedy, leaving the tree byte for byte
+    as it was and starting no engine. `engines` is the stand-ins and the
+    xtb. Returns the failures."""
     standins, xtb = engines
     failed = []
     digest = _tree_digest(folder)
-    outside_digest = _tree_digest(outside) if outside is not None else None
     with _route_env(root, folder, root / "prepared") as calls:
         for route in _ROUTES:
             started = calls.stat().st_size if calls.exists() else 0
@@ -3163,44 +3162,10 @@ def _refused_by_name(root, folder, engines, named, outside=None):
             if not (code == 2 and any(name in text for name in named)
                     and text.endswith("rerun the plan in a fresh folder")
                     and _tree_digest(folder) == digest
-                    and (outside is None
-                         or _tree_digest(outside) == outside_digest)
                     and (calls.stat().st_size if calls.exists() else 0) == started
                     and not (root / "orca-calls.log").exists()):
                 failed.append((route, code, text[-200:]))
     return failed
-
-
-def _check_old_entries(root, fresh, engines):
-    outside = root / "outside"
-    outside.mkdir()
-    (outside / "sentinel.txt").write_text("keep\n")
-    entries = {
-        "a g1 directory": ("g1", lambda dock: (dock / "g1").mkdir()),
-        "an h1 directory": ("h1", lambda dock: (dock / "h1").mkdir()),
-        "a g1 regular file": ("g1", lambda dock: (dock / "g1").write_text("x\n")),
-        "a dangling g1 link": ("g1", lambda dock: (dock / "g1").symlink_to(
-            root / "nowhere")),
-        "a g1 link to a folder outside": ("g1", lambda dock: (dock / "g1")
-                                          .symlink_to(outside)),
-        "a mixed tree (a new pair job beside g2)": (
-            "g2", lambda dock: (dock / "g2").mkdir()),
-    }
-    for case, (name, make) in entries.items():
-        copy = fresh()
-        make(copy / "dock")
-        failed = _refused_by_name(root, copy, engines, (f"dock/{name} ",),
-                                  outside)
-        check(f"{case}: refused on every route, naming the entry",
-              not failed, f"{failed}")
-    copy = fresh()
-    for name in ("pool.json",):
-        (copy / "dock" / name).unlink(missing_ok=True)
-    (copy / "plan.json").unlink()
-    (copy / "dock" / "h3").mkdir()
-    failed = _refused_by_name(root, copy, engines, ("dock/h3 ",))
-    check("an old entry with no record at all is refused naming it",
-          not failed, f"{failed}")
 
 
 def _old_plan_refusals(root, folder, engines, named):
@@ -3355,10 +3320,51 @@ def test_a_future_or_malformed_plan_is_refused_on_every_tier():
                   not failed, f"{failed}")
 
 
-def test_an_old_docking_tree_is_refused_by_name():
-    print("\n#430: every plan, ts and status entry refuses an old docking tree "
-          "or a record of another schema by name, before it writes or starts "
-          "anything")
+def test_a_refused_pick_skips_the_candidate_and_never_reads_a_stale_set():
+    print("\npot plan: a Candidate whose set cannot be written again is noted "
+          "and left out, never planned from the set an earlier plan left")
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+
+    if os.geteuid() == 0:
+        check("a read-only folder blocks a write (not as root)", True)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = one_molecule_rigid_folder(root)
+        first = one_molecule_plan(root, folder, "--json")
+        # An earlier numbering's set: other changes, in a folder the pick
+        # cannot write.
+        stale = json.loads((folder / "c1" / "set.json").read_text())
+        stale["changes"] = []
+        (folder / "c1" / "set.json").write_text(json.dumps(stale))
+        os.chmod(folder / "c1", 0o555)
+        try:
+            code, out, err = one_molecule_plan(root, folder, "--json")
+        finally:
+            os.chmod(folder / "c1", 0o755)
+        document = json.loads(out) if code == 0 else {}
+        plan = json.loads((folder / "plan.json").read_text())
+        check("the first plan grids Candidate 1",
+              first[0] == 0 and json.loads(first[1]).get("grids"),
+              f"{first[0]} {first[2][-300:]}")
+        check("the replan notes c1 with the pick's own refusal",
+              code == 0 and any(
+                  note.startswith("c1: ") and "c1/set.json" in note
+                  and "cannot be written" in note and "Traceback" not in note
+                  for note in document.get("notes") or []),
+              f"{code} {document.get('notes')} {err[-300:]}")
+        check("and plans no grid from the stale set",
+              not [grid for grid in plan.get("grids") or []
+                   if grid.get("answer") == 1],
+              f"{plan.get('grids')}")
+
+
+def test_a_record_of_another_schema_is_refused_by_name():
+    print("\nevery plan, ts and status entry refuses a record of another "
+          "schema by name, before it writes or starts anything")
     import json
     import shutil
     import tempfile
@@ -3387,7 +3393,6 @@ def test_an_old_docking_tree_is_refused_by_name():
             code, out, err = explore_route(root, current, "--status")
         check("a tree whose two records are literal schema 8 and 2 is read",
               code == 0, f"{code} {(out + err)[-300:]}")
-        _check_old_entries(root, fresh, engines)
         _check_old_records(fresh, root, engines)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -4784,7 +4789,8 @@ TESTS = [
     "test_plan_counts_equal_the_scans_ts_runs",
     "test_a_rerun_with_more_conformers_keeps_existing_poses",
     "test_a_candidates_poses_come_from_different_conformers",
-    "test_an_old_docking_tree_is_refused_by_name",
+    "test_a_record_of_another_schema_is_refused_by_name",
+    "test_a_refused_pick_skips_the_candidate_and_never_reads_a_stale_set",
     "test_a_future_or_malformed_plan_is_refused_on_every_tier",
     "test_standalone_docking_ignores_the_exploration_refusal",
     "test_pair_pool_readers_preserve_pins_and_freshness",

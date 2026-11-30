@@ -2,6 +2,8 @@
 
 _Amended by ADR 0065: an exploration no longer docks; a supplied partner's conformers feed its Aligned ECs, and the docking this record describes is `chemchi dock`'s alone._
 
+_An older tree's `dock/g<N>` or `dock/h<N>` entry is no longer refused: the schema checks on `plan.json` and `pool.json` are the only refusal of an older folder._
+
 ## Status
 
 Accepted. Amends ADR 0023's docking jobs and pose labels, and ADR 0051's line
