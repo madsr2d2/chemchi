@@ -1046,8 +1046,7 @@ positional arguments:
     frontier            list open reachable intermediates across layers
     check-prep          score a protonate/deprotonate ensemble at pot pH
     route               query minimax routes across pot layers
-    plan                plan one step and register it in pot.toml
-    ts                  run one step's TS search and register it
+    ts                  plan one step when needed, run its TS search and register it
     species             list one step's verified species and register it
 
 options:

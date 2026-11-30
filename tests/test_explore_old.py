@@ -46,25 +46,30 @@ def test_old_status_refuses_a_schema_six_plan_and_names_the_plan():
               f"{sorted(set(after) - set(before))}")
 
 
-def test_old_ts_refuses_and_names_plan_without_changing_the_tree():
-    print("\nold folder: --ts exits 2 naming --plan and leaves the tree alone")
+def test_old_ts_replans_the_folder_and_keeps_its_saddle():
+    print("\nold folder: --ts plans it first, as --plan does, keeping the old "
+          "saddle, and prints the plan's lines with the route's")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = old_reaction_folder(root)
-        before = {path: path.read_bytes()
-                  for path in folder.rglob("*") if path.is_file()}
-        code, out, err = explore_route(root, folder, "--ts")
-        text = (out + err).strip()
-        after = {path: path.read_bytes()
-                 for path in folder.rglob("*") if path.is_file()}
-        check("--ts refuses the old plan and names --plan",
-              code == 2 and "pot plan" in text and "schema 6" in text,
-              f"{code} {text[-300:]}")
-        check("nothing in the folder changed", before == after,
-              f"{sorted(set(after) - set(before))}")
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--no-irc",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1")
+        written = json.loads((folder / "plan.json").read_text())
+        check("--ts replaces the schema-6 plan with schema 8 grids and keeps "
+              "the old scan folder",
+              code == 0 and written["schema"] == 8 and "grids" in written
+              and (folder / "scans" / "p0-3-7" / "saddle.json").is_file(),
+              f"{code} {written.get('schema')} {(out + err)[-400:]}")
+        check("its text carries the plan's consent line and the route's",
+              "consent:" in out and "ts: " in out, out[-400:])
 
 
 def test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent():
@@ -109,7 +114,7 @@ def test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent():
 
 BLACK_BOX_TESTS = [
     "test_old_status_refuses_a_schema_six_plan_and_names_the_plan",
-    "test_old_ts_refuses_and_names_plan_without_changing_the_tree",
+    "test_old_ts_replans_the_folder_and_keeps_its_saddle",
     "test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent",
 ]
 

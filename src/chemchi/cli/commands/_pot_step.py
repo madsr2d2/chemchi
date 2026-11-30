@@ -1,5 +1,5 @@
-"""One step of a pot: the tier `chemchi pot plan`, `pot ts`, `pot species`
-or `pot status DIR STEP` runs on a Reaction folder.
+"""One step of a pot: the tier `chemchi pot ts` (or `pot ts --plan-only`),
+`pot species` or `pot status DIR STEP` runs on a Reaction folder.
 
 A Reaction folder is the folder `chemchi pot propose --enumerate` wrote its
 `candidates.json` into. One call runs one tier and never a tier it was not
@@ -141,8 +141,8 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
             lines.append(f"note: {note}")
         append_rows()
         return lines
-    lines.append("plan: not run: run `chemchi pot plan --solvent NAME` for "
-                 "the pool, reference and plan")
+    lines.append("plan: not run: run `chemchi pot ts --plan-only --solvent "
+                 "NAME` for the pool, reference and plan")
     append_rows()
     return lines
 
@@ -236,6 +236,18 @@ def _status_answer(folder: Path, document: Candidates,
                          uncapped=False)
 
 
+def _refuse_search_flags(flags: ExploreRequest) -> None:
+    """Refuse a flag of the search given with `--plan-only`, which stops
+    before the search and would otherwise drop it unread."""
+    if not flags.plan_only:
+        return
+    for flag, given in (("--no-irc", flags.no_irc),
+                        ("--no-early-stop", flags.no_early_stop)):
+        if given:
+            raise UsageError(f"pot ts: {flag} applies to the search, "
+                             "which --plan-only does not run")
+
+
 def run_step(flags: ExploreRequest) -> ExploreAnswer:
     """Run the tier the request asks for: the plan, the TS search, or a
     report of where the folder stands."""
@@ -245,18 +257,18 @@ def run_step(flags: ExploreRequest) -> ExploreAnswer:
         if flags.crest_floor is not None and flags.crest_floor < 1:
             raise UsageError("--crest-floor takes at least 1")
         path = Path(flags.folder) / "candidates.json"
-        tier = ("plan" if flags.plan else "ts" if flags.ts
+        tier = ("ts" if flags.ts or flags.plan_only
                 else "species" if flags.species else "status")
         check_ready(flags.folder, tier)
         owner = exroute.folder_owner(path.parent)
         if not (flags.status or flags.species) and owner is not None:
-            who = "a pot plan" if owner == "plan" else "another pot ts"
-            raise UsageError(f"pot {tier}: {who} is running on {path.parent}; "
-                             "wait for it, or stop it, before running a tier "
-                             "that writes")
+            raise UsageError(f"pot ts: {exroute.owner_text(owner)} is "
+                             f"running on {path.parent}; wait for it, or "
+                             "stop it, before running a tier that writes")
+        _refuse_search_flags(flags)
         if flags.starts is not None:
             exsession.record_starts(flags, document, path)
-        if flags.plan:
+        if flags.plan_only:
             lines, extra = explantier.run_plan(flags, document, path)
             return ExploreAnswer(document={"folder": str(Path(flags.folder)), "tier": "plan",
                                            "candidates": len(document.candidates),

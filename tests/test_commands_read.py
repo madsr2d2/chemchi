@@ -2135,7 +2135,7 @@ def test_every_reader_refuses_a_schema_1_file():
             "open_shell": None, "ceiling": None, "candidates": []}))
 
         calls = [
-            ("explore --plan", ["pot", "plan", str(folder), "--solvent", "none"]),
+            ("explore --plan", ["pot", "ts", str(folder), "--plan-only", "--solvent", "none"]),
             ("explore --ts", ["pot", "ts", str(folder)]),
             ("explore --status", ["pot", "status", str(folder)]),
             ("changes --against", ["changes", "complex", "hydrate",
@@ -2820,7 +2820,7 @@ def test_the_plan_json_counts_starts_strained_and_grids():
         with _route_env(root / "planned", planned, root / "planned" / "prepared"):
             code, plan_doc, err = run_json([
                 "--root", str(root / "planned"), "--liveness", "mtime",
-                "--no-cache", "pot", "plan", str(planned), "--json",
+                "--no-cache", "pot", "ts", str(planned), "--plan-only", "--json",
                 "--orca", str(standins["orca"]), "--xtb",
                 str(route_xtb(root / "planned")), "--crest",
                 str(standins["crest"]), "--cores", "1"])

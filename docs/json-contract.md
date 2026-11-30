@@ -73,9 +73,10 @@ ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `compu
 Aligned ECs the plan holds (0 for one molecule, whose starts are its
 conformers), and adds the plan's `strained`. A Candidate row's `stage` reads
 `same Drivers as c<N>` when the plan gridded c<N> for its Driver set instead of it
-(ADR 0071). `pot plan --json` carries `driver_sets`: `candidates`, `gridded`,
-`same_drivers`, `images` and `every_candidate`. `pot plan`
-and `pot ts` also write
+(ADR 0071). The plan document, which `pot ts --plan-only --json` prints with
+`tier` `plan`, carries `driver_sets`: `candidates`, `gridded`,
+`same_drivers`, `images` and `every_candidate`. `pot ts`, planning or not,
+also writes
 `ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
 same projection (`schema`, `ranked`, `later_step`, `not_connected`,
 `unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
@@ -137,7 +138,7 @@ the product screen's record (top-level `open_shell`, each partner's
 `energy_kj`, and each Candidate's `screen`); schema 5 dropped `poses` and
 `conformers` from the consent lists, since an exploration no longer docks; and
 schemas 2 to 5 are still read, with a schema-3 file's screen keys and an older
-file's two consent names ignored. `pot plan` and a planning `pot ts` print it as a `consent:`
+file's two consent names ignored. A planning `pot ts` (and `pot ts --plan-only`) prints it as a `consent:`
 line and return it under `consent`, which is `null` for the invocation that
 read a schema-2 file. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
 donor's hydrogen sits on, else `null`) and its sorted `region_atoms`, the
@@ -148,12 +149,12 @@ a Candidate, and `[]` otherwise. `view --json` carries `as_region`, the string
 `--atoms a0 a2` for the current selection inside a reaction folder's partner,
 else `null`.
 
-`pot plan`, `pot ts` and a step's `pot status` refuse a folder an older version
+`pot ts` and a step's `pot status` refuse a folder an older version
 planned, before they write or start anything: a `pool.json` or `plan.json`
 of another schema or one that is malformed or unreadable, is named and the
 message ends `rerun the plan in a fresh folder`. A `plan.json` of an older schema is the one
-exception for `pot plan`, which replaces it with grids, and for `pot ts`, which
-exits 2 and names `pot plan FOLDER`; `pot ts` never replans by itself.
+exception for `pot ts`, which replans it, as it plans a folder that holds no
+plan or when a planning flag is given.
 `pot status` reads no older plan: it exits 2 naming the plan's schema and ends
 `rerun the plan in a fresh folder`. A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in

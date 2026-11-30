@@ -100,7 +100,7 @@ from support.fixtures import (
 INVOCATION_TIMEOUT_S = 120.0
 
 # In a case's arguments, this stands for the fixture tree's path, which is
-# known only when the case runs: a `pot plan` names the route stand-in
+# known only when the case runs: a `pot ts --plan-only` names the route stand-in
 # xtb the scenario's fixture holds beside its folders.
 FIXTURE_TOKEN = "@FIXTURE@"
 ROUTE_XTB_ARGS = ("--xtb", f"{FIXTURE_TOKEN}/route-scan-xtb")
@@ -487,7 +487,7 @@ def _replan_plan_steps(folder: str, high_rank: int) -> tuple[ScenarioStep, ...]:
     replan: the two steps that make a dropped Candidate's history visible."""
     plan = ScenarioStep(
         Case(f"pot[{folder}]:plan-1500", "pot",
-             ("pot", "plan", folder, "--cores", "1", *ROUTE_XTB_ARGS),
+             ("pot", "ts", folder, "--plan-only", "--cores", "1", *ROUTE_XTB_ARGS),
              writer=True, scenario=True),
         before=lambda fixture, folder=folder, high_rank=high_rank: (
             route_xtb(Path(fixture)),
@@ -495,7 +495,7 @@ def _replan_plan_steps(folder: str, high_rank: int) -> tuple[ScenarioStep, ...]:
                                   ceiling=1500.0)))
     replan = ScenarioStep(
         Case(f"pot[{folder}]:replan-250", "pot",
-             ("pot", "plan", folder, "--ceiling", "250", "--cores", "1",
+             ("pot", "ts", folder, "--plan-only", "--ceiling", "250", "--cores", "1",
               *ROUTE_XTB_ARGS),
              writer=True, scenario=True),
         before=lambda fixture, folder=folder: (
@@ -531,7 +531,7 @@ def _mapped_scenario(variant: str) -> Scenario:
     return Scenario("pot", f"mapped:{variant}", (
         ScenarioStep(
             Case(f"pot[{folder}]:plan", "pot",
-                 ("pot", "plan", folder, "--cores", "1", *ROUTE_XTB_ARGS),
+                 ("pot", "ts", folder, "--plan-only", "--cores", "1", *ROUTE_XTB_ARGS),
                  writer=True, scenario=True),
             before=lambda fixture, folder=folder: (
                 route_xtb(Path(fixture)), passive_mapped_folder(fixture, folder))),

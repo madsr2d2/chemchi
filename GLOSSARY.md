@@ -785,15 +785,16 @@ multi-step mechanism search: it records optional `[conditions]`, an optional
 Target, read-only member folders (its steps, each a Reaction folder, and CREST
 state or supplied jobs), and typed preparation edges linking species across
 steps. Managed via `chemchi pot`: `pot propose` writes a step's Candidates and
-registers the step in the Pot above it, and `pot plan`, `pot ts`, `pot species`
-and `pot status` run and read one step. Registering a step walks its recorded
+registers the step in the Pot above it, `pot ts` plans one step (stopping
+there with `--plan-only`) and searches it, and `pot species` and `pot status`
+read it. Registering a step walks its recorded
 provenance and adds the ancestors it finds inside the Pot directory; one
 outside it is named, never added, so a copied or moved Pot keeps to its own
 steps.
 _Avoid_: workspace, project, session
 
 **Pot step**:
-A Reaction folder registered in a Pot: `pot plan`, `pot ts` and `pot species`
+A Reaction folder registered in a Pot: `pot ts` and `pot species`
 act on one, and the Pot above it records it as a member. Not a **Step** (an
 edit press) and not a **First step** or **Later step** (a reaction found inside
 one Pot step's network).

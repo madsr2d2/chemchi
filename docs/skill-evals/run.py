@@ -3682,7 +3682,7 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     print(f"#   serves {entry['id']}")
     plan = explore_records.read_plan(tree)
     if plan is None:
-        print("# no plan.json: run chemchi pot plan first")
+        print("# no plan.json: run chemchi pot ts --plan-only first")
         return 0
     source = (plan.pool or {}).get("source")
     if source in ("conf", "supplied"):

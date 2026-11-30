@@ -35,7 +35,7 @@ _VALUED_OPTIONS = {"--root", "--liveness", "--quiet-after"}
 # exploration: each is refused with the `pot` action that does its work,
 # rather than read as a TUI root, unless a folder of that name exists.
 _POT_ACTIONS = {
-    "explore": "chemchi pot plan|ts|species|status REACTION_FOLDER",
+    "explore": "chemchi pot ts|species|status REACTION_FOLDER",
     "campaign": "chemchi pot init|add|status|target|route POT_DIR",
     "propose": "chemchi pot propose PARTNER [PARTNER] ...",
 }

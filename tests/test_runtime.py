@@ -2352,7 +2352,7 @@ def test_sigterm_during_a_one_molecule_conf_build_stops_the_member():
              "import sys; from chemchi.cli import main; "
              "sys.exit(main(sys.argv[1:]))",
              "--root", str(root), "--liveness", "mtime", "--no-cache",
-             "pot", "plan", str(folder), "--xtb", str(xtb),
+             "pot", "ts", str(folder), "--plan-only", "--xtb", str(xtb),
              "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, env=child_environment())

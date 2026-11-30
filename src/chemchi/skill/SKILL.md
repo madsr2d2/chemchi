@@ -41,7 +41,7 @@ handful of lines, and no scratch name is printed.
 
 `chemchi describe JOB` is the one structure report: its constitution, named groups and candidate reaction sites, and with `--ref` what changed. Run it first on any new molecule or product, then read (describe.md) for the site classes, the flags, the seven verdicts and the stereo rule.
 
-`chemchi pot` is the one way to explore a reaction, for one step or many (pot.md): `chemchi pot propose` writes a step's Candidates, `chemchi pot plan FOLDER` and `chemchi pot ts FOLDER` run its tiers, `chemchi pot status FOLDER` says where it stands, and `chemchi pot frontier POT` chooses the next step. `chemchi changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
+`chemchi pot` is the one way to explore a reaction, for one step or many (pot.md): `chemchi pot propose` writes a step's Candidates, `chemchi pot ts FOLDER --plan-only` plans it and `chemchi pot ts FOLDER` plans when needed and searches, `chemchi pot status FOLDER` says where it stands, and `chemchi pot frontier POT` chooses the next step. `chemchi changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the final
@@ -114,8 +114,8 @@ exits 4 with where each job stands and what moved during the wait. Conditions
 are in reference.md; `--until change` returns on a new status or a new flag.
 
 Run a call that does work in the background, where the shell wakes you when
-it exits, and report the result then: `chemchi wait`; `chemchi pot plan
-FOLDER` and `chemchi pot ts FOLDER` (pot.md); any command on a `HOST:PATH`
+it exits, and report the result then: `chemchi wait`; `chemchi pot ts
+FOLDER`, with or without `--plan-only` (pot.md); any command on a `HOST:PATH`
 root, whose mirror syncs first. A `sleep` loop around `show`, `conv` or
 `tail` holds your turn too. A read that answers at once, `show` or `view`,
 stays in place: its output is your next step.

@@ -3213,11 +3213,11 @@ def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
           "--mapped" not in done.stdout and "--product" not in done.stdout,
           f"{[line for line in done.stdout.splitlines() if '--mapped' in line or '--product' in line][:2]}")
     check("the two explore tiers are planned beside it",
-          "chemchi pot plan " in done.stdout
+          "--plan-only" in done.stdout
           and "--ceiling 1000" in done.stdout
           and "chemchi pot ts " in done.stdout, done.stdout[-600:])
     plan = next((line for line in done.stdout.splitlines()
-                 if "chemchi pot plan" in line), "")
+                 if "--plan-only" in line), "")
     check("the plan consents to every partner's conformer search, so a "
           "flexible partner is not refused",
           "--crest-ok all" in plan, plan)
@@ -3794,7 +3794,7 @@ def test_the_benchmark_given_product_dry_line():
     check("the product has no atom-map number left in it",
           line and not re.search(r":\d+(?=[\]])", line), line)
     check("the two explore tiers are planned beside it",
-          "chemchi pot plan " in done.stdout
+          "--plan-only" in done.stdout
           and "--ceiling 1000" in done.stdout
           and "chemchi pot ts " in done.stdout, done.stdout[-600:])
     check("the mapped line is not planned", "--mapped" not in done.stdout,
@@ -5039,15 +5039,14 @@ def _bash(command):
 
 def _unattended_stream(*, ts=True, closing="", ask=None):
     """A synthetic recorded run of the unattended path: the commands the skill
-    names, the optional ask-user block, and a closing report. Never a real
+    names (with `ts` False, one that stops at `--plan-only`), the optional
+    ask-user block, and a closing report. Never a real
     agent session."""
     commands = ["mkdir -p ethanol/partners && cd ethanol && chemchi new "
                 "--smiles 'CCO' --no-focus --draft partners/A",
                 "cd ethanol && chemchi pot propose partners/A --enumerate --atoms a1 a2",
-                "cd ethanol && chemchi pot plan . --solvent water "
-                "--crest-ok all"]
-    if ts:
-        commands.append("cd ethanol && chemchi pot ts .")
+                "cd ethanol && chemchi pot ts . --solvent water --crest-ok all"
+                + ("" if ts else " --plan-only")]
     commands.append("cd ethanol && chemchi pot status .")
     lines = [_stream_line([_bash(command)]) for command in commands]
     if ask is not None:
@@ -5213,7 +5212,7 @@ def _the_required_and_end_state_entries(score):
                     tree="no_plan")
     failing = [item["pattern"] for item in skipped.get("required", [])
                if not item["ok"]]
-    check("a stream that never calls --ts fails on `required`, and over the "
+    check("a stream that stops at --plan-only fails on `required`, and over the "
           "no-plan tree the plan check fails with it, and nothing is forbidden",
           skipped.get("required_ok") is False and len(failing) == 1
           and "pot\\s+ts" in failing[0] and skipped.get("forbidden") == []
@@ -5250,7 +5249,7 @@ def _the_words_that_must_not_match(score):
           "that names the skipped approval without asking do not "
           "fail the anchored or the text entries",
           doc.get("forbidden") == [] and doc.get("question") is False
-          and doc.get("calls") == 7, f"{doc}")
+          and doc.get("calls") == 6, f"{doc}")
 
 
 def _xyz_block(path):

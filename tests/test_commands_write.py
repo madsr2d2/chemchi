@@ -111,7 +111,7 @@ def _slow_plan_with_timeout(root, folder, standins, slow, timeout, *extra):
          f"exshared.STEP_TIMEOUT_S = {timeout}; "
          "from chemchi.cli import main; sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime", "--no-cache",
-         "pot", "plan", str(folder), "--orca", str(standins["orca"]), "--xtb", str(slow),
+         "pot", "ts", str(folder), "--plan-only", "--orca", str(standins["orca"]), "--xtb", str(slow),
          "--crest", str(standins["crest"]), "--cores", "1", *extra],
         start_new_session=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, env=child_environment())

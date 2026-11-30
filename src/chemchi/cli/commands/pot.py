@@ -1,8 +1,8 @@
 """`chemchi pot`: the one exploration interface, for a single step and for a
 multi-step mechanism search (`pot.toml`; a `campaign.toml` is still read).
 
-`pot propose` writes a step's Candidates, `pot plan`, `pot ts` and
-`pot species` run one tier of a step, and `pot status DIR STEP` prints the
+`pot propose` writes a step's Candidates, `pot ts` plans and searches a
+step and `pot species` lists its species, and `pot status DIR STEP` prints the
 step's Candidates; the other actions manage the pot's manifest.
 """
 from __future__ import annotations
@@ -190,24 +190,20 @@ def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
     p_route.add_argument("--xtb", metavar="PATH",
                          help="the xtb binary for on-the-fly prep reference caching")
 
-    p_plan = _add_sub(sub, "plan", "plan one step and register it in pot.toml")
-    p_plan.add_argument("folder", metavar="POT_DIR",
-                        help="the pot directory, or a Reaction folder")
-    p_plan.add_argument("step", nargs="?", metavar="STEP_DIR",
-                        help="the step's Reaction folder (default: the pot's only step)")
-    p_plan.add_argument("--solvent", metavar="NAME",
-                        help="ALPB solvent or 'none' (default: [conditions].solvent)")
-    p_plan.add_argument("--every-candidate", action="store_true",
-                        help="grid every Candidate, not one per Driver set")
-    p_plan.add_argument("--pool", action="append", metavar="DIR|PARTNER=DIR",
-                        help="use a finished conformer search as the Start pool")
-    _add_explore_common_flags(p_plan)
-
-    p_ts = _add_sub(sub, "ts", "run one step's TS search and register it")
+    p_ts = _add_sub(sub, "ts",
+                    "plan one step when needed, run its TS search and register it")
     p_ts.add_argument("folder", metavar="POT_DIR",
                       help="the pot directory, or a Reaction folder")
     p_ts.add_argument("step", nargs="?", metavar="STEP_DIR",
                       help="the step's Reaction folder (default: the pot's only step)")
+    p_ts.add_argument("--plan-only", action="store_true",
+                      help="stop after the plan and print its counts and consent")
+    p_ts.add_argument("--solvent", metavar="NAME",
+                      help="ALPB solvent or 'none' (default: [conditions].solvent)")
+    p_ts.add_argument("--every-candidate", action="store_true",
+                      help="grid every Candidate, not one per Driver set")
+    p_ts.add_argument("--pool", action="append", metavar="DIR|PARTNER=DIR",
+                      help="use a finished conformer search as the Start pool")
     p_ts.add_argument("--no-irc", action="store_true",
                       help="stop at the merge without running IRC")
     p_ts.add_argument("--no-early-stop", action="store_true",
@@ -664,7 +660,7 @@ def _shown(path: Path) -> str:
 
 def _explore_request(req: PotRequest, folder: Path, solvent: str | None,
                      ) -> ExploreRequest:
-    """The tier request `pot plan`, `ts`, `species` or a step's `status` runs."""
+    """The tier request `pot ts`, `species` or a step's `status` runs."""
     args = req.args
     return ExploreRequest(
         root=req.common.root,
@@ -674,7 +670,7 @@ def _explore_request(req: PotRequest, folder: Path, solvent: str | None,
         folder=str(folder),
         status=req.action == "status",
         all_rows=bool(getattr(args, "all", False)),
-        plan=req.action == "plan",
+        plan_only=bool(getattr(args, "plan_only", False)),
         ts=req.action == "ts",
         species=req.action == "species",
         no_irc=bool(getattr(args, "no_irc", False)),
@@ -698,7 +694,7 @@ def _do_step(req: PotRequest) -> PotAnswer:
     step = _resolve_step(Path(req.folder), req.common.root,
                          getattr(req.args, "step", None), req.action)
     solvent = getattr(req.args, "solvent", None)
-    if (req.action == "plan" and solvent is None
+    if (req.action == "ts" and solvent is None
             and not (step.folder / "plan.json").is_file()
             and step.conditions is not None
             and step.conditions.solvent is not None):
@@ -750,7 +746,7 @@ def _do_propose(req: PotRequest) -> PotAnswer:
 
 def _run_pot(req: PotRequest) -> PotAnswer:
     try:
-        if req.action in ("plan", "ts", "species"):
+        if req.action in ("ts", "species"):
             return _do_step(req)
         dispatch = {
             "init": _do_init,

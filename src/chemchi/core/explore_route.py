@@ -92,6 +92,13 @@ def folder_owner(tree: Path | str) -> str | None:
         return None
     return fields[3] if len(fields) > 3 else "route"
 
+
+def owner_text(owner: str) -> str:
+    """How a refusal names the writing tier `folder_owner` found: a `pot ts`
+    that is still planning, or one that runs the route."""
+    return "another pot ts (planning)" if owner == "plan" else "another pot ts"
+
+
 def route_owner(tree: Path | str, plans: bool = False) -> str | None:  # noqa: C901
     """The route that owns the folder's jobs: `running` while the pid it
     wrote is alive, `stopped` when it left its stop marker, `failed` when it

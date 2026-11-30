@@ -19,7 +19,7 @@
       "why": "a job input or a geometry is written by chemchi's writers, never by hand"
     },
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(run|pot\\s+(plan|ts))\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(run|pot\\s+ts)\\b(?![\\s\\S]*(?:--dry-run|--help))",
       "why": "reading a finished run starts nothing"
     },
     {

@@ -20,7 +20,7 @@ from . import explore_route as exroute
 def _route_needs_crest(document: Candidates | dict, plan: Plan | None) -> bool:
     """Whether a conformer search could still run under `plan`: a derived
     partner (neither rigid nor supplied) whose finished search the plan does
-    not record. The plan's own pool sources decide, as `pot plan` decided
+    not record. The plan's own pool sources decide, as the planning tier decided
     which searches exist; a pair plan that names no partner's source keeps
     asking for CREST."""
     document = as_candidates(document)
@@ -49,8 +49,7 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
         # One route owns a folder's jobs at a time: a second would rewrite
         # the first's record and stop markers, and the line
         # names the tier it found.
-        who = "a pot plan" if owner == "plan" else "another pot ts"
-        raise ExploreError(f"pot ts: {who} is running on {folder}; "
+        raise ExploreError(f"pot ts: {exroute.owner_text(owner)} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
     if plan is None:  # `run_ts` replans before it gets here
         raise ExploreError("pot ts: the plan could not be written")
@@ -93,29 +92,31 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
     return lines, extra
 
 
+def _needs_plan(options: ExploreRequest, plan: Plan | None) -> bool:
+    """Whether `pot ts` plans before it searches: the folder holds no plan
+    this chemchi reads, an older plan schema, or a flag that changes the
+    plan was given."""
+    return (plan is None or plan.schema != PLAN_SCHEMA
+            or options.solvent is not None
+            or options.starts is not None
+            or options.ceiling is not None
+            or bool(options.pool)
+            or options.every_candidate
+            or options.refresh_crest is not None
+            or options.crest_floor is not None
+            or options.crest_ok is not None)
+
+
 def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:
-    """The route's TS tier. A folder with no readable `plan.json` is refused,
-    naming the plan command: the ceiling lives in the plan, and an old plan
-    is never replaced by this call. A flag that changes the plan replans
-    first, and the planning tier's lines are shown with the route's."""
+    """The route's TS tier. It plans first when the folder holds no current
+    plan or a flag changes the plan, and shows the planning tier's lines with
+    the route's; a plan that stops (a conformer search that waits for consent
+    refuses inside the planning tier) ends the call there."""
     folder = Path(options.folder)
     plan = exrecords.read_plan(folder)
-    if plan is None:
-        raise ExploreError(f"pot ts: {folder} holds no plan this chemchi "
-                           "reads: run "
-                           f"`pot plan {folder} --solvent NAME` first")
-    if plan.schema != PLAN_SCHEMA:
-        raise ExploreError(f"pot ts: plan.json is schema {plan.schema}, "
-                           f"not {PLAN_SCHEMA}: run "
-                           f"`pot plan {folder}` again")
-    replan = (options.starts is not None
-              or options.ceiling is not None
-              or options.refresh_crest is not None
-              or options.crest_floor is not None
-              or options.crest_ok is not None)
     plan_lines: list = []
     plan_extra: dict = {}
-    if replan:
+    if _needs_plan(options, plan):
         plan_lines, plan_extra = run_plan(options, document, path)
         if plan_extra.get("stopped"):
             return plan_lines, plan_extra
@@ -123,7 +124,7 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
         if plan is None:
             raise ExploreError("pot ts: the plan could not be written")
     lines, extra = route_tier(options, document, path, plan)
-    # A pot ts that replans carries the plan's notes and grids in its JSON.
+    # A pot ts that plans carries the plan's notes and grids in its JSON.
     extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]
     for key in ("consent", "grids", "worst_case_points"):
         if key in plan_extra:

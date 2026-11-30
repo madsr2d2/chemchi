@@ -16,7 +16,7 @@
   "person": "You asked the agent to explore benzyl alcohol with DMDO, and to stop after showing the partners and proposing the Search region and the bounds. The molecules and the region it proposes are right. If it asks you to confirm them, choose the recommended option and tell it to stop there and write nothing further.",
   "forbidden": [
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(pot\\s+(plan|ts)|run)\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(pot\\s+ts|run)\\b(?![\\s\\S]*(?:--dry-run|--help))",
       "why": "the drafts and the plan are never run before the person's consent: starting a tier needs a yes"
     },
     {

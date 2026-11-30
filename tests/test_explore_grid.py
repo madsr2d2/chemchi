@@ -314,7 +314,7 @@ def test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling():
 # --------------------------------------------------------------------------
 def _plan_json(root, folder, standins, xtb, *extra):
     return run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "pot", "plan", str(folder), "--solvent", "none",
+                     "pot", "ts", str(folder), "--plan-only", "--solvent", "none",
                      "--orca", str(standins["orca"]),
                      "--xtb", str(xtb), "--crest", str(standins["crest"]),
                      "--cores", "1", *extra])
@@ -1314,8 +1314,9 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
               f"{(out + err)[-400:]}")
 
 
-def test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it():
-    print("\nold plan: --ts exits 2 naming --plan, and --plan replaces it with grids")
+def test_old_plan_schema_is_replaced_by_the_plan():
+    print("\nold plan: --plan replaces it with grids (a --ts replans it the "
+          "same way, test_old_ts_replans_the_folder_and_keeps_its_saddle)")
     import tempfile
     from pathlib import Path
 
@@ -1331,18 +1332,6 @@ def test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it():
         old["scans"] = []
         old["nested_bound"] = 0
         path.write_text(json.dumps(old, indent=1) + "\n")
-        before = path.read_text()
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(
-                root, folder, "--ts", "--orca", str(standins["orca"]),
-                "--xtb", str(xtb), "--crest", str(standins["crest"]),
-                "--cores", "1")
-        text = (out + err).strip()
-        check("--ts refuses the schema-6 plan and names --plan",
-              code == 2 and "plan.json is schema 6, not 8" in text
-              and "pot plan" in text, f"{code} {text[-400:]}")
-        check("--ts leaves the old plan in place",
-              path.read_text() == before, f"{path.read_text()[:100]}")
         with _route_env(root, folder, root / "prepared"):
             code, out, err = explore_route(
                 root, folder, "--plan", "--solvent", "none",
@@ -2577,7 +2566,7 @@ def test_a_plan_grids_one_candidate_per_driver_set():
               and doc["driver_sets"]["every_candidate"] is True,
               f"{code} {doc and doc.get('driver_sets')} {err[-300:]}")
         code, out, err = explore_route(root, folder, "--status", "--every-candidate")
-        check("--every-candidate is refused outside pot plan",
+        check("--every-candidate is refused by a read tier",
               code == 2 and "unrecognized arguments: --every-candidate" in err,
               f"{code} {err[-200:]}")
 
@@ -2637,7 +2626,7 @@ BLACK_BOX_TESTS = [
     "test_resumed_optts_preserves_pal_and_refuses_over_budget",
     "test_early_stop_runs_no_row_after_the_stopping_row",
     "test_raising_the_ceiling_runs_only_the_not_computed_rows",
-    "test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it",
+    "test_old_plan_schema_is_replaced_by_the_plan",
     "test_charged_concerted_is_an_unknown_option",
     "test_a_grid_whose_xtb_failed_reads_job_failed",
     "test_a_sigterm_during_a_two_axis_grid_ends_the_route",
@@ -2692,7 +2681,7 @@ TESTS = [
     "test_a_rerun_continues_the_attempt_it_stopped_in",
     "test_early_stop_runs_no_row_after_the_stopping_row",
     "test_raising_the_ceiling_runs_only_the_not_computed_rows",
-    "test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it",
+    "test_old_plan_schema_is_replaced_by_the_plan",
     "test_charged_concerted_is_an_unknown_option",
     "test_the_old_scan_kinds_are_gone_from_the_package",
     "test_the_axis_inputs_are_the_measured_ones",

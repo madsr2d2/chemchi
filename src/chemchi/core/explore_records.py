@@ -269,8 +269,8 @@ def unsupported_tree(tree: Path | str, *,
     malformed or unreadable. An absent record is normal. The text names the
     record and its schema; an explore entry adds `FRESH_FOLDER` to it.
 
-    `plan_older_ok` admits a plan older than this version, which `pot plan`
-    replaces and `pot ts` and `pot status` name `pot plan` for; a newer, wrong or
+    `plan_older_ok` admits a plan older than this version, which `pot ts`
+    replans; `pot status`, a read tier, refuses it as it does any other; a newer, wrong or
     malformed plan is still refused by every tier."""
     tree = Path(tree)
     dock = tree / "dock"

@@ -276,7 +276,7 @@ def _skill_edited_line(path):
 
 _SKILL_UNSHIPPED_FILES = {
     "TREE.md": "a project's own layout file at its root, which the skill asks for",
-    "explore.md": "a step's own summary table, which pot plan and pot ts write "
+    "explore.md": "a step's own summary table, which pot ts writes "
                   "in the Reaction folder",
 }
 
@@ -1780,6 +1780,22 @@ def _route_standins_for_ts(work, scratch, env):
     env["CHEMCHI_XTB"] = str(route_xtb(scratch))
 
 
+def _route_standins_for_planning_ts(work, scratch, env):
+    """The stand-ins a `pot ts` line that plans first starts. The TS stand-ins
+    are prepared from the plan's first scan, so the plan is made once here,
+    with the plan's stand-in, before the line runs; the line still plans
+    again (its `--crest-ok` is a planning flag), to the same grids, and
+    prints the plan's lines with the route's."""
+    import subprocess
+
+    _route_standins_for_plan(work, scratch, env)
+    done = subprocess.run(["chemchi", "pot", "ts", ".", "--plan-only",
+                           "--crest-ok", "all"],
+                          cwd=work, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    _route_standins_for_ts(work, scratch, env)
+
+
 def _sequence_report(failure):
     """One line naming a failed sequence line, its exit codes and its output."""
     number, line, code, expected, output = failure
@@ -1791,7 +1807,7 @@ def _check_the_unattended_run(name, outputs):
     and a status funnel that reaches a verified saddle."""
     import re
 
-    plan = next((text for line, text in outputs if "pot plan" in line), "")
+    plan = next((text for line, text in outputs if "pot ts" in line), "")
     status = next((text for line, text in outputs if "pot status" in line), "")
     # The block plays the one-molecule path on the placeholder molecule, which
     # `describe` calls ethanol rigid (no rotatable bond): its plan runs no
@@ -1799,7 +1815,7 @@ def _check_the_unattended_run(name, outputs):
     # line `accepted for A`.
     line = ("consent: supplied region, solvent; defaults bounds, starts, "
             "ceiling; unknown none; conformer search accepted for none")
-    check(f"{name}: the Unattended plan step prints the exact consent line "
+    check(f"{name}: the Unattended pot ts step prints the exact consent line "
           "with its worst-case point count",
           any(found.startswith(line + "; worst-case points ")
               for found in plan.splitlines()), plan[-400:])
@@ -1829,8 +1845,8 @@ def test_the_skill_sequences_play_in_order():
         outputs: list = []
         failure = _play_sequence(
             block, outputs,
-            {"pot plan": _route_standins_for_plan,
-             "pot ts": _route_standins_for_ts} if unattended else None)
+            {"pot ts": _route_standins_for_planning_ts} if unattended
+            else None)
         first = next((line for line in block if line.strip()), "")
         check(f"{name}: the sequence from `{first}` plays through",
               failure is None, _sequence_report(failure) if failure else "")
@@ -2397,16 +2413,17 @@ def test_the_skill_explores_through_pot():
           f"{len(lines)} lines, {len(text.encode('utf-8'))} bytes")
     check("it opens with `## Contents` when over 100 lines",
           len(lines) <= 100 or "## Contents" in lines[:20], f"{len(lines)}")
-    check("it names pot propose --enumerate, pot plan and pot ts",
+    check("it names pot propose --enumerate, pot ts --plan-only and pot ts",
           "chemchi pot propose" in text and "--enumerate" in text
-          and "chemchi pot plan" in text and "chemchi pot ts" in text, "missing")
+          and "--plan-only" in text and "chemchi pot ts" in text
+          and "pot plan" not in text, "missing")
     consent = " ".join(text.split("## The consent points", 1)[-1]
                        .split("\n## ", 1)[0].split()).lower()
     check("it names the three consent points in order: the bounds, region and "
           "solvent; the conformer search; and the plan's counts",
           "bounds" in consent and "region" in consent and "solvent" in consent
           and "conformer search" in consent and "--crest-ok" in consent
-          and "plan's counts" in consent and "pot plan" in consent
+          and "plan's counts" in consent and "pot ts --plan-only" in consent
           and consent.index("bounds") < consent.index("conformer search")
           < consent.index("plan's counts"),
           consent[-300:])
@@ -2449,11 +2466,14 @@ def test_the_pot_step_names_every_tier():
     pot = subcommands(build_parser())["pot"]
     actions = next(action for action in pot._actions
                    if isinstance(action, argparse._SubParsersAction)).choices
-    check("pot has the step actions propose, plan, ts, status and species",
-          {"propose", "plan", "ts", "status", "species"} <= set(actions),
+    check("pot has the step actions propose, ts, status and species, and no "
+          "plan action",
+          {"propose", "ts", "status", "species"} <= set(actions)
+          and "plan" not in actions,
           f"{sorted(actions)}")
-    missing = [tier for tier in ("plan", "ts", "status")
-               if f"chemchi pot {tier} FOLDER" not in section]
+    missing = [command for command in ("ts FOLDER --plan-only", "ts FOLDER",
+                                       "status FOLDER")
+               if f"chemchi pot {command}" not in section]
     check("every tier has its command in the step paths", not missing, f"{missing}")
     words = " ".join(section.split()).lower()
     check("it gives each path's first draft",

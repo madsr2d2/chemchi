@@ -390,7 +390,7 @@ def test_a_copied_pot_registers_only_its_own_steps():
         record = step4 / "pool" / "A" / "provenance.json"
         record.parent.mkdir(parents=True)
         searched = (old / "step3" / "crest" / "A").resolve()
-        # A record as `pot plan --pool` writes it now, relative to itself, and
+        # A record as `pot ts --pool` writes it now, relative to itself, and
         # one written before, holding the absolute path of the search.
         for name, source in (("relative", "../../../step3/crest/A"),
                              ("absolute", str(searched))):

@@ -32,8 +32,8 @@ and not a complete search; a reaction not found is not ruled out.
   FOLDER`, never by printing the folder's `explore.md`, `plan.json` or
   `candidates.json`. The flags below are the ones a step needs; do not walk
   `--help` for them.
-- `pot plan` and `pot ts` take minutes to hours: run them in the background,
-  where the shell wakes you when they exit, and report then.
+- `pot ts`, with or without `--plan-only`, takes minutes to hours: run it in
+  the background, where the shell wakes you when it exits, and report then.
 - **Target not reached → inspect `chemchi pot frontier POT --sort target` and
   offer the next xtb step before proposing DFT.** Every height is a starting
   point; name `ts-multilevel.md` and `barrier.md` as the DFT routes, and start
@@ -49,7 +49,7 @@ chemchi pot init POT --solvent NAME
 mkdir -p POT/STEP/partners && cd POT/STEP
 chemchi new --smiles 'SMILES' --no-focus --draft partners/A
 chemchi pot propose partners/A --enumerate --atoms ...
-chemchi pot plan FOLDER
+chemchi pot ts FOLDER --plan-only
 chemchi pot ts FOLDER
 chemchi pot status FOLDER
 ```
@@ -60,7 +60,7 @@ mkdir -p POT/STEP/partners && cd POT/STEP
 chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A
 chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B
 chemchi pot propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...
-chemchi pot plan FOLDER
+chemchi pot ts FOLDER --plan-only
 chemchi pot ts FOLDER
 chemchi pot status FOLDER
 ```
@@ -79,19 +79,21 @@ that admits nothing still exits 0 and names the atoms that would widen it.
 breaks 3 bonds. A known product narrows the step: `--product
 'PRODUCT_SMILES'` (two partners) keeps only the Candidates that make it;
 `--mapped REACTION` is the one Candidate. A wider region is a new `pot
-propose`, then `pot plan` again. `--enumerate` prints the ten best-ranked
+propose`, then `pot ts --plan-only` again. `--enumerate` prints the ten best-ranked
 Candidates, one line each (`c1 forms a8(H)-b1(O) · breaks a0(O)-a8(H) -> ...`:
 the bond changes, then each product's heavy-atom SMILES with its charge); read
 that table rather than parsing `candidates.json`.
 
-`pot plan` builds the **Start pool** (one molecule: its conformers; two
+`pot ts` plans first when the folder holds no plan, a plan an older chemchi
+wrote, or a planning flag is given: it builds the **Start pool** (one molecule: its conformers; two
 partners: each Candidate's Aligned ECs) and plans each Candidate's
-Coordinate grids, which drive its Drivers; it starts no ORCA job. Its flags:
+Coordinate grids, which drive its Drivers, then runs them. `--plan-only`
+stops after the plan, which starts no ORCA job. The planning flags:
 `--solvent NAME` (default the pot's), `--starts N` (default 2, or 3 for one
 molecule), `--ceiling KJ` (150 kJ/mol unless given), `--crest-ok A|B|all`, `--refresh-crest A|B|all`, `--crest-floor N`,
 `--pool DIR` (or `B=DIR`: a finished CREST search instead of a new one),
-`--every-candidate`, `--cores N`. `pot ts` flags: `--ceiling KJ`, `--no-irc`,
-`--no-early-stop`, `--cores N`. Each tier skips finished work, so a cut
+`--every-candidate`, `--cores N`; the search's own: `--no-irc`,
+`--no-early-stop`. Each tier skips finished work, so a cut
 step resumes with the same command; a failed IRC retries on the next `pot
 ts`. A pot with one step takes it by default (`chemchi pot ts POT`).
 
@@ -99,11 +101,11 @@ ts`. A pot with one step takes it by default (`chemchi pot ts POT`).
 
 1. **The bounds, the Search region and the solvent**, before `pot propose`
    and the plan (there is no default solvent: an ALPB solvent or `none`).
-2. **The conformer search**, only when `pot plan` stops for it: name each
+2. **The conformer search**, only when `pot ts` stops for it: name each
    flexible partner, its atom count, GFN2 on GFN-FF quick mode and the
    solvent; say a large search takes hours. Acceptance is `--crest-ok A`
    (`B`, `all`), asked once and never again on a resume.
-3. **The plan's counts**, after `pot plan`: starts (and strained ones),
+3. **The plan's counts**, after `pot ts --plan-only`: starts (and strained ones),
    Coordinate grids, worst-case points and new grids, before `pot ts`. Its
    text also names each pool's conformers and lowest energy and the
    reference energy on the `ceiling:` line; read those lines, not
@@ -119,8 +121,7 @@ chemchi pot init POT --solvent NAME
 mkdir -p POT/STEP/partners && cd POT/STEP
 chemchi new --smiles 'SMILES' --no-focus --draft partners/A
 chemchi pot propose partners/A --enumerate --atoms ...
-chemchi pot plan FOLDER --crest-ok all
-chemchi pot ts FOLDER
+chemchi pot ts FOLDER --crest-ok all
 chemchi pot status FOLDER
 ```
 Report the plan's `consent:` line and only verified saddles; when none

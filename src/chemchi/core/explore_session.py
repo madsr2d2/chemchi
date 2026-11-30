@@ -26,7 +26,7 @@ class ExploreRequest:
     folder: str
     status: bool
     all_rows: bool
-    plan: bool
+    plan_only: bool
     ts: bool
     no_irc: bool
     solvent: str | None
@@ -99,7 +99,7 @@ def plan_solvent(options: ExploreRequest, document: candidates.Candidates,
     if options.solvent is not None:
         named = name_of(options.solvent)
         if plan is not None and named != held:
-            raise ExploreError(f"pot plan: this folder's solvent is "
+            raise ExploreError(f"pot ts: this folder's solvent is "
                                f"{held or 'none'}: later plans read it from "
                                "plan.json")
         return named, consent.SUPPLIED
@@ -111,7 +111,7 @@ def plan_solvent(options: ExploreRequest, document: candidates.Candidates,
         # An older folder chose the solvent before a plan could, gas phase
         # included; its own record is the evidence that it did.
         return None, None
-    raise ExploreError("pot plan needs the solvent: --solvent NAME "
+    raise ExploreError("pot ts needs the solvent: --solvent NAME "
                        "(ALPB) or --solvent none (gas phase)")
 
 

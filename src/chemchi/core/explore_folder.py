@@ -146,8 +146,8 @@ class ReactionFolder:
             (self.tree / "explore.md").write_text(
                 "# The exploration route\n\n"
                 f"Candidates {len(self.document.candidates)}\n\n"
-                "No plan exists yet. Run `chemchi pot plan FOLDER --solvent "
-                "NAME` for the pool, reference and plan.\n")
+                "No plan exists yet. Run `chemchi pot ts FOLDER --plan-only "
+                "--solvent NAME` for the pool, reference and plan.\n")
             return []
         # A saddle the view cannot place is a named error, raised only after
         # the table is written: the saddles that finished and the notes are

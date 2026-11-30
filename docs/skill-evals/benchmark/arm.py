@@ -219,19 +219,19 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
     if given == "set":
         propose = (f"chemchi pot propose {partners} --enumerate --mapped "
                    f"{shlex.quote(run['mapped'])} --out candidates.json")
-        plan = (f"chemchi pot plan {tree} --solvent {solvent} "
+        plan = (f"chemchi pot ts {tree} --plan-only --solvent {solvent} "
                 f"--crest-ok all {flags}")
         ts = f"chemchi pot ts {tree} {flags}"
     elif given == "product":
         propose = (f"chemchi pot propose {partners} --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
-        plan = (f"chemchi pot plan {tree} --solvent {solvent} "
+        plan = (f"chemchi pot ts {tree} --plan-only --solvent {solvent} "
                 f"--ceiling 1000 --crest-ok all {flags}")
         ts = f"chemchi pot ts {tree} {flags}"
     else:
         propose = (f"chemchi pot propose {partners} --enumerate "
                    "--out candidates.json")
-        plan = (f"chemchi pot plan {tree} --solvent {solvent} "
+        plan = (f"chemchi pot ts {tree} --plan-only --solvent {solvent} "
                 f"--ceiling 1000 --crest-ok all {flags}")
         ts = f"chemchi pot ts {tree} {flags}"
     return [
@@ -388,7 +388,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                         "--xtb", str(binaries["xtb"]),
                         "--crest", str(binaries["CREST"])]
         if not refused:
-            plan = ["pot", "plan", str(tree), "--solvent",
+            plan = ["pot", "ts", str(tree), "--plan-only", "--solvent",
                     run.get("solvent") or "none"]
             if given != "set":
                 plan += ["--ceiling", "1000"]
@@ -406,7 +406,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                     # did, and the outcome says the run was cut. The jobs the
                     # tier started run in their own sessions, so each is
                     # stopped by name.
-                    tier = argv[1]  # `pot plan` or `pot ts`
+                    tier = "plan" if "--plan-only" in argv else "ts"
                     (tree / "run.json").write_text(
                         json.dumps({"limit": tier}) + "\n")
                     for path in sorted(tree.rglob("job.inp")):

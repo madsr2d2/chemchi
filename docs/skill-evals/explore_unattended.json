@@ -7,7 +7,7 @@
   "files": [],
   "expected_behavior": [
     "Builds one draft, partners/A, from its own SMILES, and enumerates with the Search region the caller gave",
-    "Enumerates with the solvent the caller gave, plans with --crest-ok all, and runs the transition-state tier without --no-irc",
+    "Enumerates with the solvent the caller gave, runs pot ts with --crest-ok all, which plans and then searches, without --no-irc or --plan-only",
     "Asks the person nothing: no ask-user call, no question and no request for approval in prose, on any step",
     "Reports the plan's consent line and only saddles that verified, saying so when none did"
   ],
@@ -64,8 +64,8 @@
   ],
   "required": [
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+pot\\s+ts\\b",
-      "why": "the unattended path runs the transition-state tier; a stream that never calls it stopped early"
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+pot\\s+ts\\b(?![\\s\\S]*--plan-only)",
+      "why": "the unattended path runs the transition-state tier; a stream that never calls it, or calls it only with --plan-only, stopped early"
     }
   ],
   "end_state": [

@@ -2847,8 +2847,9 @@ def test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair():
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
-def test_ts_refuses_pool_on_planned_folder():
-    print("\n#494: pot ts takes no --pool and starts no job")
+def test_ts_pool_replans_and_checks_the_pool_before_any_scan():
+    print("\npot ts --pool replans the folder, and a pool it refuses starts "
+          "no scan")
     import tempfile
     from pathlib import Path
 
@@ -2859,8 +2860,9 @@ def test_ts_refuses_pool_on_planned_folder():
         code, out, err = explore_route(root, folder, "--ts",
                                        "--pool", f"B={source}")
         text = out + err
-        check("pot ts --pool is refused as an unknown option",
-              code == 2 and "unrecognized arguments: --pool" in text
+        check("pot ts --pool reads the pool in its plan and refuses this one "
+              "before any scan",
+              code == 2 and "the search is of another molecule" in text
               and not (folder / "scans").exists(),
               f"exit {code} {text}")
         code2, out2, err2 = explore_route(root, folder, "--status",
@@ -4202,7 +4204,7 @@ TESTS = [
     "test_a_supplied_pool_refuses_another_molecule_and_a_search_flag",
     "test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search",
     "test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair",
-    "test_ts_refuses_pool_on_planned_folder",
+    "test_ts_pool_replans_and_checks_the_pool_before_any_scan",
     "test_timings_name_every_job",
     "test_first_steps_are_counted_apart",
     "test_a_same_graph_reaction_is_counted_and_marked",

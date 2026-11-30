@@ -247,7 +247,7 @@ def test_pot_reads_and_updates_a_legacy_campaign_toml():
 
 
 def test_pot_step_wrappers_auto_register_and_default_step():
-    print("\npot: pot plan / species auto-registration, default step, and explore parity")
+    print("\npot: pot ts --plan-only / species auto-registration, default step, and explore parity")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         eth = _pot_smiles_atoms("CCO")
@@ -299,18 +299,18 @@ def test_pot_step_wrappers_auto_register_and_default_step():
               code_amb == 2 and "multiple steps" in err_amb,
               f"{code_amb} {err_amb!r}")
 
-        # `pot plan` runs explore --plan, inherits [conditions].solvent, and auto-registers.
+        # `pot ts --plan-only` plans, inherits [conditions].solvent, and auto-registers.
         plan_pot = root / "plan_pot"
         run_json(["--root", str(root), "pot", "init", str(plan_pot),
                   "--solvent", "none"])
         rxn = one_molecule_rigid_folder(root)
         standin_xtb = route_xtb(root)
         code_pl, pl_doc, err_pl = run_json(
-            ["--root", str(root), "pot", "plan", str(plan_pot), str(rxn),
+            ["--root", str(root), "pot", "ts", str(plan_pot), str(rxn), "--plan-only",
              "--xtb", str(standin_xtb), "--cores", "1"])
         code_pst, pst_doc, _ = run_json(
             ["--root", str(root), "pot", "status", str(plan_pot)])
-        check("pot plan runs explore --plan, inherits solvent, and auto-registers rxn",
+        check("pot ts --plan-only plans, inherits solvent, and auto-registers rxn",
               code_pl == 0 and pl_doc is not None and pl_doc["tier"] == "plan"
               and code_pst == 0
               and [m["path"] for m in pst_doc["members"]] == [f"../{rxn.name}"],
@@ -327,7 +327,7 @@ def test_pot_is_the_only_exploration_command():
           code == 0 and "pot" in listed
           and not listed & {"explore", "campaign", "propose"},
           f"{code} {sorted(listed)} {err!r}")
-    for word, action in (("explore", "pot plan"), ("campaign", "pot init"),
+    for word, action in (("explore", "pot ts"), ("campaign", "pot init"),
                          ("propose", "pot propose")):
         code, out, err = run_chemchi([word, "reaction"])
         check(f"`chemchi {word}` exits 2 naming `{action}`",
@@ -386,11 +386,11 @@ def test_pot_status_prints_a_steps_candidates():
         rxn = one_molecule_rigid_folder(root)
         run_json(["--root", str(root), "pot", "init", str(root), "--solvent", "none"])
         code_pl, pl_doc, err_pl = run_json(
-            ["--root", str(root), "pot", "plan", str(rxn),
+            ["--root", str(root), "pot", "ts", str(rxn), "--plan-only",
              "--xtb", str(route_xtb(root)), "--cores", "1"])
         code_pot, pot_doc, err_pot = run_json(
             ["--root", str(root), "pot", "status", str(root)])
-        check("pot plan on a Reaction folder inside a pot registers it there",
+        check("pot ts --plan-only on a Reaction folder inside a pot registers it there",
               code_pl == 0 and pl_doc["tier"] == "plan" and code_pot == 0
               and [m["path"] for m in pot_doc["members"]] == [rxn.name],
               f"{code_pl} {err_pl!r} {pot_doc} {err_pot!r}")

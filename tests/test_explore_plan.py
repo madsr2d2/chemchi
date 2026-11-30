@@ -1922,6 +1922,36 @@ def test_ts_passes_refresh_crest_and_replans():
 
 
 
+def test_ts_stops_at_the_conformer_search_it_was_not_given_consent_for():
+    print("\npot ts on an unplanned flexible molecule stops at the conformer "
+          "search's consent, before any search or scan; --plan-only refuses "
+          "the search's own flags")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        standins, xtb = bench_arm_standins(root), route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_ts(root, folder, standins, xtb,
+                                       "--solvent", "none")
+        text = (out + err).strip()
+        check("it exits 2 naming --crest-ok A, with no plan, search or scan",
+              code == 2 and "needs consent: pass --crest-ok A" in text
+              and not (folder / "plan.json").is_file()
+              and not (folder / "crest").exists()
+              and not (folder / "scans").exists(),
+              f"{code} {text[-400:]}")
+        for flag in ("--no-irc", "--no-early-stop"):
+            code, out, err = explore_route(root, folder, "--plan", flag,
+                                           "--solvent", "none")
+            check(f"--plan-only refuses {flag}, a flag of the search",
+                  code == 2 and f"{flag} applies to the search" in err
+                  and not (folder / "plan.json").is_file(),
+                  f"{code} {err[-300:]}")
+
+
 def test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on():
     print("\n#386: a search the plan runs with 7 under a floor of 20 is "
           "marked, recorded, and the plan continues")
@@ -2038,7 +2068,7 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
                      "import sys; from chemchi.cli import main; "
                      "sys.exit(main(sys.argv[1:]))",
                      "--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "pot", "plan", str(folder), "--crest-ok", "A",
+                     "pot", "ts", str(folder), "--plan-only", "--crest-ok", "A",
                      "--orca", str(standins["orca"]), "--xtb", str(xtb),
                      "--crest", str(crest), "--cores", "1"],
                     start_new_session=True, stdout=subprocess.PIPE,
@@ -2051,8 +2081,8 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
                 code, out, err = _crest_plan(root, folder)
             text = out + err
             check("the second tier is refused while the plan waits in CREST",
-                  code == 2 and "a pot plan is running" in text
-                  and "another pot ts" not in text,
+                  code == 2 and "another pot ts (planning) is running" in text
+                  and "another pot ts is running" not in text,
                   f"{code} {text[-400:]}")
         finally:
             if process is not None and process.poll() is None:
@@ -2142,9 +2172,9 @@ def test_plan_json_is_schema_eight_with_grids():
               f"{grid['axes']} {grid['drivers']}")
 
 
-def test_an_old_plan_makes_ts_ask_for_a_new_plan():
-    print("\n#552: --ts on an old plan exits 2 naming --plan and starts "
-          "nothing, while --plan replaces that plan")
+def test_an_old_plan_is_replanned_by_ts_and_by_plan():
+    print("\n--ts on an old plan replans it before it runs, as --plan "
+          "replaces that plan")
     import json
     import tempfile
     from pathlib import Path
@@ -2160,17 +2190,15 @@ def test_an_old_plan_makes_ts_ask_for_a_new_plan():
         old["schema"] = 6
         old["scans"] = old.pop("grids", [])
         path.write_text(json.dumps(old, indent=1) + "\n")
-        before = _tree_digest(folder)
         with _route_env(root, folder, root / "prepared", {}):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        text = (out + err).strip()
-        started = list((folder / "scans").glob("*/scan/job.out"))
-        check("the route refuses the old plan and names --plan",
-              code == 2 and "plan.json is schema 6, not 8" in text
-              and "pot plan" in text, f"{code} {text[-500:]}")
-        check("it starts no job and leaves the old plan as it was",
-              not started and _tree_digest(folder) == before,
-              f"{started} {sorted(set(_tree_digest(folder)) ^ set(before))}")
+        written = json.loads(path.read_text())
+        check("--ts replans the old plan to schema 8 grids and prints the "
+              "plan's lines",
+              written["schema"] == 8 and written["grids"]
+              and "scans" not in written and "consent:" in out,
+              f"{code} {written.get('schema')} {(out + err)[-500:]}")
+        path.write_text(json.dumps(old, indent=1) + "\n")
         with _route_env(root, folder, root / "prepared", {}):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         written = json.loads(path.read_text())
@@ -3169,37 +3197,14 @@ def _refused_by_name(root, folder, engines, named):
 
 
 def _old_plan_refusals(root, folder, engines, named):
-    """An older `plan.json`: `--ts` exits 2 naming `--plan` and leaves the
-    tree as it was, `--status` refuses naming the record, and `--plan
-    --solvent none` replaces it with schema 8 grids. Returns the failures."""
+    """An older `plan.json`: `--status` refuses naming the record and leaves
+    the tree as it was, and `--plan --solvent none` replaces it with schema 8
+    grids (a `--ts` replans it the same way). Returns the failures."""
     import json
 
     standins, xtb = engines
     failed = []
-    digest = _tree_digest(folder)
     with _route_env(root, folder, root / "prepared") as calls:
-        for route in (("--ts",), ("--ts", "--ceiling", "100")):
-            started = calls.stat().st_size if calls.exists() else 0
-            code, out, err = explore_route(
-                root, folder, *route, "--orca", str(standins["orca"]),
-                "--xtb", str(xtb), "--crest", str(standins["crest"]),
-                "--cores", "1")
-            text = (out + err).strip()
-            if not (code == 2 and "pot plan" in text
-                    and _tree_digest(folder) == digest
-                    and (calls.stat().st_size if calls.exists() else 0) == started
-                    and not (root / "orca-calls.log").exists()):
-                failed.append((route, code, text[-200:]))
-        # --starts stores its own flag before the tier reads the plan, so the
-        # tree is not the evidence here; no job may start either way.
-        code, out, err = explore_route(
-            root, folder, "--ts", "--starts", "3",
-            "--orca", str(standins["orca"]), "--xtb", str(xtb),
-            "--crest", str(standins["crest"]), "--cores", "1")
-        text = (out + err).strip()
-        if not (code == 2 and "pot plan" in text
-                and not (folder / "scans").exists()):
-            failed.append((("--ts", "--starts", "3"), code, text[-200:]))
         digest = _tree_digest(folder)
         started = calls.stat().st_size if calls.exists() else 0
         code, out, err = explore_route(
@@ -3321,7 +3326,7 @@ def test_a_future_or_malformed_plan_is_refused_on_every_tier():
 
 
 def test_a_candidate_set_from_an_earlier_numbering_is_written_again():
-    print("\npot plan: a c<rank>/set.json holding another Candidate's changes "
+    print("\npot ts --plan-only: a c<rank>/set.json holding another Candidate's changes "
           "is written again from the Candidates file; one that cannot be "
           "written is noted and its Candidate left out, never planned from "
           "the set an earlier plan left")
@@ -3486,7 +3491,7 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
              "import sys; from chemchi.cli import main; "
              "sys.exit(main(sys.argv[1:]))",
              "--root", str(root), "--liveness", "mtime", "--no-cache",
-             "pot", "plan", str(folder), "--orca", str(standins["orca"]), "--xtb", str(slow),
+             "pot", "ts", str(folder), "--plan-only", "--orca", str(standins["orca"]), "--xtb", str(slow),
              "--crest", str(standins["crest"]), "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, env=child_environment())
@@ -3536,7 +3541,7 @@ def test_the_second_plan_after_a_sigterm_resumes():
              "import sys; from chemchi.cli import main; "
              "sys.exit(main(sys.argv[1:]))",
              "--root", str(root), "--liveness", "mtime", "--no-cache",
-             "pot", "plan", str(folder), "--orca", str(standins["orca"]), "--xtb", str(slow),
+             "pot", "ts", str(folder), "--plan-only", "--orca", str(standins["orca"]), "--xtb", str(slow),
              "--crest", str(standins["crest"]), "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, env=child_environment())
@@ -3659,7 +3664,7 @@ def test_plan_json_carries_the_notes():
         with _route_env(root, folder, root / "prepared"):
             code, doc, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
-                "pot", "plan", str(folder), "--json",
+                "pot", "ts", str(folder), "--plan-only", "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1"])
         written = json.loads((folder / "plan.json").read_text())
@@ -3678,12 +3683,15 @@ def test_plan_json_carries_the_notes():
         with _route_env(root, folder, root / "prepared"):
             code, doc, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
-                "pot", "ts", str(folder), "--json",
+                "pot", "ts", str(folder), "--json", "--solvent", "none",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1"])
-        check("a --ts --json from no plan exits 2 naming --plan",
-              code == 2 and "pot plan" in (err or ""),
-              f"{code} {(err or '')[-200:]}")
+        check("a --ts --json from no plan plans first and carries the "
+              "plan's grids and consent",
+              doc is not None and doc.get("tier") == "ts"
+              and (folder / "plan.json").is_file()
+              and "grids" in doc and "consent" in doc,
+              f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
 
 
 def test_the_table_after_plan_says_no_scan_has_run():
@@ -3831,8 +3839,8 @@ def test_plan_counts_equal_the_scans_ts_runs():
               f"{(out + err)[-300:]}")
 
 
-def test_ts_refuses_a_folder_with_no_plan():
-    print("\n#371: --ts on a folder without plan.json exits 2 and names --plan")
+def test_ts_plans_a_folder_with_no_plan():
+    print("\n--ts on a folder without plan.json plans it first")
     import tempfile
     from pathlib import Path
 
@@ -3849,9 +3857,9 @@ def test_ts_refuses_a_folder_with_no_plan():
         with _route_env(root, folder, prepared, {}):
             code, out, err = _route_ts(root, folder, standins, xtb)
         text = (out + err).strip()
-        check("--ts exits 2 and names --plan --solvent",
-              code == 2 and "pot plan" in text
-              and not (folder / "plan.json").is_file(),
+        check("--ts writes the plan and prints its lines before the route's",
+              (folder / "plan.json").is_file() and "consent:" in text
+              and "pot plan" not in text,
               f"{code} {text[-400:]}")
 
 
@@ -4525,11 +4533,11 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
               f"{code} {(out + err)[-300:]}")
         with _route_env(root, folder, root / "prepared"):
             code, out, err = explore_route(
-                root, folder, "--ts", "--solvent", "water",
+                root, folder, "--ts", "--solvent", "toluene",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
-        check("pot ts refuses --solvent as not applying",
-              code == 2 and "unrecognized arguments: --solvent" in (out + err),
+        check("a pot ts with a different solvent is refused, naming water",
+              code == 2 and "this folder's solvent is water" in (out + err),
               f"{code} {(out + err)[-300:]}")
 
 
@@ -4704,6 +4712,7 @@ BLACK_BOX_TESTS = [
     'test_plan_refuses_each_changed_crest_field',
     'test_plan_resumes_a_matching_unfinished_crest_search',
     'test_plan_reuses_a_hand_derived_or_copied_crest_search',
+    'test_ts_stops_at_the_conformer_search_it_was_not_given_consent_for',
     'test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on',
     'test_a_refused_plan_writes_no_consent',
     'test_stored_starts_reach_the_plan',
@@ -4713,7 +4722,7 @@ BLACK_BOX_TESTS = [
     'test_status_without_a_plan_prints_only_the_count',
     'test_the_plan_prints_its_grids_and_worst_case_points',
     'test_plan_json_is_schema_eight_with_grids',
-    'test_an_old_plan_makes_ts_ask_for_a_new_plan',
+    'test_an_old_plan_is_replanned_by_ts_and_by_plan',
     'test_plan_json_carries_the_notes',
     'test_the_table_after_plan_says_no_scan_has_run',
     'test_guest_jobs_dock_on_the_hosts_lowest',
@@ -4775,6 +4784,7 @@ TESTS = [
     "test_plan_resumes_a_matching_unfinished_crest_search",
     "test_plan_reuses_a_hand_derived_or_copied_crest_search",
     "test_ts_passes_refresh_crest_and_replans",
+    "test_ts_stops_at_the_conformer_search_it_was_not_given_consent_for",
     "test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on",
     "test_ts_passes_crest_floor_and_replans",
     "test_a_refused_plan_writes_no_consent",
@@ -4794,12 +4804,12 @@ TESTS = [
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",
     "test_the_plan_prints_its_grids_and_worst_case_points",
     "test_plan_json_is_schema_eight_with_grids",
-    "test_an_old_plan_makes_ts_ask_for_a_new_plan",
+    "test_an_old_plan_is_replanned_by_ts_and_by_plan",
     "test_a_one_molecule_plan_catches_a_stopped_crest_step",
     "test_an_unplanned_reaction_is_in_the_table",
     "test_explore_status_names_the_plan_and_saddles",
     "test_status_without_a_plan_prints_only_the_count",
-    "test_ts_refuses_a_folder_with_no_plan",
+    "test_ts_plans_a_folder_with_no_plan",
     "test_plan_names_the_solvent_once_and_refuses_a_change",
     "test_the_candidates_file_drops_the_screen_and_reads_an_old_one",
     "test_the_default_ceiling_is_a_barrier_the_plan_prints",

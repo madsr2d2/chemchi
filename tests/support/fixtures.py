@@ -1065,7 +1065,7 @@ _WORK_ONLY = ("--orca", "--xtb", "--crest", "--cores")
 
 def pot_tier_argv(folder, *extra):
     """`pot <tier> FOLDER ...` for the one tier flag among `extra` (`--plan`,
-    `--ts`, `--status` or `--species`), so a test names a tier as one flag."""
+    which is `pot ts --plan-only`, `--ts`, `--status` or `--species`), so a test names a tier as one flag."""
     tiers = [word for word in extra if word in _POT_TIERS]
     if len(tiers) != 1:
         raise AssertionError(f"one tier flag expected among {extra!r}")
@@ -1076,6 +1076,8 @@ def pot_tier_argv(folder, *extra):
             next(words, None)
             continue
         rest.append(word)
+    if tier == "plan":
+        return ["pot", "ts", str(folder), "--plan-only", *rest]
     return ["pot", tier, str(folder), *rest]
 
 
@@ -4165,7 +4167,7 @@ def _slow_plan(root, folder, standins, slow, *extra):
         [sys.executable, "-c", "import sys; from chemchi.cli import main; "
          "sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime", "--no-cache",
-         "pot", "plan", str(folder), "--orca", str(standins["orca"]), "--xtb", str(slow),
+         "pot", "ts", str(folder), "--plan-only", "--orca", str(standins["orca"]), "--xtb", str(slow),
          "--crest", str(standins["crest"]), "--cores", "1", *extra],
         start_new_session=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, env=child_environment())
