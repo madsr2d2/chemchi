@@ -8,7 +8,8 @@ once they are chosen, and one entry per Candidate: its rank, its set (the set
 file's `changes`) and its product molecules.
 
 The document is versioned like the report and the set: a changed key set bumps
-`schema`, and the reader refuses a schema it does not know.
+`schema`, and the reader refuses any schema but this one, saying to rerun in a
+fresh folder.
 
     schema       5
     partners     one or two entries, A then B, as the set file holds them
@@ -23,14 +24,9 @@ The document is versioned like the report and the set: a changed key set bumps
     candidates   rank, changes, products
     consent      the Consent block (`core/consent.py`): which
                  inputs were supplied, are known defaults or are unknown,
-                 and the partners whose conformer search is accepted. Schema
-                 3 added it; a schema-2 file has none, and the reader still
-                 accepts it. Schema 4 dropped `open_shell`, each candidate's
-                 `screen` and each partner's `energy_kj`: a schema-3 file's
-                 recorded ones are read as absent. Schema 5 dropped `poses`
-                 and `conformers` from the Consent block, since an
-                 exploration no longer docks: an older file's two names are
-                 read as absent.
+                 and the partners whose conformer search is accepted. A
+                 document without one is given a block of unknowns on its
+                 first write.
 """
 from __future__ import annotations
 
@@ -42,7 +38,6 @@ from dataclasses import dataclass, field
 from .pot_document import MISSING, Document, Missing
 
 SCHEMA = 5
-READABLE_SCHEMAS = (2, 3, 4, 5)
 
 TOP_KEYS = ("schema", "partners", "bounds", "region", "source", "solvent",
             "ceiling", "starts", "candidates", "consent")
@@ -351,8 +346,8 @@ class Candidates(Document):
     starts: int | None
     candidates: list
     consent: dict | Missing = MISSING
-    # Whether the file this record was read from carried no Consent block
-    # (a schema-2 file): the fact survives the migration write, so the plan
+    # Whether the document this record was read from carried no Consent
+    # block: the fact survives the migration write, so the plan
     # can say `not recorded` for the invocation that read it.
     entered_unrecorded: bool = field(init=False, default=False,
                                      metadata={"derived": True})

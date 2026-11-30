@@ -2399,7 +2399,7 @@ def test_the_run_cores_reach_the_starts_and_crest():
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
         document = json.loads((folder / "candidates.json").read_text())
-        document["schema"] = 4
+        document["schema"] = 5
         document["solvent"] = "none"
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         prepared = root / "prepared"
@@ -2496,7 +2496,7 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
             scan = folder / "scans" / exshared.scan_folder_name(item)
             scan.mkdir(parents=True, exist_ok=True)
             (scan / "grid.json").write_text("{}\n")
-        active = folder / "scans" / name / "ts-active"
+        active = folder / "scans" / name / "full"
         active.mkdir(parents=True, exist_ok=True)
         (active / "job.out").write_text(
             "ORCA finished by error termination in SCF\n")

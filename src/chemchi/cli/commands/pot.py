@@ -1,5 +1,5 @@
 """`chemchi pot`: the one exploration interface, for a single step and for a
-multi-step mechanism search (`pot.toml`; a `campaign.toml` is still read).
+multi-step mechanism search (`pot.toml`).
 
 `pot propose` writes a step's Candidates, `pot ts` plans and searches a
 step and `pot species` lists its species, and `pot status DIR STEP` prints the
@@ -109,7 +109,7 @@ def _add_manifest_subparsers(sub: argparse._SubParsersAction) -> None:
 
     p_cond = _add_sub(sub, "conditions", "view or update [conditions] in pot.toml")
     p_cond.add_argument("folder", metavar="POT_DIR",
-                        help="the pot directory holding pot.toml (or campaign.toml)")
+                        help="the pot directory holding pot.toml")
     _add_condition_flags(p_cond)
     p_cond.add_argument("--remove-reagent", action="append", metavar="NAME",
                         help="remove a named reagent from [conditions] (repeatable)")

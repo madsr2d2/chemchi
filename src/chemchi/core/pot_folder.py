@@ -22,22 +22,15 @@ from . import pot_status as exstatus
 from .pot_pools import pool_line
 from .pot_shared import PotStepError
 
-# The tiers that only read a folder: they refuse a plan an older chemchi
-# wrote, which a writing tier replans over.
-READ_TIERS = ("status", "species")
-
-
 def check_ready(folder: Path | str, tier: str) -> None:
     """Refuse a Reaction folder `tier` cannot read: a `set.json` of a schema
-    this chemchi does not read, a record of another schema (a writing tier
-    accepts an older plan, which it replaces). Each refusal names the file
-    and the remedy."""
+    this chemchi does not read, an entry or a record an older chemchi wrote.
+    Each refusal names the file and the remedy."""
     try:
         exrecords.refuse_unknown_sets(folder)
     except bondset.SetFileError as exc:
         raise PotStepError(str(exc)) from None
-    problem = exrecords.unsupported_tree(folder,
-                                         plan_older_ok=tier not in READ_TIERS)
+    problem = exrecords.unsupported_tree(folder)
     if problem is not None:
         raise PotStepError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")
 

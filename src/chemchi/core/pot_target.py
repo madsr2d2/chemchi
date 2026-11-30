@@ -235,7 +235,7 @@ def query_pot_target(graph: PotGraph) -> dict:
     target = graph.manifest.target
     if target is None:
         raise PotError(
-            "no Target is set in campaign.toml; pass --motif or --smiles")
+            "no Target is set in pot.toml; pass --motif or --smiles")
     compiled = _compiled_target(target)
     graph.require_one_level_per_composition()
     rows, searched, not_searched = _search_species(graph, target, compiled)

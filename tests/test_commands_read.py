@@ -2380,7 +2380,6 @@ def test_status_cost_on_a_large_document():
             folder_ = folder / "scans" / name
             folder_.mkdir(parents=True, exist_ok=True)
             (folder_ / "grid.json").write_text("{}\n")
-            (folder_ / "ts-active").mkdir()
             _route_saddle(folder, name, bench_pair_atoms(2.10),
                           bench_pair_atoms(1.40))
         for grid in grids:

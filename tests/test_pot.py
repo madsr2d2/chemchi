@@ -1,5 +1,5 @@
-"""`chemchi pot`: `pot.toml` + `[conditions]`, backwards-compatible `campaign.toml`
-loading, the step actions (`propose`, `plan`, `ts`, `species`, a step's
+"""`chemchi pot`: `pot.toml` + `[conditions]`,
+the step actions (`propose`, `plan`, `ts`, `species`, a step's
 `status`) with auto-registration, and the exploration commands `pot` replaced.
 """
 import json
@@ -199,53 +199,6 @@ def test_pot_toml_roundtrip_and_conditions_validation():
               f"{code_clr} {clr_doc} {err_clr!r}")
 
 
-def test_pot_reads_and_updates_a_legacy_campaign_toml():
-    print("\npot: a folder holding campaign.toml is read and updated in place")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        eth = _pot_smiles_atoms("CCO")
-        eth_alt = _pot_smiles_atoms("COC")
-        gen1 = _pot_explore_folder(
-            root / "gen1", [("A", eth, 0, 1, "# chemchi new: smiles CCO")],
-            solvent="water", ref_energy=-11.5)
-        _route_saddle(gen1, "s1", eth, eth_alt, energy=-11.45, height=131.0,
-                      barrier=120.0)
-
-        # A folder written before pot existed holds campaign.toml.
-        legacy_dir = root / "legacy_camp"
-        legacy_dir.mkdir()
-        (legacy_dir / "campaign.toml").write_text('schema = 1\nname = "old"\n')
-
-        # `pot add`, `pot conditions`, `pot target`, `pot status`, `pot route`
-        # transparently read and update campaign.toml in place.
-        code_pa, pa_doc, err_pa = run_json(
-            ["--root", str(root), "pot", "add", str(legacy_dir), str(gen1)])
-        code_pc, pc_doc, err_pc = run_json(
-            ["--root", str(root), "pot", "conditions", str(legacy_dir),
-             "--solvent", "water", "--medium", "neutral"])
-        code_pt, pt_doc, err_pt = run_json(
-            ["--root", str(root), "pot", "target", str(legacy_dir), "--smiles", "COC"])
-        check("pot commands update legacy campaign.toml without creating pot.toml",
-              code_pa == 0 and code_pc == 0 and code_pt == 0
-              and (legacy_dir / "campaign.toml").is_file()
-              and not (legacy_dir / "pot.toml").exists()
-              and len(pt_doc["target_species"]) == 1,
-              f"{code_pa} {code_pc} {code_pt} {err_pa!r} {err_pc!r} {err_pt!r}")
-
-        code_ps, ps_doc, err_ps = run_json(
-            ["--root", str(root), "pot", "status", str(legacy_dir)])
-        check("pot status reads the legacy manifest",
-              code_ps == 0 and ps_doc["name"] == "old"
-              and len(ps_doc["members"]) == 1,
-              f"{code_ps} {ps_doc} {err_ps!r}")
-
-        sp_id = pt_doc["target_species"][0]["species_id"]
-        code_pr, pr_doc, err_pr = run_json(
-            ["--root", str(root), "pot", "route", str(legacy_dir), "--to", sp_id])
-        check("pot route reads the legacy manifest",
-              code_pr == 0 and pr_doc["connected"], f"{pr_doc} {err_pr!r}")
-
-
 def test_pot_step_wrappers_auto_register_and_default_step():
     print("\npot: pot ts --plan-only / species auto-registration, default step, and explore parity")
     with tempfile.TemporaryDirectory() as tmp:
@@ -427,7 +380,6 @@ BLACK_BOX_TESTS = [
 SLOW_TESTS = []
 TESTS = [
     "test_pot_toml_roundtrip_and_conditions_validation",
-    "test_pot_reads_and_updates_a_legacy_campaign_toml",
     "test_pot_step_wrappers_auto_register_and_default_step",
     "test_pot_is_the_only_exploration_command",
     "test_pot_propose_registers_its_step_in_the_enclosing_pot",

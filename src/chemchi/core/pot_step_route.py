@@ -1291,17 +1291,16 @@ class _RouteRun:
 
     def _current_attempt(self, folder: Path) -> int:
         """The attempt whose folders the standard places hold, from its own
-        marker (`full/attempt.json`, or legacy `ts-active/attempt.json`),
-        else one past the latest attempt that stepped aside."""
-        for sub in ("full", "ts-active"):
-            marker = folder / sub / "attempt.json"
-            if marker.is_file():
-                try:
-                    attempt = int(json.loads(marker.read_text()).get("attempt") or 1)
-                except (OSError, ValueError, TypeError):
-                    attempt = 0
-                if attempt > 0:
-                    return attempt
+        marker (`full/attempt.json`), else one past the latest attempt that
+        stepped aside."""
+        marker = folder / "full" / "attempt.json"
+        if marker.is_file():
+            try:
+                attempt = int(json.loads(marker.read_text()).get("attempt") or 1)
+            except (OSError, ValueError, TypeError):
+                attempt = 0
+            if attempt > 0:
+                return attempt
         moved = attempt_indices(folder)
         return (moved[-1] if moved else 0) + 1
 

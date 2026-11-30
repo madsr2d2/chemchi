@@ -124,10 +124,7 @@ own. `guesses` lists each guess the grid could make, as
 `point`, `energy`, `barrier` and `above_ceiling`; `guess`, `guess_energy` and
 `above_ceiling` describe guess 1, so a reader that knew only those three is
 unchanged. `failed` is true and `failure` names why when the outer scan
-or a row ended in xtb error or wrote no frame; such a grid gives no guess. An old
-folder's `nested.json` is schema 1: `schema` and `attempts`, an attempt
-holding the old scan's keys plus `held`, `scanned` and `held_separation`, and
-its `folder` once planned. `set.json` carries its own
+or a row ended in xtb error or wrote no frame; such a grid gives no guess. `set.json` carries its own
 `schema`, currently 2: schema 2 removed the set's `reacting_pair` and stores
 energies and the ceiling in kJ/mol, with a schema-1 file refused by every
 reader. `candidates.json` carries its own `schema`, currently 5: schema 2 added
@@ -136,11 +133,11 @@ the Candidates' `starts`; schema 3 added `consent` (`supplied`, `defaults`,
 unknown, and which partners' conformer search is accepted); schema 4 dropped
 the product screen's record (top-level `open_shell`, each partner's
 `energy_kj`, and each Candidate's `screen`); schema 5 dropped `poses` and
-`conformers` from the consent lists, since an exploration no longer docks; and
-schemas 2 to 5 are still read, with a schema-3 file's screen keys and an older
-file's two consent names ignored. A planning `pot ts` (and `pot ts --plan-only`) prints it as a `consent:`
+`conformers` from the consent lists, since an exploration no longer docks.
+Only schema 5 is read: an older file is refused, naming its schema, and the
+message ends `rerun in a fresh folder`. A planning `pot ts` (and `pot ts --plan-only`) prints it as a `consent:`
 line and return it under `consent`, which is `null` for the invocation that
-read a schema-2 file. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
+read a document holding no block. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
 donor's hydrogen sits on, else `null`) and its sorted `region_atoms`, the
 heavy atoms a Search region must mark for that site to react. `pot propose
 --enumerate --atoms` with a region that admits no Candidate returns `widen`,
@@ -150,13 +147,13 @@ a Candidate, and `[]` otherwise. `view --json` carries `as_region`, the string
 else `null`.
 
 `pot ts` and a step's `pot status` refuse a folder an older version
-planned, before they write or start anything: a `pool.json` or `plan.json`
-of another schema or one that is malformed or unreadable, is named and the
-message ends `rerun the plan in a fresh folder`. A `plan.json` of an older schema is the one
-exception for `pot ts`, which replans it, as it plans a folder that holds no
-plan or when a planning flag is given.
-`pot status` reads no older plan: it exits 2 naming the plan's schema and ends
-`rerun the plan in a fresh folder`. A Candidate row whose TS job runs also carries `imaginary_modes`,
+wrote, before they write or start anything: a scan's `ts-active/` stage, a
+`-nested-` scan folder or `nested.json`, or a `pool.json` or `plan.json` of
+another schema or one that is malformed or unreadable, is named and the
+message ends `rerun in a fresh folder`. An older plan is refused like any
+other record: `pot ts` does not replan it. A pot directory holding only a
+`campaign.toml` is refused by every `pot` action the same way.
+A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under

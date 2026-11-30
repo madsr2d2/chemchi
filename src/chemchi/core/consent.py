@@ -7,8 +7,8 @@ input was explicitly supplied at some point in this folder -- it records
 explicitness, not a person's approval, and not necessarily where today's
 value came from -- and it stays once set. `defaults` is a known default
 choice this implementation made. `unknown` is an input with no default that
-was never supplied, or whose history an older file never recorded: a
-schema-2 file is never given a reconstructed history. `crest_ok` names the
+was never supplied, or whose history a document without a block never
+recorded. `crest_ok` names the
 partners whose conformer search has a recorded acceptance; the plan owns it.
 """
 from __future__ import annotations
@@ -22,9 +22,6 @@ UNKNOWN = "unknown"
 
 NAMES = ("bounds", "region", "starts", "solvent", "ceiling")
 
-# The names a schema-4 file's block still lists: they named the docking's
-# options, which an exploration no longer has.
-RETIRED = ("poses", "conformers")
 KEYS = ("supplied", "defaults", "unknown", "crest_ok")
 
 
@@ -55,9 +52,9 @@ def current(document: candidates.Candidates) -> dict:
 
 
 def migrate(document: candidates.Candidates) -> None:
-    """Give a document with no Consent block schema 3 and a block that
-    records every name as unknown: what an older file's choices were was
-    never written down."""
+    """Give a document with no Consent block the current schema and a block
+    that records every name as unknown: what its choices were was never
+    written down."""
     if recorded(document):
         return
     document.schema = candidates.SCHEMA
@@ -91,8 +88,8 @@ def accept(document: candidates.Candidates, partners: Iterable[str]) -> None:
 
 def report(document: candidates.Candidates) -> dict | None:
     """The block a command reports for this invocation: the document's block,
-    or None when the file it read had none (a schema-2 file), even though its
-    own write has migrated it since."""
+    or None when the document it read had none, even though its own write
+    has migrated it since."""
     if document.entered_unrecorded or not isinstance(document.consent, dict):
         return None
     return document.consent

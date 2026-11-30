@@ -335,8 +335,7 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         under = sum(1 for fact in facts if fact["guess"] is not None
                     and not fact["above_ceiling"])
     else:
-        started = ({p.parent for p in Path(tree).glob("scans/*/full")}
-                   | {p.parent for p in Path(tree).glob("scans/*/ts-active")})
+        started = {p.parent for p in Path(tree).glob("scans/*/full")}
         guesses = len(started)
         under = guesses
     gates = len(list(Path(tree).glob("scans/*/pass.json")))
@@ -563,8 +562,7 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["ts"] = len(saddles)
     counts["searched"] = len({
         grid["answer"] for grid in planned
-        if ((Path(tree) / "scans" / scan_folder_name(grid) / "full").is_dir()
-            or (Path(tree) / "scans" / scan_folder_name(grid) / "ts-active").is_dir())})
+        if (Path(tree) / "scans" / scan_folder_name(grid) / "full").is_dir()})
 
 def _scan_ended(tree, name: str) -> bool:
     folder = Path(tree) / "scans" / name
@@ -617,11 +615,9 @@ def _waiting_state(tree) -> str:
     route that owns it is alive, `stopped` once it has gone."""
     return "running" if route_owner(tree) == "running" else "stopped"
 
-def _guess_state(tree, name: str, base: Path | None = None) -> str:  # noqa: C901, PLR0912
+def _guess_state(tree, name: str, base: Path | None = None) -> str:
     """One guess's furthest job: `finished`, `failed`, `stopped` or
-    `running`. The full OptTS is the gate, so a finished full decides the
-    guess even when TS-active died; without a full, TS-active's own end is
-    all there is.
+    `running`. The full OptTS is the gate, so its end decides the guess.
 
     A guess whose full OptTS has not started (its folder or its job is there,
     its output is not) is `running` only while the route that owns it is
@@ -633,24 +629,8 @@ def _guess_state(tree, name: str, base: Path | None = None) -> str:  # noqa: C90
     the pidfile, never starts a process. `base` is an attempt folder, or the
     grid's own folder for the latest attempt."""
     base = Path(tree) / "scans" / name if base is None else Path(base)
-    full = base / "full" / "job.out"
-    active = base / "ts-active" / "job.out"
-    if full.is_file():
-        path = full
-    elif active.is_file():
-        path = active
-        if _job_finished(path):
-            if full.parent.is_dir():
-                # The full OptTS's own folder is written before its job
-                # starts: the guess waits for that stage.
-                return _waiting_state(tree)
-            owner = route_owner(tree)
-            if owner == "running":
-                return "running"
-            if owner == "stopped":
-                return "stopped"
-            return "finished"
-    else:
+    path = base / "full" / "job.out"
+    if not path.is_file():
         return _waiting_state(tree)
     if _job_finished(path):
         return "finished"

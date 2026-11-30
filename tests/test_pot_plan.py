@@ -2171,43 +2171,6 @@ def test_plan_json_is_schema_eight_with_grids():
               f"{grid['axes']} {grid['drivers']}")
 
 
-def test_an_old_plan_is_replanned_by_ts_and_by_plan():
-    print("\n--ts on an old plan replans it before it runs, as --plan "
-          "replaces that plan")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _proton_entry(),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
-        path = folder / "plan.json"
-        old = json.loads(path.read_text())
-        old["schema"] = 6
-        old["scans"] = old.pop("grids", [])
-        path.write_text(json.dumps(old, indent=1) + "\n")
-        with _route_env(root, folder, root / "prepared", {}):
-            code, out, err = _route_ts(root, folder, standins, xtb)
-        written = json.loads(path.read_text())
-        check("--ts replans the old plan to schema 8 grids and prints the "
-              "plan's lines",
-              written["schema"] == 8 and written["grids"]
-              and "scans" not in written and "consent:" in out,
-              f"{code} {written.get('schema')} {(out + err)[-500:]}")
-        path.write_text(json.dumps(old, indent=1) + "\n")
-        with _route_env(root, folder, root / "prepared", {}):
-            code, out, err = _route_plan_run(root, folder, standins, xtb)
-        written = json.loads(path.read_text())
-        check("--plan replaces the old plan with schema 8 grids",
-              code == 0 and written["schema"] == 8 and written["grids"]
-              and "scans" not in written,
-              f"{code} {written.get('schema')} {sorted(written)} "
-              f"{(out + err)[-300:]}")
-
-
 def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
     print("\n#331: a rigid one-molecule folder plans from conf/, runs no dock "
           "and needs no CREST, and its stand-in route reaches hit")
@@ -3182,7 +3145,7 @@ def _refused_by_name(root, folder, engines, named):
                 "--cores", "1")
             text = (out + err).strip()
             if not (code == 2 and any(name in text for name in named)
-                    and text.endswith("rerun the plan in a fresh folder")
+                    and text.endswith("rerun in a fresh folder")
                     and _tree_digest(folder) == digest
                     and (calls.stat().st_size if calls.exists() else 0) == started
                     and not (root / "orca-calls.log").exists()):
@@ -3190,40 +3153,8 @@ def _refused_by_name(root, folder, engines, named):
     return failed
 
 
-def _old_plan_refusals(root, folder, engines, named):
-    """An older `plan.json`: `--status` refuses naming the record and leaves
-    the tree as it was, and `--plan --solvent none` replaces it with schema 8
-    grids (a `--ts` replans it the same way). Returns the failures."""
-    import json
-
-    standins, xtb = engines
-    failed = []
-    with _route_env(root, folder, root / "prepared") as calls:
-        digest = _tree_digest(folder)
-        started = calls.stat().st_size if calls.exists() else 0
-        code, out, err = pot_step_route(
-            root, folder, "--status", "--orca", str(standins["orca"]),
-            "--xtb", str(xtb), "--crest", str(standins["crest"]),
-            "--cores", "1")
-        text = (out + err).strip()
-        if not (code == 2 and named in text
-                and text.endswith("rerun the plan in a fresh folder")
-                and _tree_digest(folder) == digest
-                and (calls.stat().st_size if calls.exists() else 0) == started):
-            failed.append((("--status",), code, text[-200:]))
-    with _route_env(root, folder, root / "prepared"):
-        code, out, err = _route_plan_run(root, folder, standins, xtb)
-    written = (json.loads((folder / "plan.json").read_text())
-               if (folder / "plan.json").is_file() else {})
-    if not (code == 0 and written.get("schema") == 8
-            and written.get("grids") and "scans" not in written):
-        failed.append((("--plan",), code, f"{written.get('schema')} "
-                                          f"{(out + err)[-200:]}"))
-    return failed
-
-
 def _invalid_plan_refusals(root, folder, engines, named):
-    """A newer, wrong or malformed `plan.json`: every tier, `--plan`
+    """An older, newer, wrong or malformed `plan.json`: every tier, `--plan`
     included, exits 2 ending with the fresh-folder remedy, leaves the tree
     as it was and starts no engine. Returns the failures."""
     standins, xtb = engines
@@ -3238,7 +3169,7 @@ def _invalid_plan_refusals(root, folder, engines, named):
                 "--cores", "1")
             text = (out + err).strip()
             if not (code == 2 and named in text
-                    and text.endswith("rerun the plan in a fresh folder")
+                    and text.endswith("rerun in a fresh folder")
                     and _tree_digest(folder) == digest
                     and (calls.stat().st_size if calls.exists() else 0) == started
                     and not (root / "orca-calls.log").exists()):
@@ -3269,19 +3200,13 @@ def _check_old_records(fresh, root, engines):
     for kind, records in _OLD_RECORDS.items():
         copy = fresh()
         (copy / "plan.json").write_text(records["plan.json"])
-        if kind == "legacy":
-            failed = _old_plan_refusals(root, copy, engines,
-                                        "plan.json is schema 5, not 8")
-            check("plan.json of a legacy schema: --ts asks for --plan, "
-                  "--status names the record and --plan replaces it",
-                  not failed, f"{failed}")
-        else:
-            named = {"wrong": "plan.json names no schema",
-                     "future": "plan.json is schema 99, not 8",
-                     "malformed": "plan.json is malformed"}[kind]
-            failed = _invalid_plan_refusals(root, copy, engines, named)
-            check(f"plan.json of a {kind} schema: every tier refuses it and "
-                  "--plan does not replace it", not failed, f"{failed}")
+        named = {"legacy": "plan.json is schema 5, not 8",
+                 "wrong": "plan.json names no schema",
+                 "future": "plan.json is schema 99, not 8",
+                 "malformed": "plan.json is malformed"}[kind]
+        failed = _invalid_plan_refusals(root, copy, engines, named)
+        check(f"plan.json of a {kind} schema: every tier refuses it and "
+              "--plan does not replace it", not failed, f"{failed}")
     copy = fresh()
     path = copy / "plan.json"
     path.chmod(0o000)
@@ -3420,9 +3345,10 @@ def test_a_record_of_another_schema_is_refused_by_name():
         plan = json.loads((folder / "plan.json").read_text())
         plan["schema"] = 5
         (folder / "plan.json").write_text(json.dumps(plan))
-        failed = _old_plan_refusals(root, folder, engines,
-                                    "plan.json is schema 5, not 8")
-        check("a one-molecule folder with a schema-5 plan reads the same way",
+        failed = _invalid_plan_refusals(root, folder, engines,
+                                        "plan.json is schema 5, not 8")
+        check("a one-molecule folder with a schema-5 plan is refused the same "
+              "way",
               first[0] == 0 and not failed, f"{first[0]} {failed}")
 
 
@@ -3464,13 +3390,12 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        # What a stopped route left: a guess between its two OptTS stages,
-        # one whose TS-active job has no termination line, and the marker.
+        # What a stopped route left: a guess whose full OptTS folder stands
+        # before its job started, one whose full OptTS job has no
+        # termination line, and the marker.
         waiting = folder / "scans" / "s1"
-        (waiting / "ts-active").mkdir(parents=True)
-        (waiting / "ts-active" / "job.out").write_text("ORCA TERMINATED NORMALLY\n")
-        (waiting / "full").mkdir()
-        killed = folder / "scans" / "s2" / "ts-active"
+        (waiting / "full").mkdir(parents=True)
+        killed = folder / "scans" / "s2" / "full"
         killed.mkdir(parents=True)
         (killed / "job.out").write_text("partial output\n")
         exruntime.write_route_stopped(folder)
@@ -4519,9 +4444,8 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
               f"{code} {(out + err)[-300:]}")
 
 
-def test_the_candidates_file_drops_the_screen_and_reads_an_old_one():
-    print("\n#551: candidates.json v4 has no screen record; a schema-3 file "
-          "with one is still read")
+def test_the_candidates_file_holds_no_screen_record():
+    print("\ncandidates.json has no screen record")
     import json
     import tempfile
     from pathlib import Path
@@ -4533,25 +4457,12 @@ def test_the_candidates_file_drops_the_screen_and_reads_an_old_one():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
-        check("the current document is schema 4 with no screen keys",
-              document["schema"] == 4 and "open_shell" not in document
+        check("the current document is schema 5 with no screen keys",
+              document["schema"] == 5 and "open_shell" not in document
               and "screen" not in document["candidates"][0]
               and all("energy_kj" not in partner
                       for partner in document["partners"]),
               f"{document['schema']} {sorted(document)}")
-        old = json.loads(json.dumps(document))
-        old["schema"] = 3
-        old["open_shell"] = False
-        for partner in old["partners"]:
-            partner["energy_kj"] = -1.0
-        for candidate in old["candidates"]:
-            candidate["screen"] = {"stable": True, "product_energy_kj": -1.0,
-                                   "above_ceiling": None, "open_shell": False}
-        (folder / "candidates.json").write_text(json.dumps(old, indent=1))
-        code, out, err = pot_step_route(root, folder, "--status")
-        check("a schema-3 file with screen records is still read",
-              code == 0 and "candidates: 1" in out,
-              f"{code} {(out + err)[-300:]}")
 
 
 def test_the_default_ceiling_is_a_barrier_the_plan_prints():
@@ -4700,7 +4611,6 @@ BLACK_BOX_TESTS = [
     'test_status_without_a_plan_prints_only_the_count',
     'test_the_plan_prints_its_grids_and_worst_case_points',
     'test_plan_json_is_schema_eight_with_grids',
-    'test_an_old_plan_is_replanned_by_ts_and_by_plan',
     'test_plan_json_carries_the_notes',
     'test_guest_jobs_dock_on_the_hosts_lowest',
     'test_propose_enumerate_prints_progress',
@@ -4781,14 +4691,13 @@ TESTS = [
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",
     "test_the_plan_prints_its_grids_and_worst_case_points",
     "test_plan_json_is_schema_eight_with_grids",
-    "test_an_old_plan_is_replanned_by_ts_and_by_plan",
     "test_a_one_molecule_plan_catches_a_stopped_crest_step",
     "test_an_unplanned_reaction_is_a_reaction",
     "test_explore_status_names_the_plan_and_saddles",
     "test_status_without_a_plan_prints_only_the_count",
     "test_ts_plans_a_folder_with_no_plan",
     "test_plan_names_the_solvent_once_and_refuses_a_change",
-    "test_the_candidates_file_drops_the_screen_and_reads_an_old_one",
+    "test_the_candidates_file_holds_no_screen_record",
     "test_the_default_ceiling_is_a_barrier_the_plan_prints",
     "test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed",
     "test_plan_counts_equal_the_scans_ts_runs",

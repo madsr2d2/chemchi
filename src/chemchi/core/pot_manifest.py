@@ -1,7 +1,7 @@
-"""Pot / campaign manifest (`pot.toml`, backwards-compatible with `campaign.toml`):
-schema, validation, and atomic I/O.
+"""Pot manifest (`pot.toml`): schema, validation, and atomic I/O. A folder
+holding only an older `campaign.toml` is refused, never read.
 
-A pot (or campaign) is a named set of read-only member folders (explore folders
+A pot is a named set of read-only member folders (explore folders
 and state/supplied jobs), optional reaction `[conditions]`, an optional
 `[target]`, and typed preparation edges linking species across generations. The
 pot owns only its own manifest (and derived views); it never copies, moves, or
@@ -19,9 +19,11 @@ from pathlib import Path
 from typing import TypeVar
 
 from .errors import UsageError
+from .pot_shared import FRESH_FOLDER
 
 POT_MANIFEST_FILE = "pot.toml"
-MANIFEST_FILE = "campaign.toml"
+# The manifest an older chemchi wrote, which is refused.
+OLDER_MANIFEST_FILE = "campaign.toml"
 CAMPAIGN_SCHEMA = 1
 DEFAULT_TEMPERATURE_K = 298.15
 
@@ -142,7 +144,7 @@ class Conditions:
 
 @dataclass
 class PotManifest:
-    """The parsed `pot.toml` or `campaign.toml` document."""
+    """The parsed `pot.toml` document."""
 
     schema: int
     name: str
@@ -152,26 +154,21 @@ class PotManifest:
     conditions: Conditions | None = None
 
 
-def manifest_path(pot_dir: Path | str) -> Path:
-    """Path to `campaign.toml` inside `pot_dir`."""
-    return Path(pot_dir) / MANIFEST_FILE
-
-
 def pot_manifest_path(pot_dir: Path | str) -> Path:
     """Path to `pot.toml` inside `pot_dir`."""
     return Path(pot_dir) / POT_MANIFEST_FILE
 
 
 def resolve_manifest_path(directory: Path | str) -> Path | None:
-    """Return `pot.toml` if present in `directory`, else `campaign.toml` if
-    present, else `None`."""
+    """Return `pot.toml` if present in `directory`, else `None`. A directory
+    holding only an older `campaign.toml` is refused."""
     base = Path(directory)
     pot_file = base / POT_MANIFEST_FILE
     if pot_file.is_file():
         return pot_file
-    camp_file = base / MANIFEST_FILE
-    if camp_file.is_file():
-        return camp_file
+    older = base / OLDER_MANIFEST_FILE
+    if older.is_file():
+        raise PotError(f"{older} is an older pot manifest: {FRESH_FOLDER}")
     return None
 
 
@@ -417,13 +414,12 @@ def _parse_conditions(entry: object, source: str) -> Conditions | None:
 
 
 def read_manifest(pot_dir: Path | str) -> PotManifest:
-    """Read and validate `pot.toml` (falling back to `campaign.toml`) in
-    `pot_dir`."""
+    """Read and validate `pot.toml` in `pot_dir`."""
     path = resolve_manifest_path(pot_dir)
     if path is None:
         expected = pot_manifest_path(pot_dir)
         raise PotError(
-            f"{expected}: no pot or campaign manifest found; run "
+            f"{expected}: no pot manifest found; run "
             f"`chemchi pot init {pot_dir}` first")
     source = path.name
     try:
@@ -442,7 +438,7 @@ def read_manifest(pot_dir: Path | str) -> PotManifest:
             f"{path}: schema {schema!r} is unknown (expected {CAMPAIGN_SCHEMA})")
     name = doc.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise PotError(f"{path}: campaign name must be a non-empty string")
+        raise PotError(f"{path}: pot name must be a non-empty string")
     raw_members = doc.get("members", [])
     raw_edges = doc.get("prep_edges", [])
     if not isinstance(raw_members, list) or not isinstance(raw_edges, list):
@@ -533,13 +529,13 @@ def render_manifest(manifest: PotManifest) -> str:
 
 def write_manifest(pot_dir: Path | str, manifest: PotManifest,
                    *, filename: str | None = None) -> Path:
-    """Atomically write `pot.toml` or `campaign.toml` inside `pot_dir`."""
+    """Atomically write `pot.toml` (or `filename`) inside `pot_dir`."""
     directory = Path(pot_dir)
     directory.mkdir(parents=True, exist_ok=True)
     if filename is not None:
         target = directory / filename
     else:
-        target = resolve_manifest_path(directory) or manifest_path(directory)
+        target = pot_manifest_path(directory)
     text = render_manifest(manifest)
     temp = target.with_name(f".{target.name}.tmp")
     try:
@@ -575,8 +571,7 @@ def init_manifest(pot_dir: Path | str,
                   *, filename: str = POT_MANIFEST_FILE,
                   conditions: Conditions | None = None) -> PotManifest:
     """Create a new pot directory and its manifest (`pot.toml` unless
-    `filename` names another), refusing if a `pot.toml` or `campaign.toml`
-    already exists."""
+    `filename` names another), refusing if a `pot.toml` already exists."""
     directory = Path(pot_dir)
     existing = resolve_manifest_path(directory)
     if existing is not None:

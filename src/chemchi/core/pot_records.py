@@ -23,7 +23,7 @@ from .units import EH_TO_KJ_PER_MOL
 from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
 from .pot_document import MISSING, Document, to_json
-from .pot_shared import scan_folder_name, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .pot_shared import scan_folder_name, FRESH_FOLDER, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 @overload
@@ -127,18 +127,15 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
         raise candidates.CandidatesFileError(
             f"{path}: the Candidates are not a JSON document")
     schema = document.get("schema")
-    if schema not in candidates.READABLE_SCHEMAS:
+    if schema != candidates.SCHEMA:
         raise candidates.CandidatesFileError(
-            f"{path}: Candidates schema {schema!r} is unknown: this chemchi "
-            "reads schemas "
-            + " and ".join(str(item) for item in candidates.READABLE_SCHEMAS))
+            f"{path} is schema {schema!r}, not {candidates.SCHEMA}: "
+            f"{FRESH_FOLDER}")
     missing = [key for key in ("partners", "bounds", "candidates")
                if key not in document]
     if missing:
         raise candidates.CandidatesFileError(
             f"{path}: the Candidates lack " + ", ".join(missing))
-    if isinstance(document.get("consent"), dict):
-        document["consent"] = _without_retired(document["consent"])
     if "consent" in document and not consent_shape_ok(document["consent"]):
         raise candidates.CandidatesFileError(
             f"{path}: the Candidates' consent block is not a partition of "
@@ -151,14 +148,6 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
                       starts=document.get("starts"),
                       candidates=document["candidates"],
                       consent=document.get("consent", MISSING))
-
-
-def _without_retired(block: dict) -> dict:
-    """A Consent block without the names an older file listed for the
-    docking's options, which are ignored."""
-    return {key: ([name for name in value if name not in consent.RETIRED]
-                  if isinstance(value, list) and key != "crest_ok" else value)
-            for key, value in block.items()}
 
 
 def consent_shape_ok(block: object) -> bool:
@@ -225,23 +214,14 @@ def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
     document = _read_record(tree, plan_path(tree), strict)
     if not isinstance(document, dict):
         return None
-    schema = document.get("schema")
-    if schema not in (PLAN_SCHEMA, 6):
+    if document.get("schema") != PLAN_SCHEMA:
         return None
     return _plan_from(document)
 
 
-# The remedy every refusal of `unsupported_tree` ends with.
-FRESH_FOLDER = "rerun the plan in a fresh folder"
-
-
-def _record_problem(path: Path, name: str, schemas: tuple,
-                    current: int, older_ok: bool = False) -> str | None:
+def _record_problem(path: Path, name: str, current: int) -> str | None:
     """Why the record at `path` is not one this version reads, or None when it
-    is absent (a normal state), reads at one of `schemas`, or -- with
-    `older_ok` -- carries a schema older than `current`. The refusal names
-    `current`, the schema this version writes, never the older one it also
-    admits."""
+    is absent (a normal state) or reads at `current`."""
     try:
         text = path.read_text()
     except FileNotFoundError:
@@ -254,32 +234,42 @@ def _record_problem(path: Path, name: str, schemas: tuple,
         return f"{name} is malformed ({exc})"
     if not isinstance(document, dict) or not isinstance(document.get("schema"), int):
         return f"{name} names no schema"
-    schema = document["schema"]
-    if older_ok and schema <= current:
-        return None
-    if schema not in schemas:
-        return f"{name} is schema {schema}, not {current}"
+    if document["schema"] != current:
+        return f"{name} is schema {document['schema']}, not {current}"
     return None
 
 
-def unsupported_tree(tree: Path | str, *,
-                     plan_older_ok: bool = False) -> str | None:
-    """What makes a Reaction folder unreadable by this version, or None: a
-    pool or plan record of another schema, or one that exists and is
-    malformed or unreadable. An absent record is normal. The text names the
-    record and its schema; an explore entry adds `FRESH_FOLDER` to it.
+# The entries only an older layout wrote: a scan's TS-active stage, and the
+# nested-scan folders with the record that listed them. Each is a glob under the
+# folder and what its refusal calls it.
+_OLDER_ENTRIES = (("scans/*/ts-active*", "an older TS-active stage"),
+                  ("scans/*/attempt-*/ts-active*", "an older TS-active stage"),
+                  ("scans/*-nested-*", "an older nested folder"),
+                  ("nested.json", "the older nested attempts"))
 
-    `plan_older_ok` admits a plan older than this version, which `pot ts`
-    replans; `pot status`, a read tier, refuses it as it does any other; a newer, wrong or
-    malformed plan is still refused by every tier."""
+
+def _older_entry(tree: Path) -> str | None:
+    """The first entry of an older layout `tree` holds, named, or None."""
+    for pattern, what in _OLDER_ENTRIES:
+        found = sorted(tree.glob(pattern))
+        if found:
+            return f"{found[0].relative_to(tree).as_posix()} is {what}"
+    return None
+
+
+def unsupported_tree(tree: Path | str) -> str | None:
+    """What makes a Reaction folder unreadable by this version, or None: an
+    entry only an older layout wrote, or a pool or plan record of another
+    schema, or one that exists and is malformed or unreadable. An absent
+    record is normal. The text names the entry or the record and its schema;
+    the caller adds `FRESH_FOLDER` to it."""
     tree = Path(tree)
-    dock = tree / "dock"
-    records: list[tuple] = [
-        (plan_path(tree), (PLAN_SCHEMA,), PLAN_SCHEMA, plan_older_ok),
-        (dock / POOL_FILE, (POOL_SCHEMA,), POOL_SCHEMA, False)]
-    for path, schemas, current, older_ok in records:
-        problem = _record_problem(path, str(path.relative_to(tree)), schemas,
-                                  current, older_ok)
+    problem = _older_entry(tree)
+    if problem is not None:
+        return problem
+    for path, current in ((plan_path(tree), PLAN_SCHEMA),
+                          (tree / "dock" / POOL_FILE, POOL_SCHEMA)):
+        problem = _record_problem(path, str(path.relative_to(tree)), current)
         if problem is not None:
             return problem
     return None
@@ -831,8 +821,7 @@ def partner_jobs(document: candidates.Candidates | dict) -> dict:
 
 # The folders one attempt writes, moved together under `attempt-<n>/` when
 # that attempt fails, or its saddle shows no change, and a later guess runs.
-ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged",
-                 "irc", "irc-short")
+ATTEMPT_PARTS = ("full", "full-unconverged", "irc", "irc-short")
 
 
 def attempt_indices(folder: Path | str) -> list[int]:

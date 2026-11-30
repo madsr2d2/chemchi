@@ -242,19 +242,6 @@ def test_the_plan_and_ts_documents_carry_the_consent_block():
               f"{code} {(ts_document or {}).get('consent')} {err[-200:]}")
 
 
-def _as_schema_two(folder):
-    """The folder's Candidates as a schema-2 file: no block. A literal edit
-    of the JSON, not a writer."""
-    import json
-    from pathlib import Path
-
-    path = Path(folder) / "candidates.json"
-    document = json.loads(path.read_text())
-    document.pop("consent")
-    document["schema"] = 2
-    path.write_text(json.dumps(document, indent=1) + "\n")
-
-
 def _ts_tools(root):
     return ["--orca", str(bench_arm_standins(root)["orca"]),
             "--xtb", str(route_xtb(root)),
@@ -338,21 +325,15 @@ def _the_one_molecule_branch(root):
 
 
 def _status_writes_nothing(root):
-    import shutil
-
     folder = _plan_one_flexible(root)
-    older = root / "older" / "reaction"
-    shutil.copytree(folder, older)
-    _as_schema_two(older)
-    for label, target in (("schema-3", folder), ("schema-2", older)):
-        path = target / "candidates.json"
-        before = (path.read_bytes(), path.stat().st_mtime_ns)
-        code, text, err = pot_step_route(root, target, "--status")
-        check(f"--status over a {label} folder leaves candidates.json "
-              "byte-identical, mtime included, and prints no consent line",
-              code == 0 and "consent:" not in text
-              and (path.read_bytes(), path.stat().st_mtime_ns) == before,
-              f"{code} {text[-200:]} {err[-200:]}")
+    path = folder / "candidates.json"
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+    code, text, err = pot_step_route(root, folder, "--status")
+    check("--status leaves candidates.json byte-identical, mtime included, "
+          "and prints no consent line",
+          code == 0 and "consent:" not in text
+          and (path.read_bytes(), path.stat().st_mtime_ns) == before,
+          f"{code} {text[-200:]} {err[-200:]}")
 
 
 def test_implicit_plan_and_status_preserve_consent():

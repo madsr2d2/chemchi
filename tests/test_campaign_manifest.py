@@ -1,4 +1,4 @@
-"""`chemchi pot`'s manifest (`pot.toml`, or a legacy `campaign.toml`), provenance walk, typed
+"""`chemchi pot`'s manifest (`pot.toml`), provenance walk, typed
 preparation edges, read-only member contract, and layer mismatch checks.
 """
 import hashlib
@@ -359,7 +359,7 @@ def test_campaign_refuses_missing_moved_or_malformed():
               code == 2 and "../exp1" in (out + err),
               f"{code} {(out + err)!r}")
 
-        # Unknown schema in campaign.toml exits 2.
+        # Unknown schema in pot.toml exits 2.
         (camp / "pot.toml").write_text('schema = 99\nname = "bad"\n')
         code2, out2, err2 = run_chemchi(
             ["--root", str(root), "pot", "status", str(camp)])

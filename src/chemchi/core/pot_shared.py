@@ -123,6 +123,9 @@ class TimedOut(Exception):
 
 PLAN_SCHEMA = 8
 
+# The remedy every refusal of a folder or pot an older chemchi wrote ends with.
+FRESH_FOLDER = "rerun in a fresh folder"
+
 
 def set_signature(changes: list) -> str:
     """A Bond-change set's canonical signature: its changes as sorted JSON,

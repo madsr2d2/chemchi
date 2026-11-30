@@ -46,8 +46,8 @@ def _records():
 
 
 def test_each_document_record_round_trips_its_base_bytes():
-    print("\n#466: every document record round-trips, and a base copy of an "
-          "older plan schema is read only for its scans")
+    print("\nevery document record round-trips, and a base copy of an "
+          "older plan schema is not read")
     import json
     import tempfile
     from pathlib import Path
@@ -66,9 +66,9 @@ def test_each_document_record_round_trips_its_base_bytes():
             check(f"{name} reads and writes back byte for byte",
                   target.read_bytes() == (base / name).read_bytes(),
                   f"{target.read_text()[:200]}")
-        # The base plan is schema 6, read only so `--plan` can replace it and
-        # `--ts` can name it; a plan of the current schema, with the base's
-        # own values, writes and reads back.
+        # The base plan is of an older schema, which no reader takes; a plan
+        # of the current schema, with the base's own values, writes and
+        # reads back.
         old_plan = json.loads((base / "plan.json").read_text())
         current = {"schema": 8, "solvent": old_plan["solvent"],
                    "ceiling": old_plan["ceiling"], "starts": old_plan["starts"],
@@ -78,9 +78,8 @@ def test_each_document_record_round_trips_its_base_bytes():
                    "crest": old_plan["crest"]}
         tree = tmp / "tree"
         tree.mkdir()
-        base_plan = records.read_plan(base)
-        check("the base plan of the old schema reads, so a tier can name it",
-              base_plan is not None and base_plan.schema == 6)
+        check("the base plan of the older schema is not read",
+              records.read_plan(base) is None)
         records.write_plan(tree, current)
         check("plan.json writes its fields in the schema's order",
               (tree / "plan.json").read_text()

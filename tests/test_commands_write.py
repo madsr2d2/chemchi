@@ -2662,7 +2662,7 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
         document = json.loads((folder / "candidates.json").read_text())
-        document["schema"] = 4
+        document["schema"] = 5
         document["solvent"] = "none"
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         crest = root / "dying-crest"

@@ -3066,7 +3066,7 @@ def test_chemchi_overhead_on_an_orca_job():
         rows = [json.loads(line) for line in
                 (folder / "timings.jsonl").read_text().splitlines()]
         orca = [row for row in rows
-                if row["kind"] in ("ts-active", "full", "irc")]
+                if row["kind"] in ("full", "irc")]
         check("every ORCA timing row has the job's own start and end",
               code == 0 and orca
               and all("job_start" in row and "job_end" in row for row in orca),

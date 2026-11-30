@@ -88,7 +88,6 @@ from support.fixtures import (
     multilayer_job,
     neb_tree,
     passive_mapped_folder,
-    old_reaction_folder,
     passive_replan_folder,
     resume_cut_patterns,
     route_xtb,
@@ -545,29 +544,12 @@ def _mapped_scenario(variant: str) -> Scenario:
     ))
 
 
-def _old_folder_scenario() -> Scenario:
-    """Scenario 5: a folder an older version planned, read by status."""
-    folder = "old_folder"
-    return Scenario("pot", "old", (
-        ScenarioStep(
-            Case(f"pot[{folder}]:status", "pot",
-                 ("pot", "status", folder),
-                 scenario=True),
-            before=lambda fixture, folder=folder: old_reaction_folder(
-                fixture, folder)),
-        ScenarioStep(Case(f"pot[{folder}]:status:json", "pot",
-                          ("pot", "status", folder, "--json"),
-                          scenario=True)),
-    ))
-
-
 def _pot_scenarios(selected: set[str] | None) -> list[Scenario]:
     if selected is not None and "pot" not in selected:
         return []
     return [
         _replanned_scenario("replan_dropped", 2),
         *[_mapped_scenario(variant) for variant in MAPPED_VARIANTS],
-        *[_old_folder_scenario()],
     ]
 
 

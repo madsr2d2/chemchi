@@ -4433,7 +4433,7 @@ def test_the_funnel_reads_the_route():
         for scan in plan["grids"]:
             _grid_with_guess(folder, scan)
         for name in names:
-            (folder / "scans" / name / "ts-active").mkdir(parents=True, exist_ok=True)
+            (folder / "scans" / name / "full").mkdir(parents=True, exist_ok=True)
         (folder / "scans" / names[0] / "pass.json").write_text("{}\n")
         document = json.loads((folder / "candidates.json").read_text())
         _route_saddle(folder, names[0], bench_pair_atoms(2.10),
@@ -4775,9 +4775,8 @@ def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
               f"{[(r['rank'], r['stage']) for r in rows.values()]}")
 
 
-def test_ts_active_death_with_a_gate_failure_reads_gate_failed():
-    print("\n#379: a finished full OptTS that failed the gate reads gate "
-          "failed, though TS-active died")
+def test_a_finished_full_optts_with_a_gate_failure_reads_gate_failed():
+    print("\na finished full OptTS that failed the gate reads gate failed")
     import json
     import tempfile
     from pathlib import Path
@@ -4791,12 +4790,8 @@ def test_ts_active_death_with_a_gate_failure_reads_gate_failed():
         name = exshared.scan_folder_name(plan["grids"][0])
         for item in plan["grids"]:
             _finish_scan(folder, item)
-        active = folder / "scans" / name / "ts-active"
         full = folder / "scans" / name / "full"
-        active.mkdir(parents=True)
         full.mkdir(parents=True)
-        (active / "job.out").write_text(
-            "ORCA finished by error termination in GEOM\n")
         (full / "job.out").write_text("****ORCA TERMINATED NORMALLY****\n")
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row["stage"]
@@ -4820,7 +4815,7 @@ def test_a_running_optts_is_not_job_failed():
         name = exshared.scan_folder_name(plan["grids"][0])
         for item in plan["grids"]:
             _finish_scan(folder, item)
-        active = folder / "scans" / name / "ts-active"
+        active = folder / "scans" / name / "full"
         active.mkdir(parents=True)
         (active / "job.out").write_text("GEOMETRY OPTIMIZATION CYCLE 3\n")
         from chemchi.core import runner
@@ -4908,11 +4903,11 @@ def test_a_killed_optts_reads_job_failed():
         for scan in plan["grids"]:
             name = exshared.scan_folder_name(scan)
             _finish_scan(folder, scan)
-            (folder / "scans" / name / "ts-active").mkdir(exist_ok=True)
-            (folder / "scans" / name / "ts-active" / "job.out").write_text(
+            (folder / "scans" / name / "full").mkdir(exist_ok=True)
+            (folder / "scans" / name / "full" / "job.out").write_text(
                 "                                 * O   R   C   A *\n"
                 "GEOMETRY OPTIMIZATION CYCLE   3\n")
-            os.utime(folder / "scans" / name / "ts-active" / "job.out",
+            os.utime(folder / "scans" / name / "full" / "job.out",
                      (1, 1))
         document = json.loads((folder / "candidates.json").read_text())
         row = exstatus.read_status(folder, document)["candidates"][0]
@@ -4998,9 +4993,6 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
         for scan in plan["grids"]:
             name = exshared.scan_folder_name(scan)
             _finish_scan(folder, scan)
-            (folder / "scans" / name / "ts-active").mkdir(exist_ok=True)
-            (folder / "scans" / name / "ts-active" / "job.out").write_text(
-                "                             ****ORCA TERMINATED NORMALLY****\n")
             (folder / "scans" / name / "full").mkdir(exist_ok=True)
             (folder / "scans" / name / "full" / "job.inp").write_text(
                 "! OptTS\n")
@@ -6543,7 +6535,7 @@ TESTS = [
     "test_status_starts_no_process_with_crest_searches",
     "test_lowering_starts_keeps_a_found_ts",
     "test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed",
-    "test_ts_active_death_with_a_gate_failure_reads_gate_failed",
+    "test_a_finished_full_optts_with_a_gate_failure_reads_gate_failed",
     "test_a_running_optts_is_not_job_failed",
     "test_a_gone_candidate_is_not_answered_by_its_old_rank",
     "test_a_killed_optts_reads_job_failed",

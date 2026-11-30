@@ -597,9 +597,9 @@ def test_the_docking_flags_are_gone_and_no_request_is_written():
               f"{block}")
 
 
-def test_enumeration_writes_schema_five_and_a_schema_four_file_still_plans():
+def test_enumeration_writes_schema_five_without_the_docking_names():
     print("\nconsent: propose --enumerate writes schema 5 without the two "
-          "names, and a schema-4 file that lists them still plans")
+          "docking names")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, None, 3, smiles=("C", "OCCC"))
@@ -612,22 +612,6 @@ def test_enumeration_writes_schema_five_and_a_schema_four_file_still_plans():
                          for name in fresh["consent"][kind])
               == sorted(["bounds", "region", "starts", "solvent", "ceiling"]),
               f"{written[0]} {fresh.get('schema')} {fresh.get('consent')}")
-        document = json.loads((folder / "candidates.json").read_text())
-        document["schema"] = 4
-        block = document["consent"]
-        block["defaults"] = sorted(set(block["defaults"]) | {"poses",
-                                                              "conformers"})
-        block["unknown"] = [n for n in block["unknown"]
-                            if n not in ("poses", "conformers")]
-        order = ("bounds", "region", "starts", "solvent", "ceiling", "poses",
-                 "conformers")
-        for kind in ("supplied", "defaults", "unknown"):
-            block[kind] = [name for name in order if name in block[kind]]
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        standins, xtb = bench_arm_standins(root), route_xtb(root)
-        code, out, err, _calls = _aligned_plan(root, folder, standins, xtb)
-        check("the schema-4 file with poses and conformers still plans",
-              code == 0 and _read(folder)["aligned"], f"{code} {(out + err)[-300:]}")
 
 
 def test_a_two_candidates_with_the_same_drivers_get_two_grids_and_starts():
@@ -832,7 +816,7 @@ TESTS = [
     "test_a_supplied_partners_conformers_are_the_ones_its_starts_use",
     "test_the_reference_is_the_sum_of_each_partners_lowest_conformer",
     "test_the_docking_flags_are_gone_and_no_request_is_written",
-    "test_enumeration_writes_schema_five_and_a_schema_four_file_still_plans",
+    "test_enumeration_writes_schema_five_without_the_docking_names",
     "test_a_two_candidates_with_the_same_drivers_get_two_grids_and_starts",
     "test_explore_ts_runs_a_grid_from_its_starts_relaxed_geometry",
     "test_a_dead_start_build_is_not_a_clean_empty_plan",

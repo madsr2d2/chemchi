@@ -5089,7 +5089,7 @@ def _unattended_trees(root, runner, env):
         folder = tree / "ethanol"
         folder.mkdir()
         (folder / "candidates.json").write_text(run_json.dumps(
-            {"schema": 3, "consent": consent}))
+            {"schema": 5, "consent": consent}))
         if plan:
             (folder / "plan.json").write_text("{}")
         saddle = folder / "scans" / "p1-0-5" / "saddle.json"

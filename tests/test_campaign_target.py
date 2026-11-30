@@ -1,5 +1,5 @@
-"""`chemchi campaign target`: store a Target (Motif or exact SMILES) in
-`campaign.toml` and list its Target species ranked by minimax route height.
+"""`chemchi pot target`: store a Target (Motif or exact SMILES) in
+`pot.toml` and list its Target species ranked by minimax route height.
 """
 import json
 import os
@@ -247,7 +247,7 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
               code_bm == 2 and "dioxirane" in err_bm
               and code_bs == 2 and "not a valid SMILES" in err_bs,
               f"{code_bm} {err_bm!r} / {code_bs} {err_bs!r}")
-        check("failed queries do not overwrite the stored Target in campaign.toml",
+        check("failed queries do not overwrite the stored Target in pot.toml",
               code_after == 0 and doc_after["target"]["value"] == "dioxirane",
               f"{doc_after}")
 

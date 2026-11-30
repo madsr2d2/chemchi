@@ -428,8 +428,7 @@ exploration inputs, whether it was ever explicitly supplied in the folder, is
 a known default or is unknown, and the partners whose conformer search is
 accepted. It records explicitness, not a person's approval. It is not a
 conformer search's recorded acceptance (`crest/consent.json`, which `crest_ok`
-reads) and not the skill's approval points. A schema-2 file has none and gets
-no reconstructed history.
+reads) and not the skill's approval points.
 _Avoid_: approval log, mode
 
 **One-bond scan**:
@@ -776,8 +775,8 @@ _Avoid_: concentration correction
 ## Pots and campaigns
 
 **Pot**:
-A named reaction study directory holding a `pot.toml` manifest (reading an
-existing `campaign.toml` transparently for backwards compatibility). A Pot is
+A named reaction study directory holding a `pot.toml` manifest (a directory
+holding only an older `campaign.toml` is refused). A Pot is
 the one exploration interface, for a single step (a one-step Pot) and for a
 multi-step mechanism search: it records optional `[conditions]`, an optional
 Target, read-only member folders (its steps, each a Reaction folder, and CREST
@@ -809,7 +808,7 @@ thermodynamics.
 _Avoid_: settings, config, environment
 
 **Target**:
-What a Pot (or campaign) is looking for, stored in its manifest: either a Motif
+What a Pot is looking for, stored in its manifest: either a Motif
 or an exact SMILES. An exact SMILES of one molecule is found as that molecule
 in any fragment of a species; one of several molecules (written with `.`) is
 the whole species. A Pot has at most one Target at a time.

@@ -1315,36 +1315,6 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
               f"{(out + err)[-400:]}")
 
 
-def test_old_plan_schema_is_replaced_by_the_plan():
-    print("\nold plan: --plan replaces it with grids (a --ts replans it the "
-          "same way, test_old_ts_replans_the_folder_and_keeps_its_saddle)")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
-        path = folder / "plan.json"
-        old = json.loads(path.read_text())
-        old["schema"] = 6
-        old["scans"] = []
-        old["nested_bound"] = 0
-        path.write_text(json.dumps(old, indent=1) + "\n")
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = pot_step_route(
-                root, folder, "--plan", "--solvent", "none",
-                "--orca", str(standins["orca"]), "--xtb", str(xtb),
-                "--crest", str(standins["crest"]), "--cores", "1")
-        written = json.loads(path.read_text())
-        check("--plan replaces the old plan with schema 8 grids",
-              code == 0 and written["schema"] == 8 and "grids" in written
-              and "scans" not in written and "nested_bound" not in written,
-              f"{code} {written.get('schema')} {sorted(written)}")
-
-
 def test_charged_concerted_is_an_unknown_option():
     print("\nflags: --charged-concerted is gone")
     import tempfile
@@ -2598,7 +2568,6 @@ BLACK_BOX_TESTS = [
     "test_resumed_optts_preserves_pal_and_refuses_over_budget",
     "test_early_stop_runs_no_row_after_the_stopping_row",
     "test_raising_the_ceiling_runs_only_the_not_computed_rows",
-    "test_old_plan_schema_is_replaced_by_the_plan",
     "test_charged_concerted_is_an_unknown_option",
     "test_a_grid_whose_xtb_failed_reads_job_failed",
     "test_a_sigterm_during_a_two_axis_grid_ends_the_route",
@@ -2653,7 +2622,6 @@ TESTS = [
     "test_a_rerun_continues_the_attempt_it_stopped_in",
     "test_early_stop_runs_no_row_after_the_stopping_row",
     "test_raising_the_ceiling_runs_only_the_not_computed_rows",
-    "test_old_plan_schema_is_replaced_by_the_plan",
     "test_charged_concerted_is_an_unknown_option",
     "test_the_old_scan_kinds_are_gone_from_the_package",
     "test_the_axis_inputs_are_the_measured_ones",

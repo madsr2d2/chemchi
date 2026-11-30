@@ -120,10 +120,6 @@ def plan_solvent(options: PotStepRequest, document: candidates.Candidates,
         return held, None
     if document.solvent is not None:
         return name_of(document.solvent), None
-    if document.schema < 4:
-        # An older folder chose the solvent before a plan could, gas phase
-        # included; its own record is the evidence that it did.
-        return None, None
     raise PotStepError("pot ts needs the solvent: --solvent NAME "
                        "(ALPB) or --solvent none (gas phase)")
 

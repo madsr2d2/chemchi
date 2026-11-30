@@ -1348,7 +1348,7 @@ def one_molecule_rigid_folder(root, smiles="C1CC1"):
         raise AssertionError(f"the fixture found no ring-opening Candidate for "
                              f"{smiles}")
     document["candidates"] = chosen
-    document["schema"] = 4
+    document["schema"] = 5
     document["solvent"] = "none"
     (folder / "candidates.json").write_text(json.dumps(document, indent=1) + "\n")
     return folder
@@ -1700,7 +1700,7 @@ def bench_candidates_document(tree, entry, rank=1, starts=3, source=None):
     document = json.loads(bench_write_set(tree, f"c{rank}", entry,
                                            resolved=False).read_text())
     payload = {
-        "schema": 4,
+        "schema": 5,
         "partners": document["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,
@@ -2113,10 +2113,6 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
     modes = {"drivers:0-5": "interior"}
     prepared = Path(root) / "prepared"
     prepared.mkdir(parents=True, exist_ok=True)
-    bench_ts(prepared, f"scans/{name}/ts-active", bench_pair_at(1.60),
-              imaginary=(-150.0,), amplitudes=BENCH_TS_MODE)
-    (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
-        "$hessian\n$end\n")
     bench_ts(prepared, f"scans/{name}/full", bench_pair_at(1.55),
               imaginary=(-460.0,), amplitudes=BENCH_TS_MODE, energy=-75.0)
     (prepared / "scans" / name / "full" / "job.hess").write_text(
@@ -3325,7 +3321,7 @@ def _screen_folder(root, products):
         candidates.append({"rank": rank, "changes": [],
                            "products": [product], "screen": None})
     document = {
-        "schema": 2,
+        "schema": 5,
         "partners": [
             {"label": "A", "job": "partners/A", "smiles": "O",
              "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]},
@@ -3455,7 +3451,7 @@ def _plan_one_flexible(root, keep=True, solvent=None):
                                   out="candidates.json")
     assert proposed[0] == 0, proposed
     document = json.loads((folder / "candidates.json").read_text())
-    document["schema"] = 4
+    document["schema"] = 5
     document["solvent"] = solvent or "none"
     document["ceiling"] = 250.0
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
@@ -3614,7 +3610,7 @@ def _flexible_route_folder(root, conformers=4, starts=2):
 
 def _route_prepare(root, folder, plan, modes, full=None):
     """The ORCA outputs the stand-in copies for each interior-peak scan:
-    TS-active, full and an IRC; and the xtb ends the IRC leaves."""
+    the full OptTS and an IRC; and the xtb ends the IRC leaves."""
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
 
@@ -3625,10 +3621,6 @@ def _route_prepare(root, folder, plan, modes, full=None):
         energy, imaginary = (full or {}).get(name, (-75.0, -460.0))
         imaginary_modes = ((imaginary,) if isinstance(imaginary, (int, float))
                            else tuple(imaginary))
-        bench_ts(prepared, f"scans/{name}/ts-active", bench_pair_at(1.60),
-                  imaginary=(-150.0,), amplitudes=BENCH_TS_MODE)
-        (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
-            "$hessian\n$end\n")
         bench_ts(prepared, f"scans/{name}/full", bench_pair_at(1.55),
                   imaginary=imaginary_modes, amplitudes=BENCH_TS_MODE,
                   energy=energy)
@@ -3636,7 +3628,7 @@ def _route_prepare(root, folder, plan, modes, full=None):
             "$hessian\n$end\n")
         bench_irc10(prepared, f"scans/{name}/irc",
                      (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.00), pair=(0, 5))
-        for stage in ("ts-active", "full", "irc"):
+        for stage in ("full", "irc"):
             path = prepared / "scans" / name / stage / "job.out"
             if path.is_file():
                 with path.open("a") as handle:
@@ -3768,8 +3760,8 @@ def _one_molecule_irc_ends(atoms):
 
 
 def _one_molecule_route_prepared(root, folder, plan):
-    """The ORCA and xtb outputs one one-molecule scan needs: both OptTS
-    stages, the gate's mode, an IRC and both minimised ends."""
+    """The ORCA and xtb outputs one one-molecule scan needs: the full OptTS,
+    the gate's mode, an IRC and both minimised ends."""
     from chemchi.core.geometry import read_xyz
 
     scan = plan["grids"][0]
@@ -3780,10 +3772,6 @@ def _one_molecule_route_prepared(root, folder, plan):
                   + [0.1] * (3 * len(rc) - 6)}
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
-    bench_ts(prepared, f"scans/{name}/ts-active", middle,
-              imaginary=(-150.0,), amplitudes=amplitudes)
-    (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
-        "$hessian\n$end\n")
     bench_ts(prepared, f"scans/{name}/full", middle, imaginary=(-460.0,),
               amplitudes=amplitudes, energy=-75.0)
     (prepared / "scans" / name / "full" / "job.hess").write_text(
@@ -4002,7 +3990,7 @@ def _one_molecule_image_document():
                 "products": [{"smiles": "C", "charge": 0, "unpaired": 0}]}
 
     return {
-        "schema": 4,
+        "schema": 5,
         "partners": [{"label": "A", "job": "partners/A", "smiles": None,
                       "elements": ["C"] * 10, "bonds": []}],
         "bounds": {"max_form": 1, "max_break": 0, "max_changes": 1},
@@ -4125,7 +4113,7 @@ def _plan_two_flexible(root, a=20, b=3, smiles=("OCc1ccccc1", "OCCC"),
                                   out="candidates.json")
     assert proposed[0] == 0, proposed
     document = json.loads((folder / "candidates.json").read_text())
-    document["schema"] = 4
+    document["schema"] = 5
     document["solvent"] = "none"
     document["ceiling"] = 250.0
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
@@ -4293,7 +4281,7 @@ def _explore_folder(root, entries, products, source=None, partner_atoms=None):
                            "products": [product]})
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
-        "schema": 4, "partners": first["partners"],
+        "schema": 5, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,
         "source": source or {"kind": "enumerated"},
@@ -4584,7 +4572,7 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901
     bench_write_set(folder, "c1", entry, resolved=False)
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
-        "schema": 4, "partners": first["partners"],
+        "schema": 5, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None, "source": {"kind": "enumerated"},
         "solvent": "none", "ceiling": 60,
@@ -5164,42 +5152,6 @@ def summary_plain(report) -> str:
     from chemchi.core.report import render_summary_markup
     return "\n".join(Text.from_markup(line).plain
                      for line in render_summary_markup(report).split("\n"))
-
-
-def old_reaction_folder(root, name="old_folder"):
-    """A Reaction folder an older version planned: a schema-6 `plan.json`
-    with scans and nested_bound, and one finished old scan folder with its
-    answer, pass, saddle and minimised IRC ends."""
-    import json
-
-    folder, _entries = _explore_folder(
-        root, [{"rank": 1, "entry": _explore_entry(False),
-                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-        None)
-    folder = folder.rename(folder.parent / name) if folder.name != name else folder
-    document = json.loads((folder / "candidates.json").read_text())
-    changes = document["candidates"][0]["changes"]
-    (folder / "reference.json").write_text(json.dumps(
-        {"schema": 1, "energy_eh": -20.0, "partners": []}))
-    plan = {"schema": 6, "solvent": "none", "ceiling": 150.0, "starts": 2,
-            "pool": {"source": "dock"},
-            "poses": [{"point": 1}],
-            "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
-                       "answer": 1, "atoms": [0, 5], "changes": changes,
-                       "set": changes}],
-            "charged_skipped": [], "charged_concerted": False,
-            "conformers": 10, "crest": {}, "nested_bound": 0}
-    (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
-    scan = "p0-3-7"
-    _route_saddle(folder, scan, bench_pair_at(2.0), bench_pair_at(1.52))
-    (folder / "scans" / scan / "answer.json").write_text(json.dumps(
-        {"answer": 1, "atoms": [0, 5], "changes": changes,
-         "set": changes}) + "\n")
-    (folder / "scans" / scan / "pass.json").write_text(json.dumps(
-        {"scan": scan, "kind": "one-bond", "answer": 1,
-         "energy_eh": -75.0, "imaginary": -460.0,
-         "imaginary_modes": [-460.0], "pairs": [[0, 5]]}) + "\n")
-    return folder
 
 
 _BNOH_EH_TO_KJ = 2625.4996394798254
