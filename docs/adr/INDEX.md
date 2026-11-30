@@ -77,7 +77,6 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/pot_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/pot_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/pot_records.py` | `consent_shape_ok` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `src/chemchi/core/pot_records.py` | `kept_sets` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/core/pot_records.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pot_runtime.py` | `environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
 | `src/chemchi/core/pot_shared.py` | `stage_resources` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |

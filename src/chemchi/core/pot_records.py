@@ -23,7 +23,7 @@ from .units import EH_TO_KJ_PER_MOL
 from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
 from .pot_document import MISSING, Document, to_json
-from .pot_shared import Kept, ScanIdentity, SetIdentity, scan_folder_name, set_signature, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .pot_shared import scan_folder_name, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 @overload
@@ -477,10 +477,6 @@ class Answer(Document):
     changes: list
     set: list | None
 
-    @property
-    def identity(self):
-        return SetIdentity(set_signature(self.set or []))
-
 
 @dataclass
 class Pass(Document):
@@ -549,51 +545,43 @@ def _saddle_from(document: dict) -> Saddle:
                   barrier_kj=document.get("barrier_kj"))
 
 
-def read_answers(tree: Path | str, kept: Kept, *, strict: bool = False) -> dict:
-    """Every scan folder's `answer.json` whose Candidate is in the kept set,
-    keyed by folder name, read once each. `pot status` reads them strictly."""
+def read_answers(tree: Path | str, *, strict: bool = False) -> dict:
+    """Every scan folder's `answer.json`, keyed by folder name, read once
+    each. A record whose set the document no longer names is read too: it
+    answers to no Candidate (`scan_answer_rank`). `pot status` reads them
+    strictly."""
     found = {}
     for path in sorted(Path(tree).glob("scans/*/answer.json")):
         document = _read_record(tree, path, strict)
-        if not isinstance(document, dict):
-            continue
-        answer = _answer_from(document)
-        if kept.holds(answer.identity):
-            found[path.parent.name] = answer
+        if isinstance(document, dict):
+            found[path.parent.name] = _answer_from(document)
     return found
 
 
-def read_passes(tree: Path | str, kept: Kept, *,
-                strict: bool = False) -> list:
-    """Every gate pass the route recorded that belongs to the kept set, as
-    `(scan name, pass record)`. A guess that merged into another Candidate's
-    saddle still holds its own pass, which is how a saddle knows every
-    Candidate it belongs to. `pot status` reads them strictly."""
+def read_passes(tree: Path | str, *, strict: bool = False) -> list:
+    """Every gate pass the route recorded, as `(scan name, pass record)`. A
+    guess that merged into another Candidate's saddle still holds its own
+    pass, which is how a saddle knows every Candidate it belongs to. `pot
+    status` reads them strictly."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/pass.json")):
         document = _read_record(tree, path, strict)
-        if not isinstance(document, dict):
-            continue
-        name = document.get("scan") or path.parent.name
-        record = _pass_from(document)
-        if kept.holds(kept.scan_identity(path.parent.name, record.answer)):
-            found.append((name, record))
+        if isinstance(document, dict):
+            name = document.get("scan") or path.parent.name
+            found.append((name, _pass_from(document)))
     return found
 
 
-def read_saddles(tree: Path | str, kept: Kept, *,
-                 strict: bool = False) -> list:
-    """Every saddle the route finished that belongs to the kept set, from
-    each scan folder's `saddle.json`, ordered by energy. `pot status` reads
-    them strictly."""
+def read_saddles(tree: Path | str, *, strict: bool = False) -> list:
+    """Every saddle the route finished, from each scan folder's
+    `saddle.json`, ordered by energy. A saddle whose Candidate the document
+    no longer names is a real saddle and is read, answering to none. `pot
+    status` reads them strictly."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/saddle.json")):
         document = _read_record(tree, path, strict)
-        if not isinstance(document, dict):
-            continue
-        record = _saddle_from(document)
-        if kept.holds(kept.scan_identity(path.parent.name, record.answer)):
-            found.append(record)
+        if isinstance(document, dict):
+            found.append(_saddle_from(document))
     found.sort(key=lambda item: (item.energy_eh is None, item.energy_eh or 0.0,
                                  item.scan or ""))
     return found
@@ -739,7 +727,7 @@ def route_grid_entries(tree: Path | str) -> list:
 
 
 # --------------------------------------------------------------------------
-# Which Candidates and scans the plan that now stands keeps
+# The Candidates a tier runs
 # --------------------------------------------------------------------------
 def chosen(document: candidates.Candidates | dict) -> list:
     """The Candidates a tier runs: every Candidate the document names."""
@@ -752,41 +740,6 @@ def one_consent(document: candidates.Candidates | dict) -> bool:
     return candidates.is_mapped(candidates.as_candidates(document))
 
 
-def _scan_resolver(plan):
-    """A function from a grid's folder to its identity: the grid's start and
-    the Candidate it belongs to. A grid belongs to the Candidate its start
-    does, read from the plan that now stands, never from the sibling
-    `answer.json`."""
-    scans = getattr(plan, "grids", None) or getattr(plan, "scans", None) or []
-    rows = {scan_folder_name(scan): scan for scan in scans}
-
-    def resolve(name: str, answer) -> ScanIdentity:
-        scan = rows.get(name)
-        if scan is None:
-            return ScanIdentity(answer=answer, name=name)
-        return ScanIdentity(answer=scan.get("answer"), name=name,
-                            start=str(scan.get("start") or ""))
-
-    return resolve
-
-
-def kept_sets(document: candidates.Candidates | dict | None, *,
-              plan: Plan | dict | None = None,
-              tree: Path | str | None = None) -> Kept:
-    """The kept set of the plan that now stands, for a derived record's
-    reader: the signatures and ranks of every Candidate the document names,
-    and the scans the plan lists. The Energy ceiling judges a Candidate's
-    guess, never whether it is planned, so no ceiling drops one. A grid's
-    identity is resolved from the plan only when the folder is named too."""
-    kept = list(getattr(document, "candidates", []) or [])
-    scans = (_scan_resolver(plan)
-             if plan is not None and tree is not None else None)
-    signatures = {set_signature(candidate.get("changes")) for candidate in kept}
-    ranks = {candidate["rank"] for candidate in kept}
-    # Every named Candidate is kept, so the known sets are the kept ones.
-    return Kept(signatures, ranks, signatures, ranks, scans=scans)
-
-
 def refuse_unknown_sets(tree: Path | str) -> None:
     """Refuse a `c<rank>/set.json` this chemchi does not read, naming its
     schema, before a tier reads a folder written by another schema."""
@@ -797,31 +750,26 @@ def refuse_unknown_sets(tree: Path | str) -> None:
 @dataclass(frozen=True)
 class FolderRecords:
     """A Reaction folder's records, each read once: the plan and reference,
-    the kept set they make, and the answers and saddles it holds. Every
-    reader of a folder's state takes these rather than reading the files
-    again; the gate passes, which only the status reads, are read there from
-    this kept set and these answers."""
+    and the answers and saddles the folder holds. Every reader of a folder's
+    state takes these rather than reading the files again; the gate passes,
+    which only the status reads, are read there."""
     plan: Plan | None
     reference: Reference | None
-    kept: Kept
     answers: dict
     saddles: list
 
 
-def read_folder_records(tree: Path | str,
-                        document: candidates.Candidates | dict, *,
+def read_folder_records(tree: Path | str, *,
                         strict: bool = False) -> FolderRecords:
     """Read a Reaction folder's records once. With `strict`, a record that
     exists but does not parse raises `StatusRecordError` naming it; a missing
     record is a normal absence."""
-    document = candidates.as_candidates(document)
     reference = read_reference(tree, strict=strict)
     plan = read_plan(tree, strict=strict)
-    kept = kept_sets(document, plan=plan, tree=tree)
-    answers = read_answers(tree, kept, strict=strict)
     return FolderRecords(
-        plan=plan, reference=reference, kept=kept, answers=answers,
-        saddles=read_saddles(tree, kept, strict=strict))
+        plan=plan, reference=reference,
+        answers=read_answers(tree, strict=strict),
+        saddles=read_saddles(tree, strict=strict))
 
 
 # --------------------------------------------------------------------------

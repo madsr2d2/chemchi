@@ -2026,35 +2026,6 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
               f"{code} {stage} {(err or '')[-200:]}")
 
 
-def test_a_grids_answer_comes_from_the_plan_not_answer_json():
-    print("\nrecords: a grid's answer comes from the plan, not answer.json")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(True),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
-                   {"rank": 2, "entry": _explore_entry(False),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=None)
-        grid = plan["grids"][0]
-        name = exshared.scan_folder_name(grid)
-        exrecords.write_answer(folder / "scans" / name, exrecords.Answer(
-            answer=2, atoms=grid["atoms"], changes=grid["changes"],
-            set=grid.get("set")))
-        document = exrecords.read_candidates(folder / "candidates.json")
-        standing = exrecords.read_plan(folder)
-        kept = exrecords.kept_sets(document, plan=standing, tree=folder)
-        identity = kept.scan_identity(name, 2)
-        check("the grid answers to the Candidate its start belongs to, "
-              "whatever answer.json says",
-              plan["grids"][0]["answer"] == 1 and identity.answer == 1
-              and identity.start == grid["start"],
-              f"{plan['grids'][0]['answer']} {identity.answer} {identity}")
-
-
 def test_a_candidate_reads_only_the_grids_of_its_own_starts():
     print("\nstatus: two Candidates with the same Drivers read one grid each")
     import tempfile
@@ -2701,7 +2672,6 @@ TESTS = [
     "test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling",
     "test_the_stopping_row_is_the_third_row",
     "test_story_six_an_unfinished_second_grid_reads_waiting",
-    "test_a_grids_answer_comes_from_the_plan_not_answer_json",
     "test_a_failed_grid_reads_job_failed_while_the_route_lives",
     "test_a_candidate_reads_only_the_grids_of_its_own_starts",
     "test_two_one_d_grids_share_the_workers",

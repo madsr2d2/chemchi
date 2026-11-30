@@ -13,7 +13,7 @@ from . import graph as cgr
 from .geometry import read_xyz
 
 from .candidates import Candidates, as_candidates
-from .pot_records import (Saddle, as_saddle, kept_sets, partner_offsets,
+from .pot_records import (Saddle, as_saddle, partner_offsets,
                               read_answers, read_passes, saddle_members)
 
 def _saddle_end(tree, record, side: str):
@@ -61,10 +61,9 @@ def matches_answering_candidate(tree: Path | str, document: Candidates | dict,  
     if record is None:
         return False
     if members is None:
-        kept = kept_sets(document)
         members = saddle_members(document, [record],
-                                 answers or read_answers(tree, kept),
-                                 read_passes(tree, kept)).get(
+                                 answers or read_answers(tree),
+                                 read_passes(tree)).get(
             record.scan) or set()
     for rank in members:
         candidate = next((candidate for candidate in document.candidates

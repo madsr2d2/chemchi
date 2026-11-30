@@ -216,26 +216,22 @@ def test_each_derived_record_round_trips_its_base_bytes():
     import tempfile
     from pathlib import Path
 
-    from chemchi.core import pot_shared
     from chemchi.core import pot_records as records
 
     base = Path(DATA)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        answer_raw = json.loads((base / "answer.json").read_text())
-        kept = pot_shared.Kept(
-            {pot_shared.set_signature(answer_raw.get("set"))}, {1})
         scan = tree / "scans" / "p1-0-5"
         scan.mkdir(parents=True)
         (scan / "answer.json").write_bytes((base / "answer.json").read_bytes())
-        answer = records.read_answers(tree, kept)["p1-0-5"]
+        answer = records.read_answers(tree)["p1-0-5"]
         records.write_answer(scan, answer)
         check("answer.json reads and writes back byte for byte",
               (scan / "answer.json").read_bytes()
               == (base / "answer.json").read_bytes(),
               f"{(scan / 'answer.json').read_text()[:200]}")
         (scan / "pass.json").write_bytes((base / "pass.json").read_bytes())
-        pass_record = records.read_passes(tree, kept)[0][1]
+        pass_record = records.read_passes(tree)[0][1]
         records.write_pass(scan, pass_record)
         written_pass = json.loads((scan / "pass.json").read_text())
         base_pass = json.loads((base / "pass.json").read_text())
@@ -246,7 +242,7 @@ def test_each_derived_record_round_trips_its_base_bytes():
               and list(written_pass) == [*base_pass, "start", "attempt"],
               f"{(scan / 'pass.json').read_text()[:200]}")
         (scan / "saddle.json").write_bytes((base / "saddle.json").read_bytes())
-        saddle = records.read_saddles(tree, kept)[0]
+        saddle = records.read_saddles(tree)[0]
         records.write_saddle(tree, {"name": "p1-0-5"}, saddle)
         check("saddle.json reads and writes back byte for byte",
               (scan / "saddle.json").read_bytes()

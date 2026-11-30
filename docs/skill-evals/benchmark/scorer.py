@@ -234,13 +234,7 @@ def route_records(tree, document: dict) -> list:
 
     tree = Path(tree)
     found = []
-    try:
-        reaction = pot_records.read_candidates(tree / "candidates.json")
-    except pot_records.candidates.CandidatesFileError:
-        reaction = None
-    kept = pot_records.kept_sets(
-        reaction, plan=pot_records.read_plan(tree), tree=tree)
-    for record in pot_records.read_saddles(tree, kept):
+    for record in pot_records.read_saddles(tree):
         if record.reaction is None:
             continue
         marks = pot_status.route_marks(tree, document, record)

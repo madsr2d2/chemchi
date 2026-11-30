@@ -9,7 +9,7 @@ import json
 import re
 import threading
 from dataclasses import dataclass
-from typing import Callable, Iterable, Iterator
+from typing import Iterator
 
 
 
@@ -122,84 +122,6 @@ class TimedOut(Exception):
     unfinished docking is an error and writes no plan."""
 
 PLAN_SCHEMA = 8
-
-
-# --------------------------------------------------------------------------
-# The identity a derived record carries, and the kept set a reader filters by
-# --------------------------------------------------------------------------
-@dataclass(frozen=True)
-class SetIdentity:
-    """A per-Candidate record's identity: the Candidate's own Bond-change
-    set, as the canonical signature the plan's Candidates answer to."""
-    signature: str
-
-
-@dataclass(frozen=True)
-class ScanIdentity:
-    """A grid's identity: its folder name, its start and the Candidate the
-    standing plan says it belongs to."""
-    answer: int | None
-    name: str = ""
-    start: str = ""
-
-
-class Kept:
-    """The kept set of the plan that now stands: the set signatures and the
-    ranks of the Candidates it keeps, and the scans it holds. A derived
-    record belongs to it when its own set signature is one of them, or --
-    for a record that names only a rank -- when that rank is kept. A grid's
-    record is held while its folder exists; one the plan no longer lists is
-    unattributable and stays, answering to the rank its own record names."""
-
-    def __init__(self, signatures: Iterable = (), ranks: Iterable = (),
-                 known_signatures: Iterable = (), known_ranks: Iterable = (),
-                 scans: Callable[[str, int | None], ScanIdentity] | None = None
-                 ) -> None:
-        self.signatures = frozenset(signatures)
-        self.ranks = frozenset(ranks)
-        self.known_signatures = frozenset(known_signatures)
-        self.known_ranks = frozenset(known_ranks)
-        # None when the caller built the set without a plan: a grid
-        # record's identity then falls back to the rank it names. Otherwise
-        # a callable that works one out on demand.
-        self.scans = scans
-
-    def holds(self, identity: object) -> bool:
-        if isinstance(identity, ScanIdentity) and self.scans is not None:
-            # A grid record is shown while its folder exists; which Candidate
-            # it answers to is `answer_ranks`' question.
-            return True
-        if isinstance(identity, SetIdentity) and identity.signature is not None:
-            if identity.signature in self.signatures:
-                return True
-            # A set the document no longer names belongs to no Candidate the
-            # plan can drop: the record is shown, and answers to none.
-            return identity.signature not in self.known_signatures
-        answer = getattr(identity, "answer", None)
-        if answer in self.ranks:
-            return True
-        return answer not in self.known_ranks
-
-    def holds_rank(self, rank: int) -> bool:
-        """Whether the plan keeps the Candidate `rank` names; a rank the
-        document no longer lists is unattributable and stays."""
-        if rank in self.ranks:
-            return True
-        return rank not in self.known_ranks
-
-    def scan_identity(self, name: str, answer: int | None) -> ScanIdentity:
-        """The identity of the grid in folder `name`: its standing plan row's
-        start and Candidate, else the rank the record itself names."""
-        if self.scans is not None:
-            return self.scans(name, answer)
-        return ScanIdentity(answer=answer, name=name)
-
-    def __bool__(self) -> bool:
-        return bool(self.signatures or self.ranks)
-
-    def __repr__(self) -> str:
-        return (f"Kept({len(self.signatures)} signatures, "
-                f"{len(self.ranks)} ranks)")
 
 
 def set_signature(changes: list) -> str:

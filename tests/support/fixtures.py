@@ -5347,15 +5347,3 @@ def bnoh_hpp_tree(root):
     return folder
 
 
-def kept_for(tree):
-    """Every Candidate a folder's document names and every scan its plan
-    lists: the kept set a test hands a record reader, or an empty one when the
-    folder holds no readable Candidates."""
-    from chemchi.core import candidates, pot_records
-
-    try:
-        document = pot_records.read_candidates(Path(tree) / "candidates.json")
-    except candidates.CandidatesFileError:
-        return pot_records.kept_sets(None)
-    return pot_records.kept_sets(
-        document, plan=pot_records.read_plan(tree), tree=tree)

@@ -94,9 +94,8 @@ class ReactionFolder:
 
     @cached_property
     def records(self) -> exrecords.FolderRecords:
-        """The plan, reference, kept set, answers and saddles, read once."""
-        return exrecords.read_folder_records(self.tree, self.document,
-                                             strict=self.strict)
+        """The plan, reference, answers and saddles, read once."""
+        return exrecords.read_folder_records(self.tree, strict=self.strict)
 
     def status(self) -> StatusReport:
         """The totals, each Candidate's row and each verified saddle's

@@ -12,7 +12,6 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
-    kept_for,
     dock_poses,
     BENCH_CREST_LOG,
     DONE,
@@ -2818,7 +2817,7 @@ def test_a_planned_scan_answers_after_renumbering():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         rank = exrecords.scan_answer_rank(fresh_doc, scan,
-                                                  exrecords.read_answers(folder, kept_for(folder)))
+                                                  exrecords.read_answers(folder))
         check("a scan planned for the set now at c2 reads c2",
               code == 0 and rank == 2, f"{code} rank {rank} {(out + err)[-300:]}")
 
@@ -2859,7 +2858,7 @@ def test_an_unplanned_reaction_is_in_the_table():
         folder, document = _route_table_folder(root, _explore_entry(True))
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
-        saddles = exrecords.read_saddles(folder, kept_for(folder))
+        saddles = exrecords.read_saddles(folder)
         groups = exstatus.route_groups(folder, document, saddles)
         text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)

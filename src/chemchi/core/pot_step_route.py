@@ -36,7 +36,7 @@ from .pot_quality import irc_short
 from .candidates import Candidates, as_candidates
 from .pot_records import (ATTEMPT_PARTS, Answer, Pass, Plan, Reference,
                               as_plan, attempt_indices, has_standard_attempt,
-                              kept_sets, read_reference,
+                              read_reference,
                               read_saddles, route_grid_entries, same_saddle,
                               saddle_path, write_answer, write_pass,
                               write_saddle)
@@ -379,12 +379,6 @@ class _RouteRun:
         self.early_stopped: dict | None = None
         self.skipped_extra_starts: int = 0
         self.total_extra_starts: int = 0
-
-    def kept_set(self):
-        """Every Candidate the document names and every scan the plan lists:
-        the route merges against and returns what the base branch showed, so
-        its readers are not filtered by the ceiling (see `kept_sets`)."""
-        return kept_sets(self.document, plan=self.plan, tree=self.tree)
 
     # -- the phases -------------------------------------------------------
     def run(self) -> dict:
@@ -1428,7 +1422,7 @@ class _RouteRun:
 
     # -- the merge and the ends -------------------------------------------
     def _fold_passes(self) -> None:
-        existing = read_saddles(self.tree, self.kept_set())
+        existing = read_saddles(self.tree)
         kept = []
         merged_into = {}
         for candidate in sorted(self.passes, key=lambda item: (item.energy_eh,
@@ -1719,7 +1713,7 @@ class _RouteRun:
                 handle.write(json.dumps(row) + "\n")
 
     def result(self) -> dict:
-        return {"saddles": read_saddles(self.tree, self.kept_set()),
+        return {"saddles": read_saddles(self.tree),
                 "guesses": len(self.guesses),
                 "scans": len(self.ran_scans), "notes": self.notes,
                 "early_stopped": self.early_stopped}

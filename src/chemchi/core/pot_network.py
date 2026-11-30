@@ -569,7 +569,7 @@ def build_species_summary(tree: Path | str,
     tree = Path(tree)
     document = candidates.as_candidates(document)
     if records is None:
-        records = exrecords.read_folder_records(tree, document)
+        records = exrecords.read_folder_records(tree)
     stored_plan = records.plan
     ref = records.reference
     charge, mult, per_partner = _system_charge_mult(tree, document)

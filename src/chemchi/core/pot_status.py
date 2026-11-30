@@ -23,7 +23,7 @@ from .candidates import Candidates, as_candidates
 from .pot_document import Document
 from .pot_records import (FolderRecords, Plan, Reference, as_plan,
                               record_name, same_saddle, answer_ranks,
-                              kept_sets, read_answers,
+                              read_answers,
                               read_folder_records, read_passes, read_plan,
                               read_reference, read_saddles, saddle_members)
 from .pot_records import (attempt_count, attempt_indices,
@@ -36,12 +36,6 @@ def _plain(record: dict | Document) -> dict:
     """A record as the plain mapping a table reads, or the mapping itself."""
     return record.as_dict() if isinstance(record, Document) else record
 
-
-def _kept(tree, document, plan):
-    """Every Candidate the document names and every scan the plan lists: the
-    status, the funnel and the route table show what the base branch showed,
-    so their readers are not filtered by a lower ceiling (see `kept_sets`)."""
-    return kept_sets(document, plan=as_plan(plan), tree=tree)
 
 
 
@@ -376,7 +370,7 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         under = guesses
     gates = len(list(Path(tree).glob("scans/*/pass.json")))
     if saddles is None:
-        saddles = read_saddles(tree, _kept(tree, document, plan))
+        saddles = read_saddles(tree)
     saddles = [_plain(record) for record in saddles]
     coordinates = {
         tuple((tuple(driver) for driver in grid.get("drivers") or []))
@@ -422,8 +416,7 @@ def route_index(tree: Path | str, document: Candidates | dict,
     `read_status` reads them: the table writer numbers `ts` from it and
     `rebuild_view` shows it."""
     plain = [_plain(record) for record in saddles]
-    kept = _kept(tree, document, plan)
-    answers = read_answers(tree, kept)
+    answers = read_answers(tree)
     # A saddle's `hit` is not read: ranking needs only what its ends say.
     marks = {record.get("scan"): route_marks(tree, document, record, answers,
                                              set()) for record in plain}
@@ -434,7 +427,7 @@ def route_index(tree: Path | str, document: Candidates | dict,
 
 def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
                  marks: dict, known: tuple) -> dict:
-    """The ranked index of a route's kept saddles, as `pot status` reports its
+    """The ranked index of a route's saddles, as `pot status` reports its
     `ranked` and the table writer numbers `ts`: the same projection
     over the same records, read from them and never from the view on disk.
     `known` is the plan's scans and the answers its Candidates gave them."""
@@ -555,14 +548,13 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
     names = {scan_folder_name(scan) for scan in scans}
     recorded = (_plain(record).get("scan") for record in saddles)
     names |= {name for name in recorded if isinstance(name, str)}
-    kept = _kept(tree, document, plan)
-    answers = read_answers(tree, kept)
+    answers = read_answers(tree)
     saddle_scans = [{"scan": _plain(record).get("scan"),
                      "answer": _plain(record).get("answer")} for record in saddles]
     ranks = answer_ranks(document, [*scans, *saddle_scans], answers)
     saddles = [{**_plain(record), "candidate": ranks.get(_plain(record).get("scan"))}
                for record in saddles]
-    passes = read_passes(tree, kept)
+    passes = read_passes(tree)
     members = saddle_members(document, saddles, answers, passes)
     folded = _folded_passes(saddles, passes)
     marks = {record.get("scan"): route_marks(
@@ -816,7 +808,7 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["scans"] = counts["plan"]["grids"]
     counts["grids"] = grid_facts(tree, plan.grids or [], plan.ceiling)
     if saddles is None:
-        saddles = read_saddles(tree, _kept(tree, document, plan))
+        saddles = read_saddles(tree)
     counts["saddles"] = saddles
     counts["funnel"] = route_funnel(tree, document, plan, saddles=saddles)
     counts["reactions"] = len(route_groups(tree, document, saddles,
@@ -1070,7 +1062,7 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
     document = as_candidates(document)
     tree = Path(tree)
     if records is None:
-        records = read_folder_records(tree, document, strict=strict)
+        records = read_folder_records(tree, strict=strict)
     counts: dict = {
         "candidate_count": len(document.candidates),
         "kept": len(document.candidates), "pushed": 0, "reached": 0,
@@ -1079,7 +1071,7 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
     }
     plan, answers, saddles = records.plan, records.answers, records.saddles
     # A record that does not parse is refused with or without a plan.
-    passes = read_passes(tree, records.kept, strict=strict)
+    passes = read_passes(tree, strict=strict)
     if plan is None:
         counts["candidates"] = [
             {"rank": candidate["rank"], "stage": "no plan", "scans": 0,
