@@ -15,15 +15,16 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import campaign_manifest as cmanifest
-from . import campaign_provenance as cprov
 from . import cresttoml, envfile, explore_optimise, explore_species as exspecies
 from . import geometry, runner, selection
-from .campaign_manifest import (
+from . import pot_manifest as pmanifest
+from . import pot_graph as pgraph
+from . import pot_provenance as pprov
+from .pot_manifest import (
     CAMPAIGN_SCHEMA,
     DEFAULT_TEMPERATURE_K,
-    CampaignError,
     Conditions,
+    PotError,
 )
 from .errors import UsageError
 from .explore_shared import REFERENCE_LEVEL
@@ -142,7 +143,7 @@ def isodesmic_prep_score(
       `ΔG_prep(pH) = ΔE_iso + RT ln 10 * (pH - pKa(HRef+))`
     """
     if kind not in PREP_THERMO_KINDS:
-        raise CampaignError(
+        raise PotError(
             f"unsupported prep kind {kind!r} (expected deprotonate or protonate)")
     parent_eh, child_eh = energies_eh
     scale = rt_ln10_kj(temperature_k)
@@ -178,7 +179,7 @@ def select_ref_pair(conditions: Conditions | None, kind: str,
     charge-matched built-in aqueous default when `solvent` is water. Refuses
     non-aqueous / gas-phase solvents without an explicit custom pair."""
     if kind not in PREP_THERMO_KINDS:
-        raise CampaignError(
+        raise PotError(
             f"unsupported prep kind {kind!r} (expected deprotonate or protonate)")
     if (conditions is not None and conditions.acid_ref is not None
             and conditions.base_ref is not None and conditions.ref_pka is not None):
@@ -193,7 +194,7 @@ def select_ref_pair(conditions: Conditions | None, kind: str,
     if norm_solv is not None and norm_solv.lower() == "water":
         return BUILTIN_AQUEOUS_REFS[kind]
     solv_label = norm_solv or "gas phase"
-    raise CampaignError(
+    raise PotError(
         f"no built-in pKa reference for {solv_label}; set --acid-ref, "
         "--base-ref, and --ref-pka via `chemchi pot conditions`")
 
@@ -250,6 +251,9 @@ def _write_cached_energy(cache_file: Path, record: dict[str, object]) -> None:
 
 def _resolve_existing_ref_path(spec: str, pot_dir: Path,
                                root: Path) -> Path | None:
+    """The finished job or geometry a reference names, or None: a reference
+    is most often a SMILES, so a name found nowhere is not a path, and the pot
+    is searched before the job root because supplied references live in it."""
     candidate = Path(spec)
     if candidate.is_absolute():
         return candidate if candidate.exists() else None
@@ -262,22 +266,18 @@ def _resolve_existing_ref_path(spec: str, pot_dir: Path,
     return None
 
 
+def _endpoint_energy(path: Path) -> float | None:
+    return pgraph.inspect_endpoint(path.parent, str(path)).energy_eh
+
+
 def _read_supplied_ref_energy(path: Path, spec: str) -> float:
-    if path.is_dir():
-        for name in ("xtbopt.xyz", "job.xyz"):
-            xyz = path / name
-            if xyz.is_file():
-                info = cprov.inspect_endpoint(path.parent, str(xyz))
-                if info.get("energy_eh") is not None:
-                    return float(info["energy_eh"])
-        info = cprov.inspect_endpoint(path.parent, str(path))
-        if info.get("energy_eh") is not None:
-            return float(info["energy_eh"])
-        raise CampaignError(f"reference {spec!r}: no energy found in {path}")
-    info = cprov.inspect_endpoint(path.parent, str(path))
-    if info.get("energy_eh") is None:
-        raise CampaignError(f"reference {spec!r}: no energy found in {path}")
-    return float(info["energy_eh"])
+    candidates = ([path / name for name in ("xtbopt.xyz", "job.xyz")
+                   if (path / name).is_file()] if path.is_dir() else [])
+    for candidate in [*candidates, path]:
+        energy = _endpoint_energy(candidate)
+        if energy is not None:
+            return float(energy)
+    raise PotError(f"reference {spec!r}: no energy found in {path}")
 
 
 def _compute_ref_energy_xtb(
@@ -290,18 +290,18 @@ def _compute_ref_energy_xtb(
 
     state = chemistry.stated_state(spec)
     if state is None:
-        raise CampaignError(
+        raise PotError(
             f"reference {spec!r}: invalid SMILES and not an existing path")
     charge, unpaired = state
     forms = chemistry.species_forms(spec, charge, unpaired, budget=None)
     if not forms:
-        raise CampaignError(f"reference {spec!r}: could not embed 3D coordinates")
+        raise PotError(f"reference {spec!r}: could not embed 3D coordinates")
 
     env_path, env = envfile.root_environment(root, dict(os.environ))
     try:
         binary = runner.find_program("xtb", explicit=xtb, env=env, env_file=env_path)
     except UsageError as exc:
-        raise CampaignError(str(exc)) from None
+        raise PotError(str(exc)) from None
 
     best_energy: float | None = None
     for form in forms:
@@ -311,7 +311,7 @@ def _compute_ref_energy_xtb(
             if best_energy is None or float(energy) < best_energy:
                 best_energy = float(energy)
     if best_energy is None:
-        raise CampaignError(
+        raise PotError(
             f"reference {spec!r}: GFN2-xTB optimization failed to converge")
     return best_energy, charge, unpaired
 
@@ -367,32 +367,21 @@ def resolve_ref_pair(
     )
 
 
-def _resolve_job_dir(raw_job: str, pot_dir: Path, root: Path) -> Path:
-    path = Path(raw_job)
-    if path.is_absolute() or path.exists():
-        return path
-    for base in (root, pot_dir):
-        joined = base / path
-        if joined.exists():
-            return joined
-    return path
-
-
 def _parent_energy_for_job(job_dir: Path, pot_dir: Path, root: Path) -> float:
     xyz = job_dir / "job.xyz"
     if xyz.is_file():
-        info = cprov.inspect_endpoint(job_dir, str(xyz))
-        if info.get("energy_eh") is not None:
-            return float(info["energy_eh"])
+        energy = pgraph.inspect_endpoint(job_dir, str(xyz)).energy_eh
+        if energy is not None:
+            return float(energy)
     # Fall back to provenance parent geometry if job.xyz lacks an energy comment.
     toml_path = job_dir / "job.toml"
     if toml_path.is_file():
-        members = cprov.walk_provenance(pot_dir, root, job_dir).members
+        members = pprov.walk_provenance(pot_dir, root, job_dir).members
         for member in reversed(members[:-1]):
-            inspected = cprov.inspect_member(pot_dir, member)
+            inspected = pgraph.inspect_member(pot_dir, member)
             if inspected.get("start_energy_eh") is not None:
                 return float(inspected["start_energy_eh"])
-    raise CampaignError(
+    raise PotError(
         f"{job_dir}: parent energy not found in job.xyz comment line; "
         "ensure the input structure carries its xtb energy")
 
@@ -428,18 +417,14 @@ def _score_ensemble_frames(
     ref_energies = ctx.resolved_ref.energies()
     scored: list[tuple[float, int, dict[str, object]]] = []
     for point_idx, (comment, atoms) in enumerate(frames, 1):
-        energy = _comment_energy(comment)
+        energy = pgraph.comment_energy(comment)
         if energy is None:
             continue
         score = isodesmic_prep_score(
             ctx.kind, (ctx.parent_eh, energy), ref_energies,
             ctx.ph, ctx.temperature_k,
         )
-        elements = [a[0] for a in atoms]
-        bond_pairs = geometry.bonds(atoms)
-        sp = exspecies.species_of(elements, bond_pairs)
-        sp_id = (exspecies.species_id(sp, ctx.out_charge, ctx.mult)
-                 if sp is not None else None)
+        sp_id = exspecies.species_id_of_atoms(atoms, ctx.out_charge, ctx.mult)
         row: dict[str, object] = {
             "point": point_idx,
             "species_id": sp_id,
@@ -457,39 +442,12 @@ def _score_ensemble_frames(
     return [{**item[2], "rank": idx} for idx, item in enumerate(scored, 1)]
 
 
-_ENERGY_RE = re.compile(r"(?:energy:\s*|^\s*)(-?\d+\.\d+)", re.IGNORECASE)
-
-
-def _comment_energy(comment: str) -> float | None:
-    match = _ENERGY_RE.search(comment or "")
-    if match is None:
-        return None
-    try:
-        return float(match.group(1))
-    except ValueError:
-        return None
-
-
 def _read_job_level(job_dir: Path) -> tuple[str, str | None, int | None, int | None]:
     toml_path = job_dir / "job.toml"
     doc = cresttoml.read(toml_path) if toml_path.is_file() else None
     if doc is None:
         return REFERENCE_LEVEL, None, None, None
-    levels = cresttoml.levels(doc)
-    first = levels[0] if levels else {}
-    raw_method = str(first.get("method") or "gfn2").strip().lower()
-    method = cresttoml.METHOD_NAMES.get(raw_method, raw_method.upper() or REFERENCE_LEVEL)
-    solvent: str | None = None
-    for key in ("alpb", "gbsa"):
-        val = first.get(key)
-        if isinstance(val, str) and val.strip():
-            solvent = val.strip()
-            break
-    chrg = first.get("chrg", first.get("charge"))
-    charge = int(chrg) if isinstance(chrg, int) else 0
-    uhf = first.get("uhf")
-    mult = int(uhf) + 1 if isinstance(uhf, int) else 1
-    return method, solvent, charge, mult
+    return pgraph.crest_job_level(doc)
 
 
 def check_prep_ensemble(
@@ -504,32 +462,32 @@ def check_prep_ensemble(
     or `protonate` ensemble using existing energies + the cached reference pair."""
     pot = Path(pot_dir)
     root_path = Path(root)
-    manifest = cmanifest.read_manifest(pot)
+    manifest = pmanifest.read_manifest(pot)
     cond = manifest.conditions
 
     effective_ph = ph if ph is not None else (cond.ph if cond is not None else None)
     if effective_ph is None:
-        raise CampaignError(
+        raise PotError(
             "no pH is set; pass --ph VALUE or set it via `chemchi pot conditions`")
     temperature_k = cond.temperature_k if cond is not None else DEFAULT_TEMPERATURE_K
 
-    job_dir = _resolve_job_dir(job, pot, root_path)
-    kind = cprov.classify_member(job_dir)
+    job_dir = pmanifest.resolve_user_path(job, root_path, pot)
+    kind = pgraph.classify_member(job_dir)
     if kind not in PREP_THERMO_KINDS:
-        raise CampaignError(
+        raise PotError(
             f"{job}: expected a CREST deprotonate or protonate job, got {kind}")
 
     ensemble_file = job_dir / ("deprotonated.xyz" if kind == "deprotonate"
                                else "protonated.xyz")
     if not ensemble_file.is_file():
-        raise CampaignError(
+        raise PotError(
             f"{job}: {ensemble_file.name} not found (has the CREST job finished?)")
     try:
         frames = geometry.read_xyz_frames(ensemble_file)
     except (OSError, ValueError) as exc:
-        raise CampaignError(f"{ensemble_file}: cannot read ensemble ({exc})") from None
+        raise PotError(f"{ensemble_file}: cannot read ensemble ({exc})") from None
     if not frames:
-        raise CampaignError(f"{ensemble_file}: ensemble holds no frames")
+        raise PotError(f"{ensemble_file}: ensemble holds no frames")
 
     method, job_solvent, in_charge, mult = _read_job_level(job_dir)
     solvent = (job_solvent if job_solvent is not None
@@ -548,14 +506,14 @@ def check_prep_ensemble(
     )
     sites = _score_ensemble_frames(frames, ctx)
     if not sites:
-        raise CampaignError(
+        raise PotError(
             f"{ensemble_file}: no frames carried an electronic energy")
 
     return {
         "schema": CAMPAIGN_SCHEMA,
         "name": manifest.name,
         "folder": str(pot),
-        "job": cmanifest.relative_path(pot, job_dir),
+        "job": pmanifest.relative_path(pot, job_dir),
         "kind": kind,
         "method": method,
         "solvent": _normalize_solvent(solvent),
@@ -579,7 +537,7 @@ def check_prep_ensemble(
 
 
 def annotate_route_prep_steps(
-    pot_dir: Path | str,
+    graph: pgraph.PotGraph,
     root: Path | str,
     routed: dict,
     *,
@@ -588,9 +546,8 @@ def annotate_route_prep_steps(
     """When `[conditions].ph` is active and a valid reference pair applies,
     attach an exploratory isodesmic `prep_thermo` annotation to `protonate` /
     `deprotonate` prep steps in `routed` without changing layer minimax heights."""
-    pot = Path(pot_dir)
-    manifest = cmanifest.read_manifest(pot)
-    cond = manifest.conditions
+    pot = graph.pot_dir
+    cond = graph.manifest.conditions
     if cond is None or cond.ph is None:
         return routed
 
@@ -617,7 +574,7 @@ def annotate_route_prep_steps(
                     lookup = RefLookup(pot_dir=pot, root=Path(root),
                                        method=method, solvent=solvent, xtb=xtb)
                     resolved_cache[cache_key] = resolve_ref_pair(lookup, cond, kind)
-                except CampaignError:
+                except PotError:
                     resolved_cache[cache_key] = None
             ref = resolved_cache[cache_key]
             if ref is None:

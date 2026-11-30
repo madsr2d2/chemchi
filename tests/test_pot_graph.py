@@ -1,0 +1,323 @@
+"""`PotGraph`: a pot read once and queried in memory. Routing, Target matching
+and frontier scoring run on graphs built from parts, with no folder on disk;
+one test pins that a real pot's queries read each Reaction folder once.
+"""
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.fixtures import run_chemchi
+from support.runner import FAILURES, check, run_script, suite_tmpdir
+
+_PG_A = "sp_000000000000000a"
+_PG_B = "sp_000000000000000b"
+_PG_C = "sp_000000000000000c"
+_PG_D = "sp_000000000000000d"
+_PG_X = "sp_00000000000000e1"
+_PG_Y = "sp_00000000000000e2"
+
+
+def _pg_key(formula="C3H6O", charge=0, solvent="water"):
+    from chemchi.core.pot_graph import LayerKey
+
+    return LayerKey(formula, charge, 1, "GFN2-xTB", solvent)
+
+
+def _pg_node(sp_id, energy, folder, *, formula="C3H6O", smiles=None):
+    from chemchi.core.pot_graph import SpeciesNode
+
+    return SpeciesNode(id=sp_id, formula=formula, charge=0, mult=1,
+                       smiles=smiles, inchikey_fixed_h=None, fragments=(),
+                       energy_eh=energy, geometry=None, folders=(folder,))
+
+
+def _pg_edge(folder, scan, ends, energies):
+    """A saddle `ends = (rc, pc)` with `energies = (ts, rc, pc)` in Eh."""
+    from chemchi.core.pot_graph import ReactionEdge
+
+    ts, rc_e, pc_e = energies
+    return ReactionEdge(folder=folder, scan=scan, job=None, ts=None,
+                        rc_species=ends[0], pc_species=ends[1],
+                        ts_energy_eh=ts, rc_energy_eh=rc_e, pc_energy_eh=pc_e,
+                        imaginary_cm1=-500.0,
+                        changes={"formed": [], "broken": []},
+                        rc_geometry=None, pc_geometry=None)
+
+
+def _pg_layer(key, folder, nodes, edges):
+    """A one-folder layer starting at its first node."""
+    from chemchi.core.pot_graph import FolderStart, PotLayer
+
+    start = nodes[0]
+    return PotLayer(key=key, start_ref=folder, start_species_id=start.id,
+                    start_energy_eh=start.energy_eh,
+                    nodes={node.id: node for node in nodes}, edges=tuple(edges),
+                    folders=(folder,),
+                    folder_starts={folder: FolderStart(start.id, start.energy_eh)})
+
+
+def _pg_graph(layers, transitions=(), target=None):
+    from chemchi.core.pot_graph import PotGraph
+    from chemchi.core.pot_manifest import Member, PotManifest
+
+    members = [Member(path=folder, kind="explore")
+               for layer in layers for folder in layer.folders]
+    manifest = PotManifest(schema=1, name="mem", members=members,
+                           prep_edges=[tr.edge for tr in transitions],
+                           target=target)
+    return PotGraph.in_memory(manifest, layers, transitions)
+
+
+def _pg_isomer_layer():
+    """Start A at -10 Eh; A-B-C over two low saddles, A-C over one high
+    saddle; D held but unconnected."""
+    nodes = [_pg_node(_PG_A, -10.0, "s1"), _pg_node(_PG_B, -10.01, "s1"),
+             _pg_node(_PG_C, -10.02, "s1"), _pg_node(_PG_D, -9.99, "s1")]
+    edges = [_pg_edge("s1", "ab", (_PG_A, _PG_B), (-9.95, -10.0, -10.01)),
+             _pg_edge("s1", "bc", (_PG_B, _PG_C), (-9.96, -10.01, -10.02)),
+             _pg_edge("s1", "ac", (_PG_A, _PG_C), (-9.90, -10.0, -10.02))]
+    return _pg_layer(_pg_key(), "s1", nodes, edges)
+
+
+def test_a_route_takes_the_lowest_highest_saddle_before_the_shortest():
+    print("\npot graph: a route ranks the two-step path under a 131 kJ saddle "
+          "before the one-step path over a 263 kJ one")
+    from chemchi.core.pot_route import find_pot_routes
+
+    routed = find_pot_routes(_pg_graph([_pg_isomer_layer()]), ".", _PG_C)
+    routes = routed["routes"]
+    scans = [[step["scan"] for step in r["segments"][0]["steps"]] for r in routes]
+    heights = [round(r["headline_kj"], 2) for r in routes]
+    check("both routes, the two-step one first",
+          scans == [["ab", "bc"], ["ac"]], scans)
+    check("headlines are the highest saddle above the start (0.05 and 0.10 Eh)",
+          heights == [131.27, 262.55], heights)
+    check("the route starts at the layer's start",
+          routed["start"]["species_id"] == _PG_A and routed["start"]["ref"] == "s1",
+          routed["start"])
+
+    unconnected = find_pot_routes(_pg_graph([_pg_isomer_layer()]), ".", _PG_D)
+    check("a species no saddle reaches has no route",
+          unconnected["connected"] is False and unconnected["routes"] == [],
+          unconnected)
+
+
+def _pg_prep_pot(with_edge=True):
+    """Layer 1 reaches B; a deprotonation of B starts layer 2 at X, whose one
+    saddle reaches Y."""
+    from chemchi.core.pot_graph import Endpoint, PrepTransition
+    from chemchi.core.pot_manifest import PrepEdge
+
+    first = _pg_isomer_layer()
+    second_key = _pg_key(formula="C3H5O", charge=-1)
+    second = _pg_layer(second_key, "s2",
+                       [_pg_node(_PG_X, -15.0, "s2", formula="C3H5O"),
+                        _pg_node(_PG_Y, -15.01, "s2", formula="C3H5O")],
+                       [_pg_edge("s2", "xy", (_PG_X, _PG_Y), (-14.98, -15.0, -15.01))])
+    transitions = []
+    if with_edge:
+        transitions = [PrepTransition(
+            PrepEdge(kind="deprotonate", parent="s1/b.xyz", child="s2", job="dep"),
+            Endpoint("s1/b.xyz", _PG_B, "C3H6O", 0, 1, -10.01),
+            Endpoint("s2", _PG_X, "C3H5O", -1, 1, -15.0),
+            first.key, second_key)]
+    return _pg_graph([first, second], transitions)
+
+
+def test_a_route_crosses_layers_only_by_a_declared_preparation_edge():
+    print("\npot graph: a route into another layer runs through its preparation "
+          "edge, and finds none without it")
+    from chemchi.core.pot_route import find_pot_routes
+
+    routed = find_pot_routes(_pg_prep_pot(), ".", _PG_Y)
+    best = routed["routes"][0]
+    check("the route starts upstream, at the first layer's start",
+          routed["start"]["species_id"] == _PG_A, routed["start"])
+    check("it is two segments joined by the deprotonation",
+          best["via_prep"] is True
+          and [p["kind"] for p in best["prep_steps"]] == ["deprotonate"]
+          and [s["end_species_id"] for s in best["segments"]] == [_PG_B, _PG_Y],
+          best)
+    check("the second segment's height is above the edge's child (0.02 Eh)",
+          round(best["segments"][1]["max_height_kj"], 2) == 52.51,
+          best["segments"][1]["max_height_kj"])
+
+    alone = find_pot_routes(_pg_prep_pot(with_edge=False), ".", _PG_Y)
+    check("with no preparation edge the route stays in the second layer, "
+          "from its own start",
+          alone["start"]["species_id"] == _PG_X
+          and [r["via_prep"] for r in alone["routes"]] == [False], alone)
+
+
+def _pg_species_id(smiles):
+    from chemchi.build import structure
+    from chemchi.core import explore_species
+
+    elements, bonds, charge, mult, _canonical = structure.smiles_species(smiles)
+    return explore_species.species_id(
+        explore_species.species_of(elements, bonds), charge, mult)
+
+
+def test_a_smiles_target_is_found_and_ranked_by_its_route():
+    print("\npot graph: a SMILES Target matches its species and reports the route "
+          "height to it; a pot at two levels is refused")
+    from chemchi.core.pot_manifest import PotError, Target
+    from chemchi.core.pot_target import query_pot_target, target_status_summary
+
+    ethanol = _pg_species_id("CCO")
+    nodes = [_pg_node(_PG_A, -10.0, "s1", formula="C2H6O"),
+             _pg_node(ethanol, -10.03, "s1", formula="C2H6O", smiles="CCO")]
+    layer = _pg_layer(_pg_key(formula="C2H6O"), "s1", nodes,
+                      [_pg_edge("s1", "ae", (_PG_A, ethanol), (-9.97, -10.0, -10.03))])
+    target = Target(kind="smiles", value="CCO", mult=1)
+    found = query_pot_target(_pg_graph([layer], target=target))
+    rows = found["target_species"]
+    check("one species matches, the one the SMILES names",
+          [r["species_id"] for r in rows] == [ethanol], rows)
+    check("it is connected at 0.03 Eh above the start",
+          rows[0]["connected"] is True and round(rows[0]["route_height_kj"], 2) == 78.76,
+          rows[0])
+    check("both species were searched", found["searched"] == 2, found["searched"])
+
+    gas = _pg_layer(_pg_key(formula="C2H6O", solvent=None), "s2",
+                    [_pg_node(_PG_B, -9.0, "s2", formula="C2H6O")], [])
+    mixed = _pg_graph([layer, gas], target=target)
+    try:
+        query_pot_target(mixed)
+        refused = ""
+    except PotError as exc:
+        refused = str(exc)
+    check("a composition at two solvents is refused, naming both",
+          "method/solvent mismatch in C2H6O" in refused
+          and "GFN2-xTB/gas (s2)" in refused and "GFN2-xTB/water (s1)" in refused,
+          refused)
+    summary = target_status_summary(mixed)
+    check("the status summary reports such a Target as not reached",
+          summary is not None and summary["reached"] is False, summary)
+
+
+def test_the_frontier_scores_open_branched_and_unreached_species():
+    print("\npot graph: the frontier keeps the open species, marks a preparation "
+          "parent branched and an unconnected one unreached")
+    from chemchi.core.pot_frontier import pot_frontier
+
+    graph = _pg_prep_pot()
+    shown = pot_frontier(graph)
+    check("counts: C and Y open, B branched, D unreached",
+          shown["counts"]["open"] == 2 and shown["counts"]["branched"] == 1
+          and shown["counts"]["unreached"] == 1, shown["counts"])
+    open_rows = [(r["species_id"], r["height_kj"], r["delta_e_kj"])
+                 for r in shown["frontier"]]
+    check("open rows by barrier: Y over 52.5 kJ, then C over 131.3 kJ",
+          open_rows == [(_PG_Y, 52.5, -26.3), (_PG_C, 131.3, -52.5)], open_rows)
+
+    everything = pot_frontier(graph, show_all=True)
+    statuses = {r["species_id"]: r["status"] for r in everything["frontier"]}
+    check("every species has its status",
+          statuses == {_PG_A: "start", _PG_B: "branched", _PG_C: "open",
+                       _PG_D: "unreached", _PG_X: "start", _PG_Y: "open"},
+          statuses)
+    capped = pot_frontier(graph, ceiling=100.0)
+    check("a ceiling hides the open species above it",
+          [r["species_id"] for r in capped["frontier"]] == [_PG_Y],
+          capped["frontier"])
+
+
+def _pg_write_xyz(path, atoms, energy):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{len(atoms)}\nenergy: {energy:.6f}\n"
+                    + "".join(f"{el} {x:.6f} {y:.6f} {z:.6f}\n"
+                              for el, x, y, z in atoms))
+
+
+def _pg_explore(folder, atoms, energy):
+    """A planned one-partner Reaction folder holding no saddle."""
+    from chemchi.core.geometry import bonds
+
+    _pg_write_xyz(folder / "partners" / "A" / "job.xyz", atoms, energy)
+    (folder / "partners" / "A" / "job.inp").write_text(
+        "! XTB Opt\n* xyzfile 0 1 job.xyz\n")
+    documents = {
+        "candidates.json": {
+            "schema": 5,
+            "partners": [{"label": "A", "job": "partners/A",
+                          "elements": [a[0] for a in atoms],
+                          "bonds": [list(p) for p in bonds(atoms)]}],
+            "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+            "region": None, "source": {"kind": "enumerated"},
+            "solvent": "water", "ceiling": 150.0, "starts": 1,
+            "candidates": [{"rank": 1, "changes": [], "products": []}]},
+        "plan.json": {"schema": 8, "solvent": "water", "ceiling": 150.0,
+                      "starts": 1, "pool": {}, "poses": [], "aligned": [],
+                      "grids": [], "conformers": 1, "crest": {}},
+        "reference.json": {"schema": 1, "level": "GFN2-xTB", "solvent": "water",
+                           "partners": [{"label": "A", "job": "conf",
+                                         "source": "conf", "energy_eh": energy}],
+                           "energy_eh": energy},
+    }
+    for name, doc in documents.items():
+        (folder / name).write_text(json.dumps(doc, indent=1) + "\n")
+
+
+def test_each_pot_query_reads_each_reaction_folder_once():
+    """Reading economy is the point of the graph and no output shows it: every
+    query prints the same document however often it reads a folder, so this
+    counts the species-summary reads of each query in this process."""
+    print("\npot graph: status, frontier, target and route each read every "
+          "Reaction folder's species summary once")
+    from chemchi.core.explore_folder import ReactionFolder
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+    peroxide = [("O", 0.0, 0.0, 0.0), ("O", 1.45, 0.0, 0.0),
+                ("H", -0.3, 0.9, 0.0), ("H", 1.75, -0.9, 0.3)]
+    reads = {}
+    original = ReactionFolder.species
+
+    def counted(self):
+        key = self.tree.resolve().name
+        reads[key] = reads.get(key, 0) + 1
+        return original(self)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pot = Path(tmp) / "pot"
+        _pg_explore(pot / "s1", water, -5.0)
+        _pg_explore(pot / "s2", peroxide, -9.0)
+        (pot / "pot.toml").write_text(
+            'schema = 1\nname = "once"\n\n[target]\nkind = "smiles"\n'
+            'value = "OO"\nmult = 1\n\n'
+            '[[members]]\npath = "s1"\nkind = "explore"\n\n'
+            '[[members]]\npath = "s2"\nkind = "explore"\n\n'
+            '[[prep_edges]]\nkind = "add_partner"\n'
+            'parent = "s1/partners/A/job.xyz"\nchild = "s2"\n')
+        ReactionFolder.species = counted
+        try:
+            for argv in (["pot", "status", str(pot)],
+                         ["pot", "frontier", str(pot), "--all"],
+                         ["pot", "target", str(pot)],
+                         ["pot", "route", str(pot), "--to", str(pot / "s2")]):
+                reads.clear()
+                code, out, err = run_chemchi(["--root", tmp, *argv, "--json"])
+                check(f"`{argv[0]} {argv[1]}` reads s1 and s2 once each",
+                      code == 0 and reads == {"s1": 1, "s2": 1},
+                      (code, reads, err[-400:]))
+        finally:
+            ReactionFolder.species = original
+
+
+BLACK_BOX_TESTS = []
+SLOW_TESTS = []
+TESTS = [
+    "test_a_route_takes_the_lowest_highest_saddle_before_the_shortest",
+    "test_a_route_crosses_layers_only_by_a_declared_preparation_edge",
+    "test_a_smiles_target_is_found_and_ranked_by_its_route",
+    "test_the_frontier_scores_open_branched_and_unreached_species",
+    "test_each_pot_query_reads_each_reaction_folder_once",
+]
+
+if __name__ == "__main__":
+    with suite_tmpdir():
+        sys.exit(run_script(TESTS, sys.argv[1:], globals(), FAILURES, slow=SLOW_TESTS))

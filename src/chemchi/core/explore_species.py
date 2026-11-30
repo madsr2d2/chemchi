@@ -317,6 +317,17 @@ def species_id(species: Species, charge: int | None,
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     return f"sp_{digest[:16]}"
 
+
+def species_id_of_atoms(atoms: list, charge: int | None,
+                        mult: int | None) -> str | None:
+    """The species id of a geometry, its bonds by the one bond rule, or None
+    for a geometry that holds no species."""
+    if not atoms:
+        return None
+    sp = species_of([atom[0] for atom in atoms], geometry.bonds(atoms))
+    return species_id(sp, charge, mult) if sp is not None else None
+
+
 def reactant_species(document: Candidates | dict) -> Species:
     """The reactants' species from the partners' own `elements` and `bonds`,
     as `candidate_graph` reads them."""

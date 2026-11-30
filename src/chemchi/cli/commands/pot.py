@@ -11,12 +11,13 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import campaign_manifest as cmanifest
-from ...core import campaign_provenance as cprov
-from ...core import campaign_route as croute
-from ...core import campaign_target as ctarget
 from ...core import pot_frontier as pfrontier
+from ...core import pot_manifest as pmanifest
 from ...core import pot_prep as pprep
+from ...core import pot_provenance as pprov
+from ...core import pot_route as proute
+from ...core import pot_target as ptarget
+from ...core.pot_graph import PotGraph
 from ...core.explore_runtime import ExploreRequest
 from . import _pot_lines as pot_lines
 from . import _pot_propose as pot_propose
@@ -60,7 +61,7 @@ def _add_condition_flags(p: argparse.ArgumentParser) -> None:
                    help="reaction solvent (e.g. water, thf, or none)")
     p.add_argument("--temperature", type=float, metavar="K",
                    help="reaction temperature in Kelvin (default: 298.15)")
-    p.add_argument("--medium", choices=cmanifest.MEDIUM_KINDS,
+    p.add_argument("--medium", choices=pmanifest.MEDIUM_KINDS,
                    metavar="MEDIUM",
                    help="acid-base medium: acidic, neutral, or basic")
     p.add_argument("--ph", type=float, metavar="PH",
@@ -68,7 +69,7 @@ def _add_condition_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--reagent", action="append", metavar="SPEC",
                    help="add or update a reagent: NAME[:ROLE]=SMILES or "
                         "NAME[:ROLE]=@JOB (repeatable; roles such as "
-                        + ", ".join(cmanifest.REAGENT_ROLES) + ")")
+                        + ", ".join(pmanifest.REAGENT_ROLES) + ")")
     p.add_argument("--acid-ref", metavar="REF",
                    help="custom reference acid SMILES or job path for isodesmic pKa")
     p.add_argument("--base-ref", metavar="REF",
@@ -133,9 +134,9 @@ def _add_manifest_subparsers(sub: argparse._SubParsersAction) -> None:
                        help="step folders or state/supplied job directories")
     p_add.add_argument("--no-walk", action="store_true",
                        help="do not walk provenance to pull ancestor folders")
-    p_add.add_argument("--edge", choices=cmanifest.PREP_KINDS, metavar="KIND",
+    p_add.add_argument("--edge", choices=pmanifest.PREP_KINDS, metavar="KIND",
                        help="declare a preparation edge ("
-                            + ", ".join(cmanifest.PREP_KINDS) + ")")
+                            + ", ".join(pmanifest.PREP_KINDS) + ")")
     p_add.add_argument("--from", dest="from_ref", metavar="REF",
                        help="with --edge: parent geometry, job, or JOB:POINT")
     p_add.add_argument("--to", dest="to_ref", metavar="REF",
@@ -259,115 +260,28 @@ def _render(answer: PotAnswer) -> Result:
     )
 
 
-def _parse_reagent_spec(spec: str, pot_dir: Path,
-                        root: Path) -> cmanifest.Reagent:
-    if "=" not in spec:
-        raise UsageError(
-            f"invalid --reagent {spec!r}: expected NAME[:ROLE]=SMILES or "
-            "NAME[:ROLE]=@JOB")
-    lhs, rhs = spec.split("=", 1)
-    role: str | None
-    if ":" in lhs:
-        name, raw_role = lhs.split(":", 1)
-        role = raw_role.strip() or None
-    else:
-        name, role = lhs, None
-    name = name.strip()
-    rhs = rhs.strip()
-    if not name or not rhs:
-        raise UsageError(
-            f"invalid --reagent {spec!r}: expected NAME[:ROLE]=SMILES or "
-            "NAME[:ROLE]=@JOB")
-    if rhs.startswith("@"):
-        raw_job = rhs[1:].strip()
-        if not raw_job:
-            raise UsageError(f"invalid --reagent {spec!r}: missing job path after @")
-        rel_job = cmanifest.relative_ref(pot_dir, raw_job, base=root)
-        return cmanifest.Reagent(name=name, job=rel_job, role=role)
-    return cmanifest.Reagent(name=name, smiles=rhs, role=role)
-
-
-def _has_condition_updates(args: argparse.Namespace) -> bool:
-    return any((
-        getattr(args, "solvent", None) is not None,
-        getattr(args, "temperature", None) is not None,
-        getattr(args, "medium", None) is not None,
-        getattr(args, "ph", None) is not None,
-        bool(getattr(args, "reagent", None)),
-        bool(getattr(args, "remove_reagent", None)),
-        getattr(args, "acid_ref", None) is not None,
-        getattr(args, "base_ref", None) is not None,
-        getattr(args, "ref_pka", None) is not None,
-        bool(getattr(args, "clear_ref", False)),
-    ))
-
-
-def _merge_reagents(existing: tuple[cmanifest.Reagent, ...],
-                    add_specs: list[str], remove_names: list[str],
-                    pot_dir: Path, root: Path) -> tuple[cmanifest.Reagent, ...]:
-    ordered: list[cmanifest.Reagent] = list(existing)
-    by_name = {r.name: idx for idx, r in enumerate(ordered)}
-    for spec in add_specs:
-        parsed = _parse_reagent_spec(spec, pot_dir, root)
-        if parsed.name in by_name:
-            ordered[by_name[parsed.name]] = parsed
-        else:
-            by_name[parsed.name] = len(ordered)
-            ordered.append(parsed)
-    to_remove = {n.strip() for n in remove_names if n.strip()}
-    if to_remove:
-        missing = sorted(to_remove - set(by_name))
-        if missing:
-            raise UsageError(
-                f"pot conditions: unknown reagent(s) to remove: {', '.join(missing)}")
-        ordered = [r for r in ordered if r.name not in to_remove]
-    return tuple(ordered)
-
-
-def _build_conditions(base: cmanifest.Conditions | None,
-                      args: argparse.Namespace, pot_dir: Path,
-                      root: Path) -> cmanifest.Conditions:
-    cur = base or cmanifest.Conditions()
-    solvent = (args.solvent if getattr(args, "solvent", None) is not None
-               else cur.solvent)
-    temp = (args.temperature if getattr(args, "temperature", None) is not None
-            else cur.temperature_k)
-    medium = (args.medium if getattr(args, "medium", None) is not None
-              else cur.medium)
-    ph = args.ph if getattr(args, "ph", None) is not None else cur.ph
-    reagents = _merge_reagents(
-        cur.reagents,
-        list(getattr(args, "reagent", None) or ()),
-        list(getattr(args, "remove_reagent", None) or ()),
-        pot_dir, root,
+def _condition_updates(args: argparse.Namespace) -> pmanifest.ConditionUpdates:
+    return pmanifest.ConditionUpdates(
+        solvent=getattr(args, "solvent", None),
+        temperature_k=getattr(args, "temperature", None),
+        medium=getattr(args, "medium", None),
+        ph=getattr(args, "ph", None),
+        add_reagents=tuple(getattr(args, "reagent", None) or ()),
+        remove_reagents=tuple(getattr(args, "remove_reagent", None) or ()),
+        acid_ref=getattr(args, "acid_ref", None),
+        base_ref=getattr(args, "base_ref", None),
+        ref_pka=getattr(args, "ref_pka", None),
+        clear_ref=bool(getattr(args, "clear_ref", False)),
     )
-    if getattr(args, "clear_ref", False):
-        acid_ref, base_ref, ref_pka = None, None, None
-    else:
-        acid_ref = (args.acid_ref if getattr(args, "acid_ref", None) is not None
-                    else cur.acid_ref)
-        base_ref = (args.base_ref if getattr(args, "base_ref", None) is not None
-                    else cur.base_ref)
-        ref_pka = (args.ref_pka if getattr(args, "ref_pka", None) is not None
-                   else cur.ref_pka)
-    return cmanifest.validate_conditions(cmanifest.Conditions(
-        solvent=solvent,
-        temperature_k=temp,
-        medium=medium,
-        ph=ph,
-        reagents=reagents,
-        acid_ref=acid_ref,
-        base_ref=base_ref,
-        ref_pka=ref_pka,
-    ))
 
 
 def _do_init(req: PotRequest) -> PotAnswer:
     pot_dir = Path(req.folder)
-    cond = (_build_conditions(None, req.args, pot_dir, req.common.root)
-            if _has_condition_updates(req.args) else None)
-    manifest = cmanifest.init_pot(pot_dir, name=req.args.name, conditions=cond)
-    manifest_file = str(cmanifest.pot_manifest_path(pot_dir))
+    updates = _condition_updates(req.args)
+    cond = (pmanifest.build_conditions(None, updates, pot_dir, req.common.root)
+            if updates.any() else None)
+    manifest = pmanifest.init_manifest(pot_dir, name=req.args.name, conditions=cond)
+    manifest_file = str(pmanifest.pot_manifest_path(pot_dir))
     doc: dict[str, object] = {
         "schema": manifest.schema,
         "action": "init",
@@ -397,17 +311,18 @@ def _conditions_detail_lines(name: str, cond_doc: dict | None) -> list[str]:
 def _do_conditions(req: PotRequest) -> PotAnswer:
     pot_dir = Path(req.folder)
     clear = bool(req.args.clear)
-    has_updates = _has_condition_updates(req.args)
-    if clear and has_updates:
+    updates = _condition_updates(req.args)
+    if clear and updates.any():
         raise UsageError("pot conditions: --clear cannot be combined with update flags")
     if clear:
-        manifest = cmanifest.set_campaign_conditions(pot_dir, None)
-    elif has_updates:
-        current = cmanifest.read_manifest(pot_dir)
-        updated = _build_conditions(current.conditions, req.args, pot_dir, req.common.root)
-        manifest = cmanifest.set_campaign_conditions(pot_dir, updated)
+        manifest = pmanifest.set_pot_conditions(pot_dir, None)
+    elif updates.any():
+        current = pmanifest.read_manifest(pot_dir)
+        updated = pmanifest.build_conditions(current.conditions, updates, pot_dir,
+                                             req.common.root)
+        manifest = pmanifest.set_pot_conditions(pot_dir, updated)
     else:
-        manifest = cmanifest.read_manifest(pot_dir)
+        manifest = pmanifest.read_manifest(pot_dir)
     cond_doc = manifest.conditions.as_dict() if manifest.conditions is not None else None
     doc: dict[str, object] = {
         "schema": manifest.schema,
@@ -430,7 +345,7 @@ def _do_add(req: PotRequest) -> PotAnswer:
         "job": args.job,
         "note": str(args.reason or ""),
     } if args.edge else None)
-    result = cprov.add_to_campaign(
+    result = pprov.add_to_pot(
         req.folder, req.common.root, list(args.members or ()),
         walk=not args.no_walk, edge=edge_spec)
     return PotAnswer(
@@ -447,8 +362,10 @@ def _do_target(req: PotRequest) -> PotAnswer:
         raise UsageError("pot target: --mult applies only with --smiles")
     if args.mult is not None and args.mult < 1:
         raise UsageError(f"pot target: --mult must be at least 1, got {args.mult}")
-    found = ctarget.query_campaign_target(
-        req.folder, motif=args.motif, smiles=args.smiles, mult=args.mult)
+    if args.motif is not None or args.smiles is not None:
+        ptarget.store_pot_target(req.folder, motif=args.motif,
+                                 smiles=args.smiles, mult=args.mult)
+    found = ptarget.query_pot_target(PotGraph.load(req.folder))
     return PotAnswer(
         document={"action": "target", **found},
         lines=pot_lines.target_lines(found),
@@ -545,7 +462,7 @@ def _frontier_lines(doc: dict[str, object]) -> list[str]:
 
 def _do_frontier(req: PotRequest) -> PotAnswer:
     data = pfrontier.pot_frontier(
-        req.folder,
+        PotGraph.load(req.folder),
         show_all=bool(req.args.all),
         ceiling=req.args.ceiling,
         top=req.args.top,
@@ -564,10 +481,11 @@ def _do_check_prep(req: PotRequest) -> PotAnswer:
 
 
 def _do_route(req: PotRequest) -> PotAnswer:
-    routed = croute.find_campaign_routes(
-        req.folder, req.common.root, req.args.to_ref, from_ref=req.args.from_ref)
+    graph = PotGraph.load(req.folder)
+    routed = proute.find_pot_routes(
+        graph, req.common.root, req.args.to_ref, from_ref=req.args.from_ref)
     routed = pprep.annotate_route_prep_steps(
-        req.folder, req.common.root, routed, xtb=req.args.xtb)
+        graph, req.common.root, routed, xtb=req.args.xtb)
     return PotAnswer(
         document={"action": "route", **routed},
         lines=pot_lines.route_lines(routed),
@@ -578,7 +496,7 @@ def _enclosing_pot(folder: Path) -> Path | None:
     """The nearest folder at or above `folder` holding a pot manifest."""
     here = folder.resolve()
     for candidate in (here, *here.parents):
-        if cmanifest.resolve_manifest_path(candidate) is not None:
+        if pmanifest.resolve_manifest_path(candidate) is not None:
             return candidate
     return None
 
@@ -590,22 +508,16 @@ class _Step:
 
     folder: Path
     pot: Path | None
-    conditions: cmanifest.Conditions | None
+    conditions: pmanifest.Conditions | None
 
 
 def _named_step(pot_dir: Path, root: Path, raw_step: str | None,
                 action: str) -> _Step:
     """The step a pot names: STEP_DIR, else the pot's only step."""
-    manifest = cmanifest.read_manifest(pot_dir)
+    manifest = pmanifest.read_manifest(pot_dir)
     if raw_step is not None:
-        raw = Path(raw_step)
-        if raw.is_absolute() or raw.exists():
-            folder = raw
-        elif (root / raw).exists():
-            folder = root / raw
-        else:
-            folder = pot_dir / raw
-        return _Step(folder, pot_dir, manifest.conditions)
+        return _Step(pmanifest.resolve_step_dir(raw_step, root, pot_dir),
+                     pot_dir, manifest.conditions)
     explore_members = [m for m in manifest.members if m.kind == "explore"]
     if len(explore_members) == 1:
         return _Step(pot_dir / explore_members[0].path, pot_dir, manifest.conditions)
@@ -624,7 +536,7 @@ def _resolve_step(folder: Path, root: Path, raw_step: str | None,
     """The step an action runs on. A folder holding a pot manifest names the
     pot and STEP_DIR (or its only step) the step; a Reaction folder with no
     manifest is the step itself, registered in the pot above it if any."""
-    if cmanifest.resolve_manifest_path(folder) is not None:
+    if pmanifest.resolve_manifest_path(folder) is not None:
         return _named_step(folder, root, raw_step, action)
     if raw_step is not None:
         raise UsageError(
@@ -635,7 +547,7 @@ def _resolve_step(folder: Path, root: Path, raw_step: str | None,
             f"pot {action}: {folder} holds neither pot.toml nor candidates.json: "
             "write the step's Candidates with `chemchi pot propose`")
     pot = _enclosing_pot(folder.parent)
-    conditions = cmanifest.read_manifest(pot).conditions if pot is not None else None
+    conditions = pmanifest.read_manifest(pot).conditions if pot is not None else None
     return _Step(folder, pot, conditions)
 
 
@@ -645,7 +557,7 @@ def _register(folder: Path, pot: Path | None, root: Path) -> list[str] | None:
     left out for lying outside the pot."""
     if pot is None or folder.resolve() == pot.resolve():
         return None
-    result = cprov.add_to_campaign(pot, root, [str(folder)], walk=True)
+    result = pprov.add_to_pot(pot, root, [str(folder)], walk=True)
     return pot_lines.outside_lines(result["outside"])
 
 
@@ -713,13 +625,14 @@ def _do_step(req: PotRequest) -> PotAnswer:
 
 def _do_status(req: PotRequest) -> PotAnswer:
     folder = Path(req.folder)
-    if req.args.step is not None or cmanifest.resolve_manifest_path(folder) is None:
+    if req.args.step is not None or pmanifest.resolve_manifest_path(folder) is None:
         return _do_step(req)
     if req.args.all:
         raise UsageError("pot status: --all applies to a step's Candidates: "
                          "pass STEP_DIR")
-    status = cprov.campaign_status(req.folder)
-    status["target"] = ctarget.target_status_summary(req.folder)
+    graph = PotGraph.load(req.folder)
+    status = pprov.pot_status(graph)
+    status["target"] = ptarget.target_status_summary(graph)
     return PotAnswer(
         document={"action": "status", **status},
         lines=pot_lines.status_lines(status),
@@ -737,7 +650,7 @@ def _do_propose(req: PotRequest) -> PotAnswer:
         left_out = _register(folder, pot, req.common.root)
         if left_out is not None:
             assert pot is not None
-            manifest = cmanifest.resolve_manifest_path(pot)
+            manifest = pmanifest.resolve_manifest_path(pot)
             assert manifest is not None
             lines.append(f"registered {_shown(folder)} in {_shown(manifest)}")
             lines.extend(left_out)
@@ -760,7 +673,7 @@ def _run_pot(req: PotRequest) -> PotAnswer:
             "route": _do_route,
         }
         return dispatch[req.action](req)
-    except cmanifest.CampaignError as exc:
+    except pmanifest.PotError as exc:
         raise UsageError(f"pot {req.action}: {exc}") from None
 
 

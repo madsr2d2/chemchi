@@ -193,7 +193,7 @@ def test_isodesmic_math_deprotonate_and_protonate():
 
 def test_ref_pair_aqueous_nonaqueous_and_cache():
     print("\npot_prep: aqueous defaults, non-aqueous refusal, cache hit/miss, and supplied refs")
-    from chemchi.core import campaign_manifest as cmanifest
+    from chemchi.core import pot_manifest as pmanifest
     from chemchi.core import pot_prep as pprep
 
     # Aqueous defaults select charge-matched pairs.
@@ -211,12 +211,12 @@ def test_ref_pair_aqueous_nonaqueous_and_cache():
         refused = False
         try:
             pprep.select_ref_pair(None, "deprotonate", bad_solv)
-        except cmanifest.CampaignError as exc:
+        except pmanifest.PotError as exc:
             refused = "no built-in pKa reference" in str(exc)
         check(f"non-aqueous/gas ({bad_solv!r}) without custom ref is refused", refused)
 
     # Non-aqueous WITH custom ref pair succeeds.
-    custom = cmanifest.Conditions(
+    custom = pmanifest.Conditions(
         solvent="dmso", ph=10.0,
         acid_ref="CC(=O)O", base_ref="CC(=O)[O-]", ref_pka=12.6)
     c_pair = pprep.select_ref_pair(custom, "deprotonate", "dmso")
@@ -255,7 +255,7 @@ def test_ref_pair_aqueous_nonaqueous_and_cache():
                         comment="energy: -14.550000")
         _prep_write_xyz(base_dir / "xtbopt.xyz", _prep_smiles_atoms("CC(=O)[O-]"),
                         comment="energy: -14.040000")
-        supplied_cond = cmanifest.Conditions(
+        supplied_cond = pmanifest.Conditions(
             solvent="dmso", ph=10.0,
             acid_ref=str(acid_dir), base_ref=str(base_dir), ref_pka=12.6)
         dmso_lookup = pprep.RefLookup(
