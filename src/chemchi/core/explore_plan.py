@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import bondset, chain, crestsearch, cresttoml
 from . import explore_records as exrecords
-from . import explore_route as exroute
+from . import explore_runtime as exruntime
 from . import explore_shared as exshared
 from . import explore_status as exstatus
 from . import explore_drivers as exdrivers
@@ -31,7 +31,7 @@ from .explore_optimise import SPECIES_TIMEOUT_S, optimise, partner_forms
 from . import consent
 from .candidates import Candidates, as_candidates
 from .explore_records import (Plan, Reference, as_plan, write_candidates)
-from .explore_session import (ExploreRequest, cores, environment,
+from .explore_runtime import (ExploreRequest, cores, environment,
                               plan_solvent)
 from .explore_shared import DEFAULT_CEILING, ExploreError
 from .explore_folder import ReactionFolder, write_on_stop
@@ -60,13 +60,13 @@ def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
 def _plan_arm(options: ExploreRequest, binaries: dict):
     """The arm a planning tier runs with: xtb and CREST named, and no ORCA,
     since no ORCA job is started."""
-    env = exroute.step_environment()
+    env = exruntime.step_environment()
     env["CHEMCHI_XTB"] = str(binaries["xtb"])
     if binaries.get("CREST") is not None:
         env["CHEMCHI_CREST"] = str(binaries["CREST"])
     _env_path, resolved = environment(options)
     env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
-    return exroute.Arm(None, env)
+    return exruntime.Arm(None, env)
 
 
 def route_binaries(options: ExploreRequest, crest: bool = True) -> dict:
@@ -95,14 +95,14 @@ def route_arm(options: ExploreRequest, binaries: dict):
     run. `XTBEXE` is resolved in `run`'s order -- the process, else the root's
     `.chemchi.env`, else the xtb binary -- so a project's wrapper reaches an
     ORCA job's xtb."""
-    env = exroute.step_environment()
+    env = exruntime.step_environment()
     env["CHEMCHI_ORCA"] = str(binaries["ORCA"])
     env["CHEMCHI_XTB"] = str(binaries["xtb"])
     if binaries.get("CREST") is not None:
         env["CHEMCHI_CREST"] = str(binaries["CREST"])
     _env_path, resolved = environment(options)
     env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
-    return exroute.Arm(None, env)
+    return exruntime.Arm(None, env)
 
 
 def drafts_for(arm: chain.ArmLike, tree: Path | str,
@@ -512,7 +512,7 @@ def _ceiling_line(ceiling: float | None, reference: Reference | None) -> str:
 
 
 def _write_member_xyz(path: Path, atoms, comment: str) -> None:
-    path.write_text(exroute.scan_xyz(atoms, comment))
+    path.write_text(exshared.scan_xyz(atoms, comment))
 
 
 def _optimise_member(binary, member: Path, charge: int, mult: int,  # noqa: PLR0913
@@ -650,7 +650,7 @@ class _PlanState:
     kept: list = field(default_factory=list)
     reference: Reference | None = None
     stopped: str | None = None
-    arm: exroute.Arm | None = None
+    arm: exruntime.Arm | None = None
     env: dict | None = None
     job_env: dict | None = None
     view: chain.View | None = None
@@ -684,7 +684,7 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int,
     interrupt stops them and ends the command through `KeyboardInterrupt`,
     so the caller sees 130."""
     state = _PlanState()
-    with exroute.interrupt_signals():
+    with exruntime.interrupt_signals():
         binaries = prepare(state)
         state.binaries = binaries
         state.arm = _plan_arm(options, binaries)
@@ -702,7 +702,7 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int,
             raise ExploreError(f"pot ts: {stop}") from None
         except exshared.TimedOut as stop:
             # The jobs this run started are stopped through `chemchi stop`.
-            exroute.stop_jobs(state.arm, folder, state.job_env or {},
+            exruntime.stop_jobs(state.arm, folder, state.job_env or {},
                               state.started)
             raise ExploreError(f"pot ts: {stop}") from None
         except exshared.Stopped as stop:
@@ -710,7 +710,7 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int,
             state.stopped = str(stop)
             ReactionFolder.open(folder, document).write_summary()
         except KeyboardInterrupt:
-            exroute.stop_jobs(state.arm, folder, state.job_env or {},
+            exruntime.stop_jobs(state.arm, folder, state.job_env or {},
                               state.started)
             write_on_stop(lambda: ReactionFolder.open(
                 folder, document).write_summary())
@@ -759,7 +759,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     driver_info: dict = {"value": None}
 
     def prepare(state):
-        reader_arm = exroute.Arm(None, exroute.step_environment())
+        reader_arm = exruntime.Arm(None, exruntime.step_environment())
         try:
             drafts = drafts_for(reader_arm, folder, document)
         except exshared.ExploreError as exc:
@@ -1069,7 +1069,7 @@ def _one_crest_pool(options: ExploreRequest, document: Candidates | dict, folder
     wrapper can stop them on a timeout or an interrupt."""
     document = as_candidates(document)
     one_plan = _OneCrestPlan(draft, document.solvent, cores)
-    preexisting = exroute.preexisting_jobs(folder)
+    preexisting = exruntime.preexisting_jobs(folder)
     old_plan = exrecords.read_plan(folder)
     (crest_steps, found_reports, found_records, pending,
      consents) = _plan_crest(options, one_plan, folder, view, preexisting,
@@ -1079,7 +1079,7 @@ def _one_crest_pool(options: ExploreRequest, document: Candidates | dict, folder
     for name, identity_digest in consents:
         crestsearch.write_consent(folder, name, identity_digest)
     if crest_steps:
-        failure = exroute.drive(arm, folder, job_env, view, crest_steps,
+        failure = exruntime.drive(arm, folder, job_env, view, crest_steps,
                                 preexisting, on_start=started.add,
                                 chunked={"crest/A"},
                                 on_chunk=_crest_progress)
@@ -1099,11 +1099,8 @@ def _one_crest_pool(options: ExploreRequest, document: Candidates | dict, folder
 def run_plan(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:
     """The plan tier, holding the folder's route record while it runs, so a
     second writing tier refuses during CREST and the docking too."""
-    exroute.write_route_pid(path.parent, kind="plan")
-    try:
+    with exruntime.folder_lock(path.parent, "plan"):
         return _plan_steps(options, document, path)
-    finally:
-        exroute.clear_route_pid(path.parent)
 
 
 def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
@@ -1149,7 +1146,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     driver_info: dict = {"value": None}
 
     def prepare(state):
-        reader_arm = exroute.Arm(None, exroute.step_environment())
+        reader_arm = exruntime.Arm(None, exruntime.step_environment())
         try:
             drafts = drafts_for(reader_arm, folder, document)
         except exshared.ExploreError as exc:
@@ -1196,7 +1193,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             raise ExploreError(
                 "pot ts: --crest-floor names no conformer search: "
                 "every flexible partner's pool is supplied")
-        preexisting = exroute.preexisting_jobs(folder)
+        preexisting = exruntime.preexisting_jobs(folder)
         (crest_steps, crest_reports, crest_records,
          crest_pending, crest_consents) = _plan_crest(
             options, plan, folder, view, preexisting, old_plan)
@@ -1208,7 +1205,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             crestsearch.write_consent(folder, name,
                                       identity_digest)
         if crest_steps:
-            failure = exroute.drive(arm, folder, job_env, view,
+            failure = exruntime.drive(arm, folder, job_env, view,
                                     crest_steps, preexisting,
                                     on_start=started.add,
                                     chunked={f"crest/{name}"
@@ -1356,7 +1353,7 @@ def _build_aligned(document, plan: chain.Plan, kept: list, sets: dict,  # noqa: 
         for first, second in pairs:
             tasks.append(explaligned.Task(candidate["rank"],
                                           candidate["changes"], first, second))
-    charge, mult = exroute.pair_charge_mult(arm, folder, document)
+    charge, mult = exruntime.pair_charge_mult(arm, folder, document)
     context = explaligned.BuildContext(
         folder=folder, xtb=xtb.path, env=env,
         solvent=document.solvent, charge=charge, mult=mult,

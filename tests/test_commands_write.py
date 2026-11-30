@@ -88,7 +88,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from chemchi.core import explore_route as exroute
+from chemchi.core import explore_shared as exshared
 from chemchi.core import explore_records
 
 def _docker_input_without_a_result(root):
@@ -2478,8 +2478,8 @@ def test_a_real_dock_log_reads_as_finished():
         job = root / "dock" / "a1-b1"
         job.mkdir(parents=True)
         atoms = bench_pair_at(2.0)
-        (job / "a.xyz").write_text(exroute.scan_xyz(atoms[:5], "0 1"))
-        (job / "b.xyz").write_text(exroute.scan_xyz(atoms[5:], "0 1"))
+        (job / "a.xyz").write_text(exshared.scan_xyz(atoms[:5], "0 1"))
+        (job / "b.xyz").write_text(exshared.scan_xyz(atoms[5:], "0 1"))
         (job / "job.xtb").write_text(
             "xtb dock a.xyz b.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
         (job / "job.out").write_text(
@@ -2489,7 +2489,7 @@ def test_a_real_dock_log_reads_as_finished():
             "          omp threads                :                    32\n\n"
             "normal termination of xtb\n")
         (job / "final_structures.xyz").write_text(
-            exroute.scan_xyz(atoms, "  -40.65502529078379"))
+            exshared.scan_xyz(atoms, "  -40.65502529078379"))
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "show", "dock/a1-b1"])
         status = ((doc or {}).get("job") or {}).get("status")

@@ -11,10 +11,11 @@ and plans the route; the TS search runs the planned work; the status prints
 the folder's counts, one row per Candidate.
 
 The work of each tier lives in the exploration's core: the plan in
-`core/explore_plan.py`, the route in `core/explore_route.py` and
-`core/explore_run.py`, and the folder's checks, status, species and the
-summary each writes in `core/explore_folder.py`. This module reads the flags,
-calls the tier and renders its report.
+`core/explore_plan.py`, the route in `core/explore_route.py`, the folder's
+lock and the request in `core/explore_runtime.py`, and the folder's checks,
+status, species and the summary each writes in `core/explore_folder.py`. This
+module reads the flags, calls the tier under the folder's lock and renders its
+report.
 """
 from __future__ import annotations
 
@@ -24,13 +25,12 @@ from pathlib import Path
 from ...core import chain
 from ...core import explore_plan as explantier
 from ...core import explore_route as exroute
-from ...core import explore_run as exrun
-from ...core import explore_session as exsession
+from ...core import explore_runtime as exruntime
 from ...core import explore_shared as exshared
 from ...core.candidates import Candidates, as_candidates
 from ...core.explore_drivers import SAME_DRIVERS
 from ...core.explore_folder import ReactionFolder, StatusReport, check_ready
-from ...core.explore_session import ExploreRequest
+from ...core.explore_runtime import ExploreRequest
 from ._shared import Answer, UsageError
 
 # A step's `pot status --json` has its own schema, apart from the outer one every
@@ -253,34 +253,31 @@ def run_step(flags: ExploreRequest) -> ExploreAnswer:
     report of where the folder stands."""
     chain.reset_children()
     try:
-        document = exsession.read_document(flags)
+        document = exruntime.read_document(flags)
         if flags.crest_floor is not None and flags.crest_floor < 1:
             raise UsageError("--crest-floor takes at least 1")
         path = Path(flags.folder) / "candidates.json"
         tier = ("ts" if flags.ts or flags.plan_only
                 else "species" if flags.species else "status")
         check_ready(flags.folder, tier)
-        owner = exroute.folder_owner(path.parent)
-        if not (flags.status or flags.species) and owner is not None:
-            raise UsageError(f"pot ts: {exroute.owner_text(owner)} is "
-                             f"running on {path.parent}; wait for it, or "
-                             "stop it, before running a tier that writes")
-        _refuse_search_flags(flags)
-        if flags.starts is not None:
-            exsession.record_starts(flags, document, path)
-        if flags.plan_only:
-            lines, extra = explantier.run_plan(flags, document, path)
-            return ExploreAnswer(document={"folder": str(Path(flags.folder)), "tier": "plan",
-                                           "candidates": len(document.candidates),
-                                           "ceiling": _ceiling_kj(document), **extra},
-                                 lines=lines)
         if flags.species:
             return _species_answer(Path(flags.folder), document)
         if flags.status:
             return _status_answer(Path(flags.folder), document, flags.all_rows)
-        lines, extra = exrun.run_ts(flags, document, path)
+        _refuse_search_flags(flags)
+        # The lock covers the `--starts` write too, so a second tier never
+        # rewrites candidates.json under a running one; the route takes the
+        # record over from this plan-kind hold when it starts.
+        with exruntime.folder_lock(path.parent, "plan"):
+            if flags.starts is not None:
+                exruntime.record_starts(flags, document, path)
+            if flags.plan_only:
+                lines, extra = explantier.run_plan(flags, document, path)
+                tier = "plan"
+            else:
+                lines, extra = exroute.run_ts(flags, document, path)
         return ExploreAnswer(document={"folder": str(Path(flags.folder)),
-                                       "tier": "ts",
+                                       "tier": tier,
                                        "candidates": len(document.candidates),
                                        "ceiling": _ceiling_kj(document), **extra},
                              lines=lines)

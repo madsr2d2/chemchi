@@ -42,6 +42,7 @@ from support.fixtures import (
 from chemchi.core import explore_grid
 from chemchi.core import explore_records as exrecords
 from chemchi.core import explore_route as exroute
+from chemchi.core import explore_runtime as exruntime
 from chemchi.core import explore_shared as exshared
 from chemchi.core import explore_status as exstatus
 from chemchi.core.geometry import COVALENT_RADII
@@ -565,7 +566,7 @@ def test_failed_optts_attempts_cap_at_two_while_irc_step_asides_keep_going():
                 os.environ["CHEMCHI_TEST_FAIL"] = saved
         grid_folder = folder / "scans" / name
         record = json.loads((grid_folder / "grid.json").read_text())
-        attempts = len(exroute.attempt_indices(grid_folder)) + 1
+        attempts = len(exrecords.attempt_indices(grid_folder)) + 1
         check("three guesses ran only two failed OptTS attempts and noted the cap",
               code == 0 and len(record["guesses"]) == 3 and attempts == 2
               and "2 failed OptTS attempts; skipping remaining guesses" in (out + err),
@@ -2100,7 +2101,7 @@ def test_a_failed_grid_reads_job_failed_while_the_route_lives():
         gone = exstatus.read_status(folder, document)["candidates"][0]["stage"]
         # This process stands in for a live route: the died grid's stage
         # must not wait on the route's owner.
-        exroute.write_route_pid(folder)
+        exruntime.write_route_pid(folder)
         alive = exstatus.read_status(folder, document)["candidates"][0]["stage"]
         print("failed:", record.get("failed"), "| no route:", gone, "| route alive:", alive)
         check("no route: the failed grid reads job failed (control)",

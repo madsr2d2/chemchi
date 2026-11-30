@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import threading
 from dataclasses import dataclass
 from typing import Callable, Iterable, Iterator
@@ -324,3 +325,21 @@ REFERENCE_LEVEL = "GFN2-xTB"
 FAILURE_MARKERS = ("ORCA finished by error termination",
                     "ORCA TERMINATED ABNORMALLY",
                     "aborting the run", "abnormal termination of xtb")
+
+
+def scan_xyz(atoms: list, comment: str) -> str:
+    """One XYZ frame of `atoms`, with `comment` on its second line."""
+    return (f"{len(atoms)}\n{comment}\n"
+            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                      for element, x, y, z in atoms))
+
+
+def comment_energy(comment: str) -> float | None:
+    """The energy an XYZ comment line carries: an `energy:` field when it
+    has one, else its first decimal number, else None."""
+    match = re.search(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
+                      comment)
+    if match is not None:
+        return float(match.group(1))
+    match = re.search(r"[-+]?\d+\.\d+", comment)
+    return float(match.group(0)) if match else None

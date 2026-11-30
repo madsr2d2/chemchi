@@ -2229,7 +2229,7 @@ import subprocess
 import tempfile
 import textwrap
 from support.runner import HERE
-from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_species as exspecies
+from chemchi.core import explore_records as exrecords, explore_species as exspecies
 from chemchi.core import explore_shared as exshared
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
@@ -3923,7 +3923,7 @@ def _route_end(tree, scan, side, atoms, energy=-20.0):
 
     path = tree / "scans" / scan / "irc" / f"end{side}.xyz"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(exroute.scan_xyz(atoms, f"energy: {energy:.10f}"))
+    path.write_text(exshared.scan_xyz(atoms, f"energy: {energy:.10f}"))
     return path
 
 
@@ -3935,7 +3935,7 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: P
     _route_end(tree, scan, "B", pc)
     for side, atoms in (("F", rc), ("B", pc)):
         (tree / "scans" / scan / "irc" / f"min{side}.xtbopt.xyz").write_text(
-            exroute.scan_xyz(atoms, "energy: -20.0 gnorm: 0.001"))
+            exshared.scan_xyz(atoms, "energy: -20.0 gnorm: 0.001"))
     reaction = exspecies.reaction_between(
         [atom[0] for atom in rc], bonds(rc), bonds(pc))
     record = {

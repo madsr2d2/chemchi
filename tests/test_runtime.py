@@ -117,7 +117,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from chemchi.core import explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from chemchi.core import explore_shared as exshared, explore_status as exstatus
+from chemchi.core import explore_runtime as exruntime
 
 def _start_route(root, folder, standins, xtb, env):
     return subprocess.Popen(
@@ -2829,10 +2830,10 @@ def test_a_stopped_job_reads_as_chemchi_stop_leaves_it():
                     "run", name, "--orca", str(standins["orca"]),
                     "--settle", "0.5", "--local", "--no-focus"])
                 assert code == 0, (out, err)
-            arm = exroute.Arm(None, exroute.step_environment())
+            arm = exruntime.Arm(None, exruntime.step_environment())
             run_env = arm.check_env(root)
             # The run's own stop, and the stop command a person gives.
-            exroute.stop_jobs(arm, root, run_env, ["one"])
+            exruntime.stop_jobs(arm, root, run_env, ["one"])
             run_chemchi(["--root", str(root), "--liveness", "process",
                       "--no-cache", "stop", "two"])
             for mode in ("auto", "process", "mtime"):
@@ -3060,7 +3061,7 @@ def test_one_function_says_how_a_job_ended():
             "abnormal termination of xtb\n")
         standins = bench_arm_standins(root)
         with _explore_chain_env(root, folder, prepared):
-            arm = exroute.Arm(None, exroute.step_environment())
+            arm = exruntime.Arm(None, exruntime.step_environment())
             view = chain.View(chain.Reader(arm, folder))
             ends = {name: chain.job_end(view, f"c1/ec-1/{name}")
                     for name in (*cases, "target", "absent")}
@@ -3849,7 +3850,7 @@ def test_run_wait_stop_and_derive_are_processes_and_a_read_is_not():
                         f'echo "$@" >> {str(log)!r}\n'
                         "exit 0\n")
         shim.chmod(0o755)
-        arm = exroute.Arm(bin_dir, child_environment())
+        arm = exruntime.Arm(bin_dir, child_environment())
         env = arm.check_env(tree)
         steps = [chain.Run("job"), chain.Wait("job", "10"), chain.Stop("job"),
                  chain.DeriveCrest("A", None, 1)]
@@ -3899,10 +3900,10 @@ def test_the_chains_stop_is_a_process_and_ends_the_stand_in_orca():
                         f'echo "$$ $@" >> {str(log)!r}\n'
                         f'exec {sys.executable} -P -m chemchi "$@"\n')
         shim.chmod(0o755)
-        environment = {**exroute.step_environment(),
+        environment = {**exruntime.step_environment(),
                        "CHEMCHI_ORCA": str(standins["orca"]),
                        "CHEMCHI_TEST_SLEEP": "30"}
-        arm = exroute.Arm(bin_dir, environment)
+        arm = exruntime.Arm(bin_dir, environment)
         env = arm.check_env(tree)
         pid = None
         try:

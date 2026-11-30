@@ -99,7 +99,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from chemchi.core import explore_records as exrecords, explore_shared as exshared, explore_status as exstatus
+from chemchi.core import explore_runtime as exruntime
 from chemchi.core import explore_records
 
 def _cumulative_docker_job(root):
@@ -2701,7 +2702,7 @@ def test_a_one_molecule_plan_catches_a_stopped_crest_step():
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
         standins = bench_arm_standins(root)
-        with mock.patch.object(exroute, "drive",
+        with mock.patch.object(exruntime, "drive",
                                side_effect=exshared.Stopped("crest/A: stopped")):
             code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(standins["crest"]),
@@ -3479,7 +3480,7 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
         killed = folder / "scans" / "s2" / "ts-active"
         killed.mkdir(parents=True)
         (killed / "job.out").write_text("partial output\n")
-        exroute.write_route_stopped(folder)
+        exruntime.write_route_stopped(folder)
         before = (exstatus._guess_state(folder, "s1"),
                   exstatus._guess_state(folder, "s2"))
         standins = bench_arm_standins(root)
@@ -3499,7 +3500,7 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
             deadline = time.time() + 60
             while time.time() < deadline and not (root / "docking").exists():
                 time.sleep(0.2)
-            owner = exroute.route_owner(folder)
+            owner = exruntime.route_owner(folder)
             during = (exstatus._guess_state(folder, "s1"),
                       exstatus._guess_state(folder, "s2"))
             print(f"  before plan: {before}; owner during plan: {owner}; "

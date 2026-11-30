@@ -281,6 +281,7 @@ import subprocess
 import sys
 import tempfile
 from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_status as exstatus
+from chemchi.core import explore_runtime as exruntime
 from chemchi.core import explore_shared as exshared
 from chemchi.core.units import EH_TO_KJ_PER_MOL
 
@@ -450,7 +451,7 @@ def _a_second_tier_leaves_the_folder(tier, *flags):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, _plan, standins, xtb = _one_candidate(root)
-        exroute.write_route_pid(folder)
+        exruntime.write_route_pid(folder)
         before = snapshot(folder)
         code, out, err = explore_route(root, folder, tier, *flags,
                                   "--orca", str(standins["orca"]),
@@ -458,7 +459,7 @@ def _a_second_tier_leaves_the_folder(tier, *flags):
                                   "--crest", str(standins["crest"]),
                                   "--cores", "1")
         after = snapshot(folder)
-        exroute.clear_route_pid(folder)
+        exruntime.clear_route_pid(folder)
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     return code, out + err, changed
 
@@ -3813,7 +3814,7 @@ def test_explore_reference_not_ready_says_why():
             {"label": "A", "job": "partners/A", "smiles": "OCc1ccccc1"},
             {"label": "B", "job": "partners/B", "smiles": "C"}],
             "solvent": None}
-        arm = exroute.Arm(None, exroute.step_environment())
+        arm = exruntime.Arm(None, exruntime.step_environment())
         env = arm.check_env(folder)
         try:
             _make_reference(arm, folder, document,
@@ -5083,7 +5084,7 @@ def test_a_second_ts_leaves_the_first_routes_record():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, _plan, standins, xtb = _one_candidate(root)
-        exroute.write_route_pid(folder)   # this process stands in for a live route
+        exruntime.write_route_pid(folder)   # this process stands in for a live route
         before = (folder / "route.pid").read_text()
         code, out, err = explore_route(root, folder, "--ts",
                                   "--orca", str(standins["orca"]),
@@ -5097,7 +5098,7 @@ def test_a_second_ts_leaves_the_first_routes_record():
               (folder / "route.pid").read_text() == before
               and not (folder / "route.stopped").exists(),
               (folder / "route.pid").read_text())
-        exroute.clear_route_pid(folder)
+        exruntime.clear_route_pid(folder)
 
 
 def test_a_stop_marker_beats_a_fresh_file_under_mtime():
@@ -5160,7 +5161,7 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
             (folder / "scans" / name / "full" / "job.inp").write_text(
                 "! OptTS\n")
         document = json.loads((folder / "candidates.json").read_text())
-        exroute.write_route_pid(folder)
+        exruntime.write_route_pid(folder)
         alive = exstatus.read_status(folder, document)["candidates"][0]
         (folder / "route.pid").unlink()
         gone = exstatus.read_status(folder, document)["candidates"][0]

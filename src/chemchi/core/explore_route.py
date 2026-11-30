@@ -1,18 +1,15 @@
-"""The exploration's route: the inputs a scan, a TS and an IRC job
-need, and the route runner.
+"""The exploration's route: the inputs a scan, a TS and an IRC job need,
+the route runner, and `run_ts`, the TS tier that plans first when it must,
+runs the route and rewrites `explore.md` when it ends.
 """
 from __future__ import annotations
 
-import contextlib
-import dataclasses
 import json
 import math
-import os
 import re
 import shutil
-import signal
-import socket
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -20,132 +17,39 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import candidates, chain, liveness, orca_input, runner
+from . import chain, orca_input
 from .geometry import bonds, read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
+from . import explore_records as exrecords
 from . import explore_shared as shared
-from .explore_shared import (CoreBudget, ExploreError, Failure, INTERRUPTED,
-                             ROUTE_PID, ROUTE_STOPPED, Refused, Stopped,
-                             TIMEOUT, TimedOut, USAGE, child_env,
-                             end_matches_reference_energy, stage_resources)
+from .explore_shared import (CoreBudget, ExploreError, INTERRUPTED,
+                             PLAN_SCHEMA, USAGE, child_env, comment_energy,
+                             end_matches_reference_energy, scan_xyz,
+                             stage_resources)
 from . import explore_aligned as explaligned
 from . import explore_grid
+from .explore_folder import ReactionFolder, write_on_stop
+from .explore_plan import route_arm, route_binaries, run_plan
 from .explore_pools import source_poses
 from .explore_quality import irc_short
 from .candidates import Candidates, as_candidates
-from .explore_records import (Answer, Pass, Plan, Reference, same_saddle, as_plan,
-                              kept_sets, partner_jobs,
-                              read_reference, read_saddles, route_grid_entries, saddle_path,
-                              write_answer, write_pass, write_saddle)
+from .explore_records import (ATTEMPT_PARTS, Answer, Pass, Plan, Reference,
+                              as_plan, attempt_indices, has_standard_attempt,
+                              kept_sets, read_reference,
+                              read_saddles, route_grid_entries, same_saddle,
+                              saddle_path, write_answer, write_pass,
+                              write_saddle)
+from .explore_runtime import (Arm, ExploreRequest, clear_route_stopped, cores,
+                              folder_lock, normal_termination, pair_charge_mult,
+                              signal_handlers, stop_jobs, write_route_stopped)
 from .explore_species import (graph_mapping, reactant_species,
                               reaction_between, record_reaction, same_species)
 
-def route_pid_path(tree: Path | str) -> Path:
-    return Path(tree) / ROUTE_PID
 
-def route_stopped_path(tree: Path | str) -> Path:
-    return Path(tree) / ROUTE_STOPPED
-
-def write_route_pid(tree: Path | str, kind: str = "route") -> None:
-    """Record this process as the owner of the folder's jobs, before it
-    starts any of them. `kind` is `route` for the TS tier and
-    `plan` for the plan tier: both hold the folder against a second writing
-    tier, but only a route runs scans and guesses, so only its
-    record speaks for them in a status read."""
-    pid = os.getpid()
-    route_pid_path(tree).write_text(
-        f"{pid} {socket.gethostname()} {runner.start_ticks(pid) or 0} {kind}\n")
-
-def clear_route_pid(tree: Path | str) -> None:
-    """Remove the route record, only when it is this process's: a second
-    `pot ts` on the folder must not erase the first's."""
-    try:
-        fields = route_pid_path(tree).read_text().split()
-    except OSError:
-        return
-    if fields and fields[0] != str(os.getpid()):
-        return
-    try:
-        route_pid_path(tree).unlink()
-    except OSError:
-        pass
-
-def clear_route_stopped(tree: Path | str) -> None:
-    try:
-        route_stopped_path(tree).unlink()
-    except OSError:
-        pass
-
-def write_route_stopped(tree: Path | str) -> None:
-    route_stopped_path(tree).write_text("stopped\n")
-
-def folder_owner(tree: Path | str) -> str | None:
-    """The kind of writing tier holding the folder: `plan` or `route` while
-    its record names a live process, else None. A refusal names the tier it
-    found, so a second tier is told what is running."""
-    if route_owner(tree, plans=True) != "running":
-        return None
-    try:
-        fields = route_pid_path(tree).read_text().split()
-    except OSError:
-        return None
-    return fields[3] if len(fields) > 3 else "route"
-
-
-def owner_text(owner: str) -> str:
-    """How a refusal names the writing tier `folder_owner` found: a `pot ts`
-    that is still planning, or one that runs the route."""
-    return "another pot ts (planning)" if owner == "plan" else "another pot ts"
-
-
-def route_owner(tree: Path | str, plans: bool = False) -> str | None:  # noqa: C901
-    """The route that owns the folder's jobs: `running` while the pid it
-    wrote is alive, `stopped` when it left its stop marker, `failed` when it
-    wrote a pid and that process is gone without a stop, and None when no
-    route record exists. Reads a live process and no output.
-
-    A live plan's record isn't a route: unless `plans`, it reads as though
-    the record were absent, so a stopped route's jobs still read `stopped`
-    while a later plan docks."""
-    tree = Path(tree)
-    try:
-        fields = route_pid_path(tree).read_text().split()
-    except OSError:
-        fields = []
-    if fields:
-        try:
-            pid = int(fields[0])
-        except ValueError:
-            pid = None
-        if pid is not None:
-            host = fields[1] if len(fields) > 1 else None
-            ticks = 0
-            if len(fields) > 2:
-                try:
-                    ticks = int(fields[2])
-                except ValueError:
-                    ticks = 0
-            same_host = host is None or host == socket.gethostname()
-            if same_host and runner.alive(pid) \
-                    and (not ticks or runner.start_ticks(pid) == ticks):
-                if plans or (fields[3] if len(fields) > 3 else "route") != "plan":
-                    return "running"
-                return "stopped" if route_stopped_path(tree).is_file() else None
-        if route_stopped_path(tree).is_file():
-            return "stopped"
-        return "failed"
-    if route_stopped_path(tree).is_file():
-        return "stopped"
-    return None
-
-def route_scan_paths(tree: Path | str, grid: dict) -> Path:
+def _route_scan_paths(tree: Path | str, grid: dict) -> Path:
     return Path(tree) / "scans" / (grid.get("folder") or grid["name"])
 
-# The folders one attempt writes, moved together under `attempt-<n>/` when
-# that attempt fails, or its saddle shows no change, and a later guess runs.
-ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged",
-                 "irc", "irc-short")
 
 # The route's IRC stops after IRC_MAX_ITER steps each way: its verdict is
 # the xtb minimisation of its ends, and over 678 route IRCs the frame after
@@ -181,7 +85,7 @@ UNCONVERGED = "full-unconverged"
 # more here, its donor-H end at the start's H...acceptor distance (ADR 0069).
 LONG_DONOR = "long-donor"
 
-# What a verified saddle is to the route (`RouteRun._saddle_reading`), and the
+# What a verified saddle is to the route (`_RouteRun._saddle_reading`), and the
 # note that says why one that is no find did not end its grid.
 FIND = "find"
 NO_CHANGE = "no change"
@@ -189,34 +93,6 @@ ION_PAIR = "ion pair"
 UNCHANGED_WHY = "shows no change"
 ION_PAIR_WHY = "has an ion-pair end in a run with no solvent"
 
-
-def attempt_indices(folder: Path | str) -> list[int]:
-    """The attempt folders a grid has already moved, in order."""
-    found = []
-    for path in Path(folder).glob("attempt-*"):
-        suffix = path.name[len("attempt-"):]
-        if path.is_dir() and suffix.isdigit():
-            found.append(int(suffix))
-    return sorted(found)
-
-
-def has_standard_attempt(folder: Path | str) -> bool:
-    """Whether the grid's standard folders hold its latest attempt."""
-    folder = Path(folder)
-    return ((folder / "pass.json").is_file()
-            or any((folder / part).is_dir() for part in ATTEMPT_PARTS))
-
-
-def attempt_count(folder: Path | str) -> int:
-    """How many attempts a grid has run: the moved ones plus the one whose
-    folders still stand in the standard places."""
-    moved = attempt_indices(folder)
-    return (moved[-1] if moved else 0) + (1 if has_standard_attempt(folder) else 0)
-
-def scan_xyz(atoms: list, comment: str) -> str:
-    return (f"{len(atoms)}\n{comment}\n"
-            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
-                      for element, x, y, z in atoms))
 
 def axis_scan_input(axis: dict, atoms: list, points: int,
                      held: list | None = None) -> str:
@@ -248,7 +124,7 @@ def axis_scan_input(axis: dict, atoms: list, points: int,
     lines.append("$end")
     return "\n".join(lines) + "\n"
 
-def held_pairs(axis: dict, frame: list | None) -> list:
+def _held_pairs(axis: dict, frame: list | None) -> list:
     """The pairs of `axis` a scan along the other axis holds: at their
     distance in `frame`, or `auto` (the scan's own start) with no frame."""
     return [{"atoms": pair,
@@ -256,7 +132,7 @@ def held_pairs(axis: dict, frame: list | None) -> list:
              else math.dist(frame[pair[0]][1:], frame[pair[1]][1:])}
             for pair in explore_grid.axis_pairs(axis)]
 
-def scan_command(xtb: Path, solvent: str | None, charge: int, mult: int) -> list:
+def _scan_command(xtb: Path, solvent: str | None, charge: int, mult: int) -> list:
     """The command a grid's axis runs: xtb on the pose with its own input."""
     command = [str(xtb), "pose.xyz", "--opt", "--input", "scan.inp", "--gfn2"]
     if solvent:
@@ -274,7 +150,7 @@ def read_scan_profile(path: Path | str) -> list:
             found.append((float(match.group(1)), atoms))
     return found
 
-def scan_barrier_kj(profile_energy: float | None,
+def _scan_barrier_kj(profile_energy: float | None,
                     reference: Reference | None) -> float | None:
     """A guess frame's barrier against `reference.json`, in kJ/mol, or None
     when the scan has no peak or no reference measures it."""
@@ -305,7 +181,7 @@ def _failed_attempts(folder: Path, since: int = 1) -> int:
     return count
 
 
-def ts_input(solvent: str | None, charge: int, mult: int, guess: str,  # noqa: PLR0913
+def _ts_input(solvent: str | None, charge: int, mult: int, guess: str,  # noqa: PLR0913
              threads: int, max_iter: int = FULL_MAX_ITER,
              recalc: int | None = FULL_RECALC_HESS) -> str:
     """The pinned full OptTS input: `%pal` only for a job above one thread,
@@ -323,7 +199,7 @@ def ts_input(solvent: str | None, charge: int, mult: int, guess: str,  # noqa: P
     lines.append(f"* xyzfile {charge} {mult} {guess}")
     return "\n".join(lines) + "\n"
 
-def irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: PLR0913
+def _irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: PLR0913
               geometry: str, threads: int, tight: bool = False) -> str:
     """The pinned IRC input: IRC_MAX_ITER steps both ways, the full OptTS's
     Hessian and a 0.1 initial displacement. `tight` is the short IRC's retry:
@@ -347,7 +223,7 @@ def irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: P
     lines.append(f"* xyzfile {charge} {mult} {geometry}")
     return "\n".join(lines) + "\n"
 
-def end_command(xtb: Path, side: str, solvent: str | None, charge: int,
+def _end_command(xtb: Path, side: str, solvent: str | None, charge: int,
                 mult: int) -> list:
     """One IRC end's xtb minimisation, read back from `min<side>.xtbopt.xyz`."""
     command = [str(xtb), f"end{side}.xyz", "--opt", "tight", "--gfn2"]
@@ -356,15 +232,7 @@ def end_command(xtb: Path, side: str, solvent: str | None, charge: int,
     return command + ["--chrg", str(charge), "--uhf", str(mult - 1),
                       "--cycles", "500", "--namespace", f"min{side}"]
 
-def comment_energy(comment: str) -> float | None:
-    match = re.search(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
-                      comment)
-    if match is not None:
-        return float(match.group(1))
-    match = re.search(r"[-+]?\d+\.\d+", comment)
-    return float(match.group(0)) if match else None
-
-def read_end(path: Path | str) -> dict | None:
+def _read_end(path: Path | str) -> dict | None:
     """A minimised IRC end: its energy, elements and bond graph, read from
     the geometry xtb wrote. None when the file cannot be read or has no
     energy in its comment."""
@@ -420,7 +288,7 @@ def _job_converged(view, job: str) -> bool:
     return bool((shown.get("job") or {}).get("opt_converged"))
 
 @dataclass(frozen=True)
-class Begin:
+class _Begin:
     """The geometry a grid scans from and the label its first frame carries."""
     atoms: tuple
     label: str
@@ -456,33 +324,7 @@ class RouteInputs:
     no_early_stop: bool = False
 
 
-@contextlib.contextmanager
-def signal_handlers(handler: signal.Handlers | Callable[..., object] | None):
-    """Install `handler` for SIGTERM and SIGINT for the block, restoring
-    whatever was there before on every exit path."""
-    previous = previous_int = None
-    try:
-        previous = signal.signal(signal.SIGTERM, handler)
-    except (ValueError, AttributeError):
-        pass
-    try:
-        previous_int = signal.signal(signal.SIGINT, handler)
-    except (ValueError, AttributeError):
-        pass
-    try:
-        yield
-    finally:
-        for number, saved in ((signal.SIGTERM, previous),
-                              (signal.SIGINT, previous_int)):
-            if saved is None:
-                continue
-            try:
-                signal.signal(number, saved)
-            except (ValueError, AttributeError):
-                pass
-
-
-class RouteRun:
+class _RouteRun:
     """One route's run: the locks, the stop event, the children it started,
     the timings and the notes are state on this object, and each step of the
     route is a method that reads it.
@@ -546,9 +388,9 @@ class RouteRun:
 
     # -- the phases -------------------------------------------------------
     def run(self) -> dict:
-        with signal_handlers(self.interrupt):
+        with signal_handlers(self.interrupt), \
+                folder_lock(self.tree, "route"):
             clear_route_stopped(self.tree)
-            write_route_pid(self.tree)
             try:
                 self._prepare()
                 groups = self._driver_groups()
@@ -592,7 +434,7 @@ class RouteRun:
         """Whether an extra start (start 1+) of a Candidate runs after start 0.
         Runs when start 0 found a guess under the cutoff, when start 0 failed
         (fallback), or when the extra start already ran in an earlier call."""
-        extra_folder = route_scan_paths(self.tree, extra)
+        extra_folder = _route_scan_paths(self.tree, extra)
         if ((extra_folder / "grid.json").is_file()
                 or (extra_folder / "scan").exists()):
             return True
@@ -750,12 +592,12 @@ class RouteRun:
         source = (self.plan.pool or {}).get("source")
         if isinstance(source, str):
             for pose in source_poses(self.tree, source):
-                found[explore_grid.pose_start(pose.index)] = Begin(
+                found[explore_grid.pose_start(pose.index)] = _Begin(
                     pose.atoms, pose.label)
         for entry in self.plan.aligned or []:
             atoms = explaligned.read_start_atoms(self.tree, entry["name"])
             if atoms is not None:
-                found[entry["name"]] = Begin(atoms, entry["name"])
+                found[entry["name"]] = _Begin(atoms, entry["name"])
         return found
 
     def _configure_scan_pool(self, entries: list) -> int:
@@ -813,7 +655,7 @@ class RouteRun:
             guesses = self.guesses.get(name) or []
             if not self._stageable(name, guesses):
                 continue
-            folder = route_scan_paths(self.tree, self._entry(name))
+            folder = _route_scan_paths(self.tree, self._entry(name))
             if (folder / "pass.json").is_file():
                 try:
                     held = json.loads((folder / "pass.json").read_text())
@@ -835,7 +677,7 @@ class RouteRun:
         if not pending:
             return
         self._check_preserved_budget([
-            route_scan_paths(self.tree, self._entry(name)) / "full" / "job.inp"
+            _route_scan_paths(self.tree, self._entry(name)) / "full" / "job.inp"
             for name in pending])
         workers_n, stage_threads = stage_resources(len(pending), self.cores)
         budget = CoreBudget(self.cores)
@@ -850,7 +692,7 @@ class RouteRun:
         if not pending:
             return
         self._check_preserved_budget([
-            route_scan_paths(self.tree, self._entry(rec.scan)) / "irc" / "job.inp"
+            _route_scan_paths(self.tree, self._entry(rec.scan)) / "irc" / "job.inp"
             for rec in pending if rec.scan is not None])
         workers_n, stage_threads = stage_resources(len(pending), self.cores)
         budget = CoreBudget(self.cores)
@@ -871,7 +713,7 @@ class RouteRun:
                 return
             for record in self.passes:
                 if record.scan in names:
-                    self._move_attempt(route_scan_paths(
+                    self._move_attempt(_route_scan_paths(
                         self.tree, self._entry(record.scan)), record.attempt)
                     why = (UNCHANGED_WHY if names[record.scan] == NO_CHANGE
                            else ION_PAIR_WHY)
@@ -950,7 +792,7 @@ class RouteRun:
         grid = self._entry(name)
         if self._long_donor_axes(grid) is None:
             return False
-        if (route_scan_paths(self.tree, grid) / LONG_DONOR).is_dir():
+        if (_route_scan_paths(self.tree, grid) / LONG_DONOR).is_dir():
             return True  # a rescan an earlier run started resumes
         guesses = self.guesses.get(name) or []
         if (not guesses or guesses[0].get("barrier") is None
@@ -970,7 +812,7 @@ class RouteRun:
         axes = self._long_donor_axes(grid)
         if pose is None or axes is None:
             return False
-        folder = route_scan_paths(self.tree, grid) / LONG_DONOR
+        folder = _route_scan_paths(self.tree, grid) / LONG_DONOR
         if not folder.is_dir():
             self.notes.append(
                 f"{name}: no Found saddle, so the grid scans again in "
@@ -990,7 +832,7 @@ class RouteRun:
         """Move the grid's own last attempt aside, so the long-donor guesses
         run as its next attempts; a long-donor attempt already standing
         stays."""
-        folder = route_scan_paths(self.tree, self._entry(name))
+        folder = _route_scan_paths(self.tree, self._entry(name))
         own = [guess for guess in self.guesses[name]
                if guess.get("base") != folder / LONG_DONOR
                and not guess.get("above_ceiling")]
@@ -1045,7 +887,7 @@ class RouteRun:
         if not (folder / "scan.inp").is_file():
             (folder / "scan.inp").write_text(
                 axis_scan_input(axis, atoms, points, held))
-        command = scan_command(self.binaries["xtb"],
+        command = _scan_command(self.binaries["xtb"],
                                self.plan.solvent or None,
                                self.charge, self.mult)
         (folder / "job.xtb").write_text(" ".join(command) + "\n")
@@ -1094,7 +936,7 @@ class RouteRun:
     def run_grid(self, entry: dict) -> None:
         grid = entry
         name = entry["folder"]
-        folder = route_scan_paths(self.tree, grid)
+        folder = _route_scan_paths(self.tree, grid)
         folder.mkdir(parents=True, exist_ok=True)
         self._write_grid_answer(grid, folder)
         if self.stop.is_set():
@@ -1133,12 +975,12 @@ class RouteRun:
                   else cutoff + explore_grid.E_STOP_MARGIN)
 
         def above(energy):
-            barrier = scan_barrier_kj(energy, self.reference)
+            barrier = _scan_barrier_kj(energy, self.reference)
             return (e_stop is not None and barrier is not None
                     and barrier > e_stop)
 
         outer, inner = axes[0], (axes[1] if len(axes) > 1 else None)
-        held_inner = (None if inner is None else held_pairs(inner, None))
+        held_inner = (None if inner is None else _held_pairs(inner, None))
         outer_profile, failure = self._run_axis(
             folder, outer, pose.atoms, outer["points"], held_inner,
             pose.label)
@@ -1212,7 +1054,7 @@ class RouteRun:
             return None
 
         def check(energy: float) -> bool:
-            barrier = scan_barrier_kj(energy, self.reference)
+            barrier = _scan_barrier_kj(energy, self.reference)
             return bool(barrier is not None and barrier > cutoff)
 
         return check
@@ -1222,7 +1064,7 @@ class RouteRun:
         recorded = []
         for guess in found:
             row, column = guess["point"]
-            barrier = scan_barrier_kj(guess["energy"], self.reference)
+            barrier = _scan_barrier_kj(guess["energy"], self.reference)
             recorded.append({
                 "point": guess["point"], "path": guess["path"],
                 "energy": guess["energy"], "atoms": geometries[row][column],
@@ -1331,7 +1173,7 @@ class RouteRun:
                         return
                     frame = (outer_profile[index][1]
                              if index < len(outer_profile) else ctx["pose"].atoms)
-                    held = held_pairs(ctx["outer"], frame)
+                    held = _held_pairs(ctx["outer"], frame)
                     future = pool.submit(
                         self._run_axis, folder / f"{prefix}-{index}", inner,
                         frame, points, held, f"{prefix} {index}")
@@ -1383,7 +1225,7 @@ class RouteRun:
         if self.stop.is_set():
             return
         grid = self._entry(name)
-        folder = route_scan_paths(self.tree, grid)
+        folder = _route_scan_paths(self.tree, grid)
         guesses = self.guesses.get(name) or []
         if not self._stageable(name, guesses):
             return
@@ -1513,7 +1355,7 @@ class RouteRun:
             (full / "guess.xyz").write_text(scan_xyz(guess, "the grid's guess"))
         job_inp = full / "job.inp"
         if not job_inp.is_file():
-            job_inp.write_text(ts_input(
+            job_inp.write_text(_ts_input(
                 solvent, self.charge, self.mult, "guess.xyz", stage_threads,
                 FULL_MAX_ITER, FULL_RECALC_HESS))
         job_threads = _preserved_threads(job_inp) or stage_threads
@@ -1569,7 +1411,7 @@ class RouteRun:
             json.dumps({"attempt": attempt}) + "\n")
         (full / "guess.xyz").write_text(scan_xyz(
             restart, "the unconverged full OptTS's lowest-gradient geometry"))
-        (full / "job.inp").write_text(ts_input(
+        (full / "job.inp").write_text(_ts_input(
             self.plan.solvent or None, self.charge, self.mult, "guess.xyz",
             stage_threads, RETRY_MAX_ITER, RETRY_RECALC_HESS))
         self.notes.append(f"{name}: the full OptTS did not converge, so it "
@@ -1623,7 +1465,7 @@ class RouteRun:
             if into is None:
                 continue
             scan = self._entry(name)
-            path = route_scan_paths(self.tree, scan) / "pass.json"
+            path = _route_scan_paths(self.tree, scan) / "pass.json"
             try:
                 record = json.loads(path.read_text())
             except (OSError, ValueError):
@@ -1635,7 +1477,7 @@ class RouteRun:
         # A pass kept now whose saddle stepped aside since an earlier merge
         # no longer names it.
         for record in kept:
-            path = route_scan_paths(self.tree, self._entry(record.scan)) / "pass.json"
+            path = _route_scan_paths(self.tree, self._entry(record.scan)) / "pass.json"
             try:
                 held = json.loads(path.read_text())
             except (OSError, ValueError):
@@ -1685,7 +1527,7 @@ class RouteRun:
                          tight: bool = False) -> None:
         irc.mkdir(parents=True, exist_ok=True)
         if not (irc / "job.inp").is_file():
-            (irc / "job.inp").write_text(irc_input(
+            (irc / "job.inp").write_text(_irc_input(
                 solvent, self.charge, self.mult, "../full/job.hess",
                 "../full/ts.xyz", threads, tight=tight))
 
@@ -1699,7 +1541,7 @@ class RouteRun:
         scan = self._entry(name)
         if self._already_verified(scan):
             return
-        folder = route_scan_paths(self.tree, scan)
+        folder = _route_scan_paths(self.tree, scan)
         solvent = self.plan.solvent or None
         irc = folder / "irc"
         # A run cut between the short IRC's step-aside and its retry's
@@ -1773,14 +1615,14 @@ class RouteRun:
         ends = {}
         end_env = child_env(self.env, threads)
         for side in ("F", "B"):
-            atoms = irc_end(irc, side)
+            atoms = _irc_end(irc, side)
             if atoms is None:
                 self.notes.append(f"{name} irc: no {side} end")
                 return None
             (irc / f"end{side}.xyz").write_text(scan_xyz(atoms, f"IRC {side} end"))
             product = irc / f"min{side}.xtbopt.xyz"
             if not product.is_file():
-                command = end_command(self.binaries["xtb"], side, solvent,
+                command = _end_command(self.binaries["xtb"], side, solvent,
                                       self.charge, self.mult)
                 with budget.reserve(threads):
                     start = time.time()
@@ -1790,7 +1632,7 @@ class RouteRun:
                     except OSError as exc:
                         (irc / f"min{side}.out").write_text(str(exc) + "\n")
                     self.timing("end", name, start, time.time())
-            ends[side] = read_end(product)
+            ends[side] = _read_end(product)
             if ends[side] is None:
                 self.notes.append(f"{name} irc: the {side} end was not minimised")
                 return None
@@ -1893,7 +1735,6 @@ class RouteRun:
             with self.started_lock:
                 jobs = sorted(self.started_jobs)
             stop_jobs(self.arm, self.tree, self.env, jobs)
-        clear_route_pid(self.tree)
 
 
 def run_route(inputs: RouteInputs) -> dict:
@@ -1902,37 +1743,10 @@ def run_route(inputs: RouteInputs) -> dict:
     IRC per distinct saddle, with both ends minimised. With `no_irc`, the
     route stops at the merge and records unverified saddles. Returns the
     saddles and the notes; a refused or failed job ends only its own guess."""
-    return RouteRun(inputs).run()
+    return _RouteRun(inputs).run()
 
 
-def pair_charge_mult(arm: Arm, tree: Path | str,
-                     document: candidates.Candidates | dict) -> tuple:
-    """The system's charge and multiplicity, from each partner job's own
-    input: two partners' combined as the docking combines them, one
-    molecule's own."""
-    document = as_candidates(document)
-    reader = chain.Reader(arm, tree)
-    if len(document.partners) == 1:
-        found = reader.input(partner_jobs(document)["A"]) or {}
-        data = found.get("input") or {}
-        return int(data.get("charge") or 0), max(1, int(data.get("mult") or 1))
-    charge, mult = 0, 1
-    for name, job in sorted(partner_jobs(document).items()):
-        found = reader.input(job) or {}
-        data = found.get("input") or {}
-        charge += int(data.get("charge") or 0)
-        mult += int(data.get("mult") or 1) - 1
-    return charge, max(1, mult)
-
-def normal_termination(path: Path | str) -> bool:
-    try:
-        text = Path(path).read_text(errors="replace")
-    except OSError:
-        return False
-    return any(line.strip() == "normal termination of xtb"
-               for line in text.splitlines())
-
-def irc_end(folder: Path, side: str):
+def _irc_end(folder: Path, side: str):
     """An IRC's end geometry: `job_IRC_<side>.xyz`, else the last complete
     frame of `job_IRC_<side>_trj.xyz`."""
     single = Path(folder) / f"job_IRC_{side}.xyz"
@@ -2014,186 +1828,110 @@ def _run_orca_job(arm: Arm, tree: Path | str, env: dict, job: str | Path,  # noq
     return f"failed: {text or status}", True
 
 
-
 # --------------------------------------------------------------------------
-# Running the chain's lines
+# The TS tier
 # --------------------------------------------------------------------------
-class Arm:
-    """What `core.chain` needs of a caller: the environment a step runs with,
-    and, for a caller that runs another installed tree's code (a benchmark
-    arm), the folder its `chemchi` is in. Without one a step starts as
-    `python -m chemchi` under this interpreter (`chain.process_command`)."""
+def _route_needs_crest(document: Candidates | dict, plan: Plan | None) -> bool:
+    """Whether a conformer search could still run under `plan`: a derived
+    partner (neither rigid nor supplied) whose finished search the plan does
+    not record. The plan's own pool sources decide, as the planning tier decided
+    which searches exist; a pair plan that names no partner's source keeps
+    asking for CREST."""
+    document = as_candidates(document)
+    if len(document.partners) < 2:
+        return False
+    if plan is None:  # a folder with no plan runs the planning tier first
+        return True
+    pool = plan.pool or {}
+    sources = {name: pool[name].get("source") for name in ("A", "B")
+               if isinstance(pool.get(name), dict)}
+    if not sources:
+        return True
+    return any(source == "derived" and name not in (plan.crest or {})
+               for name, source in sources.items())
 
-    def __init__(self, bin_dir: Path | str | None, environment: dict):
-        self.bin = None if bin_dir is None else Path(bin_dir)
-        self.environment = dict(environment)
 
-    def check_env(self, tree: Path | str) -> dict[str, str]:
-        env = dict(self.environment)
-        env["PWD"] = str(tree)
-        env.pop("CHEMCHI_ROOT", None)
-        return env
-
-    def root_env(self, tree: Path | str, driver: str) -> dict:
-        return self.check_env(tree)
-
-def step_environment() -> dict:
-    """The environment an `chemchi` step runs with: this process's, with this
-    checkout's source first on `PYTHONPATH`, so `python -m chemchi` imports
-    the code that runs the exploration."""
-    env = dict(os.environ)
-    source = str(Path(__file__).resolve().parents[2])
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
-    return env
-
-def stop_jobs(arm: Arm, tree: Path | str, env: dict, jobs: list | set,
-              grace: float = 1) -> None:
-    """Stop the jobs this run started, by their folder and only those,
-    through what `chemchi stop` does. `chain.stop_children`
-    has already stopped the run's own `chemchi` children, so this starts the
-    stop command directly rather than through that (stopped) child table."""
-    for job in sorted({str(item) for item in jobs if item}):
-        try:
-            subprocess.run([*chain.process_command(arm),
-                            *chain.Stop(job, grace).words()],
-                           cwd=tree, env=env, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True)
-        except OSError:
-            continue
-
-@contextlib.contextmanager
-def interrupt_signals():
-    """A SIGTERM or Ctrl-C during a planning tier stops the run's children
-    and ends the command through `KeyboardInterrupt`, so the caller can write
-    the table from what finished and exit 130."""
-    def interrupt(signum, frame):
-        chain.stop_children()
+def _route_tier(options: ExploreRequest, document: Candidates | dict,
+                plan: Plan) -> tuple:
+    """The route's TS tier: every planned scan, each guess's two OptTS
+    stages, the gate, the merge and one IRC per distinct saddle.
+    A SIGTERM during the tier still writes `explore.md` from what finished,
+    then the command exits through the interrupt."""
+    folder = Path(options.folder)
+    binaries = route_binaries(options, crest=_route_needs_crest(document, plan))
+    core_count = cores(options)
+    notes: list = []
+    interrupted = False
+    arm = route_arm(options, binaries)
+    env = arm.check_env(folder)
+    try:
+        result = run_route(RouteInputs(
+            arm=arm, tree=folder, env=env, document=document,
+            plan=plan, binaries=binaries, cores=core_count,
+            no_irc=options.no_irc,
+            no_early_stop=options.no_early_stop,
+            progress=lambda text: print(text, file=sys.stderr)))
+        notes = result["notes"]
+    except KeyboardInterrupt:
+        interrupted = True
+        notes = ["interrupted: the run was stopped"]
+    if interrupted:
+        # The table is written; the interrupt still ends the command the
+        # way it began, so a caller sees 130 and resumes next time.
+        write_on_stop(lambda: ReactionFolder.open(folder, document)
+                      .write_summary(notes))
         raise KeyboardInterrupt
+    saddles = ReactionFolder.open(folder, document).write_summary(notes)
+    saddles = [saddle.as_dict() for saddle in saddles]
+    guesses = result["guesses"]
+    scans = result["scans"]
+    verified = sum(1 for saddle in saddles if saddle.get("verified"))
+    lines = [f"ts: {len(saddles)} saddles \u00b7 {guesses} TS guesses "
+             f"\u00b7 {scans} grids",
+             f"verified: {verified} \u00b7 wrote {folder / 'explore.md'}"]
+    lines += [f"note: {note}" for note in notes]
+    extra: dict = {"scans": scans, "guesses": guesses,
+                   "saddles": saddles, "verified": verified, "notes": notes}
+    if result.get("early_stopped") is not None:
+        extra["early_stopped"] = result["early_stopped"]
+    return lines, extra
 
-    with signal_handlers(interrupt):
-        yield
 
-def preexisting_jobs(tree: Path | str) -> set:
-    """Every job folder the tree already holds, so a draft a cut run left is
-    run again rather than written again."""
-    found = set()
-    for pattern in ("job.inp", "job.toml", "job.xtb"):
-        for path in Path(tree).rglob(pattern):
-            found.add(str(path.parent.relative_to(tree)))
-    return found
+def _needs_plan(options: ExploreRequest, plan: Plan | None) -> bool:
+    """Whether `pot ts` plans before it searches: the folder holds no plan
+    this chemchi reads, an older plan schema, or a flag that changes the
+    plan was given."""
+    return (plan is None or plan.schema != PLAN_SCHEMA
+            or options.solvent is not None
+            or options.starts is not None
+            or options.ceiling is not None
+            or bool(options.pool)
+            or options.every_candidate
+            or options.refresh_crest is not None
+            or options.crest_floor is not None
+            or options.crest_ok is not None)
 
-def _ended(view, job: str, fallback: str = "") -> Failure | None:
-    """The `Failure` a job that ended badly makes, or None when it did not:
-    `failed` for an ORCA error, `killed` for a job stopped from outside."""
-    end = chain.job_end(view, job)
-    if end.kind == "failed":
-        return Failure(job, end.reason or fallback or "failed")
-    if end.kind == "killed":
-        return Failure(job, f"stopped: {end.reason}" if end.reason
-                       else "stopped", kind="killed")
-    return None
 
-def drive(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: C901, PLR0912, PLR0913, PLR0915
-          steps: list, preexisting: set,
-          progress: Callable[[str], None] | None = None,
-          on_start: Callable[[str], None] | None = None,
-          chunked: set | None = None,
-          on_chunk: Callable[[str], None] | None = None) -> Failure | None:
-    """Run a chain's steps, resuming what the tree holds. Returns the
-    step whose job ended badly as a `Failure`, or None when every step ran. A
-    cut wait and a wait that timed out with its job still running raise
-    `Stopped` (the whole command stops); a `run` or `derive` the program
-    refused raises `Refused` (that EC ends): neither records a failure.
-    `progress`, when given, is told each job as it starts;
-    `on_start`, when given, is told each job this call starts, and never one
-    that was already running. A job in `chunked` waits in
-    chunks: a `wait` that times out while the job lives is run again, with
-    `on_chunk` told once per chunk it outlived, and a job that has gone ends
-    the loop."""
-    running_at_start = ({path.resolve()
-                         for path, entry in liveness.ProcessProbe()
-                         .snapshot().items() if entry.alive}
-                        if on_start is not None else set())
-    for step in steps:
-        line = step.line()
-        if isinstance(step, (chain.Mkdir, chain.Move)):
-            try:
-                chain.execute(arm, tree, env, step)
-            except OSError as exc:
-                return Failure(line, str(exc))
-            continue
-        verb = step.words()[0]
-        job = getattr(step, "job", "")
-        derived = isinstance(step, chain.DeriveCrest)
-        if verb == "run" and progress is not None:
-            progress(f"job: {job}")
-        if derived:
-            draft = step.draft
-            (Path(tree) / Path(draft).parent).mkdir(parents=True, exist_ok=True)
-            if draft in preexisting and not view.finished(draft):
-                # The interrupted run wrote this draft; the run step after it
-                # starts it again.
-                continue
-        if verb == "run" and job in preexisting and not view.finished(job) \
-                and not step.rerun:
-            # The tree's unfinished job is started again, as a rerun of a
-            # stopped or killed arm does.
-            step = dataclasses.replace(step, rerun=True)
-        if verb == "run" and on_start is not None:
-            # Record only a job this run starts: one already running is the
-            # tree's, and the run line refuses it.
-            if (Path(tree) / job).resolve() not in running_at_start:
-                on_start(job)
-        draft = step.draft if derived else ""
-        done = chain.execute(arm, tree, env, step)
-        if verb == "wait" and job in (chunked or ()):
-            chunks = 0
-            while done is not None and done.returncode == TIMEOUT \
-                    and chain.job_end(view, job).kind == "running":
-                # The search outlived this chunk and is still alive: one
-                # progress line, then the same wait again. No total cap.
-                chunks += 1
-                if on_chunk is not None:
-                    on_chunk(f"{job}: still running · chunk {chunks} · "
-                             "waiting again")
-                done = chain.execute(arm, tree, env, step)
-        if done is None:
-            raise Stopped(f"{job or line}: the run was stopped")
-        if done.returncode < 0 or done.returncode == INTERRUPTED:
-            raise Stopped(f"{job or line}: the run was interrupted")
-        if done.returncode != 0:
-            text = (done.stdout + done.stderr).strip()[-300:]
-            if derived:
-                # `derive` refused the draft (a folder in its way, a blocked
-                # path): this EC ends with the note.
-                raise Refused(f"{draft or job or line}: {text or 'refused'}")
-            if verb == "run":
-                # `run` refused the command, so the job never started: no
-                # output, no failure. The next call starts it once the input
-                # is fixed. A run that started and whose program died
-                # at once exits EXIT_JOB_BAD instead, and is a failure like
-                # any other.
-                if done.returncode == USAGE:
-                    raise Refused(f"{job or line}: {text or 'refused'}")
-                if job and normal_termination(Path(tree) / job / "job.out"):
-                    # `run` can report an exit inside its settle window for a
-                    # program that actually finished: its own termination line
-                    # is the finish.
-                    continue
-                return _ended(view, job, text) or Failure(job, text or "failed",
-                                                          kind="killed")
-            if verb == "wait":
-                ended = _ended(view, job)
-                if ended is None:
-                    shown = chain.job_end(view, job).status or "unknown"
-                    raise TimedOut(
-                        f"{job}: the wait stopped before it finished"
-                        f" ({text or shown})")
-                return ended
-            return Failure(job or line, text or "failed")
-        if verb == "wait":
-            ended = _ended(view, job)
-            if ended is not None:
-                return ended
-    return None
+def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:
+    """The route's TS tier. It plans first when the folder holds no current
+    plan or a flag changes the plan, and shows the planning tier's lines with
+    the route's; a plan that stops (a conformer search that waits for consent
+    refuses inside the planning tier) ends the call there."""
+    folder = Path(options.folder)
+    plan = exrecords.read_plan(folder)
+    plan_lines: list = []
+    plan_extra: dict = {}
+    if _needs_plan(options, plan):
+        plan_lines, plan_extra = run_plan(options, document, path)
+        if plan_extra.get("stopped"):
+            return plan_lines, plan_extra
+        plan = exrecords.read_plan(folder)
+    if plan is None:
+        raise ExploreError("pot ts: the plan could not be written")
+    lines, extra = _route_tier(options, document, plan)
+    # A pot ts that plans carries the plan's notes and grids in its JSON.
+    extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]
+    for key in ("consent", "grids", "worst_case_points"):
+        if key in plan_extra:
+            extra[key] = plan_extra[key]
+    return [*plan_lines, *lines], extra

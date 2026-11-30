@@ -17,7 +17,7 @@ from ...core import campaign_route as croute
 from ...core import campaign_target as ctarget
 from ...core import pot_frontier as pfrontier
 from ...core import pot_prep as pprep
-from ...core.explore_session import ExploreRequest
+from ...core.explore_runtime import ExploreRequest
 from . import _pot_lines as pot_lines
 from . import _pot_propose as pot_propose
 from . import _pot_step as pot_step

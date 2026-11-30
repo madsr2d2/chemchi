@@ -58,8 +58,8 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/explore_records.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/explore_route.py` | `_run_orca_job` | [0040](0040-the-scan-routes-waits.md) |
 | `src/chemchi/core/explore_optimise.py` | `partner_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
-| `src/chemchi/core/explore_route.py` | `ts_input` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
-| `src/chemchi/core/explore_session.py` | `environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
+| `src/chemchi/core/explore_route.py` | `_ts_input` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
+| `src/chemchi/core/explore_runtime.py` | `environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
 | `src/chemchi/core/explore_shared.py` | `stage_resources` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
 | `src/chemchi/core/explore_status.py` | `ranked_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/explore_status.py` | `route_index` | [0061](0061-the-ranked-view-is-owned-output.md) |

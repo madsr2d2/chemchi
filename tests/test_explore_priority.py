@@ -10,6 +10,7 @@ from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 from chemchi.core import explore_priority as expriority
 from chemchi.core import explore_route as exroute
+from chemchi.core import explore_runtime as exruntime
 from chemchi.core.candidates import Candidates, as_candidates
 from chemchi.core.explore_records import Plan, Reference
 from chemchi.core.units import EH_TO_KJ_PER_MOL
@@ -124,14 +125,14 @@ def test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop()
              for i in range(1, n_sets + 1)]
     plan = Plan(schema=1, solvent=None, ceiling=150.0, starts=1, pool={},
                 poses=[], aligned=[], grids=grids, conformers=None, crest={})
-    arm = exroute.Arm(None, {})
+    arm = exruntime.Arm(None, {})
 
-    def _run_synthetic(no_early_stop: bool, hit_at: set[int]) -> exroute.RouteRun:
+    def _run_synthetic(no_early_stop: bool, hit_at: set[int]) -> exroute._RouteRun:
         tree = Path(suite_tmpdir_path())
         inputs = exroute.RouteInputs(
             arm=arm, tree=tree, env={}, document=doc, plan=plan,
             binaries={}, cores=4, no_early_stop=no_early_stop)
-        run = exroute.RouteRun(inputs)
+        run = exroute._RouteRun(inputs)
         run.entries = list(grids)
         ran_waves: list[list[str]] = []
 
@@ -201,11 +202,11 @@ def test_wave_scopes_long_donor_and_sizes_waves_for_cores():
                  for i in range(1, n_sets + 1)]
         plan = Plan(schema=1, solvent=None, ceiling=150.0, starts=1, pool={},
                     poses=[], aligned=[], grids=grids, conformers=None, crest={})
-        run = exroute.RouteRun(exroute.RouteInputs(
-            arm=exroute.Arm(None, {}), tree=tree, env={}, document=doc,
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
             plan=plan, binaries={}, cores=8, no_early_stop=False))
         run.entries = list(grids)
-        run.starts = {"s1": exroute.Begin((("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)), "s1")}
+        run.starts = {"s1": exroute._Begin((("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)), "s1")}
 
         # Wave size on 8 cores with patience=20 caps at patience=20 (3*8=24 -> min(20,24)=20).
         seen_sizes: list[int] = []
@@ -287,11 +288,11 @@ def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides
             "c4_s1": {"guess": None, "above_ceiling": False, "failed": True},
         }
 
-        def make_run(no_early_stop: bool, ceiling: float | None = 150.0) -> exroute.RouteRun:
+        def make_run(no_early_stop: bool, ceiling: float | None = 150.0) -> exroute._RouteRun:
             p = Plan(schema=8, solvent="water", ceiling=ceiling, starts=2, pool={},
                      poses=[], aligned=[], grids=grids, conformers=None, crest={})
-            run = exroute.RouteRun(exroute.RouteInputs(
-                arm=exroute.Arm(None, {}), tree=tree, env={}, document=doc,
+            run = exroute._RouteRun(exroute.RouteInputs(
+                arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
                 plan=p, binaries={}, cores=2, no_early_stop=no_early_stop))
             run.entries = list(grids)
 

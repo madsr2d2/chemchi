@@ -1,0 +1,137 @@
+"""The exploration's runtime: the folder lock a writing tier holds, and the
+import seam that keeps the plan and status tiers off the route.
+
+The lock's refusal through the command line is pinned in
+`tests/test_explore_route.py` (`test_a_second_ts_leaves_the_first_routes_record`);
+these tests pin what only the lock itself can show: that a tier nested in
+the same process takes the record over and hands it back.
+"""
+import ast
+import os
+import sys
+import tempfile
+from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.runner import (
+    FAILURES,
+    check,
+    run_script,
+)
+
+from chemchi.core import explore_runtime as exruntime
+from chemchi.core.explore_shared import ExploreError
+
+_CORE = Path(__file__).resolve().parents[1] / "src" / "chemchi" / "core"
+
+
+def _kind(folder):
+    fields = (Path(folder) / "route.pid").read_text().split()
+    return fields[3] if len(fields) > 3 else None
+
+
+def test_a_folder_lock_refuses_a_live_owner_and_keeps_its_record():
+    print("\nruntime: a folder another tier holds refuses the lock")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        # This process stands in for a live route started elsewhere.
+        exruntime.write_route_pid(folder)
+        before = (folder / "route.pid").read_text()
+        try:
+            with exruntime.folder_lock(folder, "plan"):
+                entered = True
+        except ExploreError as exc:
+            entered, message = False, str(exc)
+        else:
+            message = ""
+        check("the lock refuses and names the running tier",
+              not entered and "another pot ts is running" in message, message)
+        check("the running tier's record is untouched",
+              (folder / "route.pid").read_text() == before,
+              (folder / "route.pid").read_text())
+        exruntime.clear_route_pid(folder)
+
+
+def test_a_folder_lock_nests_in_its_own_process():
+    print("\nruntime: a route inside a plan's lock takes the record and hands "
+          "it back")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        with exruntime.folder_lock(folder, "plan"):
+            outer = _kind(folder)
+            with exruntime.folder_lock(folder, "route"):
+                inner = _kind(folder)
+                running = exruntime.route_owner(folder)
+            after = _kind(folder)
+            planning = exruntime.route_owner(folder)
+        check("the outer lock records a plan", outer == "plan", f"{outer}")
+        check("the nested lock records the route, which reads running",
+              inner == "route" and running == "running", f"{inner} {running}")
+        check("leaving the nested lock records the plan again, which is no "
+              "route", after == "plan" and planning is None,
+              f"{after} {planning}")
+        check("leaving the outer lock removes the record",
+              not (folder / "route.pid").exists(), "route.pid left behind")
+
+
+def test_a_folder_lock_that_cannot_write_holds_nothing():
+    print("\nruntime: a lock whose record cannot be written leaves no hold "
+          "behind, so the next lock still checks the owner")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "missing"
+        try:
+            with exruntime.folder_lock(folder, "plan"):
+                pass
+        except OSError:
+            failed = True
+        else:
+            failed = False
+        folder.mkdir()
+        # A live owner started elsewhere, which this process stands in for.
+        exruntime.write_route_pid(folder)
+        try:
+            with exruntime.folder_lock(folder, "plan"):
+                refused = False
+        except ExploreError:
+            refused = True
+        check("the unwritable lock raises", failed, "no error")
+        check("the next lock on the folder still refuses a live owner",
+              refused, "the failed lock left the folder held")
+        exruntime.clear_route_pid(folder)
+
+
+def test_the_plan_and_status_tiers_do_not_import_the_route():
+    print("\nruntime: explore_plan and explore_status reach the runtime, "
+          "never the route")
+    # An import graph is the invariant: no command output shows which module
+    # a helper lives in, and the route may import the plan only while the
+    # plan does not import it back.
+    for name in ("explore_plan", "explore_status"):
+        tree = ast.parse((_CORE / f"{name}.py").read_text())
+        found = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                found.add(node.module or "")
+                found.update(f"{node.module or ''}.{alias.name}".lstrip(".")
+                             for alias in node.names)
+            elif isinstance(node, ast.Import):
+                found.update(alias.name for alias in node.names)
+        hits = sorted(item for item in found if "explore_route" in item)
+        check(f"{name} imports nothing from explore_route", not hits, f"{hits}")
+
+
+SLOW_TESTS = []
+
+BLACK_BOX_TESTS = []
+
+TESTS = [
+    "test_a_folder_lock_refuses_a_live_owner_and_keeps_its_record",
+    "test_a_folder_lock_nests_in_its_own_process",
+    "test_a_folder_lock_that_cannot_write_holds_nothing",
+    "test_the_plan_and_status_tiers_do_not_import_the_route",
+]
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_script(TESTS, sys.argv[1:], globals(), FAILURES,
+                                SLOW_TESTS))

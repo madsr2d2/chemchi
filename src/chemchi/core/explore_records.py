@@ -879,3 +879,33 @@ def partner_jobs(document: candidates.Candidates | dict) -> dict:
     document = candidates.as_candidates(document)
     return {name: partner.get("job") or f"partners/{name}"
             for name, partner in zip(("A", "B"), document.partners)}
+
+
+# The folders one attempt writes, moved together under `attempt-<n>/` when
+# that attempt fails, or its saddle shows no change, and a later guess runs.
+ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full", "full-unconverged",
+                 "irc", "irc-short")
+
+
+def attempt_indices(folder: Path | str) -> list[int]:
+    """The attempt folders a grid has already moved, in order."""
+    found = []
+    for path in Path(folder).glob("attempt-*"):
+        suffix = path.name[len("attempt-"):]
+        if path.is_dir() and suffix.isdigit():
+            found.append(int(suffix))
+    return sorted(found)
+
+
+def has_standard_attempt(folder: Path | str) -> bool:
+    """Whether the grid's standard folders hold its latest attempt."""
+    folder = Path(folder)
+    return ((folder / "pass.json").is_file()
+            or any((folder / part).is_dir() for part in ATTEMPT_PARTS))
+
+
+def attempt_count(folder: Path | str) -> int:
+    """How many attempts a grid has run: the moved ones plus the one whose
+    folders still stand in the standard places."""
+    moved = attempt_indices(folder)
+    return (moved[-1] if moved else 0) + (1 if has_standard_attempt(folder) else 0)

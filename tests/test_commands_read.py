@@ -108,7 +108,8 @@ from support.fixtures import (
 import json
 import os
 import tempfile
-from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from chemchi.core import explore_records as exrecords, explore_shared as exshared, explore_status as exstatus
+from chemchi.core import explore_runtime as exruntime
 
 _ITERATION_LIMIT_BOX = (
     "       The optimization did not converge but reached the maximum number of\n"
@@ -228,7 +229,7 @@ def test_the_chains_reads_answer_what_the_commands_print():
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = reader_tree(Path(tmp).resolve())
-        reader = chain.Reader(exroute.Arm(None, dict(os.environ)), tree)
+        reader = chain.Reader(exruntime.Arm(None, dict(os.environ)), tree)
         cases = [
             ("show", ("show", "opt"), reader.show("opt")),
             ("input", ("input", "opt"), reader.input("opt")),
@@ -308,7 +309,7 @@ def test_two_readers_on_two_threads_each_read_their_own_environment_and_tree():
 
         def read(name):
             environment = {**os.environ, "XTBEXE": f"/{name}/xtb"}
-            reader = chain.Reader(exroute.Arm(None, environment), trees[name])
+            reader = chain.Reader(exruntime.Arm(None, environment), trees[name])
             other = "b" if name == "a" else "a"
             for _ in range(30):
                 shown = reader.show(f"opt_{name}") or {}
@@ -345,7 +346,7 @@ def test_a_relative_tree_reads_the_jobs_in_it():
         here = os.getcwd()
         os.chdir(root)
         try:
-            reader = chain.Reader(exroute.Arm(None, dict(os.environ)), Path(tree.name))
+            reader = chain.Reader(exruntime.Arm(None, dict(os.environ)), Path(tree.name))
             shown = reader.input("opt")
             os.chdir(here)
             again = reader.input("opt")
@@ -379,7 +380,7 @@ def test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_the_link_names():
         here = os.getcwd()
         os.chdir(root / "work")
         try:
-            arm = exroute.Arm(None, dict(os.environ))
+            arm = exruntime.Arm(None, dict(os.environ))
             for label, path in (("relative", Path("link") / ".." / tree.name),
                                 ("absolute", root / "work" / "link" / ".." / tree.name)):
                 shown = chain.Reader(arm, path).input("opt")
@@ -401,7 +402,7 @@ def test_a_tree_that_has_gone_reads_as_nothing():
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = reader_tree(Path(tmp).resolve())
-        reader = chain.Reader(exroute.Arm(None, dict(os.environ)), tree)
+        reader = chain.Reader(exruntime.Arm(None, dict(os.environ)), tree)
         shutil.rmtree(tree)
         check("show, input and geom read as None",
               reader.show("opt") is None and reader.input("opt") is None
@@ -2297,7 +2298,7 @@ def test_table_reads_the_minimised_ends():
         irc = prepared / "scans" / name / "irc"
         for side in "FB":
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                exroute.scan_xyz(bench_pair_atoms(2.10),
+                exshared.scan_xyz(bench_pair_atoms(2.10),
                                  "energy: -20.0 gnorm: 0.001"))
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
