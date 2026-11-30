@@ -1096,13 +1096,7 @@ def _picked(flags: ProposeRequest) -> dict:
         item = candidates.candidate(document, flags.pick)
     except candidates.CandidatesFileError as exc:
         raise UsageError(f"--pick: {exc}") from None
-    return {
-        "schema": bondset.SCHEMA,
-        "partners": document.partners,
-        "changes": item["changes"],
-        "source": candidates.source(document),
-        "resolved": None,
-    }
+    return explore_records.candidate_set(document, item).as_dict()
 
 
 def _resolved(opts, set_path: str, argument: str) -> dict:

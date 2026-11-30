@@ -2,12 +2,12 @@
 the TS gate and the typed steps a chain runs.
 
 `chemchi pot`'s step actions drive this module: `Reader` reads a tree by calling each
-read command's core function in this process (`core.reads`), `Plan` holds a
-run's partners, the conformers to dock and the set's own paths, `gate`
+read command's core function in this process (`core.reads`), `Plan` holds
+the CREST tier's partner drafts, their jobs and the run's solvent, `gate`
 decides whether a TS is one the route keeps, and `execute` runs a step. A step
 that starts, waits on or stops a job is a real `chemchi` process: `Run`,
-`Wait`, `Stop`, `Dock`, `DeriveCrest` and `Pick` each render to the `chemchi
-...` line they print, and `execute` starts that command. This module starts no
+`Wait`, `Stop` and `DeriveCrest` each render to the `chemchi ...` line they
+print, and `execute` starts that command. This module starts no
 ORCA, xtb or CREST of its own.
 
 Plain Python, so the benchmark's arm can import this module without importing
@@ -267,17 +267,6 @@ class DeriveCrest(Step):
                 "--draft", self.draft]
 
 
-@dataclass(frozen=True)
-class Pick(Step):
-    """`chemchi pot propose --pick`: write Candidate `rank`'s partner set
-    into its own folder."""
-    rank: int
-
-    def words(self) -> list:
-        return ["pot", "propose", "--pick", str(self.rank), "--candidates",
-                "candidates.json", "--out", f"c{self.rank}/set.json"]
-
-
 class Draft:
     """One partner's draft: what `new --smiles` wrote, its geometry's bonds
     and what `describe`'s reactivity read says of its flexibility."""
@@ -373,16 +362,14 @@ def job_end(view: View | None, job: str) -> JobEnd:
 
 
 class Plan:
-    """One run's plan: its partners and the jobs they come from. The lines a
-    tier runs are built from it by the command."""
+    """The CREST tier's plan: the partners' drafts, the jobs they come from
+    and the run's solvent. The lines the tier runs are built from it."""
 
-    def __init__(self, run: dict, entry: dict, drafts: dict,  # noqa: PLR0913
+    def __init__(self, solvent: str | None, drafts: dict,  # noqa: PLR0913
                  view: View | None, cores: int,
                  timeout: Callable[[str], str] | None = None,
                  jobs: dict | None = None,
                  supplied: Iterable = ()):
-        self.run = run
-        self.entry = entry
         self.drafts = drafts
         self.view = view
         self.cores = cores
@@ -399,8 +386,8 @@ class Plan:
         self.timeout: Callable[[str], str] = timeout or (lambda name: str(name))
         self.tree = Path(view.tree) if view is not None else None
         self.pal = pal_keyword(cores, 1)
-        # The set's solvent, or None for TS-tools' gas phase.
-        self.solvent = run.get("solvent")
+        # The run's solvent, or None for the gas phase.
+        self.solvent = solvent
 
     # -- the values the tree gives ---------------------------------------
 

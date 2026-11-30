@@ -30,8 +30,7 @@ from . import pool, runner
 from .explore_optimise import SPECIES_TIMEOUT_S, optimise, partner_forms
 from . import consent
 from .candidates import Candidates, as_candidates
-from .explore_records import (Plan, Reference, as_plan, read_set,
-                              write_candidates)
+from .explore_records import (Plan, Reference, as_plan, write_candidates)
 from .explore_session import (ExploreRequest, cores, environment,
                               plan_solvent)
 from .explore_shared import DEFAULT_CEILING, ExploreError
@@ -108,9 +107,9 @@ def route_arm(options: ExploreRequest, binaries: dict):
 
 def drafts_for(arm: chain.ArmLike, tree: Path | str,
                document: Candidates | dict) -> dict:
-    """The partner drafts the chain's docking and mapping read, taken from
-    the jobs the Reaction folder already holds: A and B for two partners, A
-    alone for one molecule."""
+    """The partner drafts the CREST tier reads, taken from the jobs the
+    Reaction folder already holds: A and B for two partners, A alone for one
+    molecule."""
     document = as_candidates(document)
     reader = chain.Reader(arm, tree)
     jobs = exrecords.partner_jobs(document)
@@ -151,17 +150,28 @@ def plan_tail_lines(no_grid: list[str], notes: list[str]) -> list[str]:
     return lines
 
 
+def _candidate_sets(folder: Path, document: Candidates, kept: list,
+                    notes: list) -> dict:
+    """Each kept Candidate's set by rank, written to its `c<rank>/set.json`;
+    a set that cannot be written is noted and its Candidate left out."""
+    sets = {}
+    for candidate in kept:
+        try:
+            sets[candidate["rank"]] = exrecords.write_candidate_set(
+                folder, document, candidate)
+        except bondset.SetFileError as exc:
+            notes.append(f"c{candidate['rank']}: {exc}")
+    return sets
+
+
 def _plan_crew(document: Candidates | dict, view, cores: int,
                supplied=()) -> chain.Plan:
-    """A chain plan for the folder's partner steps, the CREST lines: they need
-    no Candidate, only the partners and the run. `supplied` names the
-    partners whose conformers are a finished search the folder holds."""
+    """The CREST tier's plan: the partners' drafts and jobs and the run's
+    solvent; it needs no Candidate. `supplied` names the partners whose
+    conformers are a finished search the folder holds."""
     document = as_candidates(document)
-    candidate = (document.candidates[0] if document.candidates
-                 else {"rank": 0, "changes": []})
     return chain.Plan(
-        exrecords.run_for(document, candidate),
-        exrecords.entry_for(document, candidate),
+        document.solvent,
         drafts_for(view.reader.arm, view.reader.tree, document),
         view, cores, timeout=exshared.plan_timeout,
         jobs=exrecords.partner_jobs(document), supplied=supplied)
@@ -822,18 +832,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         kept, driver_info["value"], orders, shared = _gridded(
             options, folder, document, state, notes)
         state.kept = kept
-        sets = {}
-        for candidate in kept:
-            refused = exroute.write_set(arm, folder, env, view,
-                                        document, candidate)
-            if refused is not None:
-                notes.append(f"c{candidate['rank']}: {refused.reason}")
-                continue
-            try:
-                sets[candidate["rank"]] = read_set(
-                    folder / f"c{candidate['rank']}" / "set.json")
-            except (OSError, bondset.SetFileError) as exc:
-                notes.append(f"c{candidate['rank']}: {exc}")
+        sets = _candidate_sets(folder, document, kept, notes)
         grids, no_grid = exgrid.plan_grids(document, sets, poses, starts)
         old = exrecords.read_plan(folder)
         merged, fresh = exgrid.replanned_grids(
@@ -1257,19 +1256,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         kept, driver_info["value"], orders, shared = _gridded(
             options, folder, document, state, notes)
         state.kept = kept
-        sets = {}
-        for candidate in kept:
-            refused = exroute.write_set(arm, folder, env, view,
-                                        document, candidate)
-            if refused is not None:
-                notes.append(f"c{candidate['rank']}: {refused.reason}")
-                continue
-            try:
-                sets[candidate["rank"]] = read_set(
-                    folder / f"c{candidate['rank']}"
-                    / "set.json")
-            except (OSError, bondset.SetFileError) as exc:
-                notes.append(f"c{candidate['rank']}: {exc}")
+        sets = _candidate_sets(folder, document, kept, notes)
         built, start_notes = _build_aligned(
             document, plan, kept, sets, folder, state, core_count, starts,
             supplied)

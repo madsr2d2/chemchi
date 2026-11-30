@@ -3320,26 +3320,47 @@ def test_a_future_or_malformed_plan_is_refused_on_every_tier():
                   not failed, f"{failed}")
 
 
-def test_a_refused_pick_skips_the_candidate_and_never_reads_a_stale_set():
-    print("\npot plan: a Candidate whose set cannot be written again is noted "
-          "and left out, never planned from the set an earlier plan left")
+def test_a_candidate_set_from_an_earlier_numbering_is_written_again():
+    print("\npot plan: a c<rank>/set.json holding another Candidate's changes "
+          "is written again from the Candidates file; one that cannot be "
+          "written is noted and its Candidate left out, never planned from "
+          "the set an earlier plan left")
     import json
     import os
     import tempfile
     from pathlib import Path
 
-    if os.geteuid() == 0:
-        check("a read-only folder blocks a write (not as root)", True)
-        return
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = one_molecule_rigid_folder(root)
         first = one_molecule_plan(root, folder, "--json")
-        # An earlier numbering's set: other changes, in a folder the pick
-        # cannot write.
-        stale = json.loads((folder / "c1" / "set.json").read_text())
-        stale["changes"] = []
-        (folder / "c1" / "set.json").write_text(json.dumps(stale))
+        path = folder / "c1" / "set.json"
+        written = json.loads(path.read_text())
+        changes = json.loads((folder / "candidates.json").read_text())[
+            "candidates"][0]["changes"]
+        check("the first plan writes c1/set.json with Candidate 1's changes "
+              "and grids it",
+              first[0] == 0 and written["changes"] == changes
+              and written["resolved"] is None
+              and json.loads(first[1]).get("grids"),
+              f"{first[0]} {written} {first[2][-300:]}")
+
+        # An earlier numbering's set: other changes.
+        stale = {**written, "changes": []}
+        path.write_text(json.dumps(stale))
+        again = one_molecule_plan(root, folder, "--json")
+        check("a replan writes the set again with Candidate 1's changes",
+              again[0] == 0
+              and json.loads(path.read_text())["changes"] == changes
+              and any(grid.get("answer") == 1 for grid in
+                      json.loads((folder / "plan.json").read_text())["grids"]),
+              f"{again[0]} {path.read_text()[:200]} {again[2][-300:]}")
+
+        if os.geteuid() == 0:
+            check("an unwritable folder needs a user other than root", True)
+            return
+        # The same, in a folder the set cannot be written into.
+        path.write_text(json.dumps(stale))
         os.chmod(folder / "c1", 0o555)
         try:
             code, out, err = one_molecule_plan(root, folder, "--json")
@@ -3347,13 +3368,10 @@ def test_a_refused_pick_skips_the_candidate_and_never_reads_a_stale_set():
             os.chmod(folder / "c1", 0o755)
         document = json.loads(out) if code == 0 else {}
         plan = json.loads((folder / "plan.json").read_text())
-        check("the first plan grids Candidate 1",
-              first[0] == 0 and json.loads(first[1]).get("grids"),
-              f"{first[0]} {first[2][-300:]}")
-        check("the replan notes c1 with the pick's own refusal",
+        check("an unwritable set is noted for c1, naming the file",
               code == 0 and any(
                   note.startswith("c1: ") and "c1/set.json" in note
-                  and "cannot be written" in note and "Traceback" not in note
+                  and "cannot be written" in note
                   for note in document.get("notes") or []),
               f"{code} {document.get('notes')} {err[-300:]}")
         check("and plans no grid from the stale set",
@@ -4790,7 +4808,7 @@ TESTS = [
     "test_a_rerun_with_more_conformers_keeps_existing_poses",
     "test_a_candidates_poses_come_from_different_conformers",
     "test_a_record_of_another_schema_is_refused_by_name",
-    "test_a_refused_pick_skips_the_candidate_and_never_reads_a_stale_set",
+    "test_a_candidate_set_from_an_earlier_numbering_is_written_again",
     "test_a_future_or_malformed_plan_is_refused_on_every_tier",
     "test_standalone_docking_ignores_the_exploration_refusal",
     "test_pair_pool_readers_preserve_pins_and_freshness",

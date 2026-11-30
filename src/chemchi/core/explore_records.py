@@ -837,40 +837,40 @@ def partner_offsets(document: candidates.Candidates | dict) -> dict:
     return offsets
 
 
-def entry_for(document: candidates.Candidates | dict, candidate: dict) -> dict:
-    """One Candidate's set as the chain's `entry`: the partners' atoms in one
-    numbering, and their kept bonds."""
+def candidate_set(document: candidates.Candidates | dict,
+                  candidate: dict) -> bondset.BondSet:
+    """One Candidate as an ordinary partner set: the document's partners, the
+    Candidate's changes and the source the enumeration recorded."""
     document = candidates.as_candidates(document)
-    offsets = partner_offsets(document)
-    atoms, bonds = [], []
-    for position, partner in enumerate(document.partners):
-        for index, element in enumerate(partner["elements"]):
-            atoms.append({"map": offsets[partner["label"]] + index + 1,
-                          "element": element, "partner": position})
-        for first, second in partner["bonds"]:
-            bonds.append({"atoms": [offsets[partner["label"]] + first + 1,
-                                    offsets[partner["label"]] + second + 1],
-                          "state": "kept"})
-    return {"id": f"c{candidate['rank']}", "atoms": atoms, "bonds": bonds,
-            "smiles": [partner.get("smiles") or "" for partner in document.partners],
-            "multiplicity": 1, "charge": 0, "forming_bonds": [], "pair_key": "",
-            "scope": "in", "mapped": None}
+    return bondset.BondSet(schema=bondset.SCHEMA, partners=document.partners,
+                           changes=candidate["changes"],
+                           source=candidates.source(document), resolved=None)
 
 
-def run_for(document: candidates.Candidates | dict, candidate: dict) -> dict:
-    """One Candidate's run as the chain reads it: the partners' SMILES, the
-    run's solvent and the Candidate's rank."""
-    document = candidates.as_candidates(document)
-    return {
-        "smiles": [partner.get("smiles") or "" for partner in document.partners],
-        "solvent": document.solvent,
-        "given": None,
-        "product": None,
-        "mapped": None,
-        # The Candidate's start count.
-        "starts": document.starts or 1,
-        "rank": candidate["rank"],
-    }
+def write_candidate_set(tree: Path | str, document: candidates.Candidates | dict,
+                        candidate: dict) -> bondset.BondSet:
+    """Candidate N's set, written once to `c<N>/set.json` and returned.
+
+    A wider region renumbers the Candidates, so a rank's file may hold
+    another Candidate's set: a file that is not this set as the Candidates
+    file now gives it is written again, so the file and the plan agree. A set that cannot be written raises `SetFileError`, so a
+    caller never takes a set an earlier numbering left as this Candidate's."""
+    found = candidate_set(document, candidate)
+    path = Path(tree) / f"c{candidate['rank']}" / "set.json"
+    if path.is_file():
+        try:
+            held = read_set(path)
+        except (OSError, bondset.SetFileError):
+            held = None
+        if held is not None and held.as_dict() == found.as_dict():
+            return found
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise bondset.SetFileError(f"{path}: the set cannot be written "
+                                   f"({exc})") from None
+    write_set(path, found)
+    return found
 
 
 def partner_jobs(document: candidates.Candidates | dict) -> dict:

@@ -1,5 +1,5 @@
 """The exploration's route: the inputs a scan, a TS and an IRC job
-need, the route runner and one tier's steps.
+need, and the route runner.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import bondset, candidates, chain, liveness, orca_input, runner
+from . import candidates, chain, liveness, orca_input, runner
 from .geometry import bonds, read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
@@ -36,8 +36,7 @@ from .explore_quality import irc_short
 from .candidates import Candidates, as_candidates
 from .explore_records import (Answer, Pass, Plan, Reference, same_saddle, as_plan,
                               kept_sets, partner_jobs,
-                              read_reference, read_saddles, read_set,
-                              route_grid_entries, saddle_path,
+                              read_reference, read_saddles, route_grid_entries, saddle_path,
                               write_answer, write_pass, write_saddle)
 from .explore_species import (graph_mapping, reactant_species,
                               reaction_between, record_reaction, same_species)
@@ -2185,38 +2184,9 @@ def drive(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: C901
                         f"{job}: the wait stopped before it finished"
                         f" ({text or shown})")
                 return ended
-            # A writer the chain ran refused (a `pot propose --pick`): its
-            # own message is the reason.
-            return Failure(job or line, text or "refused")
+            return Failure(job or line, text or "failed")
         if verb == "wait":
             ended = _ended(view, job)
             if ended is not None:
                 return ended
     return None
-
-
-
-# --------------------------------------------------------------------------
-# One tier's steps
-# --------------------------------------------------------------------------
-def write_set(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: PLR0913
-              document: candidates.Candidates | dict,
-              candidate: dict) -> Failure | None:
-    """Write Candidate N's partner set into its own folder, once.
-
-    A wider region renumbers the Candidates, so a rank's set may now be a
-    different one: a set whose changes are not this Candidate's is written
-    again. A pick that refuses returns its `Failure`, so the caller never
-    reads a set an earlier numbering left as this Candidate's."""
-    document = as_candidates(document)
-    path = Path(tree) / f"c{candidate['rank']}" / "set.json"
-    if path.is_file():
-        try:
-            held = read_set(path)
-        except (OSError, bondset.SetFileError):
-            held = None
-        if held is not None and held.changes == candidate.get("changes"):
-            return None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return drive(arm, tree, env, view, [chain.Pick(candidate["rank"])],
-                 preexisting_jobs(tree))
