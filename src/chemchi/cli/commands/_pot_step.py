@@ -12,27 +12,24 @@ the folder's counts, one row per Candidate.
 
 The work of each tier lives in the exploration's core: the plan in
 `core/explore_plan.py`, the route in `core/explore_route.py` and
-`core/explore_run.py`, and the summary each writes in
-`core/explore_summary.py`. This module reads the flags, calls the tier and
-renders its report.
+`core/explore_run.py`, and the folder's checks, status, species and the
+summary each writes in `core/explore_folder.py`. This module reads the flags,
+calls the tier and renders its report.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, chain
-from ...core import explore_network as exnetwork
+from ...core import chain
 from ...core import explore_plan as explantier
-from ...core import explore_planning as explanning
-from ...core import explore_records as exrecords
 from ...core import explore_route as exroute
 from ...core import explore_run as exrun
 from ...core import explore_session as exsession
 from ...core import explore_shared as exshared
-from ...core import explore_status as exstatus
 from ...core.candidates import Candidates, as_candidates
 from ...core.explore_drivers import SAME_DRIVERS
+from ...core.explore_folder import ReactionFolder, StatusReport, check_ready
 from ...core.explore_session import ExploreRequest
 from ._shared import Answer, UsageError
 
@@ -87,10 +84,10 @@ def _grid_status_line(grid: dict) -> str:
             f"{above}{attempts}")
 
 
-def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0912
-                  show_all: bool = False,
-                  folder=None) -> list:
+def _status_lines(document: Candidates | dict, report: StatusReport,
+                  show_all: bool = False) -> list:
     document = as_candidates(document)
+    counts = report.counts
     lines = [f"candidates: {len(counts['candidates'])}"]
     images: dict = {}
     if len(document.partners or []) == 1:
@@ -124,18 +121,8 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
                  f"({plan['strained']} strained)" if plan["aligned"] else "")
         lines.append(f"plan: {plan['grids']} grids{built} "
                      f"\u00b7 {plan['starts']} starts")
-        pool = counts.get("pool") or {}
-        if pool.get("source") in ("conf", "supplied"):
-            lines.append(explanning.pool_line(pool))
-        else:
-            # A two-partner plan names each partner's own pool: every supplied
-            # one keeps its own line.
-            for name in ("A", "B"):
-                entry = pool.get(name) or {}
-                if entry.get("source") == "supplied":
-                    lines.append(explanning.pool_line(entry, name))
-        for name, record in (counts.get("crest") or {}).items():
-            lines.append(exstatus.crest_line(name, record))
+        lines += report.pool_lines()
+        lines += report.crest_lines()
         lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
                      f"reactions: {counts.get('reactions', 0)}")
         for grid in counts.get("grids") or []:
@@ -149,14 +136,7 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
                 f"{funnel['under_ceiling']} \u2192 OptTS {funnel['gate_passed']} "
                 f"\u2192 IRC saddles {funnel['saddles']} "
                 f"\u2192 verified {funnel['verified']}")
-        if folder is not None:
-            states = exstatus.route_states(folder, document,
-                                           counts.get("saddles") or [])
-            for scan, state in states.items():
-                if state in ("later", "not connected"):
-                    lines.append(f"{scan}: "
-                                 + ("Later step" if state == "later"
-                                    else "Not connected"))
+        lines += report.later_lines()
         for note in counts.get("notes") or []:
             lines.append(f"note: {note}")
         append_rows()
@@ -232,15 +212,8 @@ class ExploreAnswer(Answer):
 
 def _species_answer(folder: Path, document: Candidates) -> ExploreAnswer:
     """Read-only `pot species` answer for one Reaction folder."""
-    removed = exstatus.removed_chain_folder(folder)
-    if removed is not None:
-        raise UsageError(
-            f"pot species: {removed} was made by the removed route "
-            "(the Aligned EC, push, Target complex and NEB-TS chain), "
-            "which chemchi no longer reads: start a new exploration "
-            "folder with `pot plan --solvent`, then `pot ts`")
     try:
-        summary = exnetwork.species_summary_for(folder, document, strict=True)
+        summary = ReactionFolder.open(folder, document, strict=True).species()
     except exshared.StatusRecordError as exc:
         raise UsageError(str(exc)) from None
     return ExploreAnswer(document={"folder": str(folder),
@@ -251,22 +224,16 @@ def _species_answer(folder: Path, document: Candidates) -> ExploreAnswer:
 def _status_answer(folder: Path, document: Candidates,
                    show_all: bool) -> ExploreAnswer:
     """Read-only step `pot status` answer for one Reaction folder."""
-    removed = exstatus.removed_chain_folder(folder)
-    if removed is not None:
-        raise UsageError(
-            f"pot status: {removed} was made by the removed route "
-            "(the Aligned EC, push, Target complex and NEB-TS chain), "
-            "which chemchi no longer reads: start a new exploration "
-            "folder with `pot plan --solvent`, then `pot ts`")
     try:
-        counts = exstatus.read_status(folder, document, strict=True)
+        report = ReactionFolder.open(folder, document, strict=True).status()
     except exshared.StatusRecordError as exc:
         raise UsageError(str(exc)) from None
-    lines = _status_lines(document, counts, show_all, folder)
     return ExploreAnswer(document={"schema": STATUS_SCHEMA,
                                    "folder": str(folder), "tier": "status",
-                                   "ceiling": _ceiling_kj(document), **counts},
-                         lines=lines, uncapped=False)
+                                   "ceiling": _ceiling_kj(document),
+                                   **report.counts},
+                         lines=_status_lines(document, report, show_all),
+                         uncapped=False)
 
 
 def run_step(flags: ExploreRequest) -> ExploreAnswer:
@@ -275,19 +242,12 @@ def run_step(flags: ExploreRequest) -> ExploreAnswer:
     chain.reset_children()
     try:
         document = exsession.read_document(flags)
-        try:
-            explanning.refuse_unknown_sets(flags.folder)
-        except bondset.SetFileError as exc:
-            raise UsageError(str(exc)) from None
-        path = Path(flags.folder) / "candidates.json"
         if flags.crest_floor is not None and flags.crest_floor < 1:
             raise UsageError("--crest-floor takes at least 1")
+        path = Path(flags.folder) / "candidates.json"
         tier = ("plan" if flags.plan else "ts" if flags.ts
                 else "species" if flags.species else "status")
-        problem = exrecords.unsupported_tree(
-            flags.folder, plan_older_ok=not (flags.status or flags.species))
-        if problem is not None:
-            raise UsageError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")
+        check_ready(flags.folder, tier)
         owner = exroute.folder_owner(path.parent)
         if not (flags.status or flags.species) and owner is not None:
             who = "a pot plan" if owner == "plan" else "another pot ts"

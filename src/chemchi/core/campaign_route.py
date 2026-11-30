@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import campaign_manifest as cmanifest
 from . import campaign_provenance as cprov
-from . import explore_network as exnetwork
+from .explore_folder import ReactionFolder
 from . import explore_records as exrecords
 from .campaign_manifest import CAMPAIGN_SCHEMA, CampaignError, Member, PrepEdge
 from .units import EH_TO_KJ_PER_MOL
@@ -143,7 +143,7 @@ def build_layers(camp: Path,
             cprov.classify_member(resolved)
             continue
         doc = exrecords.read_candidates(resolved / "candidates.json")
-        summary = exnetwork.species_summary_for(resolved, doc, strict=True)
+        summary = ReactionFolder.open(resolved, doc, strict=True).species()
         explore_summaries.append((member, summary))
 
     _check_explore_mismatches(explore_summaries)

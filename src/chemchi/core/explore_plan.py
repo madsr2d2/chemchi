@@ -18,14 +18,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import bondset, chain, crestsearch, cresttoml
-from . import explore_planning as explanning
 from . import explore_records as exrecords
 from . import explore_route as exroute
 from . import explore_shared as exshared
 from . import explore_status as exstatus
 from . import explore_drivers as exdrivers
 from . import explore_priority as expriority
-from . import explore_kept as exkept, explore_pools as expools
+from . import explore_grid as exgrid, explore_pools as expools
 from . import explore_aligned as explaligned
 from . import pool, runner
 from .explore_optimise import SPECIES_TIMEOUT_S, optimise, partner_forms
@@ -36,7 +35,8 @@ from .explore_records import (Plan, Reference, as_plan, read_set,
 from .explore_session import (ExploreRequest, cores, environment,
                               plan_solvent)
 from .explore_shared import DEFAULT_CEILING, ExploreError
-from .explore_summary import render_summary, write_on_stop
+from .explore_folder import ReactionFolder, write_on_stop
+from .geometry import bonds
 
 
 def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
@@ -106,6 +106,51 @@ def route_arm(options: ExploreRequest, binaries: dict):
     return exroute.Arm(None, env)
 
 
+def drafts_for(arm: chain.ArmLike, tree: Path | str,
+               document: Candidates | dict) -> dict:
+    """The partner drafts the chain's docking and mapping read, taken from
+    the jobs the Reaction folder already holds: A and B for two partners, A
+    alone for one molecule."""
+    document = as_candidates(document)
+    reader = chain.Reader(arm, tree)
+    jobs = exrecords.partner_jobs(document)
+    found = {}
+    for name, partner in zip(("A", "B"), document.partners):
+        job = jobs[name]
+        shown = reader.geom(job) or {}
+        atoms = [(atom[0], atom[1], atom[2], atom[3])
+                 for atom in shown.get("atoms") or []]
+        if not atoms:
+            raise ExploreError(f"{job}: the partner's geometry cannot be read")
+        data = (reader.input(job) or {}).get("input") or {}
+        reactivity = reader.reactivity(job) or {}
+        rigid = bool((reactivity.get("flexibility") or {}).get("rigid", True))
+        found[name] = chain.Draft(name, partner.get("smiles") or "",
+                                  data.get("charge"), data.get("mult"), atoms,
+                                  bonds(atoms), rigid)
+    return found
+
+
+# The gridless starts and the notes a plan's text names one by one; the rest
+# are counted, and `--json` lists them all.
+PLAN_TAIL_SHOWN = 5
+
+
+def plan_tail_lines(no_grid: list[str], notes: list[str]) -> list[str]:
+    """The end of a plan's text: one line naming the starts that got no grid,
+    and one line per note, each at most `PLAN_TAIL_SHOWN` named and the rest
+    counted, so the plan stays a few lines however many Candidates it holds."""
+    lines = []
+    if no_grid:
+        more = len(no_grid) - PLAN_TAIL_SHOWN
+        lines.append("no grid: " + ", ".join(no_grid[:PLAN_TAIL_SHOWN])
+                     + (f" and {more} more" if more > 0 else ""))
+    lines += [f"note: {note}" for note in notes[:PLAN_TAIL_SHOWN]]
+    if len(notes) > PLAN_TAIL_SHOWN:
+        lines.append(f"note: {len(notes) - PLAN_TAIL_SHOWN} more in --json's notes")
+    return lines
+
+
 def _plan_crew(document: Candidates | dict, view, cores: int,
                supplied=()) -> chain.Plan:
     """A chain plan for the folder's partner steps, the CREST lines: they need
@@ -115,11 +160,11 @@ def _plan_crew(document: Candidates | dict, view, cores: int,
     candidate = (document.candidates[0] if document.candidates
                  else {"rank": 0, "changes": []})
     return chain.Plan(
-        explanning.run_for(document, candidate),
-        explanning.entry_for(document, candidate),
-        explanning.drafts_for(view.reader.arm, view.reader.tree, document),
+        exrecords.run_for(document, candidate),
+        exrecords.entry_for(document, candidate),
+        drafts_for(view.reader.arm, view.reader.tree, document),
         view, cores, timeout=exshared.plan_timeout,
-        jobs=explanning.partner_jobs(document), supplied=supplied)
+        jobs=exrecords.partner_jobs(document), supplied=supplied)
 
 
 def _crest_names(plan: chain.Plan | _OneCrestPlan) -> list[str]:
@@ -653,14 +698,12 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int,
         except exshared.Stopped as stop:
             state.notes.append(str(stop))
             state.stopped = str(stop)
-            render_summary(state.arm, folder, document, cores,
-                            chosen=state.kept, reference=state.reference)
+            ReactionFolder.open(folder, document).write_summary()
         except KeyboardInterrupt:
             exroute.stop_jobs(state.arm, folder, state.job_env or {},
                               state.started)
-            write_on_stop(lambda: render_summary(
-                state.arm, folder, document, cores, chosen=state.kept,
-                reference=state.reference))
+            write_on_stop(lambda: ReactionFolder.open(
+                folder, document).write_summary())
             raise
 
 
@@ -708,7 +751,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     def prepare(state):
         reader_arm = exroute.Arm(None, exroute.step_environment())
         try:
-            drafts = explanning.drafts_for(reader_arm, folder, document)
+            drafts = drafts_for(reader_arm, folder, document)
         except exshared.ExploreError as exc:
             raise ExploreError(str(exc)) from None
         draft = drafts.get("A")
@@ -791,10 +834,9 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
                     folder / f"c{candidate['rank']}" / "set.json")
             except (OSError, bondset.SetFileError) as exc:
                 notes.append(f"c{candidate['rank']}: {exc}")
-        grids, no_grid = explanning.plan_grids(
-            document, sets, poses, starts, tree=folder)
+        grids, no_grid = exgrid.plan_grids(document, sets, poses, starts)
         old = exrecords.read_plan(folder)
-        merged, fresh = explanning.replanned_grids(
+        merged, fresh = exgrid.replanned_grids(
             old.grids if old else [], grids)
         if not options.every_candidate:
             sites = expriority.partner_sites(folder, document)
@@ -813,18 +855,17 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             "conformers": len(poses),
             "crest": crest_records,
         })
-        render_summary(arm, folder, document, core_count, chosen=kept,
-                        reference=reference)
+        ReactionFolder.open(folder, document).write_summary()
     stopped = state.stopped
     kept_plan = exrecords.read_plan(folder)
     if stopped is not None:
         merged = (kept_plan.grids if kept_plan else []) or merged
         fresh = 0
         poses = (kept_plan.poses if kept_plan else []) or poses
-    record = exkept.pool_record(folder, pool_source)
-    worst = explanning.worst_case_points(merged)
+    record = expools.pool_record(folder, pool_source)
+    worst = exgrid.worst_case_points(merged)
     pool_lines = (list(crest_reports) if pool_source == "crest/A"
-                  else [explanning.pool_line(record)])
+                  else [expools.pool_line(record)])
     ceiling_line = _ceiling_line(ceiling, reference or exrecords.read_reference(folder))
     lines = [*pool_lines,
              consent.line(consent.report(document))
@@ -836,7 +877,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
              f"· {len(kept)} Candidates",
              *_driver_line(driver_info["value"]),
              f"new grids: {fresh}"]
-    lines += explanning.plan_tail_lines(
+    lines += plan_tail_lines(
         [f"c{rank} pose {pose_number}" for rank, pose_number in no_grid], notes)
     extra = {"ceiling": ceiling, "starts": starts,
              "poses": _plan_pose_count(kept_plan, poses),
@@ -919,7 +960,6 @@ def _read_supplied_search(given: str, draft) -> _SuppliedSearch:  # noqa: C901
     of another molecule, of no frame, or with no energy in any frame is
     refused; nothing is written."""
     from . import graph as graphs
-    from .geometry import bonds
 
     source = Path(given).expanduser()
     if not source.is_absolute():
@@ -1112,7 +1152,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     def prepare(state):
         reader_arm = exroute.Arm(None, exroute.step_environment())
         try:
-            drafts = explanning.drafts_for(reader_arm, folder, document)
+            drafts = drafts_for(reader_arm, folder, document)
         except exshared.ExploreError as exc:
             raise ExploreError(str(exc)) from None
         for name in sorted(supplied):
@@ -1203,7 +1243,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                 notes.append(f"reference: "
                              f"{' '.join(str(exc).split())}")
         state.reference = reference
-        mapped = exkept.one_consent(document)
+        mapped = exrecords.one_consent(document)
         how_ceiling = None if mapped else _how_ceiling(options)
         ceiling = None if mapped else (
             options.ceiling if options.ceiling is not None
@@ -1235,9 +1275,9 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             document, plan, kept, sets, folder, state, core_count, starts,
             supplied)
         notes.extend(start_notes)
-        grids, no_grid = explanning.plan_start_grids(document, built)
+        grids, no_grid = exgrid.plan_start_grids(document, built)
         old = exrecords.read_plan(folder)
-        merged, fresh = explanning.replanned_grids(
+        merged, fresh = exgrid.replanned_grids(
             old.grids if old else [], grids)
         aligned_entries = [start.entry() for start in built]
         if not options.every_candidate:
@@ -1258,8 +1298,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             "conformers": None,
             "crest": crest_records,
         })
-        render_summary(arm, folder, document, core_count,
-                        chosen=kept, reference=reference)
+        ReactionFolder.open(folder, document).write_summary()
     stopped = state.stopped
     kept_plan = exrecords.read_plan(folder)
     if stopped is not None:
@@ -1268,10 +1307,10 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         built_entries = (kept_plan.aligned if kept_plan else [])
     else:
         built_entries = [start.entry() for start in built]
-    records = {name: exkept.pool_record(folder, entry["source"], name=name)
+    records = {name: expools.pool_record(folder, entry["source"], name=name)
                for name, entry in partner_pools.items()}
-    worst = explanning.worst_case_points(merged)
-    pool_lines = [explanning.pool_line(records[name], name)
+    worst = exgrid.worst_case_points(merged)
+    pool_lines = [expools.pool_line(records[name], name)
                   for name in ("A", "B") if name in supplied]
     ceiling_line = _ceiling_line(ceiling, reference or exrecords.read_reference(folder))
     strained = sum(1 for entry in built_entries if entry.get("strained"))
@@ -1287,7 +1326,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
              f"\u00b7 {len(kept)} Candidates",
              *_driver_line(driver_info["value"]),
              f"new grids: {fresh}"]
-    lines += explanning.plan_tail_lines(
+    lines += plan_tail_lines(
         [f"c{rank} start {start_name}" for rank, start_name in no_grid], notes)
     extra = {"ceiling": ceiling, "starts": starts,
              "aligned": len(built_entries), "strained": strained,
@@ -1362,8 +1401,8 @@ def _make_reference(arm, folder: Path, document: Candidates | dict, binaries: di
 
     document = as_candidates(document)
     reader = chain.Reader(arm, folder)
-    drafts = explanning.drafts_for(arm, folder, document)
-    jobs = explanning.partner_jobs(document)
+    drafts = drafts_for(arm, folder, document)
+    jobs = exrecords.partner_jobs(document)
     partners = []
     for position, item in enumerate(document.partners):
         name = "A" if position == 0 else "B"

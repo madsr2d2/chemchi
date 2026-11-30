@@ -1,6 +1,6 @@
 """Campaign member inspection, provenance walking, and status reporting.
 
-Reads explore folders via `explore_network.species_summary_for` and state or
+Reads explore folders via `ReactionFolder.species` and state or
 supplied jobs (`protonate`, `deprotonate`, `tautomerize`, `supplied`) strictly
 read-only. Walks `provenance.json` and leading `# chemchi ...` comment headers
 to pull ancestor folders and infer typed preparation edges automatically.
@@ -13,9 +13,9 @@ from pathlib import Path
 
 from . import campaign_manifest as cmanifest
 from . import cresttoml, explore_network as exnetwork
-from . import explore_planning as explanning
 from . import explore_records as exrecords
 from . import explore_species as exspecies
+from .explore_folder import ReactionFolder
 from . import geometry, legacy, orca_input, selection
 from .campaign_manifest import (
     CAMPAIGN_SCHEMA,
@@ -176,7 +176,7 @@ def _lowest_frame(frames: list[tuple[list, float | None]]) -> tuple[list | None,
 def _inspect_explore_member(member: Member, resolved: Path) -> dict:
     try:
         document = exrecords.read_candidates(resolved / "candidates.json")
-        summary = exnetwork.species_summary_for(resolved, document, strict=True)
+        summary = ReactionFolder.open(resolved, document, strict=True).species()
     except (OSError, ValueError, StatusRecordError) as exc:
         raise CampaignError(f"{member.path}: {exc}") from None
     species_rows = summary["species"]
@@ -290,7 +290,7 @@ def _enclosing_explore_energy(target: Path, species_id: str | None) -> float | N
         if (ancestor / "candidates.json").is_file():
             try:
                 doc = exrecords.read_candidates(ancestor / "candidates.json")
-                summary = exnetwork.species_summary_for(ancestor, doc)
+                summary = ReactionFolder.open(ancestor, doc).species()
             except Exception:
                 return None
             for row in summary.get("species") or []:
@@ -333,7 +333,7 @@ def _inspect_dir_endpoint(ref: str, resolved: Path, point: int | None) -> dict:
         if point is not None:
             raise CampaignError(f"{ref}: an explore folder has no frame :POINT")
         doc = exrecords.read_candidates(resolved / "candidates.json")
-        summary = exnetwork.species_summary_for(resolved, doc, strict=True)
+        summary = ReactionFolder.open(resolved, doc, strict=True).species()
         layer = summary["layer"]
         return {
             "ref": ref,
@@ -443,7 +443,7 @@ def _explore_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
     refs: list[tuple[str, int | None]] = []
     try:
         doc = exrecords.read_candidates(member_dir / "candidates.json")
-        jobs = explanning.partner_jobs(doc)
+        jobs = exrecords.partner_jobs(doc)
     except Exception:
         return refs
     for label, rel_job in sorted(jobs.items()):

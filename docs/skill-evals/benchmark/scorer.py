@@ -230,12 +230,17 @@ def route_records(tree, document: dict) -> list:
     """The route's finished saddles with the reaction their IRC ends show, as
     the scoring reads them. A saddle whose ends could not be read has no
     reaction and is not here."""
-    from chemchi.core import explore_kept, explore_records, explore_status
+    from chemchi.core import explore_records, explore_status
 
     tree = Path(tree)
     found = []
-    for record in explore_records.read_saddles(
-            tree, explore_kept.all_kept_for(tree)):
+    try:
+        reaction = explore_records.read_candidates(tree / "candidates.json")
+    except explore_records.candidates.CandidatesFileError:
+        reaction = None
+    kept = explore_records.kept_sets(
+        reaction, plan=explore_records.read_plan(tree), tree=tree)
+    for record in explore_records.read_saddles(tree, kept):
         if record.reaction is None:
             continue
         marks = explore_status.route_marks(tree, document, record)

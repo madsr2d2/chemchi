@@ -2,7 +2,8 @@
 along, the product region and the bottleneck path that gives its TS guess.
 
 The grid is pure arithmetic over a Candidate's changed bonds and the start it
-is mapped onto: no xtb runs here, and no geometry is changed.
+is mapped onto: no xtb runs here, and no geometry is changed. A plan's grids
+are planned here too: one per Candidate and start, and what a re-plan keeps.
 """
 from __future__ import annotations
 
@@ -11,8 +12,10 @@ import heapq
 import math
 from typing import Callable
 
-from . import bondset
+from . import bondset, pool
 from . import graph as cgr
+from .candidates import Candidates, as_candidates
+from .explore_shared import set_signature
 from .geometry import bond_limit
 
 # The measured step of the dioxirane O-insertion test: 0.15 A is the coarsest
@@ -533,3 +536,125 @@ def grid_name(start: str, signature: str, drivers: list) -> str:
                    round(driver["target"], 6)) for driver in drivers))
     digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
     return f"{start}-g-{digest}"
+
+
+# --------------------------------------------------------------------------
+# A plan's Coordinate grids
+# --------------------------------------------------------------------------
+def _grid_key(grid: dict) -> tuple:
+    # The name carries the Candidate's set signature: two Candidates with the
+    # same start and Drivers own two grids.
+    return (grid["start"], grid.get("name"),
+            tuple((tuple(axis["atoms"]), round(float(axis["end"]), 6))
+                  for axis in grid["axes"]),
+            tuple(tuple(pair) for pair in grid["drivers"]))
+
+
+def _grid_row(start: str, candidate: dict, pairs: list, kinds: list,
+              geometry: tuple) -> dict | None:
+    """One Candidate's grid from one start: the set's changes as atom pairs in
+    the start's own numbering, classified into Drivers and Consequences. None
+    when the set has no Driver."""
+    changes = [{"bond": list(pair), "kind": kind}
+               for pair, kind in zip(pairs, kinds, strict=True)]
+    classes = classify(changes, list(geometry))
+    drivers = classes["drivers"]
+    if not drivers:
+        return None
+    return {
+        "name": grid_name(start, set_signature(candidate["changes"]), drivers),
+        "start": start,
+        "answer": candidate["rank"],
+        "drivers": [list(driver["bond"]) for driver in drivers],
+        "axes": axes_for(drivers),
+        "atoms": sorted({atom for pair in pairs for atom in pair}),
+        "changes": changes,
+        "consequences": [
+            {"bond": list(change["bond"]), "kind": change["kind"]}
+            for change in classes["consequences"]],
+        "set": candidate["changes"],
+    }
+
+
+def plan_grids(document: Candidates | dict, sets: dict, poses: list,
+               starts: int) -> tuple[list, list]:
+    """A one-molecule plan's Coordinate grids, and the (rank, start) pairs
+    whose coordinate is degenerate in both axes.
+
+    Every kept Candidate's shortlisted pool members are its starts, a start
+    named `p<member>`. The changed bonds are classified into Drivers and
+    Consequences, and a grid is one Candidate's, from one start and its
+    ordered Driver list: two Candidates that share a member each have their
+    own grid. The `atoms` and `changes` are the Candidate's whole resolved
+    set, so the TS-active OptTS and the gate read one Candidate's set."""
+    document = as_candidates(document)
+    sets = {rank: bondset.as_set(setdoc) for rank, setdoc in sets.items()}
+    grids, no_grid = [], []
+    for candidate in document.candidates:
+        rank = candidate["rank"]
+        setdoc = sets.get(rank)
+        if setdoc is None:
+            continue
+        for member in pool.shortlist(setdoc, poses, starts):
+            found = pool.resolve(setdoc, member.atoms)
+            if found is None:
+                continue
+            pairs = [tuple(sorted(pair)) for pair in found.changes]
+            start = pose_start(member.index)
+            grid = _grid_row(start, candidate, pairs,
+                             [change["kind"] for change in setdoc.changes],
+                             member.atoms)
+            if grid is None:
+                continue
+            if all(axis["points"] == 1 for axis in grid["axes"]):
+                no_grid.append((rank, start))
+                continue
+            grids.append(grid)
+    return grids, no_grid
+
+
+def pose_start(index: int) -> str:
+    """The name a one-molecule pool member's grid refers to it by."""
+    return f"p{index}"
+
+
+def plan_start_grids(document: Candidates | dict,
+                     built: list) -> tuple[list, list]:
+    """A two-partner plan's Coordinate grids, one for each Aligned EC, and
+    the (rank, start) pairs whose coordinate is degenerate in both axes. A
+    start belongs to one Candidate, so its grid is that Candidate's and is
+    shared with no other."""
+    document = as_candidates(document)
+    by_rank = {candidate["rank"]: candidate for candidate in document.candidates}
+    grids, no_grid = [], []
+    for start in built:
+        candidate = by_rank[start.answer]
+        grid = _grid_row(start.name, candidate, start.pairs,
+                         [change["kind"] for change in candidate["changes"]],
+                         start.atoms)
+        if grid is None:
+            continue
+        if all(axis["points"] == 1 for axis in grid["axes"]):
+            no_grid.append((start.answer, start.name))
+            continue
+        grids.append(grid)
+    return grids, no_grid
+
+
+def worst_case_points(grids: list) -> int:
+    """Every grid computed in full: the product of each grid's axis points."""
+    return sum(
+        math.prod(axis["points"] for axis in grid["axes"])
+        for grid in grids)
+
+
+def replanned_grids(old: list, new: list) -> tuple[list, int]:
+    """The re-planned grids: `old`'s that the new plan still wants, kept as
+    they are, then the `new` ones it does not hold; and how many of `new` are
+    new. A planned grid the new plan does not want leaves it, finished or
+    not. What a dropped grid already found stays in its own `saddle.json`."""
+    wanted = {_grid_key(grid) for grid in new}
+    held = {_grid_key(grid) for grid in old}
+    kept = [grid for grid in old if _grid_key(grid) in wanted]
+    fresh = [grid for grid in new if _grid_key(grid) not in held]
+    return [*kept, *fresh], len(fresh)

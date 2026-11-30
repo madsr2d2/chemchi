@@ -24,7 +24,7 @@ from .units import EH_TO_KJ_PER_MOL
 from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
 from .explore_document import MISSING, Document, to_json
-from .explore_shared import Kept, SetIdentity, scan_folder_name, set_signature, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .explore_shared import Kept, ScanIdentity, SetIdentity, scan_folder_name, set_signature, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 @overload
@@ -796,3 +796,152 @@ def route_grid_entries(tree: Path | str) -> list:
                                    aligned=[], grids=[], conformers=0,
                                    crest={})
     return [{**grid, "folder": grid["name"]} for grid in plan.grids]
+
+
+# --------------------------------------------------------------------------
+# Which Candidates and scans the plan that now stands keeps
+# --------------------------------------------------------------------------
+def chosen(document: candidates.Candidates | dict) -> list:
+    """The Candidates a tier runs: every Candidate the document names."""
+    return list(candidates.as_candidates(document).candidates)
+
+
+def one_consent(document: candidates.Candidates | dict) -> bool:
+    """Whether a given mapped reaction made this document. Its one Candidate
+    has no Energy ceiling and no top-K: the reaction itself is the consent."""
+    return candidates.is_mapped(candidates.as_candidates(document))
+
+
+def _scan_resolver(plan):
+    """A function from a grid's folder to its identity: the grid's start and
+    the Candidate it belongs to. A grid belongs to the Candidate its start
+    does, read from the plan that now stands, never from the sibling
+    `answer.json`."""
+    scans = getattr(plan, "grids", None) or getattr(plan, "scans", None) or []
+    rows = {scan_folder_name(scan): scan for scan in scans}
+
+    def resolve(name: str, answer) -> ScanIdentity:
+        scan = rows.get(name)
+        if scan is None:
+            return ScanIdentity(answer=answer, name=name)
+        return ScanIdentity(answer=scan.get("answer"), name=name,
+                            start=str(scan.get("start") or ""))
+
+    return resolve
+
+
+def kept_sets(document: candidates.Candidates | dict | None, *,
+              plan: Plan | dict | None = None,
+              tree: Path | str | None = None) -> Kept:
+    """The kept set of the plan that now stands, for a derived record's
+    reader: the signatures and ranks of every Candidate the document names,
+    and the scans the plan lists. The Energy ceiling judges a Candidate's
+    guess, never whether it is planned, so no ceiling drops one. A grid's
+    identity is resolved from the plan only when the folder is named too."""
+    kept = list(getattr(document, "candidates", []) or [])
+    scans = (_scan_resolver(plan)
+             if plan is not None and tree is not None else None)
+    signatures = {set_signature(candidate.get("changes")) for candidate in kept}
+    ranks = {candidate["rank"] for candidate in kept}
+    # Every named Candidate is kept, so the known sets are the kept ones.
+    return Kept(signatures, ranks, signatures, ranks, scans=scans)
+
+
+def refuse_unknown_sets(tree: Path | str) -> None:
+    """Refuse a `c<rank>/set.json` or `c<rank>/ec-<G>/set.json` this chemchi
+    does not read, naming its schema. The chain's raw reads and the
+    shortlist's read an unknown schema as `None`, which a tier would report
+    as `not pushed`; a folder written by another schema is refused before a
+    tier reads it."""
+    tree = Path(tree)
+    paths = [*sorted(tree.glob("c*/set.json")),
+             *sorted(tree.glob("c*/ec-*/set.json"))]
+    for path in paths:
+        read_set(path)
+
+
+@dataclass(frozen=True)
+class FolderRecords:
+    """A Reaction folder's records, each read once: the plan and reference,
+    the kept set they make, and the answers and saddles it holds. Every
+    reader of a folder's state takes these rather than reading the files
+    again; the gate passes, which only the status reads, are read there from
+    this kept set and these answers."""
+    plan: Plan | None
+    reference: Reference | None
+    kept: Kept
+    answers: dict
+    saddles: list
+
+
+def read_folder_records(tree: Path | str,
+                        document: candidates.Candidates | dict, *,
+                        strict: bool = False) -> FolderRecords:
+    """Read a Reaction folder's records once. With `strict`, a record that
+    exists but does not parse raises `StatusRecordError` naming it; a missing
+    record is a normal absence."""
+    document = candidates.as_candidates(document)
+    reference = read_reference(tree, strict=strict)
+    plan = read_plan(tree, strict=strict)
+    kept = kept_sets(document, plan=plan, tree=tree)
+    answers = read_answers(tree, kept, strict=strict)
+    return FolderRecords(
+        plan=plan, reference=reference, kept=kept, answers=answers,
+        saddles=read_saddles(tree, kept, strict=strict, answers=answers))
+
+
+# --------------------------------------------------------------------------
+# The Candidates document's partners as the chain reads them
+# --------------------------------------------------------------------------
+def partner_offsets(document: candidates.Candidates | dict) -> dict:
+    """Each partner's first atom index in the partners' one numbering."""
+    document = candidates.as_candidates(document)
+    offsets, offset = {}, 0
+    for partner in document.partners:
+        offsets[partner["label"]] = offset
+        offset += len(partner["elements"])
+    return offsets
+
+
+def entry_for(document: candidates.Candidates | dict, candidate: dict) -> dict:
+    """One Candidate's set as the chain's `entry`: the partners' atoms in one
+    numbering, and their kept bonds."""
+    document = candidates.as_candidates(document)
+    offsets = partner_offsets(document)
+    atoms, bonds = [], []
+    for position, partner in enumerate(document.partners):
+        for index, element in enumerate(partner["elements"]):
+            atoms.append({"map": offsets[partner["label"]] + index + 1,
+                          "element": element, "partner": position})
+        for first, second in partner["bonds"]:
+            bonds.append({"atoms": [offsets[partner["label"]] + first + 1,
+                                    offsets[partner["label"]] + second + 1],
+                          "state": "kept"})
+    return {"id": f"c{candidate['rank']}", "atoms": atoms, "bonds": bonds,
+            "smiles": [partner.get("smiles") or "" for partner in document.partners],
+            "multiplicity": 1, "charge": 0, "forming_bonds": [], "pair_key": "",
+            "scope": "in", "mapped": None}
+
+
+def run_for(document: candidates.Candidates | dict, candidate: dict) -> dict:
+    """One Candidate's run as the chain reads it: the partners' SMILES, the
+    run's solvent and the Candidate's rank."""
+    document = candidates.as_candidates(document)
+    return {
+        "smiles": [partner.get("smiles") or "" for partner in document.partners],
+        "solvent": document.solvent,
+        "given": None,
+        "product": None,
+        "mapped": None,
+        # The Candidate's start count.
+        "starts": document.starts or 1,
+        "rank": candidate["rank"],
+    }
+
+
+def partner_jobs(document: candidates.Candidates | dict) -> dict:
+    """Each partner's job as the document names it, defaulting to the names
+    the chain's own plan uses for the benchmark arm's trees."""
+    document = candidates.as_candidates(document)
+    return {name: partner.get("job") or f"partners/{name}"
+            for name, partner in zip(("A", "B"), document.partners)}

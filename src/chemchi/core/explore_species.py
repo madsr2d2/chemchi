@@ -12,11 +12,9 @@ from . import geometry
 from . import graph as cgr
 from .geometry import read_xyz
 
-from .explore_kept import kept_sets
-from .explore_planning import partner_offsets
 from .candidates import Candidates, as_candidates
-from .explore_records import (Saddle, as_saddle, read_answers,
-                              read_passes, saddle_members)
+from .explore_records import (Saddle, as_saddle, kept_sets, partner_offsets,
+                              read_answers, read_passes, saddle_members)
 
 def _saddle_end(tree, record, side: str):
     """One IRC end of a saddle: its elements, bond graph and species."""

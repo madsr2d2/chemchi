@@ -41,7 +41,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/envfile.py` | `module` | [0005](0005-a-per-root-environment-file-for-run.md) |
 | `src/chemchi/core/envfile.py` | `root_environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |
 | `src/chemchi/core/explore_document.py` | `module` | [0054](0054-the-packages-layers.md) |
-| `src/chemchi/core/explore_kept.py` | `module` | [0054](0054-the-packages-layers.md) |
+| `src/chemchi/core/explore_folder.py` | `ReactionFolder.write_summary` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/explore_plan.py` | `_accepted_searches` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `src/chemchi/core/explore_plan.py` | `_make_reference` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
 | `src/chemchi/core/explore_plan.py` | `_plan_one` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
@@ -54,6 +54,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/explore_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/explore_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/explore_records.py` | `consent_shape_ok` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
+| `src/chemchi/core/explore_records.py` | `kept_sets` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/core/explore_records.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/explore_route.py` | `_run_orca_job` | [0040](0040-the-scan-routes-waits.md) |
 | `src/chemchi/core/explore_optimise.py` | `partner_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
@@ -62,7 +63,6 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/explore_shared.py` | `stage_resources` | [0074](0074-direct-full-optts-and-stage-resource-policy.md) |
 | `src/chemchi/core/explore_status.py` | `ranked_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/explore_status.py` | `route_index` | [0061](0061-the-ranked-view-is-owned-output.md) |
-| `src/chemchi/core/explore_summary.py` | `write_route_table` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/geometry.py` | `bond_limit` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/core/geometry.py` | `bonds` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/core/geometry.py` | `module` | [0038](0038-the-drawing-vocabulary.md), [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |

@@ -29,15 +29,13 @@ from .explore_shared import (CoreBudget, ExploreError, Failure, INTERRUPTED,
                              ROUTE_PID, ROUTE_STOPPED, Refused, Stopped,
                              TIMEOUT, TimedOut, USAGE, child_env,
                              end_matches_reference_energy, stage_resources)
-from .explore_kept import kept_sets
 from . import explore_aligned as explaligned
-from . import explore_planning as explanning
-from .explore_planning import partner_jobs
 from . import explore_grid
 from .explore_pools import source_poses
 from .explore_quality import irc_short
 from .candidates import Candidates, as_candidates
 from .explore_records import (Answer, Pass, Plan, Reference, same_saddle, as_plan,
+                              kept_sets, partner_jobs,
                               read_reference, read_saddles, read_set,
                               route_grid_entries, saddle_path,
                               write_answer, write_pass, write_saddle)
@@ -746,7 +744,7 @@ class RouteRun:
         source = (self.plan.pool or {}).get("source")
         if isinstance(source, str):
             for pose in source_poses(self.tree, source):
-                found[explanning.pose_start(pose.index)] = Begin(
+                found[explore_grid.pose_start(pose.index)] = Begin(
                     pose.atoms, pose.label)
         for entry in self.plan.aligned or []:
             atoms = explaligned.read_start_atoms(self.tree, entry["name"])

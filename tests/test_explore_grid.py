@@ -40,7 +40,6 @@ from support.fixtures import (
 )
 
 from chemchi.core import explore_grid
-from chemchi.core import explore_kept as exkept
 from chemchi.core import explore_records as exrecords
 from chemchi.core import explore_route as exroute
 from chemchi.core import explore_shared as exshared
@@ -2057,7 +2056,7 @@ def test_a_grids_answer_comes_from_the_plan_not_answer_json():
             set=grid.get("set")))
         document = exrecords.read_candidates(folder / "candidates.json")
         standing = exrecords.read_plan(folder)
-        kept = exkept.kept_sets(document, plan=standing, tree=folder)
+        kept = exrecords.kept_sets(document, plan=standing, tree=folder)
         identity = kept.scan_identity(name, 2)
         check("the grid answers to the Candidate its start belongs to, "
               "whatever answer.json says",
@@ -2506,7 +2505,7 @@ def test_a_replan_keeps_two_candidates_grids_on_one_start_apart():
     """Two one-molecule Candidates on one pool member with the same Driver and
     different broken bonds own two grids; a replan that adds the second keeps
     both, and one that swaps them carries the new Candidate's grid."""
-    from chemchi.core import explore_planning as ep
+    from chemchi.core import explore_grid as ep
     from chemchi.core import graph as cgr
     atoms = (("C", 0.0, 0.0, 0.0), ("C", 1.54, 0.0, 0.0),
              ("C", 3.08, 0.0, 0.0), ("O", 0.0, 3.0, 0.0))

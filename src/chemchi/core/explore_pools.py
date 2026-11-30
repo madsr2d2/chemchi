@@ -1,11 +1,13 @@
 """The Start pool a plan's source holds: the conformers of a rigid molecule,
-of a finished conformer search or of a supplied pool, read from the folder."""
+of a finished conformer search or of a supplied pool, read from the folder,
+and the record and line a plan and status show for it."""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
 from . import pool
+from .explore_records import provenance_source, read_provenance
 from .geometry import read_xyz, read_xyz_frames
 
 
@@ -118,3 +120,62 @@ def source_poses(tree: Path | str, source: str) -> list:
     if source == "supplied":
         return supplied_pool(tree / "pool")
     return []
+
+
+def pool_record(tree: Path | str, source: str, poses: list | None = None,
+                name: str | None = None) -> dict:
+    """A plan's pool as display reads it from the source now: its source, the
+    members kept and the lowest energy. `poses`, when the caller already read
+    them, is the pool read once. A supplied pool also names the search
+    it was copied from, that search's runtype and whether an identity could be
+    read from it.
+
+    A two-partner plan's pool is per partner, and `name` reads that partner's
+    own: a supplied one from `pool/<name>/`, while a partner whose conformers
+    the plan derived or whose draft is its pose reads nothing."""
+    if source not in ("conf", "crest/A", "supplied"):
+        return {"source": source}
+    directory = Path(tree) / "pool" / name if name else Path(tree) / "pool"
+    if poses is None:
+        poses = (supplied_pool(directory) if name
+                 else source_poses(tree, source))
+    lowest = min((pose.energy_eh for pose in poses), default=None)
+    record = {"source": source, "members": len(poses), "lowest_eh": lowest}
+    if source == "supplied":
+        provenance = read_provenance(directory)
+        record["from"] = (str(provenance_source(directory, provenance))
+                          if provenance is not None else None)
+        record["runtype"] = provenance.runtype if provenance is not None else None
+        record["verified"] = (provenance.identity == "read"
+                              if provenance is not None else False)
+    return record
+
+
+def _pool_energy(lowest) -> str:
+    return (f"lowest {lowest:.5f} Eh"
+            if isinstance(lowest, (int, float)) else "lowest — Eh")
+
+
+def pool_line(record: dict, name: str | None = None) -> str:
+    """The one pool line a one-molecule plan and status print: a rigid
+    molecule's `conf` ensemble, a flexible molecule's CREST reuse line, or the
+    supplied search a supplied pool was copied from, which never claims to be
+    this plan's own search. A two-partner plan prints one per supplied
+    partner, prefixed `pool <name>:`."""
+    prefix = f"pool {name}" if name else "pool"
+    source = record.get("source")
+    if source == "conf":
+        members = record.get("members")
+        count = f"{members} members" if members is not None else "— members"
+        return f"{prefix}: conf · {count} · {_pool_energy(record.get('lowest_eh'))}"
+    if source == "supplied":
+        members = record.get("members")
+        count = (f"{members} conformers" if members is not None
+                 else "— conformers")
+        origin = record.get("from")
+        origin_name = Path(str(origin)).name if origin else "—"
+        runtype = record.get("runtype")
+        return (f"{prefix}: supplied · {count} · "
+                f"{_pool_energy(record.get('lowest_eh'))} · from {origin_name} "
+                f"({runtype or 'identity unreadable'}, not this plan's search)")
+    return f"{prefix}: " + str(source)

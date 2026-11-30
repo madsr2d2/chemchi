@@ -38,6 +38,6 @@ parser; status sits below the job; the TOML reader sits below the job kinds; the
 exploration's typed document base (`explore_document`) sits below the
 records and below the Candidates and set modules that define their own, and the
 pinned docking poses (`pool`) sit below `paths`, which reads them; and what
-decides which Candidates and scans a plan keeps (`explore_kept`) sits above the
-records and above the pool readers (`explore_pools`), where `explore_planning`
-builds on both.
+decides which Candidates and scans a plan keeps (`kept_sets`) is part of the
+records (`explore_records`), with the pool readers (`explore_pools`) above
+them and the Coordinate grid planning in `explore_grid`.

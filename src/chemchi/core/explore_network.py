@@ -18,7 +18,7 @@ import math
 import os
 from pathlib import Path
 
-from . import candidates, explore_kept as exkept, explore_planning as explanning
+from . import candidates
 from . import explore_quality as exquality
 from . import explore_records as exrecords
 from . import explore_species as exspecies
@@ -71,7 +71,7 @@ def _partner_charge_mult(tree: Path, job: str,
 def _system_charge_mult(tree: Path,
                         document: candidates.Candidates) -> tuple[int | None, int | None, dict]:
     """Whole-system `(charge, mult)` and per-partner `(charge, mult)` map."""
-    jobs = explanning.partner_jobs(document)
+    jobs = exrecords.partner_jobs(document)
     per_partner: dict[str, tuple[int | None, int | None]] = {}
     charges: list[int] = []
     mults: list[int] = []
@@ -222,7 +222,7 @@ def _perceive_start_metadata(tree: Path, document: candidates.Candidates,
     charge), combining two partners into one start record."""
     from ..build import structure
 
-    jobs = explanning.partner_jobs(document)
+    jobs = exrecords.partner_jobs(document)
     if len(jobs) == 1:
         label, job = next(iter(jobs.items()))
         xyz = _partner_xyz_path(tree, job)
@@ -346,7 +346,7 @@ def _route_quality(target: str, via: dict[str, tuple[str, int]],
 
 def _start_partners(document: candidates.Candidates,
                     reference: exrecords.Reference | None) -> list[dict]:
-    jobs = explanning.partner_jobs(document)
+    jobs = exrecords.partner_jobs(document)
     ref_by_label = {str(p.get("label")): p
                     for p in (reference.partners if reference else [])}
     rows = []
@@ -455,7 +455,7 @@ def _initial_nodes(tree: Path, document: candidates.Candidates,
         }
     }
     if len(document.partners) == 1:
-        start_xyz = _partner_xyz_path(tree, explanning.partner_jobs(document)["A"])
+        start_xyz = _partner_xyz_path(tree, exrecords.partner_jobs(document)["A"])
         if start_xyz is not None:
             nodes[start_id]["geometry"] = str(start_xyz.relative_to(tree))
     return nodes
@@ -560,26 +560,27 @@ def _render_species_rows(tree: Path, document: candidates.Candidates,
 def build_species_summary(tree: Path | str,
                           document: candidates.Candidates | dict,
                           *,
-                          plan: exrecords.Plan | dict | None = None,
-                          saddles: list | None = None,
+                          records: exrecords.FolderRecords | None = None,
                           index: dict | None = None) -> dict:
     """Build the compact per-folder species and reaction-edges summary
-    document from the folder's records without writing anything to disk."""
+    document from the folder's records without writing anything to disk.
+    `records`, when the caller already read the folder, is that one read;
+    `index` is the ranked view the edges' `ts` numbers come from."""
     tree = Path(tree)
     document = candidates.as_candidates(document)
-    stored_plan = exrecords.as_plan(plan) if plan is not None else exrecords.read_plan(tree)
-    ref = exrecords.read_reference(tree)
+    if records is None:
+        records = exrecords.read_folder_records(tree, document)
+    stored_plan = records.plan
+    ref = records.reference
     charge, mult, per_partner = _system_charge_mult(tree, document)
     layer = folder_layer(tree, document, plan=stored_plan, reference=ref)
     start_species = exspecies.reactant_species(document)
     start_id = exspecies.species_id(start_species, charge, mult)
     start_energy = _finite(ref.energy_eh) if ref is not None else None
 
-    kept = exkept.kept_sets(document, plan=stored_plan, tree=tree)
-    saddles = exrecords.read_saddles(tree, kept) if saddles is None else saddles
     plain_saddles = [s.as_dict() if hasattr(s, "as_dict") else dict(s)
-                     for s in saddles]
-    answers = exrecords.read_answers(tree, kept)
+                     for s in records.saddles]
+    answers = records.answers
     planned = stored_plan.grids if stored_plan is not None else []
     nodes = _initial_nodes(tree, document, start_id, start_species,
                            start_energy)
@@ -594,7 +595,8 @@ def build_species_summary(tree: Path | str,
             [*planned, *({"scan": r.get("scan"), "answer": r.get("answer")}
                          for r in plain_saddles)],
             answers),
-        "states": exstatus.route_states(tree, document, plain_saddles),
+        "states": exstatus.route_states(tree, document, plain_saddles,
+                                        reference=ref),
         "ts_rank": {row["scan"]: row["ts"]
                     for row in (index or {}).get("ranked", [])},
         "nodes": nodes,
@@ -692,30 +694,15 @@ def _carries_quality(summary: dict) -> bool:
             and all("quality" in row for row in summary.get("species") or ()))
 
 
-def species_summary_for(tree: Path | str,
-                        document: candidates.Candidates | dict,
-                        *, strict: bool = False) -> dict:
-    """Read-only accessor: returns `species.json` when present and fresh, else
-    computes the exact same summary in memory without modifying the folder."""
-    tree = Path(tree)
-    document = candidates.as_candidates(document)
+def stored_species_summary(tree: Path | str, *,
+                           strict: bool = False) -> dict | None:
+    """`species.json` when it is present, fresh and carries the quality
+    flags, else None: a summary that must be built from the records again."""
     path = species_path(tree)
-    if path.is_file():
-        stored = read_species_summary(tree, strict=strict)
-        if (stored is not None and _summary_is_fresh(tree, path)
-                and _carries_quality(stored)):
-            return stored
-    plan = exrecords.read_plan(tree, strict=strict)
-    exrecords.read_reference(tree, strict=strict)
-    kept = exkept.kept_sets(document, plan=plan, tree=tree)
-    answers = exrecords.read_answers(tree, kept, strict=strict)
-    saddles = exrecords.read_saddles(tree, kept, strict=strict, answers=answers)
-    index: dict | None = None
-    if plan is not None:
-        marks = {record.scan: exstatus.route_marks(
-                     tree, document, record, answers, set())
-                 for record in saddles}
-        index = exstatus.ranked_index(
-            tree, document, saddles, marks, (plan.grids or [], answers))
-    return build_species_summary(
-        tree, document, plan=plan, saddles=saddles, index=index)
+    if not path.is_file():
+        return None
+    stored = read_species_summary(tree, strict=strict)
+    if (stored is not None and _summary_is_fresh(Path(tree), path)
+            and _carries_quality(stored)):
+        return stored
+    return None

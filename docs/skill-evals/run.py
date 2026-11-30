@@ -3660,7 +3660,7 @@ def _benchmark_plan(args, listing, procedure) -> int:
 
 def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:  # noqa: C901, PLR0913
     """A route Reaction folder's plan as `--dry --tree` prints it."""
-    from chemchi.core import (explore_kept, explore_planning, explore_records,
+    from chemchi.core import (explore_pools, explore_records,
                               explore_shared, explore_status)
 
     if not wanted:
@@ -3686,7 +3686,7 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
         return 0
     source = (plan.pool or {}).get("source")
     if source in ("conf", "supplied"):
-        print(explore_planning.pool_line(explore_kept.pool_record(tree, source)))
+        print(explore_pools.pool_line(explore_pools.pool_record(tree, source)))
     elif source == "crest/A":
         for name, record in (plan.crest or {}).items():
             print(explore_status.crest_line(name, record))

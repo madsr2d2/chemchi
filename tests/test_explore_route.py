@@ -13,6 +13,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    kept_for,
     BENCH_IRC_OUT,
     BENCH_MAPPED_ETHANE_354,
     BENCH_TS_MODE,
@@ -280,7 +281,7 @@ import subprocess
 import sys
 import tempfile
 from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_status as exstatus
-from chemchi.core import explore_kept as exkept, explore_shared as exshared
+from chemchi.core import explore_shared as exshared
 from chemchi.core.units import EH_TO_KJ_PER_MOL
 
 _NUMFREQ_INPUT = "! B97-3c NumFreq\n* xyz 0 1\nO 0 0 0\n*\n"
@@ -3216,7 +3217,7 @@ def test_the_known_limits_name_linear_interpolation():
         _route_saddle(folder, "p1-0-5", bench_pair_at(2.0),
                       bench_pair_at(1.52))
         found = exstatus.render_route_table(
-            document, plan, exrecords.read_saddles(folder, exkept.all_kept_for(folder)), tree=folder)
+            document, plan, exrecords.read_saddles(folder, kept_for(folder)), tree=folder)
         check("a found own saddle does not add the limitation",
               limitation not in found, found[-900:])
 
@@ -3243,7 +3244,7 @@ def test_the_route_finds_the_c9_hydration_saddle():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
         own = [record for record in saddles if record.verified]
         table = (folder / "explore.md").read_text()
         document = json.loads((folder / "candidates.json").read_text())
@@ -3551,7 +3552,7 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         ircs = [name for name in names if (folder / "scans" / name / "irc").is_dir()]
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
         check("three guesses within the rule's distance are two saddles",
               code == 0 and len(saddles) == 2
               and saddles[0].imaginary == -460.0,
@@ -3593,8 +3594,8 @@ def test_a_refused_job_ends_only_its_guess():
               code == 0 and "refused" in (out + err)
               and other.is_file() and other.read_text().strip(),
               f"{code} {(out + err)[-500:]}")
-        check("the other guess's saddle was kept", bool(exrecords.read_saddles(folder, exkept.all_kept_for(folder))),
-              f"{exrecords.read_saddles(folder, exkept.all_kept_for(folder))}")
+        check("the other guess's saddle was kept", bool(exrecords.read_saddles(folder, kept_for(folder))),
+              f"{exrecords.read_saddles(folder, kept_for(folder))}")
 
 
 def test_the_route_runs_jobs_at_the_core_budget():  # noqa: PLR0915
@@ -4145,7 +4146,7 @@ def test_only_a_first_step_prints_a_partners_height():
                       _bridged_h_atoms(), energy=-75.0002)
         _route_saddle(folder, "p3-0-5", _hh_pair_atoms(),
                       _hh_pair_atoms(second_pair=True), energy=-75.0004)
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
         text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)
         rows = {}
@@ -4203,7 +4204,7 @@ def test_an_irc_end_far_below_partners_is_not_a_first_step():
                            height=52.5, barrier=446.3)
         r2["rc_energy_eh"] = -75.20
         (folder / "scans" / "p2-0-5" / "saddle.json").write_text(json.dumps(r2))
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
         by_scan = {s.scan: s for s in saddles}
         m1 = exstatus.route_marks(folder, document, by_scan["p1-0-5"])
         m2 = exstatus.route_marks(folder, document, by_scan["p2-0-5"])
@@ -4289,7 +4290,7 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--starts", "2")
             t2_code, t2_out, t2_err = _route_ts(root, folder, standins, xtb)
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
         check("the second guess of one saddle gets no second IRC",
               t_code == 0 and code == 0 and t2_code == 0
               and not (folder / "scans" / other / "irc").exists(),
@@ -4325,8 +4326,8 @@ def test_a_merged_ts_stays_readable_in_explore_md():
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
-        passes = exrecords.read_passes(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
+        passes = exrecords.read_passes(folder, kept_for(folder))
         text = ((folder / "explore.md").read_text()
                 if (folder / "explore.md").is_file() else "")
         kept = saddles[0].scan if saddles else None
@@ -4369,8 +4370,8 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
-        passes = exrecords.read_passes(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
+        passes = exrecords.read_passes(folder, kept_for(folder))
         kept = {record.scan for record in saddles}
         folded = [name for name, _record in passes if name not in kept]
         ordered = [name for name, _value in sorted(full.items(),
@@ -4434,7 +4435,7 @@ def test_a_saddle_row_shows_its_reaction_changes():
         folder, document = _route_table_folder(root, _explore_entry(True))
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
         text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)
         row = next(line for line in text.splitlines()
@@ -4471,7 +4472,7 @@ def test_the_funnel_reads_the_route():
                       bench_pair_atoms(1.30), verified=False)
         funnel = exstatus.route_funnel(folder, document, plan)
         text = exstatus.render_route_table(document, plan,
-                                          exrecords.read_saddles(folder, exkept.all_kept_for(folder)),
+                                          exrecords.read_saddles(folder, kept_for(folder)),
                                           tree=folder)
         check("the counts are Candidates 2, one coordinate for the two grids, "
               "grids 2, guesses 2, under the ceiling 2, gate passed 1, "
@@ -4736,7 +4737,7 @@ def test_a_grid_named_p7_is_not_read_as_pose_7():
         exrecords.write_plan(folder, plan)
         _route_saddle(folder, name, bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40), energy=-75.0)
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
         text = exstatus.render_route_table(document, plan, saddles, tree=folder)
         seed = next((line for line in text.splitlines()
                      if line.startswith(f"- `{name}`")), "")
@@ -4959,7 +4960,7 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
             {"answer": 1, "atoms": scan["atoms"], "changes": scan["changes"],
              "set": recorded_set}))
         rank = exrecords.scan_answer_rank(document, scan,
-                                                  exrecords.read_answers(folder, exkept.all_kept_for(folder)))
+                                                  exrecords.read_answers(folder, kept_for(folder)))
         check("a saddle whose set has gone answers to no Candidate",
               rank is None, f"{rank}")
         record = _route_saddle(folder, name, bench_pair_atoms(2.10),
@@ -4968,7 +4969,7 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         (tree / "saddle.json").write_text(json.dumps(record, indent=1) + "\n")
         (folder / "candidates.json").write_text(json.dumps(document))
         table = exstatus.render_route_table(
-            document, plan, exrecords.read_saddles(folder, exkept.all_kept_for(folder)), tree=folder)
+            document, plan, exrecords.read_saddles(folder, kept_for(folder)), tree=folder)
         check("its reaction stays in the table under no Candidate",
               f"| scans/{name}/full | grid | \u2014 |" in table,
               table[:800])
@@ -5185,9 +5186,9 @@ def test_a_known_reaction_reports_its_hit():
         _route_saddle(folder, "p2-0-5", bench_pair_atoms(1.80), other,
                       energy=-75.0002)
         groups = exstatus.route_groups(folder, document,
-                                      exrecords.read_saddles(folder, exkept.all_kept_for(folder)))
+                                      exrecords.read_saddles(folder, kept_for(folder)))
         text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder, exkept.all_kept_for(folder)), tree=folder)
+                                          exrecords.read_saddles(folder, kept_for(folder)), tree=folder)
         hits = [group for group in groups["reactions"] if group["hit"]]
         others = [group for group in groups["reactions"] if not group["hit"]]
         check("the set's own reaction is a hit", len(hits) == 1, f"{groups}")

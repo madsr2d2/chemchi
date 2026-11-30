@@ -62,7 +62,8 @@ from support.fixtures import (
     run_json,
 )
 from chemchi.core import (
-    explore_planning,
+    explore_folder,
+    explore_grid,
     explore_records,
     explore_route,
     explore_shared,
@@ -1873,7 +1874,7 @@ def test_the_benchmark_keeps_the_old_chains_stage_rules():
           and getattr(scorer, "STAGES", None) is stages.STAGES
           and getattr(scorer, "rank", None) is stages.rank,
           f"{getattr(scorer, 'ec_stage', None)} {getattr(scorer, 'STAGES', None)}")
-    modules = (explore_planning, explore_records, explore_route,
+    modules = (explore_folder, explore_grid, explore_records, explore_route,
                explore_shared, explore_species, explore_status)
     found = [(module.__name__, name) for module in modules
              for name in ("ec_stage", "rank") if hasattr(module, name)]

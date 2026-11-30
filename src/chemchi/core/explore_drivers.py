@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 from . import bondorders
-from . import explore_kept as exkept
+from . import explore_records as exrecords
 from . import graph as cgr
 from .candidates import Candidates, as_candidates, candidate_needs_solvent
 from .geometry import read_xyz
@@ -147,7 +147,7 @@ def eligible_candidates(document: Candidates | dict) -> tuple[list, int]:
     """The Candidates eligible to be gridded under the document's solvent, and
     how many solvent-only zwitterionic Candidates were skipped in gas phase."""
     document = as_candidates(document)
-    all_candidates = exkept.chosen(document)
+    all_candidates = exrecords.chosen(document)
     if document.solvent is not None:
         return all_candidates, 0
     kept = []

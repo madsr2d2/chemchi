@@ -308,7 +308,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
     import time
 
     from . import record, scorer, store
-    from chemchi.core.explore_status import read_status
+    from chemchi.core.explore_folder import ReactionFolder
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -446,7 +446,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                 log(f"# {given} {run['number']} · {entry_id}: "
                     f"{result['verdict']} · {wall_s} s")
             continue
-        counts = read_status(tree, candidates, arm)
+        counts = ReactionFolder.open(tree, candidates).status().counts
         try:
             records = scorer.route_records(tree, candidates)
         except Exception:  # a tree that cannot answer scores no hit

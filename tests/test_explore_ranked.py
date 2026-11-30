@@ -113,11 +113,9 @@ _EXPECTED_INDEX = {
 
 
 def _write_table(folder, document):
-    from chemchi.core import explore_records as exrecords
-    from chemchi.core import explore_summary as exsummary
+    from chemchi.core.explore_folder import ReactionFolder
 
-    return exsummary.write_route_table(
-        folder, document, exrecords.read_plan(folder), [])
+    return ReactionFolder.open(folder, document).write_summary()
 
 
 def _digest(folder):

@@ -13,7 +13,7 @@ from .explore_records import Plan
 from .explore_session import ExploreRequest, cores
 from .candidates import Candidates, as_candidates
 from .explore_shared import ExploreError, PLAN_SCHEMA
-from .explore_summary import write_on_stop, write_route_table
+from .explore_folder import ReactionFolder, write_on_stop
 from . import explore_route as exroute
 
 
@@ -74,10 +74,10 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
     if interrupted:
         # The table is written; the interrupt still ends the command the
         # way it began, so a caller sees 130 and resumes next time.
-        write_on_stop(lambda: write_route_table(folder, document, plan, notes,
-                                                arm=arm))
+        write_on_stop(lambda: ReactionFolder.open(folder, document)
+                      .write_summary(notes))
         raise KeyboardInterrupt
-    saddles = write_route_table(folder, document, plan, notes, arm=arm)
+    saddles = ReactionFolder.open(folder, document).write_summary(notes)
     saddles = [saddle.as_dict() for saddle in saddles]
     guesses = result["guesses"]
     scans = result["scans"]

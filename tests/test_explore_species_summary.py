@@ -129,8 +129,7 @@ def test_canonical_species_id_invariance_and_separation():
 def test_species_summary_builds_minimax_and_filters_artifacts():
     print("\nspecies.json: minimax heights across 2 steps, orientation, and artifact filtering")
     from chemchi.core import explore_network as exnetwork
-    from chemchi.core import explore_records as exrecords
-    from chemchi.core import explore_summary as exsummary
+    from chemchi.core.explore_folder import ReactionFolder
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -172,8 +171,8 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
         _route_saddle(folder, "p6-0-5", pair(2.10), pair(2.10), energy=-19.98)
 
         scans_before = _species_tree_digest(folder / "scans")
-        exsummary.write_route_table(folder, document, exrecords.read_plan(folder), [])
-        check("write_route_table leaves scans/ untouched and writes species.json",
+        ReactionFolder.open(folder, document).write_summary()
+        check("write_summary leaves scans/ untouched and writes species.json",
               _species_tree_digest(folder / "scans") == scans_before
               and (folder / "species.json").is_file())
 
@@ -308,8 +307,7 @@ def test_species_summary_handles_unimolecular_multifragment_and_perception_failu
 
 def test_explore_species_cli_is_readonly_and_strict():
     print("\nexplore --species: read-only text & JSON, uses cache when fresh, refuses corrupt file")
-    from chemchi.core import explore_records as exrecords
-    from chemchi.core import explore_summary as exsummary
+    from chemchi.core.explore_folder import ReactionFolder
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -339,8 +337,8 @@ def test_explore_species_cli_is_readonly_and_strict():
               and "+40.0 kJ/mol" in text and "start" in text,
               f"{text!r}")
 
-        # After write_route_table, species.json is on disk and fresh.
-        exsummary.write_route_table(folder, document, exrecords.read_plan(folder), [])
+        # After write_summary, species.json is on disk and fresh.
+        ReactionFolder.open(folder, document).write_summary()
         code3, doc3, err3 = run_json(["--root", str(root), "--liveness", "mtime",
                                       "--no-cache", "pot", "species", str(folder)])
         check("--species --json matches species.json when fresh",

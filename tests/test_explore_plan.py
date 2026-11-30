@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    kept_for,
     dock_poses,
     BENCH_CREST_LOG,
     DONE,
@@ -100,7 +101,6 @@ import sys
 import tempfile
 from chemchi.core import explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
 from chemchi.core import explore_records
-from chemchi.core import explore_kept as exkept
 
 def _cumulative_docker_job(root):
     """An ORCA-DOCKER job with two guests docked cumulatively: each section's
@@ -1621,7 +1621,7 @@ def test_the_plan_names_five_gridless_starts_and_notes_and_counts_the_rest():
     print("\nthe plan's no-grid and note lines stay a few however many there are")
     # No stand-in plan yields more than five gridless starts or notes short of
     # a far larger run, so the renderer both plan paths share is read here.
-    from chemchi.core.explore_planning import plan_tail_lines
+    from chemchi.core.explore_plan import plan_tail_lines
 
     starts = [f"c{rank} start s{rank}" for rank in range(1, 9)]
     notes = [f"note number {index}" for index in range(1, 8)]
@@ -2789,7 +2789,7 @@ def test_a_planned_scan_answers_after_renumbering():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         rank = exrecords.scan_answer_rank(fresh_doc, scan,
-                                                  exrecords.read_answers(folder, exkept.all_kept_for(folder)))
+                                                  exrecords.read_answers(folder, kept_for(folder)))
         check("a scan planned for the set now at c2 reads c2",
               code == 0 and rank == 2, f"{code} rank {rank} {(out + err)[-300:]}")
 
@@ -2830,7 +2830,7 @@ def test_an_unplanned_reaction_is_in_the_table():
         folder, document = _route_table_folder(root, _explore_entry(True))
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
-        saddles = exrecords.read_saddles(folder, exkept.all_kept_for(folder))
+        saddles = exrecords.read_saddles(folder, kept_for(folder))
         groups = exstatus.route_groups(folder, document, saddles)
         text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)
@@ -3557,7 +3557,7 @@ def test_lowering_the_ceiling_narrows_the_plan():
             _route_plan_run(root, folder, standins, xtb, "--ceiling", "-500")
             low = json.loads((folder / "plan.json").read_text())
             document = json.loads((folder / "candidates.json").read_text())
-            kept = exkept.chosen(document)
+            kept = exrecords.chosen(document)
         check("--starts 1 before any scan plans fewer grids than --starts 3",
               len(small["grids"]) < len(big["grids"]),
               f"{len(big['grids'])} -> {len(small['grids'])}")

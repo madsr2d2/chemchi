@@ -16,17 +16,17 @@ from .units import EH_TO_KJ_PER_MOL
 from . import explore_drivers as exdrivers
 from . import explore_ranked as exranked
 from .explore_drivers import SAME_DRIVERS
-from .explore_kept import kept_sets, pool_record
-from .explore_pools import source_poses
+from .explore_pools import pool_record, source_poses
 from .explore_shared import (REMOVED_CHAIN_JOBS,
                              ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS,
                              end_matches_reference_energy, scan_folder_name)
 from .candidates import Candidates, as_candidates
 from .explore_document import Document
-from .explore_records import (Plan, Reference, as_plan, record_name, same_saddle,
-                              answer_ranks, plan_path, read_answers,
-                              read_passes, read_plan, read_reference,
-                              read_saddles, saddle_members)
+from .explore_records import (FolderRecords, Plan, Reference, as_plan,
+                              record_name, same_saddle, answer_ranks,
+                              kept_sets, plan_path, read_answers,
+                              read_folder_records, read_passes, read_plan,
+                              read_reference, read_saddles, saddle_members)
 from .explore_route import (attempt_count, attempt_indices, comment_energy,
                             has_standard_attempt, route_owner)
 from .explore_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, reactant_species, same_species
@@ -1068,47 +1068,32 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
     }
 
 
-def read_status(tree: Path | str, document: Candidates | dict, arm: object=None, cores: int = 1,  # noqa: PLR0913
-                records: list | None = None, reader: object=None,
-                *, strict: bool = False) -> dict:
+def read_status(tree: Path | str, document: Candidates | dict, *,
+                strict: bool = False,
+                records: FolderRecords | None = None) -> dict:
     """The totals and each Candidate's state `pot status` prints, from the
     route's plan, scans and saddles. A folder with no plan has only the
     Candidates; its rows carry the route's keys with nothing run.
 
-    A render reads each `answer.json` and `saddle.json` once: the plan's
-    scans and the saddles are read here and passed to every row. The `pool`
-    record is the plan's
-    one source for a one-molecule folder and one record per partner for a
-    pair.
+    A render reads each `answer.json` and `saddle.json` once: `records`, when
+    the caller already read the folder, is that one read, and every row is
+    built from it. The `pool` record is the plan's one source for a
+    one-molecule folder and one record per partner for a pair.
     With `strict`, a record that exists but does not parse raises
-    `StatusRecordError` naming it; a missing record is a normal absence.
-    `arm`, `cores`, `records` and `reader` are accepted for callers
-    that still pass them and are unused: the status path builds no `Arm`."""
+    `StatusRecordError` naming it; a missing record is a normal absence."""
     document = as_candidates(document)
     tree = Path(tree)
+    if records is None:
+        records = read_folder_records(tree, document, strict=strict)
     counts: dict = {
         "candidate_count": len(document.candidates),
         "kept": len(document.candidates), "pushed": 0, "reached": 0,
         "searched": 0, "ts": 0,
         "reactions": 0, "neb": 0, "notes": [], "ranked": [],
     }
-    reference = read_reference(tree, strict=strict)
-    plan = read_plan(tree, strict=strict)
-    pool: dict = {}
-    source = ""
-    pool_members: list = []
-    if plan is not None:
-        pool = plan.pool or {}
-        # A two-partner plan names each partner's own pool and reads no
-        # pose: its starts are in the plan.
-        if not (pool and pool.get("source") is None):
-            source = pool.get("source") or ""
-            pool_members = source_poses(tree, source)
-    kept = _kept(tree, document, plan)
-    counts["notes"] = []
-    answers = read_answers(tree, kept, strict=strict)
-    saddles = read_saddles(tree, kept, strict=strict, answers=answers)
-    passes = read_passes(tree, kept, strict=strict, answers=answers)
+    plan, answers, saddles = records.plan, records.answers, records.saddles
+    # A record that does not parse is refused with or without a plan.
+    passes = read_passes(tree, records.kept, strict=strict, answers=answers)
     if plan is None:
         counts["candidates"] = [
             {"rank": candidate["rank"], "stage": "no plan", "scans": 0,
@@ -1116,7 +1101,7 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
             for candidate in document.candidates]
         return counts
     all_scans = plan.grids or []
-    above = above_ceiling(tree, all_scans, plan.ceiling, reference)
+    above = above_ceiling(tree, all_scans, plan.ceiling, records.reference)
     ranks = answer_ranks(document, all_scans, answers)
     members = saddle_members(document, saddles, answers, passes)
     marks = {record.scan: route_marks(
@@ -1128,13 +1113,7 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
     _route_counts(tree, document, counts, saddles=saddles, marks=marks,
                   plan=plan)
     counts["crest"] = _status_crest(tree, plan, strict=strict)
-    if pool and pool.get("source") is None:
-        counts["pool"] = {
-            name: pool_record(tree, str(entry.get("source") or "derived"),
-                              name=name)
-            for name, entry in pool.items() if isinstance(entry, dict)}
-    else:
-        counts["pool"] = pool_record(tree, source, poses=pool_members)
+    counts["pool"] = _status_pool(tree, plan.pool or {})
     counts["saddles"] = [saddle.as_dict()
                          for saddle in counts.get("saddles") or []]
     skipped = skipped_extra_grids(tree, all_scans, plan.ceiling)
@@ -1145,6 +1124,18 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
         for candidate in document.candidates]
     _mark_same_drivers(document, counts["candidates"], set(ranks.values()))
     return counts
+
+
+def _status_pool(tree: Path, pool: dict) -> dict:
+    """The plan's pool as status shows it: a two-partner plan names each
+    partner's own pool and reads no pose, its starts being in the plan; a
+    one-molecule plan's one source is read once."""
+    if pool and pool.get("source") is None:
+        return {name: pool_record(tree, str(entry.get("source") or "derived"),
+                                  name=name)
+                for name, entry in pool.items() if isinstance(entry, dict)}
+    source = pool.get("source") or ""
+    return pool_record(tree, source, poses=source_poses(tree, source))
 
 
 def _mark_same_drivers(document: Candidates, rows: list, gridded: set) -> None:
