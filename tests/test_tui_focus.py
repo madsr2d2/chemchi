@@ -98,6 +98,16 @@ def test_a_request_for_a_job_not_yet_seen_waits_then_rediscovers_then_is_refused
         first = decide(0.0, False)
         check("a job not found asks for one rediscovery at once",
               first.kind == focus.REDISCOVER, f"{first}")
+        during_scan = focus.decide(request, jobs, waited=0.0,
+                                   rescanned=False, scanning=True)
+        check("a job not found while a scan is already running waits instead "
+              "of spending its rediscovery",
+              during_scan.kind == focus.WAIT and not during_scan.scan,
+              f"{during_scan}")
+        late_during_scan = focus.decide(request, jobs, waited=focus.FOCUS_WAIT_S,
+                                        rescanned=False, scanning=True)
+        check("an absent job while a live scan runs still expires at the deadline",
+              late_during_scan.kind == focus.REFUSE, f"{late_during_scan}")
         again = decide(1.0, True)
         check("with the rediscovery asked, it only waits", again.kind == focus.WAIT
               and not again.scan, f"{again}")

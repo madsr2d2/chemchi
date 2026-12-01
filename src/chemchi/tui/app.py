@@ -3805,15 +3805,18 @@ class MonitorApp(App):
         now = self._clock()
         first_pass = not self._first_pass_done
         doc = self._pending_focus
+        if doc is None or not doc.get("_own"):
+            newer = steer.take_focus(os.getpid())
+            if newer is not None:
+                newer["_since"] = now
+                self._pending_focus = newer
+                self._pending_focus_holds.clear()
+                # An agent focus wins over the startup opening rule and retires
+                # it: one waiting at startup or arriving during the first pass.
+                self._opening_armed = False
+                doc = newer
         if doc is None:
-            doc = steer.take_focus(os.getpid())
-            if doc is None:
-                return
-            doc["_since"] = now
-            self._pending_focus = doc
-            # An agent focus wins over the startup opening rule and retires it:
-            # one waiting at startup or arriving during the first pass.
-            self._opening_armed = False
+            return
         request = focus.check(doc, self.root)
         if isinstance(request, str):
             self._finish_focus(doc, False, request)
@@ -4194,11 +4197,11 @@ class MonitorApp(App):
                 self.call_from_thread(self._apply_discovery, new, gone)
             elif gone:
                 self.call_from_thread(self._apply_discovery, [], gone)
-            if full:
-                # A full walk's Jobs are read in this pass, so the rows have
+            if full or new:
+                # Newly discovered Jobs are read in this pass, so the rows have
                 # their statuses at once rather than a tick later: the start
-                # walk's list was empty, and a forced walk (`r`, a sync) may
-                # have found Jobs the pass had not captured.
+                # walk's list was empty, and a forced walk or relist may have
+                # found Jobs the pass had not captured.
                 jobs = list(self.jobs)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
             now = time.time()
@@ -4224,14 +4227,14 @@ class MonitorApp(App):
                 batch, cheap_batch = [], []
                 last_apply = time.monotonic()
 
-            held_labels = frozenset(self._pending_focus_holds)
+            held_labels = self._focus_holds(jobs)
             for job in scan.read_order(jobs, selected, held_labels):
                 liveness = live[job.label]
                 choice = scan.choose(
                     job, liveness, full=full, selected=selected,
                     beside_label=self._pair_beside_label, cheap_status=self._cheap,
                     now=now, quiet_after=self.quiet_after,
-                    held=self._pending_focus_holds)
+                    held=held_labels)
                 if choice.kind == scan.SKIP:
                     continue
                 if choice.kind == scan.CHEAP:
@@ -4264,7 +4267,7 @@ class MonitorApp(App):
             # read, and the row shows the cheap status from now on.
             for job in scan.to_release(jobs, live, self.selected_label,
                                        self._pair_beside_label,
-                                       self._pending_focus_holds):
+                                       self._focus_holds(jobs)):
                 self._release(job, offsets)
                 cheap_batch.append(job.label)
             if scan.cache_save_due(self.use_cache, self._last_cache_save,
@@ -4285,6 +4288,12 @@ class MonitorApp(App):
             self._scan_lock.release()
         self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full,
                               after_first_sync)
+
+    def _focus_holds(self, jobs: list[Job]) -> frozenset[str]:
+        """Labels held open for a pending focus: explicit holds plus any job in
+        `jobs` whose file matches the pending focus request."""
+        return (frozenset(self._pending_focus_holds)
+                | focus.target_labels(self._pending_focus, jobs))
 
     def _publish_scan(self, started: float, full: bool, discover_s: float | None,
                       read: list[tuple[str, float]]) -> None:

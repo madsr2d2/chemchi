@@ -180,11 +180,12 @@ def stage_resources(jobs: int, cores: int) -> tuple[int, int]:
 
 def child_env(base_env: dict[str, str], threads: int) -> dict[str, str]:
     """Fresh child environment for a job running on `threads` threads: sets
-    OMP/MKL thread counts and stack size, and injects `KMP_BLOCKTIME` only
-    when `threads > 1` and `KMP_BLOCKTIME` is absent from `base_env`."""
+    OMP/MKL/OpenBLAS thread counts and stack size, and injects `KMP_BLOCKTIME`
+    only when `threads > 1` and `KMP_BLOCKTIME` is absent from `base_env`."""
     env = dict(base_env)
     env["OMP_NUM_THREADS"] = str(threads)
     env["MKL_NUM_THREADS"] = str(threads)
+    env["OPENBLAS_NUM_THREADS"] = str(threads)
     env["OMP_STACKSIZE"] = "1G"
     if threads > 1 and "KMP_BLOCKTIME" not in base_env:
         env["KMP_BLOCKTIME"] = KMP_BLOCKTIME_DEFAULT

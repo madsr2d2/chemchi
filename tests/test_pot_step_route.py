@@ -3606,12 +3606,23 @@ def test_the_route_runs_jobs_at_the_core_budget():  # noqa: PLR0915
     import tempfile
     from pathlib import Path
 
-    overlap = r'''import json, os, shutil, sys, time
+    overlap = r'''import json, os, re, shutil, sys, time
 args = sys.argv[1:]
 log = os.environ["ROUTE_OVERLAP"]
+text = open(args[0]).read() if args and os.path.isfile(args[0]) else ""
+match = re.search(r"%pal\s+nprocs\s+(\d+)", text)
+nprocs = int(match.group(1)) if match else 1
+record = {
+    "argv": args,
+    "nprocs": nprocs,
+    "omp": os.environ.get("OMP_NUM_THREADS"),
+    "mkl": os.environ.get("MKL_NUM_THREADS"),
+    "openblas": os.environ.get("OPENBLAS_NUM_THREADS"),
+    "ompi_binding": os.environ.get("OMPI_MCA_hwloc_base_binding_policy"),
+    "kmp_blocktime": os.environ.get("KMP_BLOCKTIME"),
+}
 with open(log, "a") as handle:
-    handle.write(json.dumps({"event": "start", "argv": args,
-                             "omp": os.environ.get("OMP_NUM_THREADS")}) + "\n")
+    handle.write(json.dumps({"event": "start", **record}) + "\n")
 time.sleep(0.25)
 tree = os.environ.get("CHEMCHI_TEST_TREE")
 prepared = os.environ.get("CHEMCHI_TEST_PREPARED")
@@ -3624,12 +3635,11 @@ if source and os.path.isdir(source):
             continue
         shutil.copy2(path, name)
 with open(log, "a") as handle:
-    handle.write(json.dumps({"event": "end", "argv": args,
-                             "omp": os.environ.get("OMP_NUM_THREADS")}) + "\n")
+    handle.write(json.dumps({"event": "end", **record}) + "\n")
 sys.exit(0)
 '''
     def peak(log, count=lambda event: 1):
-        """The most jobs, or with `count` the most threads, running at once."""
+        """The most jobs, or with `count` the most cores, running at once."""
         active = high = 0
         for line in log.read_text().splitlines():
             event = json.loads(line)
@@ -3637,8 +3647,8 @@ sys.exit(0)
             high = max(high, active)
         return high
 
-    def threads(event):
-        return int(event["omp"])
+    def nprocs(event):
+        return int(event["nprocs"])
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3676,19 +3686,25 @@ sys.exit(0)
             samples = [(folder / "scans" / name / "full" / "job.inp").read_text()
                        for name in names]
             log = root / "overlap.jsonl"
-            check("the 8-core run never holds more than eight threads, and runs "
+            check("the 8-core run never holds more than eight cores, and runs "
                   "jobs side by side",
-                  code == 0 and peak(log, threads) <= 8 and peak(log) >= 2,
-                  f"{code} threads {peak(log, threads)} jobs {peak(log)} "
+                  code == 0 and peak(log, nprocs) <= 8 and peak(log) >= 2,
+                  f"{code} cores {peak(log, nprocs)} jobs {peak(log)} "
                   f"{(out + err)[:300]}")
             # Two grids' full OptTS stage on 8 cores: two workers of
-            # 8 // 2 = 4 threads each (ADR 0074).
-            check("the two grids' full OptTS ran at four threads each with "
-                  "%pal nprocs 4",
+            # 8 // 2 = 4 MPI ranks each (ADR 0074), each rank pinned to
+            # one OpenMP/BLAS thread and OpenMPI binding=none.
+            check("the two grids' full OptTS ran at %pal nprocs 4 with "
+                  "1 thread per MPI rank and OpenMPI binding=none",
                   len(samples) == 2
                   and all("%pal nprocs 4 end" in sample for sample in samples)
-                  and sum(1 for event in starts if event["omp"] == "4") >= 2,
-                  f"{[event['omp'] for event in starts]} {samples[0][:200]}")
+                  and sum(1 for event in starts if event["nprocs"] == 4) >= 2
+                  and all(event["omp"] == "1" and event["mkl"] == "1"
+                          and event["openblas"] == "1"
+                          and event["ompi_binding"] == "none"
+                          and event["kmp_blocktime"] is None
+                          for event in starts),
+                  f"{starts} {samples[0][:200]}")
         finally:
             if saved_path is None:
                 os.environ.pop("PATH", None)
