@@ -381,9 +381,7 @@ def test_a_path_is_listed_and_drawn():
 
 def test_an_neb_is_listed_and_drawn():
     print("\nan NEB path is listed by energies and drawn by geom, show and the TUI")
-    import asyncio
-    import tempfile
-    import time as _time
+    import asyncio, tempfile, time as _time
     from pathlib import Path
     # One NEB fixture, not two: the duplicate guard reads functions even when
     # they are private, and its rule is to import the other copy, not clone it.
@@ -604,9 +602,7 @@ def test_a_plateau_raises_no_event():
 
 def test_v_cycles_the_three_representations():
     print("\nv cycles CPK -> vdW -> wireframe -> CPK in the pane")
-    import asyncio
-    import tempfile
-    import time as _time
+    import asyncio, tempfile, time as _time
     from pathlib import Path
 
     from chemchi.core.geometry import REPRESENTATIONS
@@ -647,7 +643,7 @@ def test_the_cell_size_comes_from_the_winsize():
     import tempfile
     import termios
 
-    from chemchi.tui.app import _cell_pixels
+    from chemchi.tui.geometry_pane import _cell_pixels
 
     def size(fd, rows, cols, x_px, y_px):
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, x_px, y_px))
@@ -679,9 +675,7 @@ def test_the_cell_size_comes_from_the_winsize():
 
 def test_the_side_column_resizes():
     print("\n< and > resize the side column and the job name with it")
-    import asyncio
-    import tempfile
-    import time as _time
+    import asyncio, tempfile, time as _time
     from pathlib import Path
 
     from textual.widgets.data_table import ColumnKey
@@ -749,9 +743,7 @@ def test_the_side_column_resizes():
 
 def test_a_step_computes_the_bonds_once():  # noqa: PLR0915
     print("\na + on an edit computes the bonds of the geometry it moves exactly once")
-    import asyncio
-    import tempfile
-    import time as _time
+    import asyncio, tempfile, time as _time
     from pathlib import Path
 
     from chemchi.core import edit
@@ -877,7 +869,8 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
     import time as _time
 
     from chemchi.shared import geometry_text
-    from chemchi.tui.app import MonitorApp, ValuePrompt
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.modals import ValuePrompt
 
     app = MonitorApp(root, liveness="mtime", notify_mode="off")
     async with app.run_test(size=(180, 50)) as pilot:
@@ -1065,12 +1058,11 @@ def test_g_refuses_after_a_slow_draft_read():
 
 def test_escape_backs_out_one_step():
     print("\nescape backs out one step: the newest edit first, then the picks")
-    import asyncio
-    import tempfile
-    import time as _time
+    import asyncio, tempfile, time as _time
     from pathlib import Path
 
-    from chemchi.tui.app import GEOMETRY_BINDINGS, MonitorApp
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.geometry_pane import GEOMETRY_BINDINGS
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")

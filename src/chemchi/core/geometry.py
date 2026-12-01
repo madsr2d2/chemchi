@@ -266,7 +266,7 @@ def camera_basis(elev_deg: float, azim_deg: float) -> tuple[tuple[float, float, 
 
     Panning applies a step along these at the moment a pan key is pressed,
     then stores the result as a fixed WORLD-space offset (see
-    `RotatableGeometryImage._pan_by`) -- exactly like translating a camera
+    `TextGeometry._pan_by`) -- exactly like translating a camera
     before turning it, so a later rotation swings the view around the
     panned-to point rather than re-deriving "screen right" from the new angle
     and drifting the pan with it."""

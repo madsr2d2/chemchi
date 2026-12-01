@@ -1119,10 +1119,7 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
 
     from chemchi.core import bondorders as bondorders_module
     from chemchi.shared import geometry_text
-    from chemchi.tui.app import MonitorApp, RotatableGeometryImage, TextGeometry
-
-    check("the pane reads its orders through the shared pane method",
-          TextGeometry._orders_for is RotatableGeometryImage._orders_for)
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2452,7 +2449,8 @@ def test_the_chart_marks_the_point_it_selected():
 
     from textual.color import Color
 
-    from chemchi.tui.app import POINT_MARKER, MonitorApp
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.chart import POINT_MARKER
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2501,10 +2499,9 @@ def test_question_mark_lists_every_key():
 
     from textual.widgets import Footer, Static
 
-    from chemchi.tui.app import (
-        ConvergencePlot, GEOMETRY_BINDINGS, JobTree, KEY_PANEL, KeysPanel,
-        MonitorApp,
-    )
+    from chemchi.tui.app import ConvergencePlot, JobTree, KeysPanel, MonitorApp
+    from chemchi.tui.geometry_pane import GEOMETRY_BINDINGS
+    from chemchi.tui.modals import KEY_PANEL
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2570,10 +2567,9 @@ def test_the_key_panel_is_compact_and_complete():
 
     from textual.containers import Horizontal
 
-    from chemchi.tui.app import (
-        ConvergencePlot, GEOMETRY_BINDINGS, JobTree, KEY_PANEL, KeysPanel,
-        MonitorApp,
-    )
+    from chemchi.tui.app import ConvergencePlot, JobTree, KeysPanel, MonitorApp
+    from chemchi.tui.geometry_pane import GEOMETRY_BINDINGS
+    from chemchi.tui.modals import KEY_PANEL
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -3050,9 +3046,8 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from chemchi.tui.app import (
-        ConvergencePlot, GEOMETRY_BINDINGS, JobTree, MonitorApp,
-    )
+    from chemchi.tui.app import ConvergencePlot, JobTree, MonitorApp
+    from chemchi.tui.geometry_pane import GEOMETRY_BINDINGS
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -3240,15 +3235,14 @@ def test_the_theme_picker_previews_and_remembers():  # noqa: PLR0915
 
 def test_statuses_take_the_theme_colours():
     print("\nstatuses, the summary and the chart follow the theme")
-    import asyncio
-    import tempfile
-    import time as _time
+    import asyncio, tempfile, time as _time
     from pathlib import Path
 
     from textual.color import Color
 
-    from chemchi.tui.app import (POINT_MARKER, MonitorApp, contrast,
-                                 theme_palette, themed, themed_markup)
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.chart import POINT_MARKER
+    from chemchi.tui.theme import contrast, theme_palette, themed, themed_markup
 
     check("themed() rewrites only the words the palette knows",
           themed("bold red", {"red": "#BF616A"}) == "bold #BF616A"
@@ -3333,7 +3327,8 @@ def test_every_theme_is_readable():
     from pathlib import Path
 
     from chemchi.tui import settings
-    from chemchi.tui.app import MonitorApp, contrast, pickable_themes, readable, theme_palette
+    from chemchi.tui.app import MonitorApp, pickable_themes, theme_palette
+    from chemchi.tui.theme import contrast, readable
 
     check("readable() steps a colour that misses the minimum until it reaches it",
           contrast(readable("#4EBF71", "#D8D8D8"), "#D8D8D8") >= 3.0
@@ -3412,7 +3407,8 @@ def test_w_asks_for_the_keywords():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from chemchi.tui.app import MonitorApp, ValuePrompt
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.modals import ValuePrompt
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -3640,9 +3636,8 @@ def test_every_popup_shares_one_frame():  # noqa: PLR0915
     from pathlib import Path
 
     from chemchi.tui import settings
-    from chemchi.tui.app import (
-        AtomPrompt, KeysPanel, MonitorApp, ThemePicker, ValuePrompt,
-    )
+    from chemchi.tui.app import KeysPanel, MonitorApp, ThemePicker
+    from chemchi.tui.modals import AtomPrompt, ValuePrompt
 
     config = settings.config_dir() / "settings.json"
     previous = config.read_text() if config.exists() else None

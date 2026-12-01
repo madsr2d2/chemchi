@@ -59,9 +59,6 @@ _ECHO_RULE_RE = re.compile(r"^\*{10,}\s*$")
 # convergence line and the geometry CREST wrote.
 _MAX_CYCLES_RE = re.compile(r"^\s*│\s*max\. optcycles\s+(\d+)\s*│\s*$")
 _CYCLE_BOX_RE = re.compile(r"^\s*│\s+CYCLE\s+(\d+)\s+│\s*$")
-_CYCLE_ENERGY_RE = re.compile(r"^\s*\*\s+total energy\s*:\s*(-?\d+\.\d+)\s+Eh\b")
-_OPT_CONVERGED_RE = re.compile(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+\d+\s+ITERATIONS")
-_OPT_MAXITER_RE = re.compile(r"FAILED TO CONVERGE GEOMETRY OPTIMIZATION")
 _OPT_GEOMETRY_RE = re.compile(r"^> Optimized geometry written to (\S+)\s*$")
 # An entropy run's result: the temperature its S(total) was measured at, and
 # S(total) itself in cal/(mol K).
@@ -180,7 +177,7 @@ class CrestParser(Parser):
         if m:
             self.state.cycle = int(m.group(1))
 
-        m = _CYCLE_ENERGY_RE.match(line)
+        m = logtext.OPT_CYCLE_ENERGY_RE.match(line)
         if m and self.state.cycle > 0:
             # CYCLE 0 is the starting point and repeats cycle 1's energy, so
             # only a numbered cycle's energy is a point.
@@ -189,10 +186,10 @@ class CrestParser(Parser):
             self.state.final_energy = energy
             self.state.final_energy_label = None
 
-        if _OPT_CONVERGED_RE.search(line):
+        if logtext.OPT_CONVERGED_RE.search(line):
             self.state.opt_converged = True
 
-        if _OPT_MAXITER_RE.search(line):
+        if logtext.OPT_MAXITER_RE.search(line):
             self.state.opt_maxiter_reached = True
 
         m = _OPT_GEOMETRY_RE.match(line)
@@ -247,8 +244,7 @@ class CrestParser(Parser):
 
         m = _RUNTIME_RE.search(line)
         if m:
-            d, h, mi, s = m.groups()
-            self.state.wall_time_s = int(d) * 86400 + int(h) * 3600 + int(mi) * 60 + float(s)
+            self.state.wall_time_s = logtext.duration_seconds(*m.groups())
 
         if SUCCESS_RE.match(line):
             self.state.normal_completion = True

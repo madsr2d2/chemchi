@@ -13,7 +13,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import cast
 
-from .cheap import newest_program_age
+from .cheap import namespace_of, newest_program_age
 from .commandjob import job_file, read_job_file
 from .crestlog import crest_input
 from .discovery import JobRef, refs_in, relative_label
@@ -510,13 +510,6 @@ class Job:
         if not self.state.start_atoms:
             self.state.start_atoms = geo_frames[0][1]
 
-    def _namespace(self) -> str | None:
-        """The xtb namespace a run's fixed-name files are under.
-
-        A discovered run's stem IS its namespace, and the plain `xtb` stem
-        means none."""
-        return None if self.state.stem == self.state.program else self.state.stem
-
     def _newest_program_age(self, now: float) -> float | None:
         """How long ago a run with no log last left a file, or None when it
         left none.
@@ -550,7 +543,7 @@ class Job:
         if self.state.log_name is None:
             # A run with no log never announced a file; the fixed names it
             # writes are all that is there to draw.
-            namespace = self._namespace()
+            namespace = namespace_of(self.state.stem, self.state.program)
             if self.state.program == Program.XTB:
                 name = f"{namespace}.xtbopt.xyz" if namespace else "xtbopt.xyz"
                 candidates.append((name, name))

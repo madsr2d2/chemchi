@@ -101,10 +101,10 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/shared/skillcheck.py` | `module` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/skill/barrier.md` | `module` | [0006](0006-the-barrier-is-a-single-point-electronic-difference.md), [0007](0007-the-barrier-workflow-deletes-its-temporary-irc.md) |
 | `src/chemchi/skill/pot.md` | `module` | [0024](0024-the-exploration-finds-saddles-by-xtb-bond-scans.md), [0064](0064-explore-drives-a-coordinate-grid.md) |
-| `src/chemchi/tui/app.py` | `ConvergencePlot.__init__` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
-| `src/chemchi/tui/app.py` | `ConvergencePlot._series` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
-| `src/chemchi/tui/app.py` | `ConvergencePlot._signature_of` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
-| `src/chemchi/tui/app.py` | `ConvergencePlot.show_job` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md), [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
+| `src/chemchi/tui/chart.py` | `ConvergencePlot.__init__` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
+| `src/chemchi/tui/chart.py` | `ConvergencePlot._series` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
+| `src/chemchi/tui/chart.py` | `ConvergencePlot._signature_of` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
+| `src/chemchi/tui/chart.py` | `ConvergencePlot.show_job` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md), [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
 | `src/chemchi/tui/app.py` | `MonitorApp.__init__` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/tui/app.py` | `MonitorApp._apply_discovery` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `src/chemchi/tui/app.py` | `MonitorApp._apply_scan` | [0050](0050-the-jobs-pane-stays-linear-in-the-tree.md) |
@@ -116,7 +116,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/tui/app.py` | `MonitorApp._title_geometry` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
 | `src/chemchi/tui/app.py` | `MonitorApp.get_driver_class` | [0004](0004-read-the-mouse-in-cells.md) |
 | `src/chemchi/tui/app.py` | `MonitorApp.update_detail` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
-| `src/chemchi/tui/app.py` | `TextGeometry.show_job` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
+| `src/chemchi/tui/geometry_pane.py` | `TextGeometry.show_job` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
 | `src/chemchi/tui/cell_driver.py` | `module` | [0004](0004-read-the-mouse-in-cells.md) |
 | `src/chemchi/tui/editsession.py` | `EditSession.__init__` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
 | `src/chemchi/tui/editsession.py` | `EditSession.live_edit` | [0011](0011-the-pane-keeps-an-ordered-list-of-pending-edits.md) |

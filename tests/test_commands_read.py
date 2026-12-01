@@ -1022,21 +1022,21 @@ def test_the_bond_cache_holds_the_geometry_it_answers_for():
     print("\nthe geometry pane's bond cache is keyed by the atom list itself, not its id")
     from types import SimpleNamespace
 
-    from chemchi.tui.app import RotatableGeometryImage
+    from chemchi.tui.app import TextGeometry
 
     # An id is an address CPython reuses as soon as a list is freed, so a
     # cache keyed by `id(atoms)` could serve a superseded geometry's bonds to
     # a new one. Holding the list keeps its address from being reused.
     pane = SimpleNamespace(_bond_cache=None)
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
-    first = RotatableGeometryImage._bonds_for(pane, water)
+    first = TextGeometry._bonds_for(pane, water)
     check("the cache holds the list it was computed for",
           pane._bond_cache[0] is water and sorted(first) == [(0, 1), (0, 2)], f"{pane._bond_cache}")
     check("the same list is answered from the cache",
-          RotatableGeometryImage._bonds_for(pane, water) is first)
+          TextGeometry._bonds_for(pane, water) is first)
     pair = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0)]
     check("a different list is bonded afresh",
-          RotatableGeometryImage._bonds_for(pane, pair) == [(0, 1)] and pane._bond_cache[0] is pair,
+          TextGeometry._bonds_for(pane, pair) == [(0, 1)] and pane._bond_cache[0] is pair,
           f"{pane._bond_cache}")
 
 
