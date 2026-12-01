@@ -56,7 +56,7 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except a step's `pot status`: its document carries its own `schema`,
-currently 11. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 12. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy a step reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
@@ -86,7 +86,10 @@ numbers `ranked` from 0 in height order -- `ts` 0 is the provisional
 ranked row `flags`, the quality codes of its saddle (`irc_not_converged`,
 `irc_short`, `ts_relaxed`; `[]` for none). Every saddle row carries
 `height_kj`, its TS energy above the step's reference, and `barrier_kj`, its
-intrinsic barrier: the TS energy above the IRC end the partners are at. The
+intrinsic barrier: the TS energy above the IRC end the partners are at.
+Schema 12 names `pool` by partner label for one molecule as for two, each
+its `source` and, for an `etkdg` or `supplied` pool, `members` and
+`lowest_eh` (a supplied pool also `from`, `runtype` and `verified`). The
 species summary (`species.json` and `pot species --json`) carries its own
 `schema`, currently 2: schema 2 numbers each edge's `ts` from 0, the same
 number as `ranked`, where schema 1 numbered it from 1. A step writes no
@@ -95,7 +98,7 @@ view of itself: `pot status` is the only reader. The plan document, which `pot t
 `gridded`, `same_drivers`, `images` and `every_candidate`.
 `pot add --json` carries `outside`, the absolute paths of recorded ancestors
 the provenance walk left out for lying outside the pot (`[]` when none). 
-A step holds one document, `step.json`, schema 1, with the sections
+A step holds one document, `step.json`, schema 2, with the sections
 `schema`, `partners`, `candidates`, `consent`, `pools`, `plan`, `reference`
 and `parent`, in that order. `partners` is the labelled list, A then B, each
 `label`, `job`, `smiles`, `elements`, `bonds` and `role` (`substrate`, or
@@ -105,25 +108,32 @@ and `ranked`, one row per Candidate (`rank`, `changes`, `products`).
 `consent` is the Consent block (`supplied`, `defaults`, `unknown` and
 `crest_ok`: which inputs were supplied, are known defaults or are unknown,
 and which partners' conformer search is accepted). `pools` maps each
-supplied pool's folder relative to the step (`pools/A` or `pools/B`) to its
-record: `source` (relative to that folder), `given`, `conformers`,
-`lowest_eh`, `sha256`, `renumbered`, `identity`, `identity_reason`,
-`runtype`, `levels`, `quick`, `constraints`, `crest_version`, `note`,
-`charge` and `mult`. `parent` is null, or the step this one starts from
+partner's label (`A`, `B`) to its pool record, whatever the pool's source:
+`source` (`supplied`, `crest` or `etkdg`), `inputs`, `identity`, `frames`
+(each `frame` number and its `energy_eh`), `lowest_eh`, `charge` and `mult`.
+A supplied pool's `inputs` are `from` (the search, relative to the pool's
+folder), `renumbered`, `identity` (`read` or `unreadable`),
+`identity_reason`, `runtype`, `levels`, `quick`, `constraints` and
+`crest_version`; a CREST pool's are `search`, the digest of the identity the
+search was derived for; an ETKDG pool's are `atoms`, `elements`, `bonds`,
+`charge`, `mult`, `solvent` and `count`. The record's `identity` is the
+SHA-256 of its source, its inputs and its frames file. Schema 2 replaced
+schema 1's supplied-only record keyed by folder. `parent` is null, or the step this one starts from
 (`step`, relative to this step) and the species id of the partner taken from
 it (`species`). A derived section names the inputs it was built from: the
 plan's `candidates` lists the set signature of every Candidate it was planned
 from, and a `pot propose` that writes another set drops the plan, so the
-next `pot ts` replans; each `reference` partner carries `identity`, the
-digest of the pool its energy was read from (a supplied pool's or a search's
-conformers file, a `conf` ensemble's members, a rigid partner's own
-molecule), and a plan whose pool no longer has that identity measures the
-reference again. Unchanged inputs keep both sections byte for byte.
+next `pot ts` replans; each `reference` partner carries `identity`, its
+pool record's identity (or, for a rigid partner of a pair, which holds no
+pool, the digest of its own molecule), and a plan whose pool no longer has
+that identity measures the reference again. Unchanged inputs keep both sections byte for byte.
 `reference` is `level`, `solvent`, `partners` (`label`, `job`, `source`,
 `identity`, `energy_eh`) and `energy_eh`. The plan section holds
 `candidates`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `aligned`,
-`grids`, `conformers` and `crest`. A two-partner plan's `pool` names each partner's own
-pool, and its `poses` is empty and its `conformers` null: its starts are
+`grids`, `conformers` and `crest`. The plan's `pool` names each partner's
+pool source by label (`{"A": {"source": "crest"}}`): `supplied`, `crest`,
+`etkdg`, or `rigid` for a rigid partner of a pair, which holds no pool. A
+two-partner plan's `poses` is empty and its `conformers` null: its starts are
 `aligned`, one entry per Aligned EC (`name`, `answer`, `signature`, `conformers`
 as `{"A": N, "B": M}`, `image`, `fit_cost`, `strained`, `forming`, `energy_eh`
 and `pairs`). `name` carries the set's signature, the conformer pair and a hash of
@@ -142,8 +152,9 @@ molecule, `p<N>` for pool member N) it scans from and `answer` its own Candidate
 axis lengthens while it shortens the H-acceptor `atoms`, from the start's
 donor-H distance to the start's H-acceptor distance. A grid record's axes
 carry `donor` too. Each partner's conformer pool -- a supplied search's
-`conformers.xyz`, a CREST search, or a rigid molecule's ETKDG members `<N>/`
--- is the folder `pools/<label>/`, and each start's folder `starts/<name>/`
+`conformers.xyz`, a CREST search and its `crest_conformers.xyz`, or a rigid
+molecule's ETKDG members `<N>/` and the `conformers.xyz` of those that kept
+their bonds -- is the folder `pools/<label>/`, one source per folder, and each start's folder `starts/<name>/`
 holds `start.json` (its
 `schema`, `name`, `signature`, `input_hash`, `conformers`, `image`, `fit_cost`,
 `strained`, `forming`, `energy_eh` and `pairs`), the fit's input and the held

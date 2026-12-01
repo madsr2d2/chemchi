@@ -1548,7 +1548,7 @@ def test_plan_runs_in_order():
         (crest / "job.out").write_text(
             BENCH_CREST_LOG.replace("-12.51000", "-100.00000"))
         (crest / "crest_best.xyz").write_text(geometry)
-        (crest / "crest_conformers.xyz").write_text(geometry * 3)
+        (crest / "crest_conformers.xyz").write_text(_ensemble_frames(geometry, 3, lowest=-100.0))
         crest_bin = root / "route-crest"
         crest_bin.write_text(_ROUTE_CREST)
         crest_bin.chmod(0o755)
@@ -2172,7 +2172,7 @@ def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
         plan = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
         check("the plan exits 0 with no CREST on the path and no --crest-ok",
-              code == 0 and plan.get("pool") == {"source": "conf"},
+              code == 0 and plan.get("pool") == {"A": {"source": "etkdg"}},
               f"{code} {(out + err)[-500:]}")
         check("it writes no dock/ folder", not (folder / "dock").exists(),
               f"{folder / 'dock'} exists")
@@ -2191,9 +2191,10 @@ def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
               f"{(err2 or '')[:300]}")
 
 
-def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
-    print("\n#331: plan.json's pool key, the plan and status pool lines, the one "
-          "reference entry and --status --json's additive pool key")
+def test_a_rigid_molecules_plan_and_status_name_the_etkdg_pool():
+    print("\na rigid molecule's ETKDG pool: the plan's pool source, the plan "
+          "and status pool lines, the one reference entry and --status "
+          "--json's pool by partner")
     import re
     import tempfile
     from pathlib import Path
@@ -2214,17 +2215,18 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
             if values:
                 energies.append(values[-1])
         lowest = min(energies) if energies else None
-        line = (f"pool: conf · {len(members)} members · "
+        line = (f"pool A: etkdg · {len(members)} members · "
                 f"lowest {lowest:.5f} Eh")
-        check("the plan exits 0 and prints the pool line from conf/",
-              code == 0 and line in out and plan.get("pool") == {"source": "conf"},
+        check("the plan exits 0 and prints the ETKDG pool line",
+              code == 0 and line in out
+              and plan.get("pool") == {"A": {"source": "etkdg"}},
               f"{code} {out!r} {(err or '')[-400:]}")
         reference = (reference_doc(folder)
                      if (reference_doc(folder) is not None) else {})
-        check("the reference holds one entry, label A, at conf/'s lowest, "
-              "naming the identity of the pool it was read from",
+        check("the reference holds one entry, label A, at the pool's "
+              "lowest, naming the identity of the pool it was read from",
               _without_identity(reference.get("partners")) == [{
-                  "label": "A", "job": "pools/A", "source": "conf",
+                  "label": "A", "job": "pools/A", "source": "etkdg",
                   "energy_eh": lowest}]
               and len(reference["partners"][0]["identity"]) == 64
               and reference.get("energy_eh") == lowest,
@@ -2234,10 +2236,11 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         code3, text, err3 = pot_step_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
-        check("--status --json's pool is additive, under STATUS_SCHEMA 11",
-              code2 == 0 and status is not None and status["schema"] == 11
-              and status["pool"] == {"source": "conf", "members": len(members),
-                                     "lowest_eh": lowest},
+        check("--status --json names the pool by partner, under STATUS_SCHEMA 12",
+              code2 == 0 and status is not None and status["schema"] == 12
+              and status["pool"] == {"A": {"source": "etkdg",
+                                           "members": len(members),
+                                           "lowest_eh": lowest}},
               f"{code2} {status and status.get('pool')} "
               f"{status and status.get('schema')} {(err2 or '')[:200]}")
 
@@ -2259,11 +2262,11 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
         plan = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
         text = out + err
-        line = ("pool: supplied · 4 conformers · lowest -12.51000 Eh · from "
+        line = ("pool A: supplied · 4 conformers · lowest -12.51000 Eh · from "
                 "2_crest_rc (nci-mtd, not this plan's search)")
         check("the plan exits 0 with no CREST on the path and writes the "
               "supplied source", code == 0
-              and plan.get("pool") == {"source": "supplied"},
+              and plan.get("pool") == {"A": {"source": "supplied"}},
               f"{code} {text[-600:]}")
         check("it prints one supplied line naming the search, not itself",
               line in text, f"{text[-700:]}")
@@ -2273,16 +2276,18 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
               and copied.read_bytes()
               == (source / "crest_conformers.xyz").read_bytes(),
               f"{sorted(path.name for path in (folder / 'pools' / 'A').iterdir())}")
-        record = pool_record_doc(folder, "pools/A")
-        check("the provenance names the source relative to itself, its recipe "
-              "and its digest",
-              record.get("source") == os.path.relpath(
+        record = pool_record_doc(folder, "A")
+        inputs = record.get("inputs") or {}
+        check("the pool record names the search relative to the pool, its "
+              "recipe, its frames and its identity",
+              record.get("source") == "supplied"
+              and inputs.get("from") == os.path.relpath(
                   source.resolve(), (folder / "pools" / "A").resolve())
-              and record.get("conformers") == 4
+              and len(record.get("frames") or []) == 4
               and record.get("lowest_eh") == -12.51
-              and record.get("runtype") == "nci-mtd"
-              and record.get("identity") == "read"
-              and len(record.get("sha256") or "") == 64,
+              and inputs.get("runtype") == "nci-mtd"
+              and inputs.get("identity") == "read"
+              and len(record.get("identity") or "") == 64,
               f"{record}")
         check("it runs no search: its pool folder holds no CREST job",
               not (folder / "pools" / "A" / "job.toml").exists(),
@@ -2293,7 +2298,7 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
               _without_identity(reference.get("partners")) == [{
                   "label": "A", "job": "pools/A", "source": "supplied",
                   "energy_eh": -12.51}]
-              and reference["partners"][0]["identity"] == record["sha256"]
+              and reference["partners"][0]["identity"] == record["identity"]
               and reference.get("energy_eh") == -12.51,
               f"{reference}")
         code2, status_text, err2 = pot_step_route(root, folder, "--status")
@@ -2305,10 +2310,10 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
                                      str(folder)])
         check("--status --json carries the record's source and runtype",
               code3 == 0 and status is not None
-              and status["pool"]["source"] == "supplied"
-              and status["pool"]["from"] == str(source)
-              and status["pool"]["runtype"] == "nci-mtd"
-              and status["pool"]["verified"] is True,
+              and status["pool"]["A"]["source"] == "supplied"
+              and status["pool"]["A"]["from"] == str(source)
+              and status["pool"]["A"]["runtype"] == "nci-mtd"
+              and status["pool"]["A"]["verified"] is True,
               f"{code3} {status and status.get('pool')} {(err3 or '')[:200]}")
         prepared, name = _one_molecule_route_prepared(root, folder, plan)
         code4, out4, err4 = _one_molecule_ts(
@@ -2321,7 +2326,7 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
         kept = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
         check("a second plan without --pool keeps the supplied pool",
-              code5 == 0 and kept.get("pool") == {"source": "supplied"}
+              code5 == 0 and kept.get("pool") == {"A": {"source": "supplied"}}
               and line in out5,
               f"{code5} {out5[-500:]} {(err5 or '')[-300:]}")
 
@@ -2356,7 +2361,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
         line = ("pool B: supplied · 5 conformers · lowest -30.25000 Eh · "
                 "from 2_crest_rc (nci-mtd, not this plan's search)")
         check("the pair plan exits 0 with one supplied and one derived pool",
-              code == 0 and plan["pool"] == {"A": {"source": "derived"},
+              code == 0 and plan["pool"] == {"A": {"source": "crest"},
                                              "B": {"source": "supplied"}},
               f"{code} {plan.get('pool')} {text[-600:]}")
         check("it prints the supplied line and the search it kept",
@@ -2404,7 +2409,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
               and status["pool"]["B"]["members"] == 5
               and status["pool"]["B"]["from"] == str(source)
               and status["pool"]["B"]["verified"] is True
-              and status["pool"]["A"] == {"source": "derived"},
+              and status["pool"]["A"]["source"] == "crest",
               f"{code3} {status and status.get('pool')} {(err3 or '')[:200]}")
         copied = folder / "pools" / "B" / "conformers.xyz"
         before = copied.stat().st_mtime_ns
@@ -2422,14 +2427,14 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
         with _route_env(root, folder, root / "prepared"):
             code5, out5, err5 = _route_plan_run(root, folder, standins, xtb,
                                                 "--pool", f"B={other}")
-        record = pool_record_doc(folder, "pools/B")
+        record = pool_record_doc(folder, "B")
         reference = reference_doc(folder)
         check("a second plan with --pool re-copies that partner's search",
-              code5 == 0 and record["source"] == os.path.relpath(
+              code5 == 0 and record["inputs"]["from"] == os.path.relpath(
                   other.resolve(), (folder / "pools" / "B").resolve())
-              and record["conformers"] == 3
+              and len(record["frames"]) == 3
               and reference["partners"][1]["energy_eh"] == -31.5,
-              f"{code5} {record.get('source')} {reference['partners']} "
+              f"{code5} {record.get('inputs')} {reference['partners']} "
               f"{(out5 + err5)[-500:]}")
         again = plan_doc(folder)["aligned"]
         check("it builds its starts again from the new pool, dropping the "
@@ -2549,7 +2554,7 @@ def test_ts_asks_for_crest_only_while_a_search_can_run():
               f"{code} {text[-600:]}")
         # A plan that still derives A's search, with no finished one
         # recorded, asks for CREST again.
-        plan["pool"]["A"] = {"source": "derived"}
+        plan["pool"]["A"] = {"source": "crest"}
         write_plan_doc(folder, plan)
         code, text = _ts_without_crest(root, folder, standins, xtb)
         check("--ts with a search still to derive refuses naming CREST",
@@ -2557,7 +2562,7 @@ def test_ts_asks_for_crest_only_while_a_search_can_run():
               f"{code} {text[-600:]}")
         # A rigid partner beside a flexible one whose search the plan
         # records as finished: no search can run, so no CREST is asked for.
-        plan["pool"] = {"A": {"source": "derived"}, "B": {"source": "rigid"}}
+        plan["pool"] = {"A": {"source": "crest"}, "B": {"source": "rigid"}}
         plan["crest"] = {"A": {"state": "reused"}}
         write_plan_doc(folder, plan)
         code, text = _ts_without_crest(root, folder, standins, xtb, "--no-irc")
@@ -2586,10 +2591,10 @@ def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--pool", f"B={source}")
         text = out + err
-        record = pool_record_doc(folder, "pools/B")
+        record = pool_record_doc(folder, "B")
         check("the unreadable search is accepted and recorded as unreadable",
-              code == 0 and record["identity"] == "unreadable"
-              and record["identity_reason"] == "job.toml is missing",
+              code == 0 and record["inputs"]["identity"] == "unreadable"
+              and record["inputs"]["identity_reason"] == "job.toml is missing",
               f"{code} {record} {text[-500:]}")
         check("its line says the identity is unreadable",
               "pool B: supplied · 3 conformers · lowest -12.51000 Eh · from "
@@ -2828,8 +2833,8 @@ def test_status_without_a_plan_prints_only_the_count():
               code == 0 and len(rows) == 3, f"{code} {rows}")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
-        check("--json without --all keeps every row under STATUS_SCHEMA 11",
-              code == 0 and status.get("schema") == 11
+        check("--json without --all keeps every row under STATUS_SCHEMA 12",
+              code == 0 and status.get("schema") == 12
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -2883,8 +2888,8 @@ def test_explore_status_names_the_plan_and_saddles():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the status is schema 10",
-              code == 0 and status.get("schema") == 11,
+        check("the status is schema 12",
+              code == 0 and status.get("schema") == 12,
               f"{code} {status and status.get('schema')} {err[-200:]}")
         check("it names the plan's grids, their facts and the saddle",
               status.get("plan", {}).get("grids") == 1
@@ -3178,9 +3183,9 @@ def _check_old_records(fresh, root, engines):
     for kind, records in _OLD_RECORDS.items():
         copy = fresh()
         (copy / "step.json").write_text(records["step.json"])
-        named = {"legacy": "step.json is schema 0, not 1",
-                 "wrong": "step.json is schema 'six', not 1",
-                 "future": "step.json is schema 99, not 1",
+        named = {"legacy": "step.json is schema 0, not 2",
+                 "wrong": "step.json is schema 'six', not 2",
+                 "future": "step.json is schema 99, not 2",
                  "malformed": "step.json: the step document is not JSON"}[kind]
         failed = _invalid_plan_refusals(root, copy, engines, named)
         check(f"step.json of a {kind} schema: every tier refuses it and "
@@ -3214,7 +3219,7 @@ def test_a_future_or_malformed_plan_is_refused_on_every_tier():
         path = folder / "step.json"
         for payload, named in (
                 (json.dumps({**step_doc(folder), "schema": 99}),
-                 "step.json is schema 99, not 1"),
+                 "step.json is schema 99, not 2"),
                 ("{not json", "step.json: the step document is not JSON")):
             path.write_text(payload)
             failed = _invalid_plan_refusals(root, folder, engines, named)
@@ -3585,7 +3590,7 @@ def test_the_candidates_checkpoint_survives_a_mid_write_failure():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         path = root / "step.json"
-        previous = '{"schema": 2, "previous": true}\n'
+        previous = '{"schema": 1, "previous": true}\n'
         path.write_text(previous)
         document = {"schema": 2, "partners": [], "bounds": {}, "region": None,
                     "source": {"kind": "enumerated"}, "solvent": None,
@@ -4368,8 +4373,8 @@ def test_the_candidates_file_holds_no_screen_record():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         document = candidates_doc(folder)
-        check("the current document is schema 1 with no screen keys",
-              step_doc(folder)["schema"] == 1 and "open_shell" not in document
+        check("the current document is schema 2 with no screen keys",
+              step_doc(folder)["schema"] == 2 and "open_shell" not in document
               and "screen" not in document["candidates"][0]
               and all("energy_kj" not in partner
                       for partner in document["partners"]),
@@ -4593,7 +4598,7 @@ TESTS = [
     "test_a_planned_scan_answers_after_renumbering",
     "test_status_before_a_plan_prints",
     "test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest",
-    "test_a_rigid_molecules_plan_and_status_name_the_conf_pool",
+    "test_a_rigid_molecules_plan_and_status_name_the_etkdg_pool",
     "test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied",
     "test_a_pair_plan_takes_a_supplied_pool_for_one_partner",
     "test_a_pair_runs_no_search_for_a_supplied_pool",

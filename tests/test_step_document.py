@@ -158,7 +158,7 @@ def test_a_refreshed_search_measures_the_heights_from_its_new_lowest():
             code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(crest), "--crest-ok", "A")
         first = reference_doc(folder) or {}
-        check("the first plan measures the reference from crest/A's lowest",
+        check("the first plan measures the reference from pools/A's lowest",
               code == 0 and first.get("energy_eh") == -12.51,
               f"{code} {first} {(out + err)[-300:]}")
         atoms = read_xyz(folder / "partners" / "A" / "job.xyz")

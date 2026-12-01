@@ -2914,10 +2914,10 @@ def test_the_json_contract_states_both_schemas():
           f"carries its own `schema`, currently {bondset.SCHEMA}"
           in flat and bondset.SCHEMA == 2,
           "the set's schema is missing or stale")
-    check("the manual gives the step document's schema, 1, and its sections",
+    check("the manual gives the step document's schema, 2, and its sections",
           f"`step.json`, schema {STEP_SCHEMA}, with the sections `schema`, "
           "`partners`, `candidates`, `consent`, `pools`, `plan`, `reference` "
-          "and `parent`" in flat and STEP_SCHEMA == 1,
+          "and `parent`" in flat and STEP_SCHEMA == 2,
           "the step document's schema or sections are missing or stale")
 
 

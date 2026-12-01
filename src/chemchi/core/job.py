@@ -22,7 +22,7 @@ from .geometry import FileGeometry, read_xyz, xyz_atom_count
 from .liveness import QUIET_AFTER_S, Liveness, resolved
 from .orca_input import JobInput, input_qm_atoms, read_input
 from .parser import JobState, Parser, update_job, Program
-from .paths import frames, supplied_pool_charge
+from .paths import frames, pool_charge
 from .status import (
     PROGRAM_NAMES, Flag, Status, attention, compute_status, no_log_status,
 )
@@ -236,11 +236,11 @@ class Job:
     def charge_and_mult(self) -> tuple:
         """The job's whole-system total charge and multiplicity: a multilayer
         input's `total` layer, the input's own otherwise, and `(None, None)`
-        when the job has no input or its input does not say. A supplied pool
-        has no job input; its provenance carries the molecule's own, which the
-        plan wrote from the partner's draft."""
+        when the job has no input or its input does not say. A pool has no
+        job input; the step's record of it carries the molecule's own, which
+        the plan wrote from the partner's draft."""
         if self.input is None:
-            return supplied_pool_charge(self.state.path)
+            return pool_charge(self.state.path)
         if self.input.multilayer:
             return self.input.layers.get("total", (None, None))
         return self.input.charge, self.input.mult

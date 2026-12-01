@@ -12,7 +12,7 @@ from pathlib import Path
 from .commandjob import JOB_FILE_SUFFIXES
 from .discovery import JobRef, discover, label_for, probe_log, refs_in, stems_in
 from .parser import Program
-from .pot_records import read_provenance
+from .paths import pool_folder
 
 MAX_CANDIDATES = 20
 
@@ -107,10 +107,10 @@ def _from_path(path: Path, root: Path) -> JobRef:  # noqa: C901
     if (any(path.glob("a*-b*/final_structures.xyz"))
             or any(path.glob("g*/final_structures.xyz"))):
         return JobRef(path, "pool", label_for(root, path, "pool"), program="xtb")
-    # A supplied pool: a finished search's conformers copied in beside their
-    # provenance, read as one path so a docking takes them by frame number.
-    if ((path / "conformers.xyz").is_file()
-            and read_provenance(path) is not None):
+    # A step's pool: a supplied search's or an ETKDG ensemble's conformers
+    # beside the step's record of them, read as one path so a docking takes
+    # them by frame number.
+    if pool_folder(path):
         return JobRef(path, "pool", label_for(root, path, "pool"), program="crest")
     # A directory with an output but no input -- a copied result, say.
     stems = sorted(p.stem for p in path.glob("*.out"))

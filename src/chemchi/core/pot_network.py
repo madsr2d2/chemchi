@@ -24,8 +24,7 @@ from . import pot_species as exspecies
 from . import pot_status as exstatus
 from . import orca_input, selection
 from .geometry import read_xyz
-from .pot_shared import (REFERENCE_LEVEL, STEP_FILE, StatusRecordError,
-                         pool_job)
+from .pot_shared import (REFERENCE_LEVEL, STEP_FILE, StatusRecordError)
 from .units import EH_TO_KJ_PER_MOL
 
 SPECIES_FILE = "species.json"
@@ -60,11 +59,9 @@ def _partner_charge_mult(tree: Path, job: str,
                 return charge, mult
         except OSError:
             pass
-    for pool_dir in (tree / pool_job(label),):
-        prov = exrecords.read_provenance(pool_dir)
-        if prov is not None and isinstance(prov.charge, int):
-            mult_val = prov.mult if isinstance(prov.mult, int) else 1
-            return prov.charge, mult_val
+    record = exrecords.read_pool_record(tree, label)
+    if record is not None and isinstance(record.charge, int):
+        return record.charge, (record.mult if isinstance(record.mult, int) else 1)
     return None, None
 
 

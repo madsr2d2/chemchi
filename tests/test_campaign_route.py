@@ -71,7 +71,7 @@ def _cr_explore(folder, atoms, opts=None):
     write_plan_doc(folder, plan)
     ref = {
         "schema": 1, "level": "GFN2-xTB", "solvent": solvent,
-        "partners": [{"label": "A", "job": "conf", "source": "conf",
+        "partners": [{"label": "A", "job": "pools/A", "source": "etkdg",
                       "energy_eh": ref_energy}],
         "energy_eh": ref_energy,
     }

@@ -25,7 +25,7 @@ from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .pool import (PAIR_JOB, POOL_SCHEMA, DockingPool, pair_label, read_pool,
                    write_pool)
-from .pot_records import read_provenance
+from .pot_records import read_pool_folder
 from .status import Status
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from .jobface import JobLike
@@ -247,21 +247,24 @@ def pinned_dock_poses(directory: Path, pin: bool = False) -> list:
     return rows
 
 
-def supplied_pool(directory: Path) -> bool:
-    """Whether a folder is a supplied pool: a finished search's conformers
-    copied in beside the record of where they came from."""
+def pool_folder(directory: Path) -> bool:
+    """Whether a folder is a step's pool read as one path: a supplied search
+    or an ETKDG ensemble, its frames in `conformers.xyz` beside the step's
+    record of it. A pool that is the step's own CREST search is read as that
+    search."""
     directory = Path(directory)
-    return ((directory / "conformers.xyz").is_file()
-            and read_provenance(directory) is not None)
+    record = read_pool_folder(directory)
+    return ((directory / "conformers.xyz").is_file() and record is not None
+            and record.source != "crest")
 
 
-def supplied_pool_charge(directory: Path) -> tuple:
-    """The charge and multiplicity a supplied pool's provenance records, which
-    the plan wrote from the partner's own draft; `(None, None)` for a folder
-    that is not a supplied pool or records neither."""
-    if not supplied_pool(directory):
+def pool_charge(directory: Path) -> tuple:
+    """The charge and multiplicity a pool's record carries, which the plan
+    wrote from the partner's own draft; `(None, None)` for a folder that is
+    not such a pool or records neither."""
+    if not pool_folder(directory):
         return None, None
-    record = read_provenance(directory)
+    record = read_pool_folder(directory)
     if record is None:
         return None, None
     charge, mult = record.charge, record.mult
@@ -269,15 +272,17 @@ def supplied_pool_charge(directory: Path) -> tuple:
             mult if isinstance(mult, int) else None)
 
 
-def _supplied_pool_path(job) -> PathView | None:
-    """A supplied pool's conformers as a path: one point per frame of
-    `conformers.xyz`, numbered from 1 in the order the search wrote them, each
+def _pool_path(job) -> PathView | None:
+    """A pool's conformers as a path: one point per frame of
+    `conformers.xyz`, numbered from 1 in the order the file lists them, each
     energy the first float in its comment and its dE from the lowest. A pool
-    is a supplied result, not a run: no termination line is asked for, and the
-    provenance beside it says where it came from."""
+    is a result, not a run: no termination line is asked for, and the step's
+    record of it says where it came from."""
     directory = job.state.path
-    if not supplied_pool(directory):
+    if not pool_folder(directory):
         return None
+    record = read_pool_folder(directory)
+    source = record.source if record is not None else "pool"
     frames = read_xyz_frames(directory / "conformers.xyz")
     points = []
     for number, (comment, atoms) in enumerate(frames, 1):
@@ -290,7 +295,7 @@ def _supplied_pool_path(job) -> PathView | None:
         return None
     lowest = min(energy for _number, energy, _atoms in points)
     return PathView("ensemble", [PathPoint(
-        kind="ensemble", index=number, label=f"supplied conformer {number}",
+        kind="ensemble", index=number, label=f"{source} conformer {number}",
         energy=energy,
         de_kj_mol=(energy - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
         source="conformers.xyz",
@@ -335,9 +340,9 @@ def reaction_path(job: _JobPath) -> PathView | None:
     so a pane that decides to redraw by identity cannot redraw the same path
     twice and a rebuild cannot answer differently."""
     state = job.state
-    supplied = _supplied_pool_path(job)
-    if supplied is not None:
-        return supplied
+    found = _pool_path(job)
+    if found is not None:
+        return found
     if state.program == Program.CREST:
         # A CREST run's result is its conformer ensemble, and only its own
         # termination line makes that ensemble a result.

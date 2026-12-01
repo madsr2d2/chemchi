@@ -3242,7 +3242,7 @@ def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
                 if (plan_doc(folder) is not None) else {})
         check("the plan exits 0, reuses pools/A and writes its pool key",
               code == 0 and "pools/A: reused" in out
-              and plan.get("pool") == {"source": "crest/A"},
+              and plan.get("pool") == {"A": {"source": "crest"}},
               f"{code} {out!r} {(err or '')[-500:]}")
         check("it writes neither dock/ nor an ETKDG ensemble",
               not (folder / "dock").exists()
@@ -3294,7 +3294,7 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
                 if (plan_doc(folder) is not None) else {})
         check("with consent the search runs and the plan says what it found",
               code == 0 and "pools/A: ran · 2 conformers" in out
-              and plan.get("pool") == {"source": "crest/A"},
+              and plan.get("pool") == {"A": {"source": "crest"}},
               f"{code} {out!r} {(err or '')[-500:]}")
         raw = (folder / "pools" / "A" /
                "crest_conformers.xyz").read_text().splitlines()
@@ -3339,14 +3339,15 @@ def test_a_supplied_pool_names_the_runtype_its_toml_states():
             'input = "job.xyz"', 'input = "start.xyz"')
         (source / "job.toml").write_text(toml)
         code, out, err = one_molecule_plan(root, folder, "--pool", str(source))
-        record = pool_record_doc(folder, "pools/A") or {}
+        record = pool_record_doc(folder, "A") or {}
         text = out + err
         check("the line still names nci-mtd, from the folder's own job.toml",
               code == 0 and "(nci-mtd, not this plan's search)" in text,
               f"{code} {text[-500:]}")
         check("the record says the identity itself could not be read",
-              record.get("identity") == "unreadable"
-              and "does not read job.xyz" in str(record.get("identity_reason")),
+              (record.get("inputs") or {}).get("identity") == "unreadable"
+              and "does not read job.xyz" in str(
+                  (record.get("inputs") or {}).get("identity_reason")),
               f"{record}")
 
 
@@ -3747,8 +3748,8 @@ def test_explore_reference_refuses_an_unconverged_partner():
 
 
 def test_explore_reference_not_ready_says_why():
-    print("\n#338: an unfinished CREST job leaves no reference.json and says "
-          "why, naming the job")
+    print("\n#338: a pool with no conformer yet leaves no reference and says "
+          "why, naming the pool")
     import tempfile
     from pathlib import Path
     from chemchi.core.pot_plan import _ReferenceNotReady, _make_reference
@@ -3767,15 +3768,15 @@ def test_explore_reference_not_ready_says_why():
         arm = exruntime.Arm(None, exruntime.step_environment())
         env = arm.check_env(folder)
         try:
-            _make_reference(arm, folder, document,
-                                    {"xtb": "/bin/false"}, env)
+            _make_reference(folder, document, {"xtb": "/bin/false"}, env,
+                            {"A": "crest", "B": "rigid"})
             message = None
         except _ReferenceNotReady as exc:
             message = str(exc)
-        check("an unfinished CREST job says which job is not there",
+        check("a pool with no recorded conformer says which pool it is",
               message is not None and "pools/A" in message,
               f"{message}")
-        check("no reference.json is written",
+        check("no reference is written",
               not (reference_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
 

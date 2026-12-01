@@ -355,7 +355,7 @@ def test_pot_status_prints_a_steps_candidates():
         code_b, b_doc, err_b = run_json(
             ["--root", str(root), "pot", "status", str(rxn)])
         check("pot status POT STEP prints the step's per-Candidate document",
-              code_s == 0 and s_doc["tier"] == "status" and s_doc["schema"] == 11
+              code_s == 0 and s_doc["tier"] == "status" and s_doc["schema"] == 12
               and len(s_doc["candidates"]) >= 1 and s_doc.get("plan")
               and all("stage" in row for row in s_doc["candidates"]),
               f"{code_s} {s_doc} {err_s!r}")

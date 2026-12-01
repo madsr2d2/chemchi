@@ -26,7 +26,7 @@ from pathlib import Path
 from . import chain, pot_pools as expools
 from .candidates import Candidates
 from . import graph as graphs
-from .pot_shared import (child_env, pool_job, set_signature,
+from .pot_shared import (child_env, set_signature,
                          stage_resources)
 from .geometry import read_xyz
 
@@ -150,20 +150,17 @@ def _relaxed_energy(output: Path, geometry: Path) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def partner_conformers(name: str, draft: chain.Draft, folder: Path, xtb: Xtb,
-                       supplied: bool) -> tuple[list[Conformer], list]:
+def partner_conformers(name: str, draft: chain.Draft, folder: Path,
+                       xtb: Xtb) -> tuple[list[Conformer], list]:
     """The conformers a partner's Aligned ECs are built from, and the notes
-    their reading made: a rigid partner's one optimised geometry, a supplied
-    partner's conformers under `pool/<name>/`, a flexible partner's CREST
-    conformers, each in the partner's own atom order and numbered from 1 in
-    the energy order its pool lists them."""
+    their reading made: a rigid partner's one optimised geometry, else its
+    pool's members under `pools/<name>/`, whatever the pool's source, each in
+    the partner's own atom order and numbered from 1 in the energy order its
+    pool lists them."""
     if draft.rigid:
         conformer, note = rigid_conformer(name, draft, folder, xtb)
         return [conformer], ([note] if note else [])
-    if supplied:
-        poses = expools.supplied_pool(folder / pool_job(name))
-    else:
-        poses = expools.crest_pool(folder / pool_job(name))
+    poses = expools.pool_poses(folder, name)
     elements = [atom[0] for atom in draft.atoms]
     found = [Conformer(pose.index, tuple(pose.atoms), pose.energy_eh)
              for pose in poses

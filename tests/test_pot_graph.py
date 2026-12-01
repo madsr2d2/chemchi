@@ -254,8 +254,8 @@ def _pg_explore(folder, atoms, energy):
                             "aligned": [], "grids": [], "conformers": 1,
                             "crest": {}})
     write_reference_doc(folder, {"level": "GFN2-xTB", "solvent": "water",
-                                 "partners": [{"label": "A", "job": "conf",
-                                               "source": "conf",
+                                 "partners": [{"label": "A", "job": "pools/A",
+                                               "source": "etkdg",
                                                "energy_eh": energy}],
                                  "energy_eh": energy})
 

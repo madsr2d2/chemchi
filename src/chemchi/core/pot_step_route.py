@@ -31,7 +31,7 @@ from . import pot_aligned as explaligned
 from . import pot_grid
 from .pot_folder import ReactionFolder, write_on_stop
 from .pot_plan import route_arm, route_binaries, run_plan
-from .pot_pools import source_poses
+from .pot_pools import pool_poses
 from .pot_quality import irc_short
 from .candidates import Candidates, as_candidates
 from .pot_records import (ATTEMPT_PARTS, DROP, Answer, Pass, Plan, Reference,
@@ -595,9 +595,8 @@ class _RouteRun:
         scans from: a one-molecule pool member read from its pool, an Aligned
         EC read from its folder."""
         found: dict = {}
-        source = (self.plan.pool or {}).get("source")
-        if isinstance(source, str):
-            for pose in source_poses(self.tree, source):
+        if self.plan.poses:
+            for pose in pool_poses(self.tree, "A"):
                 found[pot_grid.pose_start(pose.index)] = _Begin(
                     pose.atoms, pose.label)
         for entry in self.plan.aligned or []:
@@ -1889,24 +1888,18 @@ def _run_orca_job(arm: Arm, tree: Path | str, env: dict, job: str | Path,  # noq
 # --------------------------------------------------------------------------
 # The TS tier
 # --------------------------------------------------------------------------
-def _route_needs_crest(document: Candidates | dict, plan: Plan | None) -> bool:
-    """Whether a conformer search could still run under `plan`: a derived
-    partner (neither rigid nor supplied) whose finished search the plan does
-    not record. The plan's own pool sources decide, as the planning tier decided
-    which searches exist; a pair plan that names no partner's source keeps
-    asking for CREST."""
-    document = as_candidates(document)
-    if len(document.partners) < 2:
-        return False
-    if plan is None:  # a folder with no plan runs the planning tier first
+def _route_needs_crest(plan: Plan | None) -> bool:
+    """Whether a conformer search could still run under `plan`: a partner
+    whose pool is its own CREST search and whose finished search the plan
+    does not record. The plan's own pool sources decide, as the planning tier
+    decided which searches exist; a folder with no plan runs the planning
+    tier first."""
+    if plan is None:
         return True
     pool = plan.pool or {}
-    sources = {name: pool[name].get("source") for name in ("A", "B")
-               if isinstance(pool.get(name), dict)}
-    if not sources:
-        return True
-    return any(source == "derived" and name not in (plan.crest or {})
-               for name, source in sources.items())
+    return any(isinstance(entry, dict) and entry.get("source") == "crest"
+               and name not in (plan.crest or {})
+               for name, entry in pool.items())
 
 
 def _route_tier(options: PotStepRequest, document: Candidates | dict,
@@ -1916,7 +1909,7 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
     A SIGTERM during the tier still writes `species.json` from what
     finished, then the command exits through the interrupt."""
     folder = Path(options.folder)
-    binaries = route_binaries(options, crest=_route_needs_crest(document, plan))
+    binaries = route_binaries(options, crest=_route_needs_crest(plan))
     core_count = cores(options)
     notes: list = []
     interrupted = False

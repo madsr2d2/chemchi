@@ -54,10 +54,10 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/parser.py` | `Parser._process` | [0039](0039-the-parsers-prefilters.md) |
 | `src/chemchi/core/paths.py` | `PathPoint` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
 | `src/chemchi/core/paths.py` | `_crest_search_is_live` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
-| `src/chemchi/core/paths.py` | `_supplied_pool_path` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
+| `src/chemchi/core/paths.py` | `_pool_path` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
 | `src/chemchi/core/paths.py` | `live_path` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
 | `src/chemchi/core/paths.py` | `module` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
-| `src/chemchi/core/paths.py` | `supplied_pool` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
+| `src/chemchi/core/paths.py` | `pool_folder` | [0028](0028-a-finished-search-can-supply-the-pool.md), [0082](0082-one-planning-path-and-one-pool-record.md) |
 | `src/chemchi/core/pool.py` | `Pose` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pool.py` | `module` | [0023](0023-the-start-pool-and-the-push-chosen-start.md), [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md), [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pool.py` | `pair_label` | [0060](0060-the-docking-is-named-by-its-pair.md) |
@@ -66,19 +66,22 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/pot_folder.py` | `ReactionFolder.write_species` | [0079](0079-a-step-writes-no-view-of-itself.md) |
 | `src/chemchi/core/pot_optimise.py` | `partner_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/pot_plan.py` | `_accepted_searches` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
-| `src/chemchi/core/pot_plan.py` | `_make_reference` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
-| `src/chemchi/core/pot_plan.py` | `_plan_one` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
+| `src/chemchi/core/pot_plan.py` | `_foreign_pools` | [0082](0082-one-planning-path-and-one-pool-record.md) |
+| `src/chemchi/core/pot_plan.py` | `_make_reference` | [0028](0028-a-finished-search-can-supply-the-pool.md), [0082](0082-one-planning-path-and-one-pool-record.md) |
 | `src/chemchi/core/pot_plan.py` | `_pool_specs` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
 | `src/chemchi/core/pot_plan.py` | `_read_supplied_search` | [0028](0028-a-finished-search-can-supply-the-pool.md) |
+| `src/chemchi/core/pot_plan.py` | `_plan_steps` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md), [0082](0082-one-planning-path-and-one-pool-record.md) |
 | `src/chemchi/core/pot_plan.py` | `_record_consent` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `src/chemchi/core/pot_plan.py` | `module` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
-| `src/chemchi/core/pot_pools.py` | `conf_pool` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
+| `src/chemchi/core/pot_pools.py` | `etkdg_members` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
 | `src/chemchi/core/pot_pools.py` | `module` | [0054](0054-the-packages-layers.md) |
+| `src/chemchi/core/pot_pools.py` | `settle_pool` | [0082](0082-one-planning-path-and-one-pool-record.md) |
 | `src/chemchi/core/pot_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/pot_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/pot_records.py` | `consent_shape_ok` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `src/chemchi/core/pot_records.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pot_records.py` | `grid_matches` | [0081](0081-one-grid-record-names-its-inputs.md) |
+| `src/chemchi/core/pot_records.py` | `pool_identity` | [0082](0082-one-planning-path-and-one-pool-record.md) |
 | `src/chemchi/core/pot_records.py` | `reference_is_current` | [0080](0080-one-step-document-names-its-inputs.md) |
 | `src/chemchi/core/pot_records.py` | `remeasure_grids` | [0081](0081-one-grid-record-names-its-inputs.md) |
 | `src/chemchi/core/pot_records.py` | `update_grid` | [0081](0081-one-grid-record-names-its-inputs.md) |

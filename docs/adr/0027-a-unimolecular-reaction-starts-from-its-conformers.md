@@ -1,6 +1,6 @@
 # A unimolecular reaction starts from its conformers
 
-Superseded in part by ADR 0064: the product screen it names is removed; the one conformer search stands. Amended by ADR 0081: the pool, whatever its source, lives in `pools/A/`.
+Superseded in part by ADR 0064: the product screen it names is removed; the one conformer search stands. Amended by ADR 0081: the pool, whatever its source, lives in `pools/A/`. Amended by ADR 0082: one molecule is the single-partner case of the one planning path, and its pool, whatever its source, has one record in the step's `pools` section.
 
 ## Status
 

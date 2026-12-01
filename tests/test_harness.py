@@ -3255,16 +3255,17 @@ def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
         code, out, err = one_molecule_plan(root, folder)
         plan = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
-        check("the plan exits 0 with the conf pool line",
-              code == 0 and any(line.startswith("pool: conf · ")
+        check("the plan exits 0 with the ETKDG pool line",
+              code == 0 and any(line.startswith("pool A: etkdg · ")
                                 for line in out.splitlines()),
               f"{code} {out!r} {(err or '')[-400:]}")
         check("it prints no dock line and writes no dock/ folder",
               not any(line.startswith("dock") for line in out.splitlines())
               and not (folder / "dock").exists(),
               f"{out!r} {sorted(path.name for path in folder.iterdir())}")
-        check("plan.json names the conf pool",
-              plan.get("pool") == {"source": "conf"}, f"{plan.get('pool')}")
+        check("the plan names the ETKDG pool",
+              plan.get("pool") == {"A": {"source": "etkdg"}},
+              f"{plan.get('pool')}")
         dry = subprocess.run(
             [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
              "--benchmark", "--arm", "procedure", "--dry", "--given", "explore",
@@ -3272,7 +3273,7 @@ def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
             capture_output=True, text=True, env=child_environment())
         text = dry.stdout + dry.stderr
         check("the arm's dry plan prints the pool line and no dock line",
-              dry.returncode == 0 and "pool: conf · " in dry.stdout
+              dry.returncode == 0 and "pool A: etkdg · " in dry.stdout
               and not any(line.startswith("dock") for line in dry.stdout.splitlines()),
               f"{dry.returncode} {text[-500:]}")
 

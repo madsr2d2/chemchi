@@ -1,5 +1,5 @@
 {
- "schema": 1,
+ "schema": 2,
  "partners": [
   {
    "label": "A",
@@ -139,34 +139,52 @@
   "crest_ok": []
  },
  "pools": {
-  "pools/A": {
-   "source": "/tmp/chemchi-run-pofr7z5_/tmp/tmp_js6jb9t/old/2_crest_rc",
-   "given": "/tmp/chemchi-run-pofr7z5_/tmp/tmp_js6jb9t/old/2_crest_rc",
-   "conformers": 4,
-   "lowest_eh": -12.51,
-   "sha256": "e698c61c7a67dff865ed1f931c2ffcf0735bd13e88ee251c9712f6b3e866c6d1",
-   "renumbered": false,
-   "identity": "read",
-   "identity_reason": null,
-   "runtype": "nci-mtd",
-   "levels": [
+  "A": {
+   "source": "supplied",
+   "inputs": {
+    "from": "../../old/2_crest_rc",
+    "renumbered": false,
+    "identity": "read",
+    "identity_reason": null,
+    "runtype": "nci-mtd",
+    "levels": [
+     {
+      "method": "gfn2",
+      "charge": 0,
+      "multiplicity": 1,
+      "solvent": null
+     },
+     {
+      "method": "gfnff",
+      "charge": 0,
+      "multiplicity": 1,
+      "solvent": null
+     }
+    ],
+    "quick": "--quick",
+    "constraints": "job.xcontrol",
+    "crest_version": "3.0.2"
+   },
+   "identity": "1111111111111111111111111111111111111111111111111111111111111111",
+   "frames": [
     {
-     "method": "gfn2",
-     "charge": 0,
-     "multiplicity": 1,
-     "solvent": null
+     "frame": 1,
+     "energy_eh": -12.51
     },
     {
-     "method": "gfnff",
-     "charge": 0,
-     "multiplicity": 1,
-     "solvent": null
+     "frame": 2,
+     "energy_eh": -12.509
+    },
+    {
+     "frame": 3,
+     "energy_eh": -12.508
+    },
+    {
+     "frame": 4,
+     "energy_eh": -12.507
     }
    ],
-   "quick": "--quick",
-   "constraints": "job.xcontrol",
-   "crest_version": "3.0.2",
-   "note": "supplied; not the plan's own search",
+   "lowest_eh": -12.51,
    "charge": 0,
    "mult": 1
   }
@@ -179,7 +197,12 @@
   "ceiling": 250.0,
   "starts": 2,
   "pool": {
-   "source": "dock"
+   "A": {
+    "source": "supplied"
+   },
+   "B": {
+    "source": "rigid"
+   }
   },
   "poses": [
    {

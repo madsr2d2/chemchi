@@ -390,12 +390,22 @@ _Avoid_: guest pose, host pose, docked conformer
 
 **Supplied pool**:
 A Start pool copied from a finished conformer search the plan did not derive,
-with that search's provenance recorded in the step's `pools` section: a
-one-molecule plan's whole pool under `pools/A/`, or one partner's conformers
+its search's origin and recipe recorded as the inputs of its **Pool record**:
+a one-molecule plan's whole pool under `pools/A/`, or one partner's conformers
 under `pools/<name>/` for two,
 which its Aligned ECs are then built from. Its line says supplied, and never that it is the
 plan's own search.
 _Avoid_: imported pool, external search, stand-in pool
+
+**Pool record**:
+The one record a step keeps of a partner's pool in its `pools` section,
+whatever the pool's source: `supplied`, `crest` (the step's own Conformer
+search) or `etkdg` (a lone rigid molecule's ensemble). It holds the source,
+that source's inputs, each frame's energy and an identity digested from the
+source, the inputs and the frames file, which the reference names: a pool
+whose source or inputs changed is another pool, and the reference is measured
+again. A rigid partner of a pair has none; its own draft is its pose.
+_Avoid_: pool provenance, ensemble record
 
 **Reacting pair**:
 Retired; a Candidate's start is an **Aligned EC** for two partners, a member of
@@ -600,12 +610,12 @@ _Avoid_: cutoff, threshold, filter
 The folder an exploration writes, named for the two partners or the one
 molecule: a step. Its one document, `step.json`, holds the partners (each
 with its role, substrate or catalyst), the ranked Candidates, the Consent
-block, any supplied pools' records, the plan, the reference every saddle is
+block, each partner's Pool record, the plan, the reference every saddle is
 measured from and the parent step. The plan names the Candidates it was made
 from and the reference the pools it was read from, so a changed input drops
-them. Beside it are the partners' pools (`pools/A` and `pools/B`: a CREST
-search for a flexible partner, a rigid molecule's ETKDG ensemble, or a
-supplied search), for two partners each Candidate's Aligned ECs under
+them. Beside it are the partners' pools (`pools/A` and `pools/B`, one source
+each: a CREST search for a flexible partner, a lone rigid molecule's ETKDG
+ensemble, or a supplied search), for two partners each Candidate's Aligned ECs under
 `starts/`, and one grid folder per start and Driver list under `grids/` (its
 one record `grid.json`, its outer scan, one folder per row, the full OptTS,
 one IRC and both minimised ends). It holds no view of its own: `pot status`

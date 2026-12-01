@@ -2431,9 +2431,9 @@ def test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive():
               f"{code} {len(used)} {(out + err)[-300:]}")
 
 
-def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
-    print("\n#396: a same-size isomer rebuilds conf/ instead of reusing the "
-          "old ensemble")
+def test_a_one_molecule_etkdg_pool_rebuilds_for_a_new_molecule():
+    print("\na same-size isomer rebuilds the ETKDG pool instead of reusing "
+          "the old ensemble")
     import shutil
     import tempfile
     from pathlib import Path
@@ -2446,22 +2446,21 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
         plan1 = (plan_doc(folder)
                  if (plan_doc(folder) is not None) else {})
         # The person remakes the same folder as propene and starts over,
-        # keeping the old conf/ and removing everything else.
+        # keeping the old pools/A and removing everything else.
         shutil.rmtree(folder / "partners")
-        for name in ("candidates.json", "plan.json", "reference.json"):
-            (folder / name).unlink(missing_ok=True)
+        (folder / "step.json").unlink()
         _one_molecule_proposed_folder(root, "reaction", "C=CC")
         second, out2, err2 = one_molecule_plan(root, folder)
         after = (folder / "pools" / "A" / "1" / "job.xyz").read_text()
         plan2 = (plan_doc(folder)
                  if (plan_doc(folder) is not None) else {})
         check("the first plan is a cyclopropane plan",
-              first == 0 and plan1.get("pool") == {"source": "conf"}
+              first == 0 and plan1.get("pool") == {"A": {"source": "etkdg"}}
               and len(plan1.get("grids") or []) > 0,
               f"{first} {plan1.get('pool')} {(err1 or '')[-300:]}")
         check("the propene plan exits 0",
               second == 0, f"{second} {(out2 + err2)[-400:]}")
-        check("conf/ is rebuilt with the new molecule's member geometry",
+        check("the pool is rebuilt with the new molecule's member geometry",
               before != after, "pools/A/1/job.xyz is byte-for-byte unchanged")
         check("the rebuilt pool plans the propene Candidate's scans",
               len(plan2.get("grids") or []) > 0,
@@ -3971,7 +3970,7 @@ TESTS = [
     "test_refresh_crest_archives_and_derives_again",
     "test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive",
     "test_a_real_dock_log_reads_as_finished",
-    "test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule",
+    "test_a_one_molecule_etkdg_pool_rebuilds_for_a_new_molecule",
     "test_both_flexible_partners_dock",
     "test_labelled_docking_argument_grammar",
     "test_a_dead_crest_does_not_blame_the_xtb_build",

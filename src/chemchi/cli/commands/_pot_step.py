@@ -44,8 +44,10 @@ from ._shared import Answer, UsageError
 # names why, and `merged`, each pass folded into a kept saddle; 11 renames a
 # Candidate row's `scans` to `grids`, drops the top-level and the funnel's
 # `scans` (the plan's and the funnel's `grids` hold that count), numbers
-# `ranked` from 0 and gives each ranked saddle its quality `flags`.
-STATUS_SCHEMA = 11
+# `ranked` from 0 and gives each ranked saddle its quality `flags`; 12 names
+# `pool` by partner for one molecule as for two, each its `source`
+# (`supplied`, `crest`, `etkdg`, or `rigid` for a pair's rigid partner).
+STATUS_SCHEMA = 12
 
 
 def _ts_text(row: dict) -> str:

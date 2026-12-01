@@ -394,8 +394,10 @@ def test_a_copied_pot_registers_only_its_own_steps():
         for name, source in (("relative", "../../../step3/pools/A"),
                              ("absolute", str(searched))):
             document = step_doc(step4)
-            document["pools"] = {"pools/A": {"source": source,
-                                            "given": "../step3/pools/A"}}
+            document["pools"] = {"A": {
+                "source": "supplied", "inputs": {"from": source},
+                "identity": "0" * 64, "frames": [], "lowest_eh": None,
+                "charge": 0, "mult": 1}}
             write_step_doc(step4, document)
             copy = root / name
             shutil.copytree(old, copy)

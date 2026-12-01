@@ -158,7 +158,7 @@ def test_ts_one_is_the_lowest_first_step():
         check("--json carries the hand-written ranked rows, and still the ts "
               "count and each Candidate's ts path",
               code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and status["schema"] == 11 and status["ts"] == 9
+              and status["schema"] == 12 and status["ts"] == 9
               and [row["ts"] for row in status["candidates"]]
               == ["grids/p7-0-5/full"],
               f"{code} {status and status.get('ranked')} {err[-200:]}")
@@ -419,7 +419,7 @@ def test_one_molecule_ranks_from_the_pool_lowest_conformer():
               f"{code} {reference['energy_eh']} {energies} {(out + err)[-200:]}")
         lowest = min(energies)
         rc = [tuple(atom) for atom in
-              expools.conf_pool(folder / "pools" / "A")[0].atoms]
+              expools.pool_poses(folder, "A")[0].atoms]
         stretched = _h_moved_to_another_carbon(rc)
         # Two TS energies, each above the lowest conformer by a literal.
         for scan, above in (("p1-0-1", 0.020), ("p1-0-2", 0.010)):

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends ADR 0027. Amended by ADR 0080: the pool's record is a section of `step.json`, and a changed pool is told by the identity the reference names.
+Accepted. Amends ADR 0027. Amended by ADR 0080: the pool's record is a section of `step.json`, and a changed pool is told by the identity the reference names. Amended by ADR 0082: a supplied pool's record has the shape every pool's has, its search's origin and recipe as its `inputs`.
 
 ## Context
 

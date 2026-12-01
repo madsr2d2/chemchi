@@ -3684,12 +3684,13 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     if plan is None:
         print("# no plan: run chemchi pot ts --plan-only first")
         return 0
-    source = (plan.pool or {}).get("source")
-    if source in ("conf", "supplied"):
-        print(pot_pools.pool_line(pot_pools.pool_record(tree, source)))
-    elif source == "crest/A":
-        for name, record in (plan.crest or {}).items():
-            print(pot_status.crest_line(name, record))
+    for name, entry in sorted((plan.pool or {}).items()):
+        source = entry.get("source") if isinstance(entry, dict) else None
+        if source in ("etkdg", "supplied"):
+            print(pot_pools.pool_line(
+                pot_pools.pool_summary(tree, name, source), name))
+    for name, record in (plan.crest or {}).items():
+        print(pot_status.crest_line(name, record))
     for grid in plan.grids:
         axes = ", ".join(
             f"{axis['atoms'][0]}-{axis['atoms'][1]} {axis['begin']:.3f}"

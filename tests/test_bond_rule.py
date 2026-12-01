@@ -179,7 +179,7 @@ def test_the_conformer_pool_drops_a_member_whose_h_h_bond_formed():
             (member / "job.out").write_text("")
             (member / "xtbopt.xyz").write_text(
                 f"2\nenergy: -1.0 gnorm: 0.0\nH 0.0 0.0 0.0\nH {final} 0.0 0.0\n")
-        kept = [pose.index for pose in expools.conf_pool(conf)]
+        kept = [number for number, _atoms, _energy in expools.etkdg_members(conf)]
         check("the members that kept their bond graph stay: no H-H bond before or after, "
               "or one before and after; the ones that formed or broke an H-H bond go",
               kept == [1, 4], f"{kept}")

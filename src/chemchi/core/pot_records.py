@@ -26,7 +26,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import overload
 from pathlib import Path
 
@@ -36,7 +36,7 @@ from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
 from .pot_document import MISSING, Document, Missing, to_json
 from .pot_grid import axis_record
-from .pot_shared import (FRESH_FOLDER, GRID_FILE, GRID_SCHEMA, GRIDS,
+from .pot_shared import (FRESH_FOLDER, GRID_FILE, GRID_SCHEMA, GRIDS, POOLS,
                          REFERENCE_LEVEL, ROUTE_ENERGY,
                          ROUTE_FREQUENCY, STEP_FILE, STEP_SCHEMA,
                          StatusRecordError, scan_folder_name, set_signature)
@@ -541,69 +541,84 @@ def write_reference(tree: Path | str, reference: Reference) -> Reference:
 
 
 # --------------------------------------------------------------------------
-# A supplied pool's record: the step's `pools` section
+# A partner's pool: the step's `pools` section
 # --------------------------------------------------------------------------
+# The sources a pool's conformers come from: a finished search copied in, the
+# step's own CREST search, or a rigid molecule's ETKDG ensemble.
+POOL_SOURCES = ("supplied", "crest", "etkdg")
+
+
 @dataclass
-class Provenance(Document):
+class PoolRecord(Document):
+    """One partner's pool, whatever its source: the source, the inputs it was
+    built from, the identity those inputs and its conformers make, and each
+    frame's energy. `charge` and `mult` are the molecule's own, from the
+    partner's draft: a pool has no job input to read them from."""
     source: str
-    given: str
-    conformers: int
-    lowest_eh: float
-    sha256: str
-    renumbered: bool
+    inputs: dict
     identity: str
-    identity_reason: str | None
-    runtype: str | None
-    levels: list | None
-    quick: str | None
-    constraints: list | None
-    crest_version: str | None
-    note: str
-    # The molecule's own charge and multiplicity, from the partner's draft:
-    # a pool has no job input for the docking to read them from.
+    frames: list
+    lowest_eh: float | None
     charge: int | None = None
     mult: int | None = None
 
 
-def _pool_key(directory: Path | str) -> tuple[Path, str] | None:
-    """The step a pool folder belongs to and the key its record has there:
-    the folder's path relative to the step, `pool` or `pool/A`. None for a
-    folder no step holds."""
+def pool_identity(source: str, inputs: dict, conformers: str | None) -> str:
+    """A pool's identity: the SHA-256 of its source, its inputs and the
+    digest of its conformers file, so a change of any of them is another
+    pool."""
+    import hashlib
+
+    text = json.dumps({"source": source, "inputs": inputs,
+                       "conformers": conformers}, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def pool_owner(directory: Path | str) -> tuple[Path, str] | None:
+    """The step a pool folder `pools/<label>` belongs to and the label its
+    record has there, or None for a folder no step holds that way."""
     directory = Path(directory)
-    for tree in (directory.parent, directory.parent.parent):
-        if step_path(tree).is_file():
-            return tree, directory.relative_to(tree).as_posix()
-    return None
-
-
-def read_provenance(directory: Path) -> Provenance | None:
-    """A supplied pool's record: the finished search it was copied from, the
-    identity that search carried and the note it is not the plan's own search.
-    None when the folder's step holds no readable record of it."""
-    found = _pool_key(directory)
-    if found is None:
+    tree = directory.parent.parent
+    if directory.parent.name != POOLS or not step_path(tree).is_file():
         return None
-    pools = _section(found[0], "pools", False)
-    record = pools.get(found[1]) if isinstance(pools, dict) else None
-    if not isinstance(record, dict):
-        return None
-    try:
-        values: dict = {item.name: record.get(item.name)
-                        for item in fields(Provenance)}
-        return Provenance(**values)
-    except TypeError:
-        return None
+    return tree, directory.name
 
 
-def write_provenance(directory: Path, record: Provenance) -> None:
-    """Record a supplied pool in its step's `pools` section."""
-    found = _pool_key(directory)
-    if found is None:
-        raise StepFileError(f"{directory}: no step document holds this pool")
-    tree, key = found
+def read_pool_record(tree: Path | str, label: str) -> PoolRecord | None:
+    """Partner `label`'s pool record, or None when the step holds none."""
     pools = _section(tree, "pools", False)
-    update_step(tree, pools={**(pools if isinstance(pools, dict) else {}),
-                             key: record})
+    record = pools.get(label) if isinstance(pools, dict) else None
+    if not isinstance(record, dict) or record.get("source") not in POOL_SOURCES:
+        return None
+    def number(key: str):
+        value = record.get(key)
+        return value if isinstance(value, (int, float)) else None
+
+    return PoolRecord(source=str(record["source"]),
+                      inputs=dict(record.get("inputs") or {}),
+                      identity=str(record.get("identity") or ""),
+                      frames=list(record.get("frames") or []),
+                      lowest_eh=number("lowest_eh"),
+                      charge=number("charge"), mult=number("mult"))
+
+
+def read_pool_folder(directory: Path | str) -> PoolRecord | None:
+    """The pool record of the folder `pools/<label>`, or None."""
+    found = pool_owner(directory)
+    return read_pool_record(*found) if found is not None else None
+
+
+def write_pool_record(tree: Path | str, label: str,
+                      record: PoolRecord | None) -> None:
+    """Record partner `label`'s pool in the step's `pools` section, or remove
+    it with None."""
+    pools = _section(tree, "pools", False)
+    pools = dict(pools) if isinstance(pools, dict) else {}
+    if record is None:
+        pools.pop(label, None)
+    else:
+        pools[label] = record
+    update_step(tree, pools=pools)
 
 
 def stored_source(directory: Path, source: Path) -> str:
@@ -614,10 +629,14 @@ def stored_source(directory: Path, source: Path) -> str:
                                 Path(directory).resolve())).as_posix()
 
 
-def provenance_source(directory: Path, record: Provenance) -> Path:
-    """The search a supplied pool's record names: a relative `source` read
-    from the pool's own folder, an absolute one as it stands."""
-    source = Path(str(record.source))
+def pool_origin(directory: Path | str, record: PoolRecord) -> Path | None:
+    """The search a supplied pool was copied from: its record's relative
+    `from` read from the pool's own folder, an absolute one as it stands;
+    None for a pool of another source."""
+    origin = (record.inputs or {}).get("from") if record.source == "supplied" else None
+    if not isinstance(origin, str) or not origin:
+        return None
+    source = Path(origin)
     if source.is_absolute():
         return source
     return Path(os.path.normpath(Path(directory).resolve() / source))

@@ -127,11 +127,12 @@ def _explore_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
         inp = job_inp(member_dir / rel_job)
         if inp is not None:
             refs.extend(_parse_header_refs(_leading_comments(inp)))
-        for pool_dir in (member_dir / "pools" / label,):
-            prov = exrecords.read_provenance(pool_dir)
-            if prov is not None and isinstance(prov.source, str) and prov.source:
-                refs.append(
-                    (str(exrecords.provenance_source(pool_dir, prov)), None))
+        pool_dir = member_dir / "pools" / label
+        record = exrecords.read_pool_folder(pool_dir)
+        origin = (exrecords.pool_origin(pool_dir, record)
+                  if record is not None else None)
+        if origin is not None:
+            refs.append((str(origin), None))
     return refs
 
 

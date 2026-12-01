@@ -5302,7 +5302,7 @@ def bnoh_hpp_tree(root):
         (pdir / "job.inp").write_text("! XTB Opt\n* xyzfile 0 1 job.xyz\n")
         partners.append({"label": label, "job": f"partners/{label}",
                          "elements": [a[0] for a in atoms], "bonds": bonds})
-        ref_partners.append({"label": label, "job": "conf", "source": "conf",
+        ref_partners.append({"label": label, "job": f"pools/{label}", "source": "etkdg",
                              "energy_eh": -10.0})
     write_candidates_doc(folder, {
         "schema": 5, "partners": partners,
@@ -5403,7 +5403,7 @@ def step_doc(folder):
     """The folder's step document, or an empty one when it holds none."""
     path = _step_file(folder)
     if not path.is_file():
-        return {"schema": 1, "partners": [], "candidates": None,
+        return {"schema": 2, "partners": [], "candidates": None,
                 "consent": unknown_consent(), "pools": {}, "plan": None,
                 "reference": None, "parent": None}
     return json.loads(path.read_text())
@@ -5496,10 +5496,10 @@ def write_reference_doc(folder, reference):
     write_step_doc(folder, document)
 
 
-def pool_record_doc(folder, key):
-    """A supplied pool's record in the step's `pools` section, by its
-    folder (`pools/A`), or None."""
-    return (step_doc(folder).get("pools") or {}).get(key)
+def pool_record_doc(folder, label):
+    """A partner's pool record in the step's `pools` section, by the
+    partner's label (`A`), or None."""
+    return (step_doc(folder).get("pools") or {}).get(label)
 
 
 def set_doc(path):

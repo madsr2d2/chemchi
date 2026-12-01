@@ -2350,9 +2350,9 @@ def test_the_candidates_file_keys_are_stable():
         path = root / "step.json"
         document = candidates_doc(path.parent) if path.is_file() else None
         raw = step_doc(root) if document is not None else {}
-        check("the step document's sections are exactly these, schema 1, with "
+        check("the step document's sections are exactly these, schema 2, with "
               "no pool, plan, reference or parent before a plan",
-              list(raw) == STEP_TOP_KEYS and raw["schema"] == 1
+              list(raw) == STEP_TOP_KEYS and raw["schema"] == 2
               and raw["pools"] == {} and raw["plan"] is None
               and raw["reference"] is None and raw["parent"] is None,
               f"{list(raw)}")
@@ -2666,14 +2666,14 @@ def test_a_changed_bond_graph_member_leaves_the_rigid_pool():
         plan = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
         check("the plan exits 0 with 9 kept members",
-              code == 0 and "pool: conf · 9 members" in out
+              code == 0 and "pool A: etkdg · 9 members" in out
               and len(plan.get("poses") or []) == 9,
               f"{code} {out!r} {(err or '')[-400:]}")
         code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
                                      "--no-cache", "pot", "status", str(folder)])
         check("--status reads the same 9 members",
               code2 == 0 and status is not None
-              and status["pool"]["members"] == 9,
+              and status["pool"]["A"]["members"] == 9,
               f"{code2} {status and status.get('pool')} {(err2 or '')[:200]}")
 
 
@@ -2744,7 +2744,7 @@ def test_a_supplied_pool_is_renumbered_into_the_molecules_order():
             index += count + 2
         (source / "crest_conformers.xyz").write_text(reversed_text)
         code, out, err = one_molecule_plan(root, folder, "--pool", str(source))
-        record = pool_record_doc(folder, "pools/A") or {}
+        record = pool_record_doc(folder, "A") or {}
         wanted = [line.split()[0] for line in
                   (folder / "partners" / "A" / "job.xyz").read_text(
                   ).splitlines()[2:]]
@@ -2754,7 +2754,7 @@ def test_a_supplied_pool_is_renumbered_into_the_molecules_order():
         for line in lines[2:2 + count]:
             copied.append(line.split()[0])
         check("the plan accepts a search written in another atom order",
-              code == 0 and record.get("renumbered") is True,
+              code == 0 and (record.get("inputs") or {}).get("renumbered") is True,
               f"{code} {record} {(out + err)[-400:]}")
         check("the copied pool is in the molecule's own order",
               copied == wanted, f"{copied} != {wanted}")
@@ -2793,7 +2793,7 @@ def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
             root, folder, "--pool", str(good), "--crest-ok", "A")
         text = out + err
         check("a search flag beside --pool is refused, naming the flags",
-              code == 2 and "--crest-ok" in text and "name nothing" in text,
+              code == 2 and "--crest-ok A names a supplied pool" in text,
               f"{code} {text[-500:]}")
         check("it writes nothing either",
               not (plan_doc(folder) is not None),

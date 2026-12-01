@@ -79,7 +79,7 @@ def _ct_explore(folder: Path, partners: list[tuple[str, list, list[list[int]]]],
             "bonds": bonds,
         })
         ref_partners.append({
-            "label": label, "job": "conf", "source": "conf",
+            "label": label, "job": "pools/A", "source": "etkdg",
             "energy_eh": ref_energy / len(partners),
         })
     cand = {

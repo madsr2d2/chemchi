@@ -67,12 +67,11 @@ def test_each_document_record_round_trips_its_base_bytes():
         step = tmp / "step"
         step.mkdir()
         shutil.copyfile(base / "step.json", step / "step.json")
-        (step / "pools" / "A").mkdir(parents=True)
         records.write_candidates(step, records.read_candidates(step))
         records.write_plan(step, records.read_plan(step))
         records.write_reference(step, records.read_reference(step))
-        records.write_provenance(step / "pools" / "A",
-                                 records.read_provenance(step / "pools" / "A"))
+        records.write_pool_record(step, "A",
+                                  records.read_pool_record(step, "A"))
         check("step.json's partners, Candidates, consent, plan, reference and "
               "pool record read and write back byte for byte",
               (step / "step.json").read_bytes()
@@ -115,7 +114,7 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
         written_candidates = candidates_doc(folder)
         base_candidates = candidates_doc(base)
         check("the step document is the current schema with no screen keys",
-              step_doc(folder)["schema"] == 1
+              step_doc(folder)["schema"] == 2
               and "open_shell" not in written_candidates
               and all("screen" not in candidate
                       and "energy_kj" not in partner

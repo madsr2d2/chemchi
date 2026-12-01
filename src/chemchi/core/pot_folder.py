@@ -70,13 +70,11 @@ class StatusReport:
     counts: dict
 
     def pool_lines(self) -> list[str]:
-        """The pool lines: a one-molecule plan's `conf` or supplied source,
-        or each supplied partner's own for a pair."""
+        """One pool line for each partner whose pool is not a search of the
+        plan's own: an ETKDG ensemble or a supplied search."""
         pool = self.counts.get("pool") or {}
-        if pool.get("source") in ("conf", "supplied"):
-            return [pool_line(pool)]
         return [pool_line(pool[name], name) for name in ("A", "B")
-                if (pool.get(name) or {}).get("source") == "supplied"]
+                if (pool.get(name) or {}).get("source") in ("etkdg", "supplied")]
 
     def crest_lines(self) -> list[str]:
         """One line for each conformer search the plan records."""

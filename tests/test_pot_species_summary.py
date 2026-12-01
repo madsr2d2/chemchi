@@ -265,7 +265,7 @@ def test_species_summary_handles_unimolecular_multifragment_and_perception_failu
         }
         write_candidates_doc(folder, doc)
         _dump_reference(folder, energy_eh=-20.5, solvent=None,
-                        partners=[{"label": "A", "job": "conf", "source": "conf",
+                        partners=[{"label": "A", "job": "pools/A", "source": "etkdg",
                                    "energy_eh": -20.5}])
 
         # Disconnected product: C2H4 + H2O (same atoms as C2H6O).
@@ -339,7 +339,7 @@ def test_a_partner_with_no_geometry_file_reads_by_connectivity():
         }
         write_candidates_doc(folder, doc)
         _dump_reference(folder, energy_eh=-20.5, solvent=None,
-                        partners=[{"label": "A", "job": "conf", "source": "conf",
+                        partners=[{"label": "A", "job": "pools/A", "source": "etkdg",
                                    "energy_eh": -20.5}])
         code, summary, err = run_json(["--root", str(root), "--no-cache",
                                        "pot", "species", str(folder)])

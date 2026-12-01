@@ -125,7 +125,7 @@ class TimedOut(Exception):
 # reference and parent, each a section. Its schema versions every section.
 STEP_FILE = "step.json"
 
-STEP_SCHEMA = 1
+STEP_SCHEMA = 2
 
 # A grid's one record, `grids/<name>/grid.json`: the start, Drivers and axes it
 # was built from, the reference its heights were measured from, its scan's

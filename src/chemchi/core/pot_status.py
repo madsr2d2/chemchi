@@ -15,7 +15,7 @@ from .units import EH_TO_KJ_PER_MOL
 from . import pot_drivers as exdrivers
 from . import pot_ranked as exranked
 from .pot_drivers import SAME_DRIVERS
-from .pot_pools import pool_record, source_poses
+from .pot_pools import pool_summary
 from .pot_quality import saddle_quality
 from .pot_shared import (StatusRecordError, FAILURE_MARKERS, pool_job,
                              end_matches_reference_energy, scan_folder_name)
@@ -407,15 +407,6 @@ def merged_passes(saddles: list, passes: list) -> list:
             for kept, found in _folded_passes(saddles, passes).items()
             for name, record in found]
 
-
-def crest_lowest(reader: chain.Reader, job: str):
-    """A CREST job's lowest conformer energy, read from the run's own
-    `E lowest` (its report's final energy), or None when the job has none."""
-    document = reader.show(job) or {}
-    energy = (document.get("job") or {}).get("energy_eh")
-    if not isinstance(energy, (int, float)):
-        return None
-    return float(energy)
 
 def crest_spread(folder: Path) -> float | None:
     """A finished ensemble's spread in kJ/mol: the highest conformer's energy
@@ -832,15 +823,10 @@ def _status_counts(tree: Path, document: Candidates, records: FolderRecords,
 
 
 def _status_pool(tree: Path, pool: dict) -> dict:
-    """The plan's pool as status shows it: a two-partner plan names each
-    partner's own pool and reads no pose, its starts being in the plan; a
-    one-molecule plan's one source is read once."""
-    if pool and pool.get("source") is None:
-        return {name: pool_record(tree, str(entry.get("source") or "derived"),
-                                  name=name)
-                for name, entry in pool.items() if isinstance(entry, dict)}
-    source = pool.get("source") or ""
-    return pool_record(tree, source, poses=source_poses(tree, source))
+    """The plan's pools as status shows them: each partner's source, and for
+    a pool its members and lowest energy, read from its record."""
+    return {name: pool_summary(tree, name, str(entry.get("source")))
+            for name, entry in pool.items() if isinstance(entry, dict)}
 
 
 def _mark_same_drivers(document: Candidates, rows: list, gridded: set) -> None:
