@@ -3542,6 +3542,111 @@ def test_focus_cancellation_distinguishes_user_and_internal_selection():  # noqa
             else:
                 os.environ["XDG_STATE_HOME"] = saved
 
+async def _drive_active_scan_focus(root):
+    import threading
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
+
+    hold_next = False
+    held = threading.Event()
+    release = threading.Event()
+    app = MonitorApp(root, liveness="mtime", notify_mode="off")
+    real_snapshot = app.probe.snapshot
+
+    def gated_snapshot(paths):
+        nonlocal hold_next
+        if hold_next:
+            hold_next = False
+            held.set()
+            release.wait(10)
+        return real_snapshot(paths)
+
+    async def hold_scan(pilot, label):
+        nonlocal hold_next
+        hold_next = True
+        held.clear()
+        release.clear()
+        app.refresh_all()
+        check(f"{label}: active scan holds in probe.snapshot",
+              await _until(held.is_set, 5, pilot), "")
+
+    def view_doc():
+        return steer.read_json(steer.view_path()) or {}
+
+    def receipt():
+        doc = view_doc().get("focus")
+        return doc if isinstance(doc, dict) else {}
+
+    def claimed():
+        return not steer.focus_path(os.getpid()).exists()
+
+    app.probe.snapshot = gated_snapshot
+    try:
+        async with app.run_test(size=(180, 50)) as pilot:
+            check("TUI finishes initial scan",
+                  await _until(lambda: view_doc().get("scanning") is False
+                               and app.selected_label is not None, 5, pilot),
+                  f"view={view_doc()!r} sel={app.selected_label!r}")
+
+            await hold_scan(pilot, "first")
+            _water_job(root, "partners/bnoh")
+            req1 = steer.write_focus(view_doc(), (root / "partners/bnoh/job.inp").resolve())
+            check("TUI claims new draft focus while active scan is held",
+                  await _until(claimed, 3, pilot), "")
+            release.set()
+            check("after active scan finishes, rediscovery runs and shows partners/bnoh",
+                  await _until(lambda: app.selected_label == "partners/bnoh"
+                               and receipt().get("id") == req1
+                               and receipt().get("ok") is True, 3, pilot),
+                  f"sel={app.selected_label!r} view={view_doc()!r}")
+
+            await hold_scan(pilot, "second")
+            _water_job(root, "partners/new2")
+            new2_inp = (root / "partners/new2/job.inp").resolve()
+            hpp_inp = (root / "partners/hpp/job.inp").resolve()
+            steer.write_focus(view_doc(), new2_inp)
+            check("TUI claims draft auto-focus while second scan is held",
+                  await _until(claimed, 3, pilot), "")
+            req_beside = steer.write_focus(
+                view_doc(), new2_inp, beside={"file": str(hpp_inp), "atoms": []})
+            # While the scan is held, no receipt is published yet; checking that
+            # the second focus file is claimed verifies it superseded the pending
+            # agent focus instead of blocking behind it.
+            check("newer focus --beside supersedes pending agent focus immediately",
+                  await _until(claimed, 3, pilot), "")
+            release.set()
+            check("focus --beside completes cleanly with pair receipt after active scan",
+                  await _until(lambda: app.selected_label == "partners/new2"
+                               and receipt().get("id") == req_beside
+                               and receipt().get("ok") is True
+                               and receipt().get("beside") == "partners/hpp", 3, pilot),
+                  f"sel={app.selected_label!r} view={view_doc()!r}")
+    finally:
+        release.set()
+
+
+def test_new_focus_and_immediate_beside_focus_survive_an_active_scan():
+    print("\nnew auto-focus and immediate focus --beside survive an active scan without dropping")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "alpha")
+            _water_job(root, "partners/hpp")
+            asyncio.run(_drive_active_scan_focus(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -3586,6 +3691,7 @@ TESTS = [
     "test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick",
     "test_the_pair_view_measures_only_within_one_molecule",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
+    "test_new_focus_and_immediate_beside_focus_survive_an_active_scan",
 ]
 
 

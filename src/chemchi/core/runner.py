@@ -368,9 +368,20 @@ def start_orca(orca: Path, job_dir: Path, stem: str,
     """Start ORCA on `<stem>.inp` in `job_dir`, detached, and watch it for
     `settle` seconds. Returns `(pid, returncode, tail)`: the code is None and
     the tail empty while it is still running. `env` is the child's environment
-    (the merged `.chemchi.env`); None inherits this process's."""
+    (the merged `.chemchi.env`); None inherits this process's.
+
+    ORCA parallelises across MPI ranks (`%pal nprocs`), so each rank is pinned
+    to one OpenMP/BLAS thread to avoid rank-by-thread oversubscription, and
+    OpenMPI binding defaults to `none` so workers inherit the caller's CPU
+    affinity mask (such as `taskset`) instead of resetting it."""
     job_dir = Path(job_dir)
     out_path = job_dir / f"{stem}.out"
+    child_env = os.environ.copy() if env is None else dict(env)
+    child_env["OMP_NUM_THREADS"] = "1"
+    child_env["MKL_NUM_THREADS"] = "1"
+    child_env["OPENBLAS_NUM_THREADS"] = "1"
+    if not child_env.get("OMPI_MCA_hwloc_base_binding_policy"):
+        child_env["OMPI_MCA_hwloc_base_binding_policy"] = "none"
     # Mode "x": a second run must never overwrite the first one's output.
     with open(out_path, "x") as out:
         proc = subprocess.Popen(
@@ -381,7 +392,7 @@ def start_orca(orca: Path, job_dir: Path, stem: str,
             stderr=subprocess.STDOUT,
             start_new_session=True,
             close_fds=True,
-            env=env,
+            env=child_env,
         )
     deadline = time.monotonic() + settle
     while proc.poll() is None and time.monotonic() < deadline:

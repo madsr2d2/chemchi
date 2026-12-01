@@ -154,6 +154,9 @@ def scan_profile(state: JobState) -> list:
     return [p for _, p in sorted(state.scan.points.items()) if p.energy is not None]
 
 
+_ENDED_STATUSES = (Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
+
+
 def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
     now = time.time() if now is None else now
     state, inp = job.state, job.input
@@ -161,7 +164,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
 
     # A job that has ended has no current stage: the last banner it printed is
     # not a phase it is still in.
-    ended = job.status in (Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
+    ended = job.status in _ENDED_STATUSES
 
     criteria = None
     if state.convergence_history:
@@ -172,13 +175,13 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         ]
 
     delta = scan_max = scan_at = None
-    if state.scan.points:
-        profile = scan_profile(state)
+    profile = scan_profile(state) if state.scan.points else []
+    if profile:
         if len(profile) > 1:
             top = max(profile, key=lambda p: p.energy)
             scan_max = (top.energy - profile[0].energy) * EH_TO_KJ_PER_MOL
             scan_at = state.scan.values.get(top.scan_step, top.scan_step)
-    else:
+    elif not state.scan.points:
         energies = [p.energy for p in state.points if p.energy is not None]
         if len(energies) > 1:
             delta = (energies[-1] - energies[0]) * EH_TO_KJ_PER_MOL
@@ -263,9 +266,8 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         _frozen_atoms=frozen_atoms,
         _coords=coords,
         _resources=resources,
-        _scan_profile=([(point.scan_step, point.energy)
-                        for point in scan_profile(state)]
-                       if state.program == Program.XTB and state.scan.points else []),
+        _scan_profile=([(point.scan_step, point.energy) for point in profile]
+                       if state.program == Program.XTB else []),
     )
 
 
@@ -381,7 +383,7 @@ def report_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR09
 
     # Once a job has ended, how it was known to be running no longer matters,
     # and "liveness: slurm" on a finished job only raises a question.
-    ended = status in (Status.FINISHED, Status.FAILED, Status.NOT_RUN)
+    ended = status in _ENDED_STATUSES
     if not ended and report.liveness_source and (report.liveness_source != "process" or report._liveness_note):
         note = f" ({report._liveness_note})" if report._liveness_note else ""
         sched = f" · job {report.sched_id}" if report.sched_id else ""
@@ -472,9 +474,6 @@ def render_plain(report: JobReport) -> str:
 _RUN_STRICTNESS = frozenset({"looseopt", "normalopt", "tightopt", "verytightopt"})
 _SOLVENT_RE = re.compile(r"(cpcm|cpcmc|smd|ddcosmo|cosmo|alpb|gbsa)(\(.*\))?", re.IGNORECASE)
 _DROPPED_LEVEL_RE = re.compile(r"(\w*scf|(def|final)?grid\d+|nofinalgrid)", re.IGNORECASE)
-# An ended job's output age is not news; a live job's is how the person
-# tells a running job from a quiet one.
-_ENDED_STATUSES = (Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
 _LIVE_STATUSES = (Status.RUNNING, Status.QUIET, Status.QUEUED)
 
 
@@ -760,7 +759,6 @@ def geometry_shown(job: Job | None,  # noqa: C901
             return state.atoms, None
         # Nothing printed: the file the job wrote, or its input geometry,
         # carrying its source so the pane can say what it is showing.
-        fallback = getattr(job, "file_geometry", None)
         if fallback is not None:
             return fallback.atoms, fallback
         return [], None

@@ -116,19 +116,40 @@ def elapsed(doc: dict, now: float, *, first_pass: bool = False) -> float:
     return max(0.0, now - since)
 
 
-def beside_label_for(doc: dict, jobs: Sequence) -> str | None:
-    """The second job's label for a pair request, or None when not a pair or
-    not yet in `jobs`."""
+def _beside_path(doc: dict) -> Path | None:
     beside = doc.get("beside")
     if not isinstance(beside, dict) or not beside.get("file"):
         return None
-    other = _found(jobs, Path(str(beside["file"])).resolve())
+    return Path(str(beside["file"])).resolve()
+
+
+def beside_label_for(doc: dict, jobs: Sequence) -> str | None:
+    """The second job's label for a pair request, or None when not a pair or
+    not yet in `jobs`."""
+    other = _found(jobs, _beside_path(doc))
     return None if other is None else other.label
+
+
+def target_labels(doc: dict | None, jobs: Sequence) -> frozenset[str]:
+    """Labels of jobs in `jobs` named by `doc` (`file` and optional
+    `beside.file`), so a discovery pass reads newly found focus targets in full
+    without waiting for a second scan."""
+    if not isinstance(doc, dict):
+        return frozenset()
+    wanted: set[Path] = set()
+    if doc.get("file"):
+        wanted.add(Path(str(doc["file"])).resolve())
+    beside = _beside_path(doc)
+    if beside is not None:
+        wanted.add(beside)
+    if not wanted:
+        return frozenset()
+    return frozenset(j.label for j in jobs if j.file.resolve() in wanted)
 
 
 def _decide_missing_or_unknown(request: Request, job, other, *,  # noqa: PLR0913
                                waited: float, rescanned: bool,
-                               first_pass: bool) -> Decision:
+                               scanning: bool, first_pass: bool) -> Decision:
     paired = request.beside_path is not None
     if first_pass:
         return Decision(WAIT)
@@ -138,7 +159,7 @@ def _decide_missing_or_unknown(request: Request, job, other, *,  # noqa: PLR0913
         if waited >= FOCUS_WAIT_S:
             return Decision(REFUSE, f"{missing} not found under {request.root} "
                                     f"within {FOCUS_WAIT_S:.0f} s")
-        if not rescanned:
+        if not rescanned and not scanning:
             return Decision(REDISCOVER)
         return Decision(WAIT)
     unready = request.path if not job.status_known else request.beside_path
@@ -198,7 +219,7 @@ def decide(request: Request, jobs: Sequence, *, waited: float,  # noqa: PLR0913
             or (paired and (other is None or not other.status_known))):
         return _decide_missing_or_unknown(
             request, job, other, waited=waited, rescanned=rescanned,
-            first_pass=first_pass)
+            scanning=scanning, first_pass=first_pass)
     unread = _decide_unread(
         request, job, other, waited=waited, scanning=scanning,
         first_ready=first_ready, first_pass=first_pass)

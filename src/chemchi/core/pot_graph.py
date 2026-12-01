@@ -334,17 +334,6 @@ def _steps_parents_first(pot_dir: Path, steps: list[str]) -> list[str]:
     return ordered
 
 
-def inspect_member(pot_dir: Path | str, member: Member) -> dict:
-    """Inspect one pot member strictly read-only, raising `PotError` if
-    missing, moved, or unreadable."""
-    resolved = _member_folder(Path(pot_dir), member)
-    _checked_kind(member, resolved)
-    if member.kind == "step":
-        _checked_step(member, resolved)
-        return _step_member_row(member, read_species_summary(resolved, member.path))
-    return _job_member_row(member, resolved)
-
-
 def _known_summary(folder: Path, summaries: Summaries | None) -> dict | None:
     if not summaries:
         return None

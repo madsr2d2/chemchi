@@ -16,6 +16,16 @@ from pathlib import Path
 # about their format.
 _INTEGER_RE = re.compile(r"-?\d+")
 
+# Optimization lines shared by xtb and CREST's `ancopt` output.
+OPT_CYCLE_ENERGY_RE = re.compile(r"^\s*\*\s+total energy\s*:\s*(-?\d+\.\d+)\s+Eh\b")
+OPT_CONVERGED_RE = re.compile(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+\d+\s+ITERATIONS")
+OPT_MAXITER_RE = re.compile(r"FAILED TO CONVERGE GEOMETRY OPTIMIZATION")
+
+
+def duration_seconds(days: str, hours: str, minutes: str, seconds: str) -> float:
+    """A `D d, H h, M min, S sec` timing tuple in seconds."""
+    return int(days) * 86400 + int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
 
 def tokens(command: str) -> list[str]:
     """A command line as argv. Falls back to plain whitespace splitting when

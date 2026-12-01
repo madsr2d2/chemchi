@@ -33,9 +33,6 @@ _CHARGE_RE = re.compile(r"^\s*:\s*net charge\s+(-?\d+)\s*:\s*$")
 _UHF_RE = re.compile(r"^\s*:\s*unpaired electrons\s+(\d+)\s*:\s*$")
 _MAX_CYCLES_RE = re.compile(r"^\s*:\s*max\. optcycles\s+(\d+)\s*:\s*$")
 _CYCLE_RE = re.compile(r"^\.+\s+CYCLE\s+(\d+)\s+\.+\s*$")
-_CYCLE_ENERGY_RE = re.compile(r"^\s*\*\s+total energy\s*:\s*(-?\d+\.\d+)\s+Eh\b")
-_CONVERGED_RE = re.compile(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+\d+\s+ITERATIONS")
-_MAXITER_RE = re.compile(r"FAILED TO CONVERGE GEOMETRY OPTIMIZATION")
 _RESULT_FILE_RE = re.compile(r"^optimized geometry written to:\s*(\S+)\s*$")
 _FREQ_HEADER_RE = re.compile(r"^\s*projected vibrational frequencies")
 _FREQ_ROW_RE = re.compile(r"^eigval\s*:\s*(.*)$")
@@ -143,14 +140,14 @@ class XtbParser(Parser):
         if m:
             self.state.cycle = int(m.group(1))
 
-        m = _CYCLE_ENERGY_RE.match(line)
+        m = logtext.OPT_CYCLE_ENERGY_RE.match(line)
         if m and self.state.cycle > 0:
             self.current_point().energy = float(m.group(1))
 
-        if _CONVERGED_RE.search(line):
+        if logtext.OPT_CONVERGED_RE.search(line):
             self.state.opt_converged = True
 
-        if _MAXITER_RE.search(line):
+        if logtext.OPT_MAXITER_RE.search(line):
             self.state.opt_maxiter_reached = True
 
         m = _RESULT_FILE_RE.match(line)
@@ -188,10 +185,7 @@ class XtbParser(Parser):
                 # The FIRST wall-time after a 'total:' is the run's; the
                 # cpu-time and SCF lines that follow are not.
                 if self.state.wall_time_s is None:
-                    d, h, mi, s = m.groups()
-                    self.state.wall_time_s = (
-                        int(d) * 86400 + int(h) * 3600 + int(mi) * 60 + float(s)
-                    )
+                    self.state.wall_time_s = logtext.duration_seconds(*m.groups())
                 self._after_total = False
 
         if NORMAL_END_RE.match(line):
@@ -261,15 +255,26 @@ def _method(tokens: list[str]) -> str:
     return "GFN2-xTB"
 
 
+def _solvent_flag(tokens: list[str]) -> tuple[str, str] | None:
+    for at, token in enumerate(tokens):
+        name = _SOLVENT_NAMES.get(token)
+        if name is not None and at + 1 < len(tokens) and not tokens[at + 1].startswith("-"):
+            return name, tokens[at + 1]
+    return None
+
+
 def _solvent(tokens: list[str]) -> str | None:
     """The implicit-solvation flag and its solvent, as `NAME(solvent)`.
 
     A flag with no value (the next token is another flag) names no solvent."""
-    for at, token in enumerate(tokens):
-        name = _SOLVENT_NAMES.get(token)
-        if name is not None and at + 1 < len(tokens) and not tokens[at + 1].startswith("-"):
-            return f"{name}({tokens[at + 1]})"
-    return None
+    found = _solvent_flag(tokens)
+    return f"{found[0]}({found[1]})" if found is not None else None
+
+
+def command_level(tokens: list[str]) -> tuple[str, str | None]:
+    """`(method, solvent_name)` of an xtb command line."""
+    found = _solvent_flag(tokens)
+    return _method(tokens), (found[1] if found is not None else None)
 
 
 def _run_types(tokens: list[str]) -> list[str]:

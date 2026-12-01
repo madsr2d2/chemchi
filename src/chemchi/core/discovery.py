@@ -411,8 +411,7 @@ def refs_in(directory: Path, root: Path) -> list[JobRef]:
         names = os.listdir(directory)
     except OSError:
         return []
-    stems = stems_in(directory)
-    runs = other_runs(directory, names, stems)
+    stems, runs = _dir_jobs(directory, names)
     refs = _refs_here(directory, _rel_or_path(root.resolve(), directory), stems, runs)
     return sorted(refs, key=lambda r: r.stem)
 
@@ -508,15 +507,8 @@ def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
     for dirpath, dirnames, filenames in os.walk(root):
         here = Path(dirpath)
         rel = _rel(root, here)
-        stems, runs = _dir_jobs(here, filenames)
-        crest_run = any(run[0] == "crest" for run in runs)
-        dirnames[:] = sorted(
-            d for d in dirnames
-            if not d.startswith(".") and not _excluded(_join(rel, d), exclude)
-            and not (crest_run and any(fnmatch.fnmatchcase(d, g) for g in CREST_SCRATCH))
-            and not (here / d).is_symlink()
-        )
         state = _listing_state(here, rel, filenames, dirnames, exclude, now)
+        dirnames[:] = [path.name for path in state.subdirs]
         found[here] = state
         refs.extend(state.refs)
     return sorted(refs, key=lambda r: r.label)

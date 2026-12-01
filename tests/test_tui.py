@@ -1815,7 +1815,8 @@ def test_the_tui_previews_an_edit():  # noqa: PLR0915
     from chemchi.core import steer
     from chemchi.core.geometry import measure
     from chemchi.core.report import geometry_shown
-    from chemchi.tui.app import MonitorApp, ValuePrompt
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.modals import ValuePrompt
 
     note = ("the angle 0-1-2 is not a bond angle: 1 is not bonded to 2 (1.52 Å); "
             "the bond angle of these atoms is 1-0-2, now 104.5°")
@@ -2555,7 +2556,8 @@ def test_the_tui_writes_a_draft_job():  # noqa: PLR0915
 
     from chemchi.core import steer
     from chemchi.core.geometry import measure, read_xyz
-    from chemchi.tui.app import MonitorApp, ValuePrompt
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.modals import ValuePrompt
 
     async def drive(root, tmp):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -3421,7 +3423,8 @@ def test_the_tui_previews_a_group_move():  # noqa: PLR0915
     from pathlib import Path
 
 
-    from chemchi.tui.app import MonitorApp, ValuePrompt
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.modals import ValuePrompt
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -3583,7 +3586,8 @@ def test_the_tui_lists_the_pending_edits():  # noqa: PLR0915
 
     from textual.widgets import Input, Static
 
-    from chemchi.tui.app import KeysPanel, MonitorApp, PendingEditsPanel
+    from chemchi.tui.app import KeysPanel, MonitorApp
+    from chemchi.tui.modals import PendingEditsPanel
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")

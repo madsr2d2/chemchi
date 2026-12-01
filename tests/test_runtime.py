@@ -3934,6 +3934,64 @@ def test_the_chains_stop_is_a_process_and_ends_the_stand_in_orca():
                 runner.stop_tree([pid], 0.5)
 
 
+def test_start_orca_confines_threads_and_openmpi_binding():
+    print("\nstart_orca confines OpenMP/BLAS threads to 1 and prevents OpenMPI affinity escape")
+    import json
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import runner
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        seen = root / "seen.json"
+        standin = root / "orca"
+        standin.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib\n"
+            "keys = ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', "
+            "'OMPI_MCA_hwloc_base_binding_policy')\n"
+            f"pathlib.Path({str(seen)!r}).write_text("
+            "json.dumps({k: os.environ.get(k) for k in keys}))\n"
+        )
+        standin.chmod(0o755)
+        job1 = root / "job1"
+        job1.mkdir()
+        (job1 / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+        _pid, code, tail = runner.start_orca(
+            standin, job1, "job", 5.0,
+            env={
+                "PATH": os.environ.get("PATH", ""),
+                "OMP_NUM_THREADS": "16",
+                "MKL_NUM_THREADS": "16",
+                "OPENBLAS_NUM_THREADS": "16",
+            },
+        )
+        got1 = json.loads(seen.read_text()) if seen.is_file() else {}
+        check("start_orca caps OMP/MKL/OPENBLAS threads to 1 and sets OpenMPI binding policy to none",
+              code == 0
+              and got1.get("OMP_NUM_THREADS") == "1"
+              and got1.get("MKL_NUM_THREADS") == "1"
+              and got1.get("OPENBLAS_NUM_THREADS") == "1"
+              and got1.get("OMPI_MCA_hwloc_base_binding_policy") == "none",
+              f"code={code} tail={tail} got={got1}")
+
+        seen.unlink(missing_ok=True)
+        job2 = root / "job2"
+        job2.mkdir()
+        (job2 / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+        _pid, code2, tail2 = runner.start_orca(
+            standin, job2, "job", 5.0,
+            env={
+                "PATH": os.environ.get("PATH", ""),
+                "OMPI_MCA_hwloc_base_binding_policy": "core",
+            },
+        )
+        got2 = json.loads(seen.read_text()) if seen.is_file() else {}
+        check("start_orca preserves an explicit OpenMPI binding policy from the caller",
+              code2 == 0 and got2.get("OMPI_MCA_hwloc_base_binding_policy") == "core",
+              f"code={code2} tail={tail2} got={got2}")
+
+
 BLACK_BOX_TESTS = [
     'test_a_job_argument_names_one_job',
     'test_a_docker_job_shows_the_docked_complex',
@@ -4043,6 +4101,7 @@ TESTS = [
     "test_run_and_stop_an_xtb_or_crest_job",
     "test_a_crest_toml_job_is_found",
     "test_a_newer_job_file_has_not_run",
+    "test_start_orca_confines_threads_and_openmpi_binding",
 ]
 
 

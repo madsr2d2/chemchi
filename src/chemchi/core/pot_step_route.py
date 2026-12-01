@@ -1454,7 +1454,9 @@ class _RouteRun:
                   budget: CoreBudget) -> str | None:
         """Run one full OptTS job under `budget` and time it; its failure,
         or None."""
-        job_env = child_env(self.env, job_threads)
+        # ORCA parallelises across MPI ranks (`%pal nprocs`), so each rank
+        # runs single-threaded to avoid rank-by-thread oversubscription.
+        job_env = child_env(self.env, 1)
         with budget.reserve(job_threads):
             start = time.time()
             failure, started = _run_orca_job(
@@ -1637,7 +1639,7 @@ class _RouteRun:
         """Run (or resume, or retry after a failure) the IRC in `irc` under
         `budget` and time it; its failure, or None."""
         job_threads = _preserved_threads(irc / "job.inp") or stage_threads
-        job_env = child_env(self.env, job_threads)
+        job_env = child_env(self.env, 1)
         with budget.reserve(job_threads):
             start = time.time()
             failure, started = _run_orca_job(

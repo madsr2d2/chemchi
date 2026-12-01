@@ -72,9 +72,12 @@ def _prep_state_job(folder, runtype, in_spec, out_frames, options=None):
     charge = opts.get("charge", 0)
     solvent = opts.get("solvent", "water")
     header = opts.get("header")
+    comment = opts.get("comment")
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    _prep_write_xyz(folder / "job.xyz", in_atoms, comment=f"energy: {in_energy:.6f}")
+    xyz_comment = (comment if comment is not None
+                   else (f"energy: {in_energy:.6f}" if in_energy is not None else ""))
+    _prep_write_xyz(folder / "job.xyz", in_atoms, comment=xyz_comment)
     lines = []
     if header:
         lines.append(header)
@@ -367,12 +370,282 @@ def test_pot_check_prep_ranking_and_route_annotations():
               f"{r2_doc} {r2_txt!r}")
 
 
+def test_pot_check_prep_parent_energy_from_derived_job():
+    print("\npot: pot check-prep resolves parent energy from derived-from job without xyz comment")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        log_file = root / "xtb_calls.log"
+        xtb_bin = _prep_fake_xtb(root, log_file)
+
+        eth = _prep_smiles_atoms("CCO")
+        alkoxide = _prep_smiles_atoms("CC[O-]")
+
+        # Optimised parent job (CREST ancopt or xtb opt) outside or inside pot,
+        # carrying its GFN2-xTB energy in xtbopt.xyz.
+        parent_dir = root / "parent-opt"
+        parent_dir.mkdir()
+        _prep_write_xyz(parent_dir / "job.xyz", eth, comment="initial geometry")
+        _prep_write_xyz(parent_dir / "xtbopt.xyz", eth, comment="energy: -11.500000 gnorm: 0.0001")
+        (parent_dir / "job.toml").write_text(
+            'input = "job.xyz"\n'
+            'runtype = "ancopt"\n'
+            "[[calculation.level]]\n"
+            'method = "gfn2"\n'
+            "chrg = 0\n"
+            "uhf = 0\n"
+            'alpb = "water"\n'
+        )
+
+        # Deprotonate job derived from parent-opt: job.xyz comment has NO energy.
+        pot_dir = root / "study"
+        deprot = _prep_state_job(
+            pot_dir / "deprot", "deprotonate", (eth, None),
+            [(alkoxide, -11.01)],
+            {"charge": 0, "solvent": "water",
+             "comment": "parent-opt · latest",
+             "header": "# chemchi crest job: parent-opt · latest"})
+
+        run_json(["--root", str(root), "pot", "init", str(pot_dir),
+                  "--name", "derived-parent",
+                  "--solvent", "water", "--medium", "basic", "--ph", "9.0"])
+
+        code, doc, err = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(deprot),
+            "--xtb", str(xtb_bin),
+        ])
+        code_txt, txt, err_txt = run_chemchi([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(deprot),
+            "--xtb", str(xtb_bin),
+        ])
+        xtb_calls = log_file.read_text().splitlines()
+        check("check-prep reads parent energy from derived-from job with 0 extra xtb calls and names source",
+              code == 0 and code_txt == 0
+              and doc is not None
+              and math.isclose(doc["parent_energy_eh"], -11.50, abs_tol=1e-6)
+              and "parent-opt" in str(doc.get("parent_energy_source", ""))
+              and "parent-opt" in txt
+              and len(xtb_calls) == 2
+              and len(doc["sites"]) == 1,
+              f"code={code} {code_txt} doc={doc} calls={xtb_calls} txt={txt!r} err={err!r} {err_txt!r}")
+
+        # A deprotonate job derived from a step: the step's start energy,
+        # read from its step.json, is the parent's energy.
+        _prep_explore_folder(
+            pot_dir / "gen1", [("A", eth, 0, 1, "# chemchi new: smiles CCO")],
+            solvent="water", ref_energy=-11.40)
+        from_step = _prep_state_job(
+            pot_dir / "deprot-step", "deprotonate", (eth, None),
+            [(alkoxide, -11.01)],
+            {"charge": 0, "solvent": "water", "comment": "gen1",
+             "header": "# chemchi crest job: gen1"})
+        calls_before = len(log_file.read_text().splitlines())
+        code_s, doc_s, err_s = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(from_step),
+            "--xtb", str(xtb_bin),
+        ])
+        check("check-prep reads a parent step's start energy from its step.json with no xtb call and names the step",
+              code_s == 0 and doc_s is not None
+              and math.isclose(doc_s["parent_energy_eh"], -11.40, abs_tol=1e-6)
+              and doc_s.get("parent_energy_source") == "derived from gen1"
+              and len(log_file.read_text().splitlines()) == calls_before,
+              f"code={code_s} doc={doc_s} err={err_s!r}")
+
+
+def test_pot_check_prep_parent_energy_xtb_single_point_fallback():
+    print("\npot: pot check-prep falls back to xtb single point when parent energy is absent or wrong level")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        log_file = root / "xtb_calls.log"
+        xtb_bin = _prep_fake_xtb(root, log_file)
+
+        eth = _prep_smiles_atoms("CCO")
+        alkoxide = _prep_smiles_atoms("CC[O-]")
+
+        # Case 1: no provenance header and no energy in job.xyz comment line.
+        pot_dir = root / "study"
+        deprot_bare = _prep_state_job(
+            pot_dir / "deprot-bare", "deprotonate", (eth, None),
+            [(alkoxide, -10.40)],
+            {"charge": 0, "solvent": "water", "comment": "bare input"})
+
+        run_json(["--root", str(root), "pot", "init", str(pot_dir),
+                  "--name", "sp-fallback",
+                  "--solvent", "water", "--medium", "basic", "--ph", "9.0"])
+
+        code, doc, err = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(deprot_bare),
+            "--xtb", str(xtb_bin),
+        ])
+        code_txt, txt, err_txt = run_chemchi([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(deprot_bare),
+            "--xtb", str(xtb_bin),
+        ])
+        # Fake xtb returns -10.0 - 0.1 * 9 = -10.90 for 9-atom ethanol (charge 0).
+        check("bare job.xyz without comment energy falls back to xtb single point and names source",
+              code == 0 and code_txt == 0
+              and doc is not None
+              and math.isclose(doc["parent_energy_eh"], -10.90, abs_tol=1e-6)
+              and doc.get("parent_energy_source") == "xtb single point"
+              and "xtb single point" in txt,
+              f"code={code} {code_txt} doc={doc} txt={txt!r} err={err!r} {err_txt!r}")
+
+        # Case 2: derived from a DFT ORCA parent job (different level than GFN2-xTB):
+        # must NOT reuse the DFT energy, must fall back to xtb single point.
+        dft_parent = root / "dft-opt"
+        dft_parent.mkdir()
+        _prep_write_xyz(dft_parent / "job.xyz", eth, comment="energy: -155.123456")
+        (dft_parent / "job.inp").write_text("! r2SCAN-3c Opt\n* xyzfile 0 1 job.xyz\n")
+
+        deprot_dft = _prep_state_job(
+            pot_dir / "deprot-from-dft", "deprotonate", (eth, None),
+            [(alkoxide, -10.40)],
+            {"charge": 0, "solvent": "water",
+             "comment": "dft-opt · latest",
+             "header": "# chemchi crest job: dft-opt · latest"})
+
+        code2, doc2, err2 = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(deprot_dft),
+            "--xtb", str(xtb_bin),
+        ])
+        check("DFT parent energy at different level is skipped in favor of xtb single point",
+              code2 == 0 and doc2 is not None
+              and math.isclose(doc2["parent_energy_eh"], -10.90, abs_tol=1e-6)
+              and doc2.get("parent_energy_source") == "xtb single point",
+              f"code2={code2} doc2={doc2} err2={err2!r}")
+
+        # Case 3: provenance header pointing directly to a DFT job.xyz file
+        # must also reject the DFT energy and fall back to xtb single point.
+        deprot_dft_file = _prep_state_job(
+            pot_dir / "deprot-from-dft-file", "deprotonate", (eth, None),
+            [(alkoxide, -10.40)],
+            {"charge": 0, "solvent": "water",
+             "comment": "dft-opt/job.xyz",
+             "header": "# chemchi crest job: dft-opt/job.xyz"})
+        code3, doc3, err3 = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(deprot_dft_file),
+            "--xtb", str(xtb_bin),
+        ])
+        check("DFT parent file target is also skipped in favor of xtb single point",
+              code3 == 0 and doc3 is not None
+              and math.isclose(doc3["parent_energy_eh"], -10.90, abs_tol=1e-6)
+              and doc3.get("parent_energy_source") == "xtb single point",
+              f"code3={code3} doc3={doc3} err3={err3!r}")
+
+
+def test_pot_check_prep_flags_and_excludes_rearranged_protomers():
+    print("\npot: pot check-prep flags rearranged protomers and excludes them from ranking")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        log_file = root / "xtb_calls.log"
+        xtb_bin = _prep_fake_xtb(root, log_file)
+
+        # Deprotonate: PhCH(OH)OOH -> rearranged PhC(OH)2O- (lowest energy, must be excluded)
+        # alongside two intact deprotonations PhCH(OH)OO- and PhCH(O-)OOH.
+        parent = _prep_smiles_atoms("c1ccccc1C(O)OO")
+        rearranged_anion = _prep_smiles_atoms("c1ccccc1C(O)(O)[O-]")
+        intact_ooh = _prep_smiles_atoms("c1ccccc1C(O)O[O-]")
+        intact_oh = _prep_smiles_atoms("c1ccccc1C([O-])OO")
+
+        pot_dir = root / "study"
+        deprot = _prep_state_job(
+            pot_dir / "adduct-deprot", "deprotonate", (parent, -30.50),
+            [
+                (rearranged_anion, -30.15),  # artificially much lower energy, but rearranged!
+                (intact_ooh, -29.99),
+                (intact_oh, -29.95),
+            ],
+            {"charge": 0, "solvent": "water"})
+
+        run_json(["--root", str(root), "pot", "init", str(pot_dir),
+                  "--name", "rearranged-study",
+                  "--solvent", "water", "--medium", "basic", "--ph", "9.0"])
+
+        code, doc, err = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(deprot),
+            "--xtb", str(xtb_bin),
+        ])
+        code_txt, txt, err_txt = run_chemchi([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(deprot),
+            "--xtb", str(xtb_bin),
+        ])
+        sites = (doc or {}).get("sites", [])
+        rearranged = (doc or {}).get("rearranged", [])
+        check("rearranged anion is excluded from sites ranking and reported with reason",
+              code == 0 and code_txt == 0
+              and [s["point"] for s in sites] == [2, 3]
+              and [s["rank"] for s in sites] == [1, 2]
+              and len(rearranged) == 1
+              and rearranged[0]["point"] == 1
+              and "heavy-atom" in str(rearranged[0].get("reason", "")).lower()
+              and "rearranged" in txt.lower()
+              and "heavy-atom" in txt.lower()
+              and "#1  point 2" in txt
+              and "#1  point 1" not in txt,
+              f"code={code} {code_txt} sites={sites} rearranged={rearranged} txt={txt!r} err={err!r} {err_txt!r}")
+
+        # Protonate: CCO -> intact CC[OH2+] vs rearranged C[OH+]C (C-O-C backbone).
+        eth = _prep_smiles_atoms("CCO")
+        eth_prot = _prep_smiles_atoms("CC[OH2+]")
+        ether_prot = _prep_smiles_atoms("C[OH+]C")
+        prot = _prep_state_job(
+            pot_dir / "eth-prot", "protonate", (eth, -11.50),
+            [(ether_prot, -12.10), (eth_prot, -11.90)],
+            {"charge": 0, "solvent": "water"})
+        code_p, doc_p, err_p = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(prot),
+            "--xtb", str(xtb_bin),
+        ])
+        check("protonate excludes rearranged C-O-C protomer and keeps intact CC[OH2+]",
+              code_p == 0 and doc_p is not None
+              and [s["point"] for s in doc_p["sites"]] == [2]
+              and [r["point"] for r in doc_p["rearranged"]] == [1],
+              f"code_p={code_p} doc_p={doc_p} err_p={err_p!r}")
+
+        # H-shift with intact heavy-atom graph: C=CO -> C=C[O-] (intact) vs
+        # C[C-]=O (same C-C-O backbone, but H shifted, not parent minus one H).
+        vinyl_oh = _prep_smiles_atoms("C=CO")
+        enolate = _prep_smiles_atoms("C=C[O-]")
+        acyl_anion = _prep_smiles_atoms("C[C-]=O")
+        hshift_job = _prep_state_job(
+            pot_dir / "hshift-deprot", "deprotonate", (vinyl_oh, -10.50),
+            [(acyl_anion, -10.20), (enolate, -10.05)],
+            {"charge": 0, "solvent": "water"})
+        code_h, doc_h, err_h = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(hshift_job),
+            "--xtb", str(xtb_bin),
+        ])
+        check("H-shift with same heavy-atom graph is also flagged and excluded",
+              code_h == 0 and doc_h is not None
+              and [s["point"] for s in doc_h["sites"]] == [2]
+              and [r["point"] for r in doc_h["rearranged"]] == [1]
+              and "h-atom" in str(doc_h["rearranged"][0].get("reason", "")).lower(),
+              f"code_h={code_h} doc_h={doc_h} err_h={err_h!r}")
+
+        # Ensemble where EVERY frame rearranged: returns empty sites + rearranged list, not error.
+        all_bad = _prep_state_job(
+            pot_dir / "all-rearranged", "deprotonate", (parent, -30.50),
+            [(rearranged_anion, -30.15)],
+            {"charge": 0, "solvent": "water"})
+        code_a, doc_a, err_a = run_json([
+            "--root", str(root), "pot", "check-prep", str(pot_dir), str(all_bad),
+            "--xtb", str(xtb_bin),
+        ])
+        check("ensemble with only rearranged frames succeeds with empty sites and populated rearranged",
+              code_a == 0 and doc_a is not None
+              and doc_a["sites"] == []
+              and len(doc_a["rearranged"]) == 1,
+              f"code_a={code_a} doc_a={doc_a} err_a={err_a!r}")
+
+
 BLACK_BOX_TESTS = []
 SLOW_TESTS = []
 TESTS = [
     "test_isodesmic_math_deprotonate_and_protonate",
     "test_ref_pair_aqueous_nonaqueous_and_cache",
     "test_pot_check_prep_ranking_and_route_annotations",
+    "test_pot_check_prep_parent_energy_from_derived_job",
+    "test_pot_check_prep_parent_energy_xtb_single_point_fallback",
+    "test_pot_check_prep_flags_and_excludes_rearranged_protomers",
 ]
 
 

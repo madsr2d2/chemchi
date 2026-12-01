@@ -309,7 +309,7 @@ def test_the_wire_backlog_reader_answers_the_writers_queue_depth():
           "when there is no queue to read")
     from pathlib import Path
 
-    from chemchi.tui.app import _driver_backlog
+    from chemchi.tui.geometry_pane import _driver_backlog
 
     class Queue:
         def __init__(self, depth=None, error=None):
@@ -344,8 +344,8 @@ def test_the_wire_backlog_reader_answers_the_writers_queue_depth():
     check("anything at all answers 0 rather than raise",
           _driver_backlog(object()) == 0, f"{_driver_backlog(object())}")
 
-    source = (Path(__file__).parent.parent / "src" / "chemchi" / "tui"
-              / "app.py").read_text()
+    source = "\n".join(
+        p.read_text() for p in (Path(__file__).parent.parent / "src" / "chemchi" / "tui").glob("*.py"))
     check("the writer queue is read in exactly one place",
           source.count("_writer_thread") == 1, f"{source.count('_writer_thread')}")
 
@@ -358,6 +358,8 @@ def test_the_tui_starts_one_text_pane():
     from pathlib import Path
 
     from chemchi.tui import app as tui_app
+    from chemchi.tui.geometry_pane import GEOMETRY_BINDINGS
+    from chemchi.tui.modals import KEY_PANEL
 
     check("the pixel widget and the graphics chooser are gone",
           not hasattr(tui_app, "KittyGeometryImage")
@@ -370,11 +372,11 @@ def test_the_tui_starts_one_text_pane():
           not any(action == "toggle_graphics"
                   for _key, action, _text in tui_app.MonitorApp.BINDINGS)
           and not any(action == "toggle_graphics"
-                      for group in tui_app.KEY_PANEL.values()
+                      for group in KEY_PANEL.values()
                       for _keys, actions, _text in group for action in actions))
     check("P is unbound in the app and in the geometry pane",
           all(key != "P" for key, _action, _text in tui_app.MonitorApp.BINDINGS)
-          and all(key != "P" for key, _action, _text in tui_app.GEOMETRY_BINDINGS))
+          and all(key != "P" for key, _action, _text in GEOMETRY_BINDINGS))
 
     code, out, err = run_chemchi(["tui", "--graphics", "text"])
     check("--graphics text is refused by the parser, so a stale script fails once",
@@ -595,7 +597,8 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
     import time as _time
     from pathlib import Path
 
-    from chemchi.tui.app import ROTATE_STEP_DEG, MonitorApp
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.geometry_pane import ROTATE_STEP_DEG
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -655,9 +658,8 @@ def test_a_backlogged_wire_slows_the_text_pane():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from chemchi.tui.app import (
-        ROCK_AMPLITUDE_DEG, ROCK_PERIOD_S, MonitorApp,
-    )
+    from chemchi.tui.app import MonitorApp
+    from chemchi.tui.geometry_pane import ROCK_AMPLITUDE_DEG, ROCK_PERIOD_S
     from chemchi.tui.pacer import FramePacer
 
     ceiling = 1.0 / FramePacer.CEILING_FPS

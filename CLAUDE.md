@@ -13,8 +13,8 @@ HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last li
 .venv/bin/ruff check .                                    # lint and the function-size ratchet: "All checks passed!"
 .venv/bin/mypy                                            # the type checker over core and cli: "Success: no issues found in 123 source files"
 .venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 123 modules under src/chemchi/core and src/chemchi/cli"
-.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 158 modules under src/chemchi"
-.venv/bin/python tools/issue_references.py                # "0 issue or plan-code references in comments and docstrings of 158 files under src/chemchi"
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 162 modules under src/chemchi"
+.venv/bin/python tools/issue_references.py                # "0 issue or plan-code references in comments and docstrings of 162 files under src/chemchi"
 ```
 
 `mypy`, `ruff`, `annotations`, `reachability` and `issue_references` run both
