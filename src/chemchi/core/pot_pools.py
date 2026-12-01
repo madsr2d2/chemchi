@@ -11,6 +11,7 @@ from pathlib import Path
 from . import pool
 from .pot_records import provenance_source, read_provenance
 from .geometry import read_xyz, read_xyz_frames
+from .pot_shared import pool_job
 
 
 def text_energy(text: str) -> float | None:
@@ -27,7 +28,7 @@ def text_energy(text: str) -> float | None:
 
 
 def conf_pool(directory: Path) -> list:
-    """The members a rigid molecule's `conf/` folder holds: one `Pose` per
+    """The members a rigid molecule's ETKDG ensemble holds: one `Pose` per
     `<N>/` whose GFN2 optimisation finished and kept the member's bond graph,
     numbered from 1 as first read. A changed bond graph is not a member."""
     from ..build import species as chemistry
@@ -73,7 +74,7 @@ def conf_pool(directory: Path) -> list:
 
 
 def crest_pool(directory: Path) -> list:
-    """The members a flexible molecule's finished `crest/A` folder holds: its
+    """The members a flexible molecule's finished CREST search holds: its
     own conformers, read directly and not re-optimised, numbered from 1 in
     the energy-sorted order the search wrote. A search with no frames holds
     no member."""
@@ -92,7 +93,7 @@ def crest_pool(directory: Path) -> list:
 
 
 def supplied_pool(directory: Path) -> list:
-    """The members a supplied pool holds: the frames of `pool/conformers.xyz`,
+    """The members a supplied pool holds: the frames of its `conformers.xyz`,
     copied from a finished search the plan did not derive, numbered from 1 in
     the order that search wrote. A frame with no energy in its comment is not
     a member."""
@@ -111,16 +112,17 @@ def supplied_pool(directory: Path) -> list:
 
 
 def source_poses(tree: Path | str, source: str) -> list:
-    """The Start pool a plan's `pool.source` names: `conf` for a rigid one
-    molecule, `crest/A` for a flexible one and `supplied` for conformers
-    copied from a finished search; any other source holds none."""
-    tree = Path(tree)
+    """The Start pool a plan's `pool.source` names, read from `pools/A/`:
+    `conf` for a rigid one molecule, `crest/A` for a flexible one and
+    `supplied` for conformers copied from a finished search; any other source
+    holds none."""
+    directory = Path(tree) / pool_job("A")
     if source == "conf":
-        return conf_pool(tree / "conf")
+        return conf_pool(directory)
     if source == "crest/A":
-        return crest_pool(tree / "crest" / "A")
+        return crest_pool(directory)
     if source == "supplied":
-        return supplied_pool(tree / "pool")
+        return supplied_pool(directory)
     return []
 
 
@@ -145,9 +147,9 @@ def source_identity(tree: Path | str, source: str, poses: list) -> str | None:
     many folders."""
     tree = Path(tree)
     if source == "supplied":
-        return file_identity(tree / "pool" / "conformers.xyz")
+        return file_identity(tree / pool_job("A") / "conformers.xyz")
     if source == "crest/A":
-        return file_identity(tree / "crest" / "A" / "crest_conformers.xyz")
+        return file_identity(tree / pool_job("A") / "crest_conformers.xyz")
     return text_identity(json.dumps([[pose.index, pose.energy_eh]
                                      for pose in poses]))
 
@@ -161,11 +163,11 @@ def pool_record(tree: Path | str, source: str, poses: list | None = None,
     read from it.
 
     A two-partner plan's pool is per partner, and `name` reads that partner's
-    own: a supplied one from `pool/<name>/`, while a partner whose conformers
+    own: a supplied one from `pools/<name>/`, while a partner whose conformers
     the plan derived or whose draft is its pose reads nothing."""
     if source not in ("conf", "crest/A", "supplied"):
         return {"source": source}
-    directory = Path(tree) / "pool" / name if name else Path(tree) / "pool"
+    directory = Path(tree) / pool_job(name or "A")
     if poses is None:
         poses = (supplied_pool(directory) if name
                  else source_poses(tree, source))

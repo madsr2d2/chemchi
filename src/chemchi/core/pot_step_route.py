@@ -34,11 +34,13 @@ from .pot_plan import route_arm, route_binaries, run_plan
 from .pot_pools import source_poses
 from .pot_quality import irc_short
 from .candidates import Candidates, as_candidates
-from .pot_records import (ATTEMPT_PARTS, Answer, Pass, Plan, Reference,
-                              as_plan, attempt_indices, has_standard_attempt,
-                              read_reference,
-                              read_saddles, route_grid_entries, same_saddle,
-                              saddle_path, write_answer, write_pass,
+from .pot_records import (ATTEMPT_PARTS, DROP, Answer, Pass, Plan, Reference,
+                              as_plan, attempt_indices, grid_folder,
+                              grid_identity, grid_matches, grid_saddle,
+                              has_standard_attempt, read_grid, read_reference,
+                              read_saddles, reference_stamp, remeasure_grids,
+                              route_grid_entries, same_saddle, scan_ended,
+                              update_grid, write_answer, write_pass,
                               write_saddle)
 from .pot_runtime import (Arm, PotStepRequest, clear_route_stopped, cores,
                               folder_lock, normal_termination, pair_charge_mult,
@@ -48,7 +50,16 @@ from .pot_species import (graph_mapping, reactant_species,
 
 
 def _route_scan_paths(tree: Path | str, grid: dict) -> Path:
-    return Path(tree) / "scans" / (grid.get("folder") or grid["name"])
+    return grid_folder(tree, grid.get("folder") or grid["name"])
+
+
+def guess_key(guess: dict) -> dict:
+    """The guess point an attempt is matched by: the point and whether the
+    grid's own scan or its long-donor rescan found it."""
+    base = guess.get("base")
+    return {"scan": (LONG_DONOR if base is not None
+                     and Path(base).name == LONG_DONOR else "grid"),
+            "point": list(guess["point"])}
 
 
 # The route's IRC stops after IRC_MAX_ITER steps each way: its verdict is
@@ -429,8 +440,8 @@ class _RouteRun:
         Runs when start 0 found a guess under the cutoff, when start 0 failed
         (fallback), or when the extra start already ran in an earlier call."""
         extra_folder = _route_scan_paths(self.tree, extra)
-        if ((extra_folder / "grid.json").is_file()
-                or (extra_folder / "scan").exists()):
+        if (scan_ended(read_grid(extra_folder))
+                or (extra_folder / "scan.inp").is_file()):
             return True
         data = self.grid_data.get(first["folder"])
         if data is None or data.get("failed"):
@@ -531,10 +542,8 @@ class _RouteRun:
         saddle with partner-side barrier below the ceiling, else None."""
         if self._saddle_reading(name) != FIND:
             return None
-        path = self.tree / "scans" / name / "saddle.json"
-        try:
-            record = json.loads(path.read_text())
-        except (OSError, ValueError):
+        record = grid_saddle(self.tree, name)
+        if record is None:
             return None
         reaction, rc, pc = record_reaction(self.tree, record)
         if reaction is None:
@@ -575,6 +584,9 @@ class _RouteRun:
         self.starts = self._read_starts()
         self.entries = route_grid_entries(self.tree)
         self.reference = read_reference(self.tree)
+        # A grid measured from another reference is measured from this one
+        # before any grid writes: nothing it holds runs again for a new zero.
+        remeasure_grids(self.tree, self.reference)
         self.charge, self.mult = pair_charge_mult(self.arm, self.tree,
                                                   self.document)
 
@@ -650,9 +662,9 @@ class _RouteRun:
             if not self._stageable(name, guesses):
                 continue
             folder = _route_scan_paths(self.tree, self._entry(name))
-            if (folder / "pass.json").is_file():
+            held = (read_grid(folder) or {}).get("pass")
+            if isinstance(held, dict):
                 try:
-                    held = json.loads((folder / "pass.json").read_text())
                     self.passes.append(Pass(
                         scan=held.get("scan") or name,
                         kind=held.get("kind") or "grid",
@@ -665,7 +677,7 @@ class _RouteRun:
                         attempt=int(held.get("attempt") or 1),
                     ))
                     continue
-                except (OSError, ValueError, KeyError, TypeError):
+                except (ValueError, KeyError, TypeError):
                     pass
             pending.append(name)
         if not pending:
@@ -729,11 +741,9 @@ class _RouteRun:
             name = record.scan
             if name is None or (scope is not None and name not in scope):
                 continue
-            runnable = [guess for guess in self.guesses.get(name) or []
-                        if not guess.get("above_ceiling")]
             target = self.merged_into.get(name, name)
             reading = self._saddle_reading(target)
-            if record.attempt < len(runnable) and reading in (NO_CHANGE, ION_PAIR):
+            if reading in (NO_CHANGE, ION_PAIR) and self._has_next_guess(name):
                 found[name] = reading
         return found
 
@@ -827,14 +837,11 @@ class _RouteRun:
         run as its next attempts; a long-donor attempt already standing
         stays."""
         folder = _route_scan_paths(self.tree, self._entry(name))
-        own = [guess for guess in self.guesses[name]
-               if guess.get("base") != folder / LONG_DONOR
-               and not guess.get("above_ceiling")]
         if not has_standard_attempt(folder):
             return
-        attempt = self._current_attempt(folder)
-        if attempt <= len(own):
-            self._move_attempt(folder, attempt)
+        standing = (read_grid(folder) or {}).get("attempt") or {}
+        if (standing.get("guess") or {}).get("scan") != LONG_DONOR:
+            self._move_attempt(folder, self._current_attempt(folder))
             self.passes = [record for record in self.passes
                            if record.scan != name]
 
@@ -843,10 +850,8 @@ class _RouteRun:
         are one bond graph, `ION_PAIR` when a gas-phase run's end holds
         oppositely charged fragments (ADR 0070), else `FIND`. None when the
         grid has no verified saddle with a reaction."""
-        path = self.tree / "scans" / name / "saddle.json"
-        try:
-            held = json.loads(path.read_text())
-        except (OSError, ValueError):
+        held = grid_saddle(self.tree, name)
+        if held is None:
             return None
         reaction = held.get("reaction")
         if not held.get("verified") or not isinstance(reaction, dict):
@@ -915,8 +920,11 @@ class _RouteRun:
         return frames + [None] * (points - len(frames))
 
     def _write_grid_answer(self, grid: dict, folder: Path) -> None:
-        answer = folder / "answer.json"
-        if answer.is_file():
+        held = read_grid(folder) or {}
+        if "answer" in held and "axes" in held:
+            return
+        update_grid(folder, name=grid["folder"], **grid_identity(grid))
+        if "answer" in held:
             return
         recorded = next((candidate for candidate in self.document.candidates
                          if candidate["rank"] == grid["answer"]), None)
@@ -931,6 +939,12 @@ class _RouteRun:
         grid = entry
         name = entry["folder"]
         folder = _route_scan_paths(self.tree, grid)
+        if folder.is_dir() and not grid_matches(read_grid(folder), grid):
+            # A record built from other axes is another grid's work: its
+            # scans and jobs are no answer to this grid, which reruns.
+            shutil.rmtree(folder)
+            self.notes.append(f"{name}: the grid's axes changed since it "
+                              "ran, so it runs again")
         folder.mkdir(parents=True, exist_ok=True)
         self._write_grid_answer(grid, folder)
         if self.stop.is_set():
@@ -959,9 +973,9 @@ class _RouteRun:
 
     def _scan_grid(self, grid: dict, folder: Path, axes: list, pose):
         """Scan one grid's axes from `pose` in `folder`, find its guesses and
-        write its `grid.json`. Returns the guesses and that record, or None
+        write them to its grid record (a long-donor rescan's under
+        `long_donor`). Returns the guesses and that record, or None
         when the route was stopped."""
-        name = grid["folder"]
         elements = [atom[0] for atom in pose.atoms]
         cutoff = (None if self.plan.ceiling is None
                   else self.plan.ceiling + pot_grid.GUESS_MARGIN)
@@ -1023,9 +1037,6 @@ class _RouteRun:
                 geometries, cutoff, folder)
         first = recorded[0] if recorded else None
         document = {
-            "schema": 1, "name": name, "start": grid["start"],
-            "drivers": grid["drivers"],
-            "axes": [pot_grid.axis_record(axis) for axis in axes],
             "e_stop": e_stop, "rows": rows,
             "computed": computed, "not_computed": not_computed,
             "guess": None if first is None else list(first["point"]),
@@ -1040,7 +1051,13 @@ class _RouteRun:
             "failure": failure,
             **extra_meta,
         }
-        (folder / "grid.json").write_text(json.dumps(document, indent=1) + "\n")
+        if folder.name == LONG_DONOR:
+            update_grid(folder.parent, long_donor={
+                "axes": [pot_grid.axis_record(axis) for axis in axes],
+                **document})
+        else:
+            update_grid(folder, **document,
+                        reference=reference_stamp(self.reference))
         return recorded, document
 
     def _over_ceiling_fn(self, cutoff: float | None):
@@ -1223,18 +1240,79 @@ class _RouteRun:
         guesses = self.guesses.get(name) or []
         if not self._stageable(name, guesses):
             return
+        queue = self._attempt_queue(name, folder, guesses)
+        active_budget = budget or CoreBudget(self.cores)
+        since = self._first_long_donor_attempt(folder, queue)
+        for index, (attempt, guess) in enumerate(queue):
+            more = index < len(queue) - 1
+            if self._run_attempt(grid, folder, attempt, guess, more,
+                                 stage_threads, active_budget,
+                                 since if guess_key(guess)["scan"] == LONG_DONOR
+                                 else 1):
+                return
+
+    def _attempt_queue(self, name: str, folder: Path,
+                       guesses: list) -> list[tuple[int, dict]]:
+        """The attempts left to run, each `(number, guess)`: the attempt that
+        stands in the grid's folders first, matched to its guess by point (or
+        stepped aside when no runnable guess is that point), then every
+        runnable guess no attempt has tried, numbered on. An
+        attempt is its guess point, never its place in the list, so a guess
+        list that changed since keeps every attempt it ran."""
         runnable = [guess for guess in guesses
                     if not guess.get("above_ceiling")]
-        own_count = sum(1 for guess in runnable
-                        if guess.get("base") != folder / LONG_DONOR)
-        active_budget = budget or CoreBudget(self.cores)
-        for attempt in range(self._current_attempt(folder), len(runnable) + 1):
-            guess = runnable[attempt - 1]
-            since = (own_count + 1
-                     if guess.get("base") == folder / LONG_DONOR else 1)
-            if self._run_attempt(grid, folder, attempt, guess, len(runnable),
-                                 stage_threads, active_budget, since):
-                return
+        record = read_grid(folder) or {}
+        tried = [attempt.get("guess") for attempt in record.get("attempts") or []
+                 if isinstance(attempt, dict)]
+        standing = record.get("attempt")
+        queue: list[tuple[int, dict]] = []
+        number = len(tried) + 1
+        if isinstance(standing, dict):
+            number = int(standing.get("attempt") or number)
+            held = next((guess for guess in runnable
+                         if guess_key(guess) == standing.get("guess")), None)
+            if held is not None:
+                queue.append((number, held))
+            elif has_standard_attempt(folder):
+                # Its guess is no longer one to run: the attempt steps aside
+                # so the next guess does not start in its folders.
+                self._move_attempt(folder, number)
+            tried.append(standing.get("guess"))
+            number += 1
+        for guess in runnable:
+            if guess_key(guess) not in tried:
+                queue.append((number, guess))
+                number += 1
+        return queue
+
+    def _first_long_donor_attempt(self, folder: Path, queue: list) -> int:
+        """The first attempt number a long-donor guess took or takes, from
+        which the long-donor guesses count their own failed attempts."""
+        record = read_grid(folder) or {}
+        numbers = [int(attempt.get("attempt") or 0)
+                   for attempt in record.get("attempts") or []
+                   if isinstance(attempt, dict)
+                   and (attempt.get("guess") or {}).get("scan") == LONG_DONOR]
+        standing = record.get("attempt")
+        if isinstance(standing, dict) and (
+                standing.get("guess") or {}).get("scan") == LONG_DONOR:
+            numbers.append(int(standing.get("attempt") or 0))
+        numbers += [number for number, guess in queue
+                    if guess_key(guess)["scan"] == LONG_DONOR]
+        return min(numbers, default=1)
+
+    def _has_next_guess(self, name: str) -> bool:
+        """Whether a grid has a runnable guess no attempt has tried yet."""
+        folder = _route_scan_paths(self.tree, self._entry(name))
+        record = read_grid(folder) or {}
+        tried = [attempt.get("guess") for attempt in record.get("attempts") or []
+                 if isinstance(attempt, dict)]
+        standing = record.get("attempt")
+        if isinstance(standing, dict):
+            tried.append(standing.get("guess"))
+        return any(guess_key(guess) not in tried
+                   for guess in self.guesses.get(name) or []
+                   if not guess.get("above_ceiling"))
 
     def _stageable(self, name: str, guesses: list) -> bool:
         """Whether this grid's first guess can start OptTS, with the note
@@ -1257,7 +1335,7 @@ class _RouteRun:
         return True
 
     def _run_attempt(self, grid: dict, folder: Path, attempt: int,  # noqa: PLR0913
-                     guess: dict, count: int, stage_threads: int,
+                     guess: dict, more: bool, stage_threads: int,
                      budget: CoreBudget, since: int) -> bool:
         """Run one full OptTS attempt directly from `guess`. Returns true when
         the grid stops (a pass, a stop, the failed-attempt cap, or no further
@@ -1265,16 +1343,15 @@ class _RouteRun:
         name = grid["folder"]
         if self.stop.is_set():
             return True
-        full = folder / "full"
-        full.mkdir(parents=True, exist_ok=True)
-        (full / "attempt.json").write_text(
-            json.dumps({"attempt": attempt}) + "\n")
+        (folder / "full").mkdir(parents=True, exist_ok=True)
+        update_grid(folder, attempt={"attempt": attempt,
+                                     "guess": guess_key(guess)})
         passed, stopped = self._full_stage(
             name, grid, folder, guess["atoms"], attempt, stage_threads, budget)
         if stopped or self.stop.is_set():
             return True
         if passed is None:
-            if attempt < count:
+            if more:
                 failed = _failed_attempts(folder, since) + 1
                 if failed >= MAX_FAILED_ATTEMPTS:
                     self.notes.append(
@@ -1290,28 +1367,35 @@ class _RouteRun:
         return True
 
     def _current_attempt(self, folder: Path) -> int:
-        """The attempt whose folders the standard places hold, from its own
-        marker (`full/attempt.json`), else one past the latest attempt that
-        stepped aside."""
-        marker = folder / "full" / "attempt.json"
-        if marker.is_file():
-            try:
-                attempt = int(json.loads(marker.read_text()).get("attempt") or 1)
-            except (OSError, ValueError, TypeError):
-                attempt = 0
-            if attempt > 0:
-                return attempt
+        """The attempt whose folders the standard places hold, from the grid
+        record, else one past the latest attempt that stepped aside."""
+        record = read_grid(folder) or {}
+        standing = record.get("attempt")
+        if isinstance(standing, dict) and int(standing.get("attempt") or 0) > 0:
+            return int(standing["attempt"])
         moved = attempt_indices(folder)
         return (moved[-1] if moved else 0) + 1
 
     def _move_attempt(self, folder: Path, attempt: int) -> None:
-        """Move a failed attempt's folders under `attempt-<n>/`."""
+        """Move a failed attempt's folders under `attempt-<n>/`, and its
+        guess point, pass and saddle into the record's `attempts`."""
         target = folder / f"attempt-{attempt}"
         target.mkdir(parents=True, exist_ok=True)
-        for part in (*ATTEMPT_PARTS, "pass.json", "saddle.json"):
+        for part in ATTEMPT_PARTS:
             source = folder / part
             if source.exists():
                 shutil.move(str(source), str(target / part))
+        record = read_grid(folder) or {}
+        standing = record.get("attempt")
+        moved = {"attempt": attempt,
+                 "guess": (standing.get("guess")
+                           if isinstance(standing, dict) else None),
+                 "folder": target.name,
+                 "pass": record.get("pass"), "saddle": record.get("saddle")}
+        attempts = [item for item in record.get("attempts") or []
+                    if isinstance(item, dict) and item.get("attempt") != attempt]
+        update_grid(folder, attempts=[*attempts, moved], attempt=DROP,
+                    saddle=DROP, **{"pass": DROP})
 
     def _entry(self, name: str) -> dict:
         return next(entry for entry in self.entries if entry["folder"] == name)
@@ -1400,8 +1484,6 @@ class _RouteRun:
             return False, None
         shutil.move(str(full), str(folder / UNCONVERGED))
         full.mkdir(parents=True)
-        (full / "attempt.json").write_text(
-            json.dumps({"attempt": attempt}) + "\n")
         (full / "guess.xyz").write_text(scan_xyz(
             restart, "the unconverged full OptTS's lowest-gradient geometry"))
         (full / "job.inp").write_text(_ts_input(
@@ -1457,43 +1539,32 @@ class _RouteRun:
         for name, into in merged_into.items():
             if into is None:
                 continue
-            scan = self._entry(name)
-            path = _route_scan_paths(self.tree, scan) / "pass.json"
-            try:
-                record = json.loads(path.read_text())
-            except (OSError, ValueError):
+            folder = _route_scan_paths(self.tree, self._entry(name))
+            record = (read_grid(folder) or {}).get("pass")
+            if not isinstance(record, dict):
                 continue
-            record["merged_into"] = into
-            write_pass(path.parent, record)
+            write_pass(folder, {**record, "merged_into": into})
 
     def _clear_merges(self, kept: list) -> None:
         # A pass kept now whose saddle stepped aside since an earlier merge
         # no longer names it.
         for record in kept:
-            path = _route_scan_paths(self.tree, self._entry(record.scan)) / "pass.json"
-            try:
-                held = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            if "merged_into" in held:
-                write_pass(path.parent, record)
+            folder = _route_scan_paths(self.tree, self._entry(record.scan))
+            held = (read_grid(folder) or {}).get("pass")
+            if isinstance(held, dict) and "merged_into" in held:
+                write_pass(folder, record)
 
     def _record_unverified(self) -> None:
         for pass_record in self.kept:
             scan = self._entry(pass_record.scan)
-            path = saddle_path(self.tree, scan)
-            if path.is_file():
-                try:
-                    held = json.loads(path.read_text())
-                except (OSError, ValueError):
-                    held = {}
-                if held.get("verified"):
-                    # `--no-irc` after a verified run keeps the saddle.
-                    continue
+            held = grid_saddle(self.tree, pass_record.scan) or {}
+            if held.get("verified"):
+                # `--no-irc` after a verified run keeps the saddle.
+                continue
             record = {
                 "scan": pass_record.scan, "kind": "grid",
                 "answer": scan["answer"],
-                "job": f"scans/{pass_record.scan}/full",
+                "job": f"grids/{pass_record.scan}/full",
                 "energy_eh": pass_record.energy_eh,
                 "imaginary": pass_record.imaginary,
                 "imaginary_modes": pass_record.imaginary_modes,
@@ -1504,16 +1575,10 @@ class _RouteRun:
                 "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
                 "barrier_kj": None,
             }
-            write_saddle(self.tree, scan, record)
+            write_saddle(self.tree, scan, record, self.reference)
 
     def _already_verified(self, scan: dict) -> bool:
-        path = saddle_path(self.tree, scan)
-        if not path.is_file():
-            return False
-        try:
-            held = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return False
+        held = grid_saddle(self.tree, scan.get("folder") or scan["name"]) or {}
         return bool(held.get("verified"))
 
     def _write_irc_input(self, irc: Path, solvent, threads: int,
@@ -1566,7 +1631,7 @@ class _RouteRun:
         reaction = reaction_between(ends["F"]["elements"],
                                     ends["F"]["bonds"], ends["B"]["bonds"])
         record = self._irc_record(scan, pass_record, ends, reaction)
-        write_saddle(self.tree, scan, record)
+        write_saddle(self.tree, scan, record, self.reference)
 
     def _run_irc_job(self, name: str, irc: Path, stage_threads: int,
                      budget: CoreBudget) -> str | None:
@@ -1648,7 +1713,7 @@ class _RouteRun:
                               "modes, so its saddle is not verified")
         return {
             "scan": name, "kind": "grid", "answer": scan["answer"],
-            "job": f"scans/{name}/full", "energy_eh": pass_record.energy_eh,
+            "job": f"grids/{name}/full", "energy_eh": pass_record.energy_eh,
             "imaginary": pass_record.imaginary,
             "imaginary_modes": pass_record.imaginary_modes,
             "height_kj": height,
@@ -1657,8 +1722,8 @@ class _RouteRun:
             "reaction": None if reaction is None else {
                 "formed": reaction["changes"]["formed"],
                 "broken": reaction["changes"]["broken"]},
-            "ends": {"rc": f"scans/{name}/irc/minF.xtbopt",
-                     "pc": f"scans/{name}/irc/minB.xtbopt"},
+            "ends": {"rc": f"grids/{name}/irc/minF.xtbopt",
+                     "pc": f"grids/{name}/irc/minB.xtbopt"},
             "rc_energy_eh": ends["F"]["energy_eh"],
             "pc_energy_eh": ends["B"]["energy_eh"],
             "barrier_kj": (None if ends["F"]["energy_eh"] is None else

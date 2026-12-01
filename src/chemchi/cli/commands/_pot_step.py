@@ -41,8 +41,11 @@ from ._shared import Answer, UsageError
 # `notes`, the scans whose held frame fell back to the pose; 9 renames the
 # plan's and the funnel's `poses` to `aligned` and adds the plan's `strained`;
 # 10 adds `unranked`, each saddle without a `ts` number in the array that
-# names why, and `merged`, each pass folded into a kept saddle.
-STATUS_SCHEMA = 10
+# names why, and `merged`, each pass folded into a kept saddle; 11 renames a
+# Candidate row's `scans` to `grids`, drops the top-level and the funnel's
+# `scans` (the plan's and the funnel's `grids` hold that count), numbers
+# `ranked` from 0 and gives each ranked saddle its quality `flags`.
+STATUS_SCHEMA = 11
 
 
 def _ts_text(row: dict) -> str:
@@ -101,7 +104,7 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
         """One Candidate's text row, marked when it is a symmetry image."""
         mark = (f"  \u00b7 symmetry image of c{images[row['rank']]}"
                 if row["rank"] in images else "")
-        return (f"c{row['rank']}  {row['stage']}  {row['scans']} scans  "
+        return (f"c{row['rank']}  {row['stage']}  {row['grids']} grids  "
                 f"{row['guesses']} guesses  {row['saddles']} saddles  "
                 f"{_ts_text(row)}{mark}")
 

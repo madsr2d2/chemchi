@@ -273,11 +273,11 @@ def accepted_now() -> str:
 
 
 def consent_path(tree: Path | str) -> Path:
-    return Path(tree) / "crest" / CONSENT_FILE
+    return Path(tree) / "pools" / CONSENT_FILE
 
 
 def read_consent(tree: Path | str) -> dict:
-    """The folder's `crest/consent.json` as a dict, or {} when it holds none
+    """The folder's `pools/consent.json` as a dict, or {} when it holds none
     or cannot be read."""
     try:
         document = json.loads(consent_path(tree).read_text())

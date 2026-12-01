@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted. Amends ADR 0059: the Consent block is a section of `step.json`, a
+Accepted; amended by ADR 0081, under which each grid record names the
+reference it was measured from instead of a saddle's height being rewritten.
+Amends ADR 0059: the Consent block is a section of `step.json`, a
 document always carries one, and no command reports `consent: not recorded`.
 Amends ADR 0028: a supplied pool's record is a section of `step.json`, and a
 changed pool is told by the identity the reference names, not by a separate

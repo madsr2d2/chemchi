@@ -17,6 +17,8 @@ from support.runner import (
 )
 from support.fixtures import (
     _explore_entry,
+    attempt_section,
+    record_section,
     _finish_scan,
     _flexible_route_folder,
     _heavy_pair_atoms,
@@ -397,19 +399,18 @@ def test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start():
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
-        folder_path = folder / "scans" / exshared.scan_folder_name(grid)
+        folder_path = folder / "grids" / exshared.scan_folder_name(grid)
         guess = (folder_path / "full" / "guess.xyz").read_text()
-        record = (folder_path / "pass.json")
+        record = record_section(folder_path, "pass")
         inp = (folder_path / "full" / "job.inp").read_text()
         check("the route runs and starts full OptTS directly from the grid's guess",
               code == 0 and guess.splitlines()[1] == "the grid's guess"
               and not (folder_path / "ts-active").exists()
               and "MaxIter 300" in inp and "Recalc_Hess 40" in inp,
               f"{code} {guess.splitlines()[:2]} {inp} {(out + err)[-400:]}")
-        check("a converging guess records start guess in pass.json",
-              record.is_file()
-              and json.loads(record.read_text()).get("start") == "guess",
-              f"{record.read_text() if record.is_file() else 'absent'}")
+        check("a converging guess records start guess in its grid record's pass",
+              record is not None and record.get("start") == "guess",
+              f"{record}")
 
 
 def _unconverged_full_out(geometries):
@@ -448,16 +449,16 @@ def _retry_run(root, unconverged_exists=False):
     prepared = _route_prepare(root, folder, plan, modes)
     cycles = [(bench_pair_at(1.70), 0.003), (bench_pair_at(1.60), 0.001),
               (bench_pair_at(1.50), 0.002)]
-    (prepared / "scans" / name / "full" / "unconverged.out").write_text(
+    (prepared / "grids" / name / "full" / "unconverged.out").write_text(
         _unconverged_full_out(cycles))
     if unconverged_exists:
-        (folder / "scans" / name / "full-unconverged").mkdir(parents=True)
+        (folder / "grids" / name / "full-unconverged").mkdir(parents=True)
     with _route_env(root, folder, prepared, modes):
         code, out, err = pot_step_route(
             root, folder, "--ts", "--orca", str(standins["orca"]),
             "--xtb", str(xtb), "--crest", str(standins["crest"]),
             "--cores", "1")
-    return folder / "scans" / name, code, out + err
+    return folder / "grids" / name, code, out + err
 
 
 def test_an_unconverged_full_optts_retries_once_from_its_lowest_gradient_geometry():
@@ -487,7 +488,7 @@ def test_an_unconverged_full_optts_retries_once_from_its_lowest_gradient_geometr
               and all(math.isclose(float(row[1]), atom[1], abs_tol=1e-5)
                       for row, atom in zip(rows, wanted)), f"{guess[:4]}")
         check("the converged retry passes the gate",
-              (base / "pass.json").is_file(), text[-300:])
+              record_section(base, "pass") is not None, text[-300:])
 
 
 def test_a_spent_retry_is_not_run_again():
@@ -501,7 +502,7 @@ def test_a_spent_retry_is_not_run_again():
         full = base / "full" / "job.inp"
         check("full/ holds the first run, unconverged, and no pass",
               full.is_file() and "Recalc_Hess 40" in full.read_text()
-              and not (base / "pass.json").is_file(), f"{code} {text[-300:]}")
+              and record_section(base, "pass") is None, f"{code} {text[-300:]}")
         check("the standing full-unconverged folder holds nothing new",
               not any((base / "full-unconverged").iterdir()),
               f"{list((base / 'full-unconverged').iterdir())}")
@@ -555,7 +556,7 @@ def test_failed_optts_attempts_cap_at_two_while_irc_step_asides_keep_going():
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         saved = os.environ.get("CHEMCHI_TEST_FAIL")
-        os.environ["CHEMCHI_TEST_FAIL"] = f"scans/{name}/full"
+        os.environ["CHEMCHI_TEST_FAIL"] = f"grids/{name}/full"
         try:
             with _scan_energies(root, energies):
                 with _route_env(root, folder, prepared, modes):
@@ -568,7 +569,7 @@ def test_failed_optts_attempts_cap_at_two_while_irc_step_asides_keep_going():
                 os.environ.pop("CHEMCHI_TEST_FAIL", None)
             else:
                 os.environ["CHEMCHI_TEST_FAIL"] = saved
-        grid_folder = folder / "scans" / name
+        grid_folder = folder / "grids" / name
         record = json.loads((grid_folder / "grid.json").read_text())
         attempts = len(exrecords.attempt_indices(grid_folder)) + 1
         check("three guesses ran only two failed OptTS attempts and noted the cap",
@@ -588,7 +589,7 @@ def test_failed_optts_attempts_cap_at_two_while_irc_step_asides_keep_going():
 
 
 def _row_folders(folder, name):
-    return sorted(path.name for path in (folder / "scans" / name).glob("row-*")
+    return sorted(path.name for path in (folder / "grids" / name).glob("row-*")
                   if path.is_dir())
 
 
@@ -653,7 +654,7 @@ def test_a_failed_attempt_moves_aside_and_the_next_guess_runs():
         marker = root / "failed-once"
         saved = os.environ.get("CHEMCHI_TEST_FAIL_ONCE")
         saved_marker = os.environ.get("CHEMCHI_TEST_FAIL_ONCE_MARKER")
-        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"scans/{name}/full"
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"grids/{name}/full"
         os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(marker)
         try:
             with _scan_energies(root, energies):
@@ -671,12 +672,11 @@ def test_a_failed_attempt_moves_aside_and_the_next_guess_runs():
                 os.environ.pop("CHEMCHI_TEST_FAIL_ONCE_MARKER", None)
             else:
                 os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = saved_marker
-        grid_folder = folder / "scans" / name
+        grid_folder = folder / "grids" / name
         profile = exroute.read_scan_profile(grid_folder / "row-5" / "xtbscan.log")
         first = read_xyz(grid_folder / "attempt-1" / "full" / "guess.xyz")
         second = read_xyz(grid_folder / "full" / "guess.xyz")
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("attempt 1's folders moved aside",
               code == 0 and (grid_folder / "attempt-1" / "full").is_dir(),
               f"{code} {(out + err)[-400:]}")
@@ -712,9 +712,8 @@ def test_an_attempt_that_passes_runs_no_second_attempt():
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
-        grid_folder = folder / "scans" / name
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        grid_folder = folder / "grids" / name
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("the first attempt passes and no attempt folder is made",
               code == 0 and saved_pass.get("attempt") == 1
               and not (grid_folder / "attempt-1").exists(),
@@ -753,13 +752,13 @@ def _two_door_route(root, unchanged_irc, first="still", solvent=None):
     prepared = _route_prepare(root, folder, plan, modes)
     still = (2.10,) * 7
     if first == "ion pair":
-        _ion_pair_irc(prepared, f"scans/{name}/irc-first")
+        _ion_pair_irc(prepared, f"grids/{name}/irc-first")
     else:
-        bench_irc10(prepared, f"scans/{name}/irc-first", still)
+        bench_irc10(prepared, f"grids/{name}/irc-first", still)
     if unchanged_irc == "always":
-        bench_irc10(prepared, f"scans/{name}/irc", still)
+        bench_irc10(prepared, f"grids/{name}/irc", still)
     for stage in ("irc-first", "irc"):
-        with (prepared / "scans" / name / stage / "job.out").open("a") as handle:
+        with (prepared / "grids" / name / stage / "job.out").open("a") as handle:
             handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
                          "0 seconds 0 msec\n")
     with _scan_energies(root, energies):
@@ -768,7 +767,7 @@ def _two_door_route(root, unchanged_irc, first="still", solvent=None):
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
-    return folder / "scans" / name, code, out + err
+    return folder / "grids" / name, code, out + err
 
 
 def test_a_saddle_with_no_change_steps_aside_and_the_next_guess_runs():
@@ -779,15 +778,14 @@ def test_a_saddle_with_no_change_steps_aside_and_the_next_guess_runs():
     with tempfile.TemporaryDirectory() as tmp:
         grid_folder, code, output = _two_door_route(Path(tmp), "once")
         moved = grid_folder / "attempt-1"
-        first = (json.loads((moved / "saddle.json").read_text())
-                 if (moved / "saddle.json").is_file() else {})
-        saddle = grid_folder / "saddle.json"
-        second = json.loads(saddle.read_text()) if saddle.is_file() else {}
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        first = attempt_section(grid_folder, 1, "saddle") or {}
+        second = record_section(grid_folder, "saddle") or {}
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("attempt 1 steps aside with its pass, IRC and no-change saddle",
               code == 0 and (moved / "full").is_dir()
-              and (moved / "irc").is_dir() and (moved / "pass.json").is_file()
+              and (moved / "irc").is_dir()
+              and attempt_section(grid_folder, 1, "pass") is not None
+              and attempt_section(grid_folder, 1, "guess") is not None
               and first.get("reaction") == {"formed": [], "broken": []},
               f"{code} {first} {output[-400:]}")
         check("attempt 2's saddle stands, and it changes the carbons' bond",
@@ -807,10 +805,8 @@ def test_a_gas_phase_ion_pair_saddle_steps_aside_and_the_next_guess_runs():
     with tempfile.TemporaryDirectory() as tmp:
         grid_folder, code, output = _two_door_route(Path(tmp), "once",
                                                     first="ion pair")
-        moved = grid_folder / "attempt-1" / "saddle.json"
-        first = json.loads(moved.read_text()) if moved.is_file() else {}
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        first = attempt_section(grid_folder, 1, "saddle") or {}
+        saved_pass = record_section(grid_folder, "pass") or {}
         reaction = first.get("reaction") or {}
         check("attempt 1's bond-changing ion-pair saddle steps aside",
               code == 0 and (reaction.get("formed") or reaction.get("broken"))
@@ -828,8 +824,7 @@ def test_an_ion_pair_saddle_stands_in_a_solvent():
     with tempfile.TemporaryDirectory() as tmp:
         grid_folder, code, output = _two_door_route(
             Path(tmp), "once", first="ion pair", solvent="water")
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("attempt 1 stands and nothing steps aside",
               code == 0 and saved_pass.get("attempt") == 1
               and not (grid_folder / "attempt-1").exists(),
@@ -843,10 +838,8 @@ def test_the_last_guesss_no_change_saddle_stands():
 
     with tempfile.TemporaryDirectory() as tmp:
         grid_folder, code, output = _two_door_route(Path(tmp), "always")
-        saddle = grid_folder / "saddle.json"
-        standing = json.loads(saddle.read_text()) if saddle.is_file() else {}
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        standing = record_section(grid_folder, "saddle") or {}
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("attempt 2's no-change saddle stands, and no attempt 3 runs",
               code == 0 and saved_pass.get("attempt") == 2
               and standing.get("reaction") == {"formed": [], "broken": []}
@@ -874,8 +867,8 @@ def test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess():
         # 0.0001 Eh and 3 cm-1 apart: one saddle, which the lower keeps.
         prepared = _route_prepare(root, folder, plan, modes, full={
             first: (-75.0, -460.0), second: (-75.0001, -463.0)})
-        bench_irc10(prepared, f"scans/{second}/irc-first", (2.10,) * 7)
-        with (prepared / "scans" / second / "irc-first" / "job.out").open(
+        bench_irc10(prepared, f"grids/{second}/irc-first", (2.10,) * 7)
+        with (prepared / "grids" / second / "irc-first" / "job.out").open(
                 "a") as handle:
             handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
                          "0 seconds 0 msec\n")
@@ -885,10 +878,8 @@ def test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess():
                     root, folder, "--ts", "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
-        moved = folder / "scans" / first / "attempt-1" / "pass.json"
-        held = json.loads(moved.read_text()) if moved.is_file() else {}
-        record = folder / "scans" / first / "pass.json"
-        standing = json.loads(record.read_text()) if record.is_file() else {}
+        held = attempt_section(folder / "grids" / first, 1, "pass") or {}
+        standing = record_section(folder / "grids" / first, "pass") or {}
         check("the merged grid steps its attempt aside and runs its next guess",
               code == 0 and held.get("merged_into") == second
               and standing.get("attempt") == 2,
@@ -909,8 +900,8 @@ def _one_proton_route(root, irc_first, fail_full=False):
     modes = {name: "interior", f"{name}/long-donor": "interior"}
     prepared = _route_prepare(root, folder, plan, {name: "interior"})
     if irc_first:
-        bench_irc10(prepared, f"scans/{name}/irc-first", (2.10,) * 7)
-        with (prepared / "scans" / name / "irc-first" / "job.out").open(
+        bench_irc10(prepared, f"grids/{name}/irc-first", (2.10,) * 7)
+        with (prepared / "grids" / name / "irc-first" / "job.out").open(
                 "a") as handle:
             handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
                          "0 seconds 0 msec\n")
@@ -919,7 +910,7 @@ def _one_proton_route(root, irc_first, fail_full=False):
         keys = ("CHEMCHI_TEST_FAIL_ONCE", "CHEMCHI_TEST_FAIL_ONCE_MARKER")
         saved = {key: os.environ.get(key) for key in keys}
         if fail_full:
-            os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"scans/{name}/full"
+            os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"grids/{name}/full"
             os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(root / "failed")
         try:
             with _route_env(root, folder, prepared, modes):
@@ -934,7 +925,7 @@ def _one_proton_route(root, irc_first, fail_full=False):
                 else:
                     os.environ[key] = value
     code, out, err = run()
-    return grid, folder / "scans" / name, code, out + err, run
+    return grid, folder / "grids" / name, code, out + err, run
 
 
 def test_a_hydrogen_grid_with_no_change_rescans_on_the_long_donor_end():
@@ -947,8 +938,7 @@ def test_a_hydrogen_grid_with_no_change_rescans_on_the_long_donor_end():
         grid, grid_folder, code, output, run = _one_proton_route(
             Path(tmp), irc_first=True)
         axis = grid["axes"][0]
-        wide = grid_folder / "long-donor" / "grid.json"
-        record = json.loads(wide.read_text()) if wide.is_file() else {}
+        record = record_section(grid_folder, "long_donor") or {}
         wide_axis = (record.get("axes") or [{}])[0]
         check("the plan's donor end is short of the start's H...acceptor",
               axis["donor"]["end"] < axis["begin"] - 0.1, f"{axis}")
@@ -956,13 +946,11 @@ def test_a_hydrogen_grid_with_no_change_rescans_on_the_long_donor_end():
               code == 0 and (wide_axis.get("donor") or {}).get("end")
               == axis["begin"] and record.get("guesses"),
               f"{code} {wide_axis} {output[-400:]}")
-        saddle = grid_folder / "saddle.json"
-        standing = json.loads(saddle.read_text()) if saddle.is_file() else {}
-        held = grid_folder / "pass.json"
-        saved_pass = json.loads(held.read_text()) if held.is_file() else {}
+        standing = record_section(grid_folder, "saddle") or {}
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("the rescan's guess is attempt 2, and its saddle changes a bond",
               saved_pass.get("attempt") == 2
-              and (grid_folder / "attempt-1" / "saddle.json").is_file()
+              and attempt_section(grid_folder, 1, "saddle") is not None
               and ((standing.get("reaction") or {}).get("broken")
                    or (standing.get("reaction") or {}).get("formed")),
               f"{saved_pass} {standing.get('reaction')} {output[-400:]}")
@@ -977,7 +965,7 @@ def test_a_hydrogen_grid_with_no_change_rescans_on_the_long_donor_end():
               bool(frames) and _same_atoms(started, frames[column][1]),
               f"{started[:2]} {frames[column][1][:2] if frames else None}")
         code, out, err = run()
-        again = json.loads(held.read_text()) if held.is_file() else {}
+        again = record_section(grid_folder, "pass") or {}
         check("a second run keeps attempt 2 and steps nothing aside",
               code == 0 and again.get("attempt") == 2
               and not (grid_folder / "attempt-2").exists(),
@@ -993,12 +981,11 @@ def test_a_hydrogen_grid_whose_own_attempt_fails_rescans():
     with tempfile.TemporaryDirectory() as tmp:
         _grid, grid_folder, code, output, _run = _one_proton_route(
             Path(tmp), irc_first=False, fail_full=True)
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("attempt 1 steps aside unpassed and the long-donor guess passes",
               code == 0 and (grid_folder / "long-donor").is_dir()
               and (grid_folder / "attempt-1" / "full").is_dir()
-              and not (grid_folder / "attempt-1" / "pass.json").exists()
+              and attempt_section(grid_folder, 1, "pass") is None
               and saved_pass.get("attempt") == 2,
               f"{code} {saved_pass} {output[-400:]}")
 
@@ -1012,8 +999,7 @@ def test_a_hydrogen_grid_whose_saddle_changes_bonds_runs_no_rescan():
     with tempfile.TemporaryDirectory() as tmp:
         _grid, grid_folder, code, output, _run = _one_proton_route(
             Path(tmp), irc_first=False)
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("attempt 1 stands and no long-donor scan ran",
               code == 0 and saved_pass.get("attempt") == 1
               and not (grid_folder / "long-donor").exists(),
@@ -1081,7 +1067,7 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
         marker = root / "failed-once"
         saved = os.environ.get("CHEMCHI_TEST_FAIL_ONCE")
         saved_marker = os.environ.get("CHEMCHI_TEST_FAIL_ONCE_MARKER")
-        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"scans/{name}/full"
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"grids/{name}/full"
         os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(marker)
         try:
             with _scan_energies(root, energies):
@@ -1100,7 +1086,7 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
             else:
                 os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = saved_marker
         record = json.loads(
-            (folder / "scans" / name / "grid.json").read_text())
+            (folder / "grids" / name / "grid.json").read_text())
         code_s, status, err_s = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -1177,11 +1163,11 @@ def test_a_rerun_continues_the_attempt_it_stopped_in():
                 "CHEMCHI_TEST_SLEEP_IN", "CHEMCHI_TEST_SLEEP_WHEN",
                 "CHEMCHI_TEST_SLEEP_MARKER")
         saved = {key: os.environ.get(key) for key in keys}
-        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"scans/{name}/full"
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = f"grids/{name}/full"
         os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(fail_marker)
-        os.environ["CHEMCHI_TEST_SLEEP_IN"] = f"scans/{name}/full"
+        os.environ["CHEMCHI_TEST_SLEEP_IN"] = f"grids/{name}/full"
         os.environ["CHEMCHI_TEST_SLEEP_WHEN"] = str(
-            folder / "scans" / name / "attempt-1")
+            folder / "grids" / name / "attempt-1")
         os.environ["CHEMCHI_TEST_SLEEP_MARKER"] = str(sleep_marker)
         try:
             with _scan_energies(root, energies):
@@ -1209,9 +1195,8 @@ def test_a_rerun_continues_the_attempt_it_stopped_in():
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
         after = len(jobs())
-        grid_folder = folder / "scans" / name
-        record = grid_folder / "pass.json"
-        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        grid_folder = folder / "grids" / name
+        saved_pass = record_section(grid_folder, "pass") or {}
         check("the rerun finishes attempt 2",
               code == 0 and saved_pass.get("attempt") == 2
               and not (grid_folder / "attempt-2").exists(),
@@ -1246,7 +1231,7 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
         rows = _row_folders(folder, name)
-        record = json.loads((folder / "scans" / name / "grid.json").read_text())
+        record = json.loads((folder / "grids" / name / "grid.json").read_text())
         full = math.prod(axis["points"] for axis in grid["axes"])
         print("computed", record["computed"], "of", full, "points in the full grid")
         check("only the rows before the stopping row ran",
@@ -1298,7 +1283,7 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
                           "--xtb", str(xtb), "--crest", str(standins["crest"]),
                           "--cores", "1")
         before = [line for line in calls.read_text().splitlines()
-                  if f"scans/{name}/row-" in line] if calls.is_file() else []
+                  if f"grids/{name}/row-" in line] if calls.is_file() else []
         rows_before = _row_folders(folder, name)
         with _route_env(root, folder, prepared, modes):
             code, out, err = pot_step_route(
@@ -1306,7 +1291,7 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
         after = [line for line in calls.read_text().splitlines()
-                 if f"scans/{name}/row-" in line] if calls.is_file() else []
+                 if f"grids/{name}/row-" in line] if calls.is_file() else []
         rows_after = _row_folders(folder, name)
         new_rows = sorted(set(rows_after) - set(rows_before))
         check("raising the ceiling runs only the rows that were not computed",
@@ -1426,7 +1411,7 @@ def test_the_stand_in_places_each_frame_at_its_constraint():
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
         profile = read_scan_profile(
-            folder / "scans" / name / "xtbscan.log")
+            folder / "grids" / name / "xtbscan.log")
         first, last = profile[0][1], profile[-1][1]
         axis = grid["axes"][0]
         distances = [math.dist(atoms[axis["atoms"][0]][1:],
@@ -1456,7 +1441,7 @@ def test_the_stand_in_places_each_frame_at_its_constraint():
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
-        profile = read_scan_profile(folder / "scans" / name / "xtbscan.log")
+        profile = read_scan_profile(folder / "grids" / name / "xtbscan.log")
         axis = grid["axes"][0]
         count = axis["points"]
         worst = 0.0
@@ -1582,7 +1567,7 @@ def test_a_grid_whose_xtb_failed_reads_job_failed():
                 "--xtb", str(failing), "--crest", str(standins["crest"]),
                 "--cores", "1")
         record = json.loads(
-            (folder / "scans" / name / "grid.json").read_text())
+            (folder / "grids" / name / "grid.json").read_text())
         code_s, status, err_s = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -1609,7 +1594,7 @@ def test_a_grid_whose_xtb_failed_reads_job_failed():
                           "--xtb", str(failing),
                           "--crest", str(standins["crest"]), "--cores", "1")
         rows = sorted(path.name for path in
-                      (folder / "scans" / name).glob("row-*"))
+                      (folder / "grids" / name).glob("row-*"))
         check("an outer scan with no frames starts no row", not rows, f"{rows}")
 
 
@@ -1656,7 +1641,7 @@ def test_a_sigterm_during_a_two_axis_grid_ends_the_route():
                 os.killpg(process.pid, signal.SIGKILL)
                 out, _ = process.communicate()
         rows = sorted(path.name for path in
-                      (folder / "scans" / name).glob("row-*"))
+                      (folder / "grids" / name).glob("row-*"))
         check("the route exits within 60 s of SIGTERM", not timed_out,
               f"exit {process.returncode} {out[-300:]}")
         check("no row starts after the stop", not rows, f"{rows}")
@@ -1796,9 +1781,9 @@ def test_a_died_grid_reads_job_failed_while_the_route_runs_on():
                 "--xtb", str(failing), "--crest", str(standins["crest"]),
                 "--cores", "1")
         first_record = json.loads(
-            (folder / "scans" / first_name / "grid.json").read_text())
+            (folder / "grids" / first_name / "grid.json").read_text())
         second_record = json.loads(
-            (folder / "scans" / second_name / "grid.json").read_text())
+            (folder / "grids" / second_name / "grid.json").read_text())
         check("the died grid is failed and the other grid ran",
               code == 0 and first_record.get("failed") is True
               and second_record.get("failed") is False
@@ -1826,7 +1811,7 @@ def test_a_failed_grid_starts_no_optts():
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(failing), "--crest", str(standins["crest"]),
                 "--cores", "1")
-        full = folder / "scans" / name / "full"
+        full = folder / "grids" / name / "full"
         check("a failed grid starts no OptTS", code == 0 and not full.is_dir(),
               f"{code} {full.is_dir()} {(out + err)[-300:]}")
 
@@ -1874,7 +1859,7 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
-        record = json.loads((folder / "scans" / name / "grid.json").read_text())
+        record = json.loads((folder / "grids" / name / "grid.json").read_text())
         check("the stopped-before-product grid has no guess and is not failed",
               code == 0 and record["guess"] is None
               and record.get("failed") is False
@@ -1899,7 +1884,7 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
         # With no ceiling there is no early stop, so uncomputed points are not
         # a barrier: the same record under `e_stop: null` reads no peak.
         record["e_stop"] = None
-        (folder / "scans" / name / "grid.json").write_text(json.dumps(record))
+        (folder / "grids" / name / "grid.json").write_text(json.dumps(record))
         _code_n, status_n, _err_n = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -1930,8 +1915,8 @@ def test_the_stopping_row_is_the_third_row():
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
         rows = sorted(path.name for path in
-                      (folder / "scans" / name).glob("row-*"))
-        record = json.loads((folder / "scans" / name / "grid.json").read_text())
+                      (folder / "grids" / name).glob("row-*"))
+        record = json.loads((folder / "grids" / name / "grid.json").read_text())
         check("rows 0, 1 and the stopping row 2 ran, and no later row",
               code == 0 and rows == ["row-0", "row-1", "row-2"],
               f"{code} {rows} {(out + err)[-300:]}")
@@ -1974,7 +1959,7 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
         # Removing start 1's grid.json leaves start 0 finished as no peak under
         # a ceiling: #564 marks start 1 skipped so stage still reads no peak.
         second_name = exshared.scan_folder_name(second)
-        (folder / "scans" / second_name / "grid.json").unlink()
+        (folder / "grids" / second_name / "grid.json").unlink()
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -2016,7 +2001,7 @@ def test_a_candidate_reads_only_the_grids_of_its_own_starts():
                 for row in exstatus.read_status(folder, document)["candidates"]}
         check("each Candidate reads exactly its own grid and is planned",
               len(plan["grids"]) == 2
-              and rows[1]["scans"] == 1 and rows[2]["scans"] == 1
+              and rows[1]["grids"] == 1 and rows[2]["grids"] == 1
               and rows[1]["stage"] != "not planned"
               and rows[2]["stage"] != "not planned",
               f"{rows}")
@@ -2039,7 +2024,7 @@ def test_a_failed_grid_reads_job_failed_while_the_route_lives():
             pot_step_route(root, folder, "--ts", "--orca", str(standins["orca"]),
                           "--xtb", str(failing), "--crest", str(standins["crest"]),
                           "--cores", "1")
-        record = json.loads((folder / "scans" / name / "grid.json").read_text())
+        record = json.loads((folder / "grids" / name / "grid.json").read_text())
         document = candidates_doc(folder)
         gone = exstatus.read_status(folder, document)["candidates"][0]["stage"]
         # This process stands in for a live route: the died grid's stage
@@ -2082,7 +2067,7 @@ def test_two_one_d_grids_share_the_workers():
                   if line.strip()] if times.is_file() else []
         spans = {}
         for event in events:
-            if "/scans/" in event["cwd"] and "/row-" not in event["cwd"]:
+            if "/grids/" in event["cwd"] and "/row-" not in event["cwd"]:
                 spans.setdefault(event["cwd"], {})[event["event"]] = event["time"]
         rows = [(k, s["start"], s["end"]) for k, s in spans.items()
                 if "start" in s and "end" in s]
@@ -2162,7 +2147,7 @@ def test_an_inner_hydrogen_axis_scans_both_bonds_concerted():
         donor_start = math.dist(pose[donor_atoms[0]][1:],
                                 pose[donor_atoms[1]][1:])
         h_end = _covalent("H", "C")
-        row = _read_scan_input(folder / "scans" / name / "row-0" / "scan.inp")
+        row = _read_scan_input(folder / "grids" / name / "row-0" / "scan.inp")
         points = grid["axes"][1]["points"]
         check("the grid is a heavy approach axis then a hydrogen axis",
               [axis["kind"] for axis in grid["axes"]] == ["approach", "hydrogen"],
@@ -2187,7 +2172,7 @@ def test_an_inner_hydrogen_axis_scans_both_bonds_concerted():
               f"{row['scans'][2]} against {donor_start} -> {donor_end}")
         donor = {"atoms": donor_atoms, "begin": donor_start, "end": donor_end}
         recorded = json.loads(
-            (folder / "scans" / name / "grid.json").read_text())["axes"]
+            (folder / "grids" / name / "grid.json").read_text())["axes"]
         planned = grid["axes"][1]["donor"]
         written_donor = recorded[1]["donor"]
         check("plan.json and grid.json both record the donor pair as "
@@ -2228,7 +2213,7 @@ def test_an_outer_hydrogen_axis_is_concerted_and_rows_hold_both_distances():
         grid = plan["grids"][0]
         pose = _start_atoms(folder, grid)
         name, code, out, err = _run_ts_last(root, folder, plan, standins, xtb)
-        scans = folder / "scans" / name
+        scans = folder / "grids" / name
         outer = _read_scan_input(scans / "scan.inp")
         first = grid["axes"][0]["atoms"]
         h_acceptor = math.dist(pose[first[0]][1:], pose[first[1]][1:])
@@ -2292,7 +2277,7 @@ def test_a_one_molecule_grid_writes_the_same_concerted_axis():
             code, out, err = pot_step_route(
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(route_xtb(root)), "--cores", "1")
-        written = _read_scan_input(folder / "scans" / name / "scan.inp")
+        written = _read_scan_input(folder / "grids" / name / "scan.inp")
         axis = grid["axes"][0]
         # The shifted H leaves a carbon: its donor ends at the C-H broken
         # target, 1.6 x the C-H covalent sum, unless the start's
@@ -2409,7 +2394,7 @@ def test_resumed_optts_preserves_pal_and_refuses_over_budget():
         name = exshared.scan_folder_name(grid)
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
-        full_dir = folder / "scans" / name / "full"
+        full_dir = folder / "grids" / name / "full"
         full_dir.mkdir(parents=True, exist_ok=True)
         preserved = "%pal\n  nprocs 4\nend\n! XTB OptTS Freq\n* xyzfile 0 1 guess.xyz\n"
         (full_dir / "job.inp").write_text(preserved)
@@ -2430,7 +2415,7 @@ def test_resumed_optts_preserves_pal_and_refuses_over_budget():
                 "--cores", "4")
         check("sufficient --cores runs and preserves the original input bytes",
               code_ok == 0 and (full_dir / "job.inp").read_text() == preserved
-              and (folder / "scans" / name / "pass.json").is_file(),
+              and record_section(folder / "grids" / name, "pass") is not None,
               f"{code_ok} {(out_ok + err_ok)[-400:]}")
 
 
@@ -2496,7 +2481,7 @@ def test_a_plan_grids_one_candidate_per_driver_set():
         rows = {row["rank"]: row for row in (doc or {}).get("candidates") or []}
         check("--status reads the other Candidate as same Drivers as c1",
               code == 0 and rows.get(2, {}).get("stage") == "same Drivers as c1"
-              and rows.get(2, {}).get("scans") == 0,
+              and rows.get(2, {}).get("grids") == 0,
               f"{code} {rows} {err[-200:]}")
         code, out, err = pot_step_route(root, folder, "--status")
         check("its text row is quiet, like a Candidate with nothing to report",

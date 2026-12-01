@@ -2347,8 +2347,8 @@ def test_changes_refuses_two_different_systems():
 
 
 def test_refresh_crest_archives_and_derives_again():
-    print("\n#384: --refresh-crest moves the old search to crest/A.1 and "
-          "derives a fresh crest/A")
+    print("\n#384: --refresh-crest moves the old search to pools/A.1 and "
+          "derives a fresh pools/A")
     import os
     import tempfile
     from pathlib import Path
@@ -2356,7 +2356,7 @@ def test_refresh_crest_archives_and_derives_again():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, 7, 3)
-        old_geometry = (folder / "crest" / "A" / "job.xyz").read_text()
+        old_geometry = (folder / "pools" / "A" / "job.xyz").read_text()
         _prepare_crest(root, "A", conformers=2)
         crest = _crest_copies_prepared(root)
         saved = os.environ.get("CREST_PREPARED")
@@ -2365,22 +2365,22 @@ def test_refresh_crest_archives_and_derives_again():
             code, out, err = _crest_plan(root, folder,
                                          "--refresh-crest", "A",
                                          "--crest-ok", "A", crest=crest)
-            archive = folder / "crest" / "A.1"
-            check("the old search is intact at crest/A.1",
+            archive = folder / "pools" / "A.1"
+            check("the old search is intact at pools/A.1",
                   code == 0 and archive.is_dir()
                   and (archive / "job.xyz").read_text() == old_geometry,
-                  f"{code} {sorted(p.name for p in (folder / 'crest').iterdir())} "
+                  f"{code} {sorted(p.name for p in (folder / 'pools').iterdir())} "
                   f"{(out + err)[-400:]}")
             check("the plan says where the old search went and runs a fresh one",
-                  "crest/A: archived as crest/A.1" in out
-                  and "crest/A: ran · 2 conformers" in out,
+                  "pools/A: archived as pools/A.1" in out
+                  and "pools/A: ran · 2 conformers" in out,
                   out[-500:])
             code, out, err = _crest_plan(root, folder,
                                          "--refresh-crest", "A",
                                          "--crest-ok", "A", crest=crest)
-            check("a second refresh moves it to crest/A.2",
-                  code == 0 and (folder / "crest" / "A.2").is_dir(),
-                  f"{code} {sorted(p.name for p in (folder / 'crest').iterdir())} "
+            check("a second refresh moves it to pools/A.2",
+                  code == 0 and (folder / "pools" / "A.2").is_dir(),
+                  f"{code} {sorted(p.name for p in (folder / 'pools').iterdir())} "
                   f"{(out + err)[-400:]}")
         finally:
             if saved is None:
@@ -2391,7 +2391,7 @@ def test_refresh_crest_archives_and_derives_again():
 
 def test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive():
     print("\n#384: after a refresh the plan builds its Aligned ECs from the new "
-          "crest/A, never the archived crest/A.1")
+          "pools/A, never the archived pools/A.1")
     import os
     import tempfile
     from pathlib import Path
@@ -2413,15 +2413,15 @@ def test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive():
             else:
                 os.environ["CREST_PREPARED"] = saved
         new_frames = _xyz_frames(
-            (folder / "crest" / "A" / "crest_conformers.xyz").read_text())
+            (folder / "pools" / "A" / "crest_conformers.xyz").read_text())
         old_frames = _xyz_frames(
-            (folder / "crest" / "A.1" / "crest_conformers.xyz").read_text())
+            (folder / "pools" / "A.1" / "crest_conformers.xyz").read_text())
         plan = plan_doc(folder)
         inputs = [_xyz_frames(
-            (folder / "aligned" / entry["name"] / "fit-input.xyz").read_text())[0]
+            (folder / "starts" / entry["name"] / "fit-input.xyz").read_text())[0]
             for entry in plan["aligned"]]
         used = [frame[:len(new_frames[0])] for frame in inputs]
-        check("every start's partner A is a frame of the new crest/A, and one is "
+        check("every start's partner A is a frame of the new pools/A, and one is "
               "no frame of the archive",
               code == 0 and used
               and all(any(_same_x(part, frame) for frame in new_frames)
@@ -2442,7 +2442,7 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
         root = Path(tmp)
         folder = one_molecule_rigid_folder(root, smiles="C1CC1")
         first, out1, err1 = one_molecule_plan(root, folder)
-        before = (folder / "conf" / "1" / "job.xyz").read_text()
+        before = (folder / "pools" / "A" / "1" / "job.xyz").read_text()
         plan1 = (plan_doc(folder)
                  if (plan_doc(folder) is not None) else {})
         # The person remakes the same folder as propene and starts over,
@@ -2452,7 +2452,7 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
             (folder / name).unlink(missing_ok=True)
         _one_molecule_proposed_folder(root, "reaction", "C=CC")
         second, out2, err2 = one_molecule_plan(root, folder)
-        after = (folder / "conf" / "1" / "job.xyz").read_text()
+        after = (folder / "pools" / "A" / "1" / "job.xyz").read_text()
         plan2 = (plan_doc(folder)
                  if (plan_doc(folder) is not None) else {})
         check("the first plan is a cyclopropane plan",
@@ -2462,7 +2462,7 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
         check("the propene plan exits 0",
               second == 0, f"{second} {(out2 + err2)[-400:]}")
         check("conf/ is rebuilt with the new molecule's member geometry",
-              before != after, "conf/1/job.xyz is byte-for-byte unchanged")
+              before != after, "pools/A/1/job.xyz is byte-for-byte unchanged")
         check("the rebuilt pool plans the propene Candidate's scans",
               len(plan2.get("grids") or []) > 0,
               f"{plan2.get('scans')}")
@@ -2683,7 +2683,7 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
                                       "--crest", str(crest), "--cores", "1")
         text = out + err
         check("a dead CREST exits non-zero naming CREST",
-              code != 0 and "crest/a" in text.lower(), f"{code} {text[-400:]}")
+              code != 0 and "pools/a" in text.lower(), f"{code} {text[-400:]}")
         check("a dead CREST does not read as a wrong xtb build",
               "PR #1089" not in text, f"{code} {text[-400:]}")
 

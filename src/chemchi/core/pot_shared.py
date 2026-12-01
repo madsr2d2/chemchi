@@ -127,6 +127,23 @@ STEP_FILE = "step.json"
 
 STEP_SCHEMA = 1
 
+# A grid's one record, `grids/<name>/grid.json`: the start, Drivers and axes it
+# was built from, the reference its heights were measured from, its scan's
+# outcome, its attempts by guess point, its gate pass and its saddle.
+GRIDS = "grids"
+GRID_FILE = "grid.json"
+GRID_SCHEMA = 2
+
+# Each partner's conformer pool -- supplied, a CREST search or a rigid
+# molecule's ETKDG ensemble -- lives in `pools/<label>/`.
+POOLS = "pools"
+
+
+def pool_job(label: str) -> str:
+    """A partner's pool folder relative to its step: `pools/<label>`."""
+    return f"{POOLS}/{label}"
+
+
 # The remedy every refusal of a folder or pot an older chemchi wrote ends with.
 FRESH_FOLDER = "rerun in a fresh folder"
 

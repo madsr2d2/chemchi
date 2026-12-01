@@ -322,7 +322,7 @@ def test_each_start_has_its_record_files_and_the_set_signature():
         plan = _read(folder)
         candidates = {item["rank"]: item for item in _candidates(folder)}
         entry = plan["aligned"][0]
-        directory = folder / "aligned" / entry["name"]
+        directory = folder / "starts" / entry["name"]
         names = sorted(path.name for path in directory.iterdir())
         check("the folder holds the fit's input, the relaxation's input and "
               "output and the record",
@@ -394,7 +394,7 @@ def test_a_start_is_the_same_whatever_its_candidates_rank():
             for entry in plan["aligned"]:
                 found[entry["signature"]] = (
                     entry["name"],
-                    (folder / "aligned" / entry["name"]
+                    (folder / "starts" / entry["name"]
                      / "xtbopt.xyz").read_text())
             runs.append((code, found))
     check("both plans ran and hold the same two Candidates' starts, by "
@@ -416,7 +416,7 @@ def test_changed_inputs_rename_the_affected_starts_only():
         names = {(e["answer"], e["conformers"]["B"]): e["name"]
                  for e in first["aligned"]}
         grids = {(g["answer"], g["start"]): g["name"] for g in first["grids"]}
-        marks = {name: (folder / "aligned" / name / "start.json").stat().st_mtime_ns
+        marks = {name: (folder / "starts" / name / "start.json").stat().st_mtime_ns
                  for name in names.values()}
         # Another --starts keeps the first two starts and adds a third.
         code2, out2, err2, _calls = _aligned_plan(root, folder, standins, xtb,
@@ -429,13 +429,13 @@ def test_changed_inputs_rename_the_affected_starts_only():
               code == 0 and code2 == 0
               and all(again[key] == name for key, name in names.items())
               and len(again) == len(names) + len(_candidates(folder))
-              and all((folder / "aligned" / name / "start.json").stat()
+              and all((folder / "starts" / name / "start.json").stat()
                       .st_mtime_ns == marks[name] for name in names.values())
               and {g["name"] for g in second["grids"]}
               >= set(grids.values()),
               f"{code} {code2} {len(again)} {len(names)} {err2[-200:]}")
         # A replaced conformer of B changes only the starts built from it.
-        crest = folder / "crest" / "B" / "crest_conformers.xyz"
+        crest = folder / "pools" / "B" / "crest_conformers.xyz"
         frames = crest.read_text().split("\n")
         size = int(frames[0])
         second_frame = size + 2
@@ -460,7 +460,7 @@ def test_changed_inputs_rename_the_affected_starts_only():
         new_grids = {g["name"] for g in third["grids"]}
         check("the rebuilt starts' grids are new folders that start fresh",
               any(name not in old_grids for name in new_grids)
-              and not any((folder / "scans" / name / "grid.json").exists()
+              and not any((folder / "grids" / name / "grid.json").exists()
                           for name in new_grids - old_grids),
               f"{len(new_grids - old_grids)}")
     # A first plan at another solvent builds every start again.
@@ -521,7 +521,7 @@ def test_a_supplied_partners_conformers_are_the_ones_its_starts_use():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, None, 3, smiles=("C", "OCCC"))
-        shutil.rmtree(folder / "crest" / "B")
+        shutil.rmtree(folder / "pools" / "B")
         source = _finished_supplied_search(
             root, folder, conformers=5, lowest=-30.25,
             molecule=folder / "partners" / "B")
@@ -533,13 +533,13 @@ def test_a_supplied_partners_conformers_are_the_ones_its_starts_use():
                                        "--pool", f"B={source}",
                                        "--starts", "3")
         plan = _read(folder)
-        frames = (folder / "pool" / "B" / "conformers.xyz").read_text().split("\n")
+        frames = (folder / "pools" / "B" / "conformers.xyz").read_text().split("\n")
         size = int(frames[0])
         pool = [frames[number * (size + 2) + 2:number * (size + 2) + 2 + size]
                 for number in range(5)]
         wrong = []
         for entry in plan["aligned"]:
-            fit_input = (folder / "aligned" / entry["name"]
+            fit_input = (folder / "starts" / entry["name"]
                          / "fit-input.xyz").read_text().split("\n")[2:]
             b_rows = fit_input[-size - 1:-1] if fit_input[-1] == "" else fit_input[-size:]
             wanted = pool[entry["conformers"]["B"] - 1]
@@ -563,7 +563,7 @@ def test_the_reference_is_the_sum_of_each_partners_lowest_conformer():
         standins, xtb = bench_arm_standins(root), route_xtb(root)
         code, out, err, _calls = _aligned_plan(root, folder, standins, xtb)
         reference = reference_doc(folder)
-        frames = (folder / "crest" / "B" / "crest_conformers.xyz").read_text()
+        frames = (folder / "pools" / "B" / "crest_conformers.xyz").read_text()
         lines = frames.split("\n")
         size = int(lines[0])
         energies = [float(lines[number * (size + 2) + 1].split()[0])
@@ -669,9 +669,9 @@ def test_explore_ts_runs_a_grid_from_its_starts_relaxed_geometry():
                 root, folder, "--ts", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
-        relaxed = (folder / "aligned" / grid["start"]
+        relaxed = (folder / "starts" / grid["start"]
                    / "xtbopt.xyz").read_text().splitlines()[2:]
-        scanned = (folder / "scans" / grid["name"]
+        scanned = (folder / "grids" / grid["name"]
                    / "pose.xyz").read_text().splitlines()[2:]
         same = all(
             left.split()[0] == right.split()[0] and all(
@@ -682,7 +682,7 @@ def test_explore_ts_runs_a_grid_from_its_starts_relaxed_geometry():
               code == 0 and code2 == 0 and len(relaxed) == len(scanned)
               and same, f"{code} {code2} {(out2 + err2)[-300:]}")
         record = json.loads(
-            (folder / "scans" / grid["name"] / "grid.json").read_text())
+            (folder / "grids" / grid["name"] / "grid.json").read_text())
         check("grid.json carries start and no pose",
               record["start"] == grid["start"] and "pose" not in record,
               f"{sorted(record)}")
@@ -753,7 +753,7 @@ def test_a_plan_holds_the_folder_and_a_stop_ends_its_builds():
             root, [{"rank": 1, "entry": _explore_entry(False)}], poses=None)
         standins, xtb = bench_arm_standins(root), route_xtb(root)
         marker = root / "scan-hang.marker"
-        with _route_env(root, folder, root / "prepared", hang="aligned"):
+        with _route_env(root, folder, root / "prepared", hang="starts"):
             process = subprocess.Popen(
                 [sys.executable, "-c",
                  "import sys; from chemchi.cli import main; "

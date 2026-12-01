@@ -12,6 +12,8 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    grid_section,
+    write_grid_section,
     _bridged_h_atoms,
     _hh_pair_atoms,
     _route_plan,
@@ -93,18 +95,19 @@ def _ranked_folder(root):
 
 def _row(scan, height, barrier, verified=True, ts=None):
     row = {"scan": scan, "height_kj": height, "barrier_kj": barrier,
-           "candidate": 1, "verified": verified, "job": f"scans/{scan}/full"}
+           "candidate": 1, "verified": verified, "job": f"grids/{scan}/full"}
     if ts is not None:
         row["ts"] = ts
+        row["flags"] = []
     return row
 
 
 # Written out by hand from the spec, never read back from the code: the
 # ranked saddles by stored height, the others in the array that names why.
 _EXPECTED_INDEX = {
-    "ranked": [_row("p1-0-6", 12.25, 20.0, ts=1),
-               _row("p1-0-7", 30.0, 25.0, ts=2),
-               _row("p1-0-5", 55.5, 30.0, ts=3)],
+    "ranked": [_row("p1-0-6", 12.25, 20.0, ts=0),
+               _row("p1-0-7", 30.0, 25.0, ts=1),
+               _row("p1-0-5", 55.5, 30.0, ts=2)],
     "later_step": [_row("p2-0-5", 5.0, 30.0)],
     "not_connected": [_row("p3-0-5", 40.0, 30.0)],
     "unverified": [_row("p4-0-5", 40.0, 30.0, verified=False)],
@@ -144,7 +147,7 @@ def _unranked(index):
 
 
 def test_ts_one_is_the_lowest_first_step():
-    print("\nts 1 is the First-step saddle with the lowest stored height; "
+    print("\nts-00 is the First-step saddle with the lowest stored height; "
           "pot status lists the others by why they have no rank, and writes "
           "no view")
     with tempfile.TemporaryDirectory() as tmp:
@@ -155,9 +158,9 @@ def test_ts_one_is_the_lowest_first_step():
         check("--json carries the hand-written ranked rows, and still the ts "
               "count and each Candidate's ts path",
               code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and status["schema"] == 10 and status["ts"] == 9
+              and status["schema"] == 11 and status["ts"] == 9
               and [row["ts"] for row in status["candidates"]]
-              == ["scans/p7-0-5/full"],
+              == ["grids/p7-0-5/full"],
               f"{code} {status and status.get('ranked')} {err[-200:]}")
         check("--json carries every unranked saddle in the array that names "
               "why, in the spec's order",
@@ -168,17 +171,17 @@ def test_ts_one_is_the_lowest_first_step():
               f"{status and status.get('unranked')}")
         code, out, err = _status_text(root, folder)
         lines = out.splitlines()
-        ranked = [line for line in lines if line.startswith("ts ")]
+        ranked = [line for line in lines if line.startswith("ts-")]
         check("the text lists the ranked saddles in order, each with its "
               "height, barrier, TS job with its imaginary mode, and IRC ends",
               code == 0 and len(ranked) == 3
-              and ranked[0] == ("ts 1  p1-0-6  height +12.25 kJ/mol  "
+              and ranked[0] == ("ts-00  p1-0-6  height +12.25 kJ/mol  "
                                 "barrier +20.00 kJ/mol  c1  "
-                                "scans/p1-0-6/full (-460.00 cm-1)  ends "
-                                "scans/p1-0-6/irc/minF.xtbopt, "
-                                "scans/p1-0-6/irc/minB.xtbopt")
-              and ranked[1].startswith("ts 2  p1-0-7  height +30.00 kJ/mol")
-              and ranked[2].startswith("ts 3  p1-0-5  height +55.50 kJ/mol"),
+                                "grids/p1-0-6/full (-460.00 cm-1)  ends "
+                                "grids/p1-0-6/irc/minF.xtbopt, "
+                                "grids/p1-0-6/irc/minB.xtbopt")
+              and ranked[1].startswith("ts-01  p1-0-7  height +30.00 kJ/mol")
+              and ranked[2].startswith("ts-02  p1-0-5  height +55.50 kJ/mol"),
               f"{code} {ranked} {err[-200:]}")
         flags = {line.split(":")[0]: line.split(":", 1)[1].split("  ")[0].strip()
                  for line in lines if line.split(":")[0] in (
@@ -213,13 +216,11 @@ def test_ranked_classes_take_the_first_that_applies():
         _route_saddle(folder, "p5-0-5", _hh_pair_atoms(),
                       _hh_pair_atoms(second_pair=True), height=None)
         # a pass folded into p1-0-5 has no saddle record of its own.
-        folded = folder / "scans" / "p1-0-8"
-        folded.mkdir(parents=True)
-        (folded / "pass.json").write_text(json.dumps({
+        write_grid_section(folder, "p1-0-8", **{"pass": {
             "scan": "p1-0-8", "kind": "one-bond", "answer": 1,
             "energy_eh": -75.0, "imaginary": -460.0,
             "imaginary_modes": [-460.0], "pairs": [],
-            "merged_into": "p1-0-5"}))
+            "merged_into": "p1-0-5"}})
         write_plan_doc(folder, _route_plan())
         code, status, err = _status(root, folder)
         index = {"ranked": status["ranked"], **status["unranked"]}
@@ -234,7 +235,7 @@ def test_ranked_classes_take_the_first_that_applies():
         # A verified record whose IRC end cannot be read is an error naming the
         # scan, not a row that disappears.
         _route_saddle(folder, "p9-0-5", pair(2.10), pair(1.40))
-        (folder / "scans" / "p9-0-5" / "irc" / "minF.xtbopt.xyz").unlink()
+        (folder / "grids" / "p9-0-5" / "irc" / "minF.xtbopt.xyz").unlink()
         code, doc, err = _status(root, folder)
         check("--status names the scan whose IRC end cannot be read",
               code == 2 and "scan p9-0-5" in err and "cannot be read" in err,
@@ -244,7 +245,7 @@ def test_ranked_classes_take_the_first_that_applies():
 def _entry(scan, height, barrier=None, energy=None, kind="first"):
     return {"scan": scan, "class": kind, "height_kj": height,
             "barrier_kj": barrier, "energy_eh": energy, "candidate": 1,
-            "verified": True, "job": f"scans/{scan}/full"}
+            "verified": True, "job": f"grids/{scan}/full"}
 
 
 def _order(items):
@@ -308,7 +309,7 @@ def test_rank_ties_break_by_barrier_then_energy_then_name():
                                        _entry("b", 4.0, 1.0, -1.0)])
     check("an identical repeated scan is ranked once",
           [(row["scan"], row["ts"]) for row in repeated["ranked"]]
-          == [("a", 1), ("b", 2)], f"{repeated['ranked']}")
+          == [("a", 0), ("b", 1)], f"{repeated['ranked']}")
     try:
         pot_ranked.project([_entry("a", 3.0, 1.0, -1.0),
                                 _entry("a", 4.0, 1.0, -1.0)])
@@ -338,10 +339,9 @@ def test_rank_ties_break_by_barrier_then_energy_then_name():
         _route_saddle(folder, "p2-0-5", pair(1.40), pair(2.10), energy=-75.0,
                       height=40.0, barrier=1.0)
         for scan, rc, pc in (("p1-0-5", -75.01, -75.1), ("p2-0-5", -75.1, -75.02)):
-            path = folder / "scans" / scan / "saddle.json"
-            record = json.loads(path.read_text())
+            record = grid_section(folder, scan, "saddle")
             record["rc_energy_eh"], record["pc_energy_eh"] = rc, pc
-            path.write_text(json.dumps(record))
+            write_grid_section(folder, scan, saddle=record)
         write_plan_doc(folder, _route_plan())
         code, index, err = _status(root, folder)
         reverse = (-75.0 - -75.02) * 2625.4996394799
@@ -367,7 +367,7 @@ def test_an_unplaceable_saddle_still_keeps_the_interrupt():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         _route_saddle(folder, "p9-0-5", pair(2.10), pair(1.40))
-        (folder / "scans" / "p9-0-5" / "irc" / "minF.xtbopt.xyz").unlink()
+        (folder / "grids" / "p9-0-5" / "irc" / "minF.xtbopt.xyz").unlink()
         with _route_env(root, folder, root / "prepared"), \
                 mock.patch.object(exroute, "run_route",
                                   side_effect=KeyboardInterrupt):
@@ -413,13 +413,13 @@ def test_one_molecule_ranks_from_the_pool_lowest_conformer():
         reference = reference_doc(folder)
         energies = [float(re.search(r"TOTAL ENERGY\s+(-?\d+\.\d+)",
                                     path.read_text()).group(1))
-                    for path in sorted((folder / "conf").glob("*/job.out"))]
+                    for path in sorted((folder / "pools" / "A").glob("*/job.out"))]
         check("the plan's reference is the pool's lowest conformer",
               code == 0 and reference["energy_eh"] == min(energies),
               f"{code} {reference['energy_eh']} {energies} {(out + err)[-200:]}")
         lowest = min(energies)
         rc = [tuple(atom) for atom in
-              expools.conf_pool(folder / "conf")[0].atoms]
+              expools.conf_pool(folder / "pools" / "A")[0].atoms]
         stretched = _h_moved_to_another_carbon(rc)
         # Two TS energies, each above the lowest conformer by a literal.
         for scan, above in (("p1-0-1", 0.020), ("p1-0-2", 0.010)):
@@ -429,7 +429,7 @@ def test_one_molecule_ranks_from_the_pool_lowest_conformer():
         code, index, err = _status(root, folder)
         expected = {"p1-0-2": 0.010 * 2625.4996394799,
                     "p1-0-1": 0.020 * 2625.4996394799}
-        check("the first step with the lower stored height is ts 1, and each "
+        check("the first step with the lower stored height is ts-00, and each "
               "height is the TS's energy above the pool's lowest conformer",
               [row["scan"] for row in index["ranked"]] == ["p1-0-2", "p1-0-1"]
               and all(abs(row["height_kj"] - expected[row["scan"]]) < 1e-9
@@ -437,8 +437,8 @@ def test_one_molecule_ranks_from_the_pool_lowest_conformer():
               f"{code} {index and index['ranked']} {err[-200:]}")
         code, out, err = _status_text(root, folder)
         check("the text prints the same heights by rank",
-              code == 0 and "ts 1  p1-0-2  height +26.25 kJ/mol" in out
-              and "ts 2  p1-0-1  height +52.51 kJ/mol" in out, out[-1500:])
+              code == 0 and "ts-00  p1-0-2  height +26.25 kJ/mol" in out
+              and "ts-01  p1-0-1  height +52.51 kJ/mol" in out, out[-1500:])
 
 
 SLOW_TESTS = []

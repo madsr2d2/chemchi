@@ -3,7 +3,6 @@ detection, minimax barrier + ΔE_kj, spectator & describe hints, SMILES Target
 MCS + Δformula, Motif Target partial-match + atom indices, and --sort barrier
 vs --sort target.
 """
-import json
 import os
 import sys
 import tempfile
@@ -13,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.fixtures import _route_saddle, bnoh_hpp_tree, run_chemchi, run_json
 from support.fixtures import write_candidates_doc, write_plan_doc, write_reference_doc
+from support.fixtures import grid_section, write_grid_section
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 
@@ -58,7 +58,7 @@ def _fr_explore_folder(folder, partners_spec, *, solvent="water",
             "bonds": [list(pair) for pair in bonds(atoms)],
         })
         ref_partners.append({
-            "label": label, "job": f"crest/{label}", "source": "crest",
+            "label": label, "job": f"pools/{label}", "source": "crest",
             "energy_eh": ref_energy / len(partners_spec),
         })
     cand_doc = {
@@ -88,19 +88,18 @@ def _shift(atoms, dx=8.0):
 
 
 def _set_end_energy(folder, scan, side, energy_eh):
-    irc = Path(folder) / "scans" / scan / "irc"
+    irc = Path(folder) / "grids" / scan / "irc"
     for name in (f"min{side}.xtbopt.xyz", f"end{side}.xyz"):
         path = irc / name
         if path.is_file():
             lines = path.read_text().splitlines()
             lines[1] = f"energy: {energy_eh:.6f} gnorm: 0.001"
             path.write_text("\n".join(lines) + "\n")
-    saddle_path = Path(folder) / "scans" / scan / "saddle.json"
-    if saddle_path.is_file():
-        doc = json.loads(saddle_path.read_text())
+    doc = grid_section(folder, scan, "saddle")
+    if doc is not None:
         key = "rc_energy_eh" if side == "F" else "pc_energy_eh"
         doc[key] = energy_eh
-        saddle_path.write_text(json.dumps(doc, indent=1) + "\n")
+        write_grid_section(folder, scan, saddle=doc)
 
 
 def test_frontier_open_branched_spectators_delta_e_and_hints():
@@ -137,7 +136,7 @@ def test_frontier_open_branched_spectators_delta_e_and_hints():
         # Branch ethene (stripping spectator H2O) into gen2!
         gen2 = _fr_explore_folder(
             root / "gen2",
-            [("A", ethene, 0, 1, "# chemchi draft: gen1/scans/s1/irc/minB.xtbopt")],
+            [("A", ethene, 0, 1, "# chemchi draft: gen1/grids/s1/irc/minB.xtbopt")],
             solvent="water", ref_energy=-7.000000)
 
         pot_dir = root
@@ -320,11 +319,11 @@ def test_quality_and_proximity_edge_cases():
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        record = {"job": "scans/s/full", "energy_eh": -20.0}
+        record = {"job": "grids/s/full", "energy_eh": -20.0}
         check("a saddle with no IRC or OptTS output carries no flags",
               saddle_quality(tree, record) == [] and saddle_quality(tree, {}) == [],
               f"{saddle_quality(tree, record)}")
-        irc = tree / "scans" / "s" / "irc"
+        irc = tree / "grids" / "s" / "irc"
         irc.mkdir(parents=True)
         (irc / "job.out").write_text(
             "         *                          FORWARD IRC                      *\n\n"

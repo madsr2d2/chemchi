@@ -108,24 +108,24 @@ def _ct_explore(folder: Path, partners: list[tuple[str, list, list[list[int]]]],
 
 def _ct_saddle(tree: Path, scan: str, rc: list, pc: list,
                height: float) -> None:
-    """Write a minimal verified `saddle.json` and its IRC end geometries
+    """Write a minimal verified grid record's saddle and its IRC end geometries
     without importing package internals (for black-box conformance)."""
-    irc_dir = tree / "scans" / scan / "irc"
+    irc_dir = tree / "grids" / scan / "irc"
     _ct_write_xyz(irc_dir / "minF.xtbopt.xyz", rc, "energy: -20.0 gnorm: 0.001")
     _ct_write_xyz(irc_dir / "minB.xtbopt.xyz", pc, "energy: -20.0 gnorm: 0.001")
     record = {
         "scan": scan, "kind": "grid", "answer": 1,
-        "job": f"scans/{scan}/full",
+        "job": f"grids/{scan}/full",
         "energy_eh": -20.0 + height / _CT_EH_TO_KJ,
         "imaginary": -460.0, "imaginary_modes": [-460.0],
         "height_kj": height, "verified": True, "no_irc": False,
         "reaction": {"formed": [["C", "N"]], "broken": [["C", "O"]]},
-        "ends": {"rc": f"scans/{scan}/irc/minF.xtbopt",
-                 "pc": f"scans/{scan}/irc/minB.xtbopt"},
+        "ends": {"rc": f"grids/{scan}/irc/minF.xtbopt",
+                 "pc": f"grids/{scan}/irc/minB.xtbopt"},
         "rc_energy_eh": -20.0, "pc_energy_eh": -20.0, "barrier_kj": height,
     }
-    (tree / "scans" / scan / "saddle.json").write_text(
-        json.dumps(record, indent=1) + "\n")
+    (tree / "grids" / scan / "grid.json").write_text(
+        json.dumps({"schema": 2, "saddle": record}, indent=1) + "\n")
 
 
 def _ct_build_ammonolysis_campaign(root: Path) -> Path:

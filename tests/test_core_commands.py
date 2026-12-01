@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    record_section,
     pool_record_doc,
     step_doc,
     set_doc,
@@ -2487,9 +2488,9 @@ def test_refresh_crest_all_covers_every_flexible_partner():
             else:
                 os.environ["CREST_PREPARED"] = saved
         check("both flexible partners are refreshed",
-              code == 0 and (folder / "crest" / "A.1").is_dir()
-              and (folder / "crest" / "B.1").is_dir(),
-              f"{code} {sorted(p.name for p in (folder / 'crest').iterdir())} "
+              code == 0 and (folder / "pools" / "A.1").is_dir()
+              and (folder / "pools" / "B.1").is_dir(),
+              f"{code} {sorted(p.name for p in (folder / 'pools').iterdir())} "
               f"{(out + err)[-400:]}")
         rigid_root = root / "rigid-root"
         rigid_root.mkdir()
@@ -2500,7 +2501,7 @@ def test_refresh_crest_all_covers_every_flexible_partner():
             poses=[bench_pair_at(2.0)])
         code, out, err = _crest_plan(rigid_root, rigid, "--refresh-crest", "all")
         check("a rigid partner has no search to refresh",
-              code == 0 and not (rigid / "crest").exists(),
+              code == 0 and not (rigid / "pools").exists(),
               f"{code} {(out + err)[-400:]}")
 
 
@@ -2519,10 +2520,10 @@ def test_consent_is_recorded_for_the_searches_identity():
         with _with_prepared_crest(root, root / "prepared"):
             code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
                                          crest=crest)
-        consent = json.loads((folder / "crest" / "consent.json").read_text())
+        consent = json.loads((folder / "pools" / "consent.json").read_text())
         entry = consent.get("A") or {}
         check("the search is derived and the plan finishes",
-              code == 0 and (folder / "crest" / "A" / "job.toml").is_file(),
+              code == 0 and (folder / "pools" / "A" / "job.toml").is_file(),
               f"{code} {(out + err)[-400:]}")
         check("consent holds A's identity digest and when it was accepted",
               len(entry.get("digest") or "") == 64
@@ -2532,8 +2533,8 @@ def test_consent_is_recorded_for_the_searches_identity():
 
         # A resume asks nothing new: with the consent gone and the search
         # unfinished, the plan must still continue without the flag.
-        (folder / "crest" / "consent.json").unlink()
-        _crest_job(folder, "crest/A", finished=False)
+        (folder / "pools" / "consent.json").unlink()
+        _crest_job(folder, "pools/A", finished=False)
         resume = _crest_resume_standin(root)
         import os
         calls = root / "resume-calls.log"
@@ -2566,7 +2567,7 @@ def test_a_changed_partner_asks_again():
         with _with_prepared_crest(root, root / "prepared"):
             code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
                                          crest=crest)
-        shutil.rmtree(folder / "crest" / "A")
+        shutil.rmtree(folder / "pools" / "A")
         geometry = folder / "partners" / "A" / "job.xyz"
         lines = geometry.read_text().splitlines()
         parts = lines[2].split()
@@ -2577,7 +2578,7 @@ def test_a_changed_partner_asks_again():
         text = out + err
         check("the changed partner asks again and derives nothing",
               code == 2 and "--crest-ok A" in text
-              and not (folder / "crest" / "A").exists(),
+              and not (folder / "pools" / "A").exists(),
               f"{code} {text[-400:]}")
 
 
@@ -2620,7 +2621,7 @@ def test_chunk_progress_reaches_the_person_while_the_search_runs():
             exshared.CREST_CHUNK_S = saved
         text = out + err
         progress = [line for line in err.splitlines()
-                    if line.startswith("crest/A: still running")]
+                    if line.startswith("pools/A: still running")]
         check("the plan fails on the dead search",
               code != 0 and "CREST did not finish" in text,
               f"{code} {text[-400:]}")
@@ -2645,7 +2646,7 @@ def test_a_partner_of_unknown_charge_is_a_one_line_refusal():
         check("the plan refuses in one line naming the partner",
               code == 2 and "Traceback" not in text
               and "partners/A" in text and "charge" in text
-              and not (folder / "crest" / "A").exists(),
+              and not (folder / "pools" / "A").exists(),
               f"{code} {text[-600:]}")
 
 
@@ -2710,9 +2711,9 @@ def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
                 root, folder, "--crest", str(crest),
                 "--refresh-crest", "A", "--crest-ok", "A")
         check("--refresh-crest A archives the old search and runs a fresh one",
-              code == 0 and (folder / "crest" / "A.1").is_dir()
-              and "crest/A: ran · 2 conformers" in out,
-              f"{code} {sorted(path.name for path in (folder / 'crest').iterdir())} "
+              code == 0 and (folder / "pools" / "A.1").is_dir()
+              and "pools/A: ran · 2 conformers" in out,
+              f"{code} {sorted(path.name for path in (folder / 'pools').iterdir())} "
               f"{(out + err)[-400:]}")
         for flag in ("--crest-ok", "--refresh-crest"):
             code, out, err = one_molecule_plan(
@@ -2743,12 +2744,12 @@ def test_a_supplied_pool_is_renumbered_into_the_molecules_order():
             index += count + 2
         (source / "crest_conformers.xyz").write_text(reversed_text)
         code, out, err = one_molecule_plan(root, folder, "--pool", str(source))
-        record = pool_record_doc(folder, "pool") or {}
+        record = pool_record_doc(folder, "pools/A") or {}
         wanted = [line.split()[0] for line in
                   (folder / "partners" / "A" / "job.xyz").read_text(
                   ).splitlines()[2:]]
         copied = []
-        lines = (folder / "pool" / "conformers.xyz").read_text().splitlines()
+        lines = (folder / "pools" / "A" / "conformers.xyz").read_text().splitlines()
         count = int(lines[0])
         for line in lines[2:2 + count]:
             copied.append(line.split()[0])
@@ -2778,7 +2779,7 @@ def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
               and "(C3H6)" in text and "(O1C3H8)" in text,
               f"{code} {text[-500:]}")
         check("the refused plan copies nothing in",
-              not (folder / "pool").exists()
+              not (folder / "pools" / "A" / "conformers.xyz").exists()
               and not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
         empty = _finished_supplied_search(root, folder, conformers=1)
@@ -2826,7 +2827,8 @@ def test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search():
                   code == 2 and f"{flag} B" in text
                   and "supplied pool" in text, f"{code} {text[-500:]}")
         check("the refusals write no pool and no plan",
-              not (folder / "pool").exists()
+              not (folder / "pools" / "A" / "conformers.xyz").exists()
+              and not (folder / "pools" / "B" / "conformers.xyz").exists()
               and not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
 
@@ -2852,7 +2854,7 @@ def test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair():
               and "(O1C7H8)" in text and "(O1C3H8)" in text,
               f"{code} {text[-600:]}")
         check("the refused plan copies nothing and writes no plan",
-              not (folder / "pool").exists()
+              not (folder / "pools" / "A" / "conformers.xyz").exists()
               and not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
 
@@ -2873,7 +2875,7 @@ def test_ts_pool_replans_and_checks_the_pool_before_any_scan():
         check("pot ts --pool reads the pool in its plan and refuses this one "
               "before any scan",
               code == 2 and "the search is of another molecule" in text
-              and not (folder / "scans").exists(),
+              and not (folder / "grids").exists(),
               f"exit {code} {text}")
         code2, out2, err2 = pot_step_route(root, folder, "--status",
                                           "--pool", f"B={source}")
@@ -3022,7 +3024,7 @@ def test_a_crash_in_one_guess_ends_only_it():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, crashing)
         guesses = sorted(path.parent.name for path in
-                          (folder / "scans").glob("*/full"))
+                          (folder / "grids").glob("*/full"))
         check("the crashed scan ends only its guess",
               code == 0 and guesses == sorted(names[1:]),
               f"exit {code} guesses {guesses} {(out + err)[-300:]}")
@@ -3283,7 +3285,7 @@ def test_a_failed_irc_retries_on_the_next_ts():
         modes = {exshared.scan_folder_name(scan): "last" for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
-        irc = prepared / "scans" / name / "irc"
+        irc = prepared / "grids" / name / "irc"
         for path in irc.iterdir():
             path.unlink()
         (irc / "job.inp").write_text("! XTB IRC\n")
@@ -3292,7 +3294,7 @@ def test_a_failed_irc_retries_on_the_next_ts():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         check("the first call leaves no saddle and a failed IRC",
-              code == 0 and not (folder / "scans" / name / "saddle.json").is_file()
+              code == 0 and record_section(folder / "grids" / name, "saddle") is None
               and "irc" in (out + err),
               f"{code} {(out + err)[-400:]}")
         bench_irc10(irc.parent, irc.name,
@@ -3305,12 +3307,12 @@ def test_a_failed_irc_retries_on_the_next_ts():
         fresh = calls[len(before):]
         started = {line.split("|")[1] for line in fresh if "|" in line}
         check("the next --ts retries the IRC and keeps its saddle",
-              code == 0 and (folder / "scans" / name / "saddle.json").is_file()
-              and (folder / "scans" / name / "irc" / "job.out.1").is_file(),
+              code == 0 and record_section(folder / "grids" / name, "saddle") is not None
+              and (folder / "grids" / name / "irc" / "job.out.1").is_file(),
               f"{code} {fresh} {(out + err)[-400:]}")
         check("only the IRC starts again",
               len(started) == 1
-              and next(iter(started)).endswith(f"scans/{name}/irc"),
+              and next(iter(started)).endswith(f"grids/{name}/irc"),
               f"{started}")
 
 
@@ -3341,7 +3343,7 @@ def test_a_mapped_reaction_runs_two_starts():
             per_answer = {}
             for entry in plan["aligned"]:
                 per_answer.setdefault(entry["answer"], []).append(entry["name"])
-            folders = sorted(path.name for path in (root / "scans").iterdir())
+            folders = sorted(path.name for path in (root / "grids").iterdir())
             check(f"a {name} reaction stores two starts",
                   document["starts"] == 2, f"{document.get('starts')}")
             check(f"the {name} plan builds at most two starts per Candidate",

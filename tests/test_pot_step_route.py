@@ -13,6 +13,8 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    record_section,
+    write_grid_section,
     pool_record_doc,
     BENCH_IRC_OUT,
     BENCH_MAPPED_ETHANE_354,
@@ -370,7 +372,7 @@ def _proton_route_prepare(root, folder, plan, modes):
     reactant, product = _proton_irc_ends()
     for grid in plan["grids"]:
         name = exshared.scan_folder_name(grid)
-        irc = prepared / "scans" / name / "irc"
+        irc = prepared / "grids" / name / "irc"
         irc.mkdir(parents=True, exist_ok=True)
         (irc / "job.out").write_text(BENCH_IRC_OUT)
         (irc / "job_IRC_F_trj.xyz").write_text(
@@ -503,7 +505,7 @@ def _grid_with_guess(folder, scan, guess=(0, 0), above=False):
     import json
 
     _finish_scan(folder, scan)
-    path = folder / "scans" / exshared.scan_folder_name(scan) / "grid.json"
+    path = folder / "grids" / exshared.scan_folder_name(scan) / "grid.json"
     document = json.loads(path.read_text())
     document["guess"] = list(guess)
     document["guess_energy"] = -20.0
@@ -3224,7 +3226,7 @@ def test_the_route_finds_the_c9_hydration_saddle():
 
 
 def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
-    print("\n#331: a flexible one-molecule folder plans from crest/A with no "
+    print("\n#331: a flexible one-molecule folder plans from pools/A with no "
           "dock/ or conf/, and its stand-in route reaches hit")
     import tempfile
     from pathlib import Path
@@ -3238,13 +3240,13 @@ def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
             root, folder, "--crest", str(standins["crest"]))
         plan = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
-        check("the plan exits 0, reuses crest/A and writes its pool key",
-              code == 0 and "crest/A: reused" in out
+        check("the plan exits 0, reuses pools/A and writes its pool key",
+              code == 0 and "pools/A: reused" in out
               and plan.get("pool") == {"source": "crest/A"},
               f"{code} {out!r} {(err or '')[-500:]}")
-        check("it writes neither dock/ nor conf/",
+        check("it writes neither dock/ nor an ETKDG ensemble",
               not (folder / "dock").exists()
-              and not (folder / "conf").exists(),
+              and not (folder / "pools" / "A" / "1").exists(),
               f"{sorted(path.name for path in folder.iterdir())}")
         prepared, name = _one_molecule_route_prepared(root, folder, plan)
         code, out, err = _one_molecule_ts(
@@ -3264,7 +3266,7 @@ def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
 def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
     print("\n#331: a flexible one-molecule plan stops without --crest-ok A, "
           "then runs the search, prints its pool line and writes the one-entry "
-          "reference at crest/A's lowest")
+          "reference at pools/A's lowest")
     import tempfile
     from pathlib import Path
 
@@ -3276,11 +3278,11 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
             root, folder, "--crest", str(standins["crest"]))
         text = out + err
         check("the first plan stops with #382's consent refusal",
-              code == 2 and "crest/A (" in text and "needs consent" in text
+              code == 2 and "pools/A (" in text and "needs consent" in text
               and "--crest-ok A" in text,
               f"{code} {text[-500:]}")
         check("the refused plan starts and writes nothing",
-              not (folder / "crest").exists()
+              not (folder / "pools").exists()
               and not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
         _prepare_crest(root, "A", conformers=2)
@@ -3291,10 +3293,10 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
         plan = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
         check("with consent the search runs and the plan says what it found",
-              code == 0 and "crest/A: ran · 2 conformers" in out
+              code == 0 and "pools/A: ran · 2 conformers" in out
               and plan.get("pool") == {"source": "crest/A"},
               f"{code} {out!r} {(err or '')[-500:]}")
-        raw = (folder / "crest" / "A" /
+        raw = (folder / "pools" / "A" /
                "crest_conformers.xyz").read_text().splitlines()
         energies, index = [], 0
         while index < len(raw):
@@ -3304,22 +3306,22 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
         lowest = min(energies)
         reference = (reference_doc(folder)
                      if (reference_doc(folder) is not None) else {})
-        check("the reference holds one entry at crest/A's lowest energy",
+        check("the reference holds one entry at pools/A's lowest energy",
               [{key: value for key, value in entry.items() if key != "identity"}
                for entry in reference.get("partners") or []] == [{
-                  "label": "A", "job": "crest/A", "source": "crest",
+                  "label": "A", "job": "pools/A", "source": "crest",
                   "energy_eh": lowest}]
               and reference.get("energy_eh") == lowest,
               f"{reference}")
         code2, text, err2 = pot_step_route(root, folder, "--status")
         check("--status prints the search's own line",
-              code2 == 0 and "crest/A: ran · 2 conformers" in text,
+              code2 == 0 and "pools/A: ran · 2 conformers" in text,
               f"{code2} {text!r} {(err2 or '')[:200]}")
         # A second plan reuses the search and its line says so.
         code3, out3, err3 = one_molecule_plan(
             root, folder, "--crest", str(crest))
-        check("a second plan reuses crest/A and prints the reuse line",
-              code3 == 0 and "crest/A: reused · 2 conformers" in out3,
+        check("a second plan reuses pools/A and prints the reuse line",
+              code3 == 0 and "pools/A: reused · 2 conformers" in out3,
               f"{code3} {out3!r} {(err3 or '')[-400:]}")
 
 
@@ -3337,7 +3339,7 @@ def test_a_supplied_pool_names_the_runtype_its_toml_states():
             'input = "job.xyz"', 'input = "start.xyz"')
         (source / "job.toml").write_text(toml)
         code, out, err = one_molecule_plan(root, folder, "--pool", str(source))
-        record = pool_record_doc(folder, "pool") or {}
+        record = pool_record_doc(folder, "pools/A") or {}
         text = out + err
         check("the line still names nci-mtd, from the folder's own job.toml",
               code == 0 and "(nci-mtd, not this plan's search)" in text,
@@ -3351,7 +3353,6 @@ def test_a_supplied_pool_names_the_runtype_its_toml_states():
 def test_the_route_runs_a_saddle_end_to_end():
     print("\n#358: --ts on a planned folder runs a scan, the full OptTS, "
           "the gate, one IRC and both ends, and --status holds the saddle")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3373,8 +3374,8 @@ def test_the_route_runs_a_saddle_end_to_end():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        tree = folder / "scans" / name
-        record = json.loads((tree / "saddle.json").read_text())
+        tree = folder / "grids" / name
+        record = record_section(tree, "saddle")
         check("the route exits 0 and writes one saddle",
               code == 0 and record["scan"] == name
               and record["verified"] is True,
@@ -3429,9 +3430,9 @@ def test_a_shared_grid_answers_to_the_lower_rank():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         name = exshared.scan_folder_name(shared)
-        answer = json.loads((folder / "scans" / name / "answer.json").read_text())
+        answer = record_section(folder / "grids" / name, "answer")
         check("the shared grid's full OptTS ran once",
-              code == 0 and (folder / "scans" / name / "full" / "job.out").is_file(),
+              code == 0 and (folder / "grids" / name / "full" / "job.out").is_file(),
               f"{code} {(out + err)[:300]}")
         check("the scan's recorded answer stays the lower rank",
               answer["answer"] == 1 and answer["atoms"] == [0, 5], f"{answer}")
@@ -3458,15 +3459,15 @@ def test_the_full_stage_starts_from_the_grids_top_frame():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        guess = _push_atoms(folder / "scans" / name / "full" / "guess.xyz")
-        grid = json.loads((folder / "scans" / name / "grid.json").read_text())
+        guess = _push_atoms(folder / "grids" / name / "full" / "guess.xyz")
+        grid = json.loads((folder / "grids" / name / "grid.json").read_text())
         profile = exroute.read_scan_profile(
-            folder / "scans" / name / "xtbscan.log")
+            folder / "grids" / name / "xtbscan.log")
         top = profile[grid["guess"][1]][1]
         check("the full stage ran from the grid's top frame",
-              code == 0 and not (folder / "scans" / name / "ts-active").exists()
+              code == 0 and not (folder / "grids" / name / "ts-active").exists()
               and "TS_Active_Atoms" not in
-              (folder / "scans" / name / "full" / "job.inp").read_text()
+              (folder / "grids" / name / "full" / "job.inp").read_text()
               and all(abs(one[axis] - float(two[axis])) < 1e-6
                       for one, two in zip(guess, top)
                       for axis in (1, 2, 3)),
@@ -3501,7 +3502,7 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        ircs = [name for name in names if (folder / "scans" / name / "irc").is_dir()]
+        ircs = [name for name in names if (folder / "grids" / name / "irc").is_dir()]
         saddles = exrecords.read_saddles(folder)
         check("three guesses within the rule's distance are two saddles",
               code == 0 and len(saddles) == 2
@@ -3530,7 +3531,7 @@ def test_a_refused_job_ends_only_its_guess():
         prepared = _route_prepare(root, folder, plan, modes)
         # The first guess's full input is already there and unreadable: `run`
         # refuses it and no other guess may stop.
-        bad = folder / "scans" / names[0] / "full"
+        bad = folder / "grids" / names[0] / "full"
         bad.mkdir(parents=True, exist_ok=True)
         (bad / "job.inp").write_text("! XTB OptTS Freq\n")
         with _route_env(root, folder, prepared, modes):
@@ -3539,7 +3540,7 @@ def test_a_refused_job_ends_only_its_guess():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        other = folder / "scans" / names[1] / "full" / "job.out"
+        other = folder / "grids" / names[1] / "full" / "job.out"
         check("the refused guess is named and the other guess finished",
               code == 0 and "refused" in (out + err)
               and other.is_file() and other.read_text().strip(),
@@ -3623,7 +3624,7 @@ sys.exit(0)
             events = [json.loads(line) for line in
                       (root / "overlap.jsonl").read_text().splitlines()]
             starts = [event for event in events if event["event"] == "start"]
-            samples = [(folder / "scans" / name / "full" / "job.inp").read_text()
+            samples = [(folder / "grids" / name / "full" / "job.inp").read_text()
                        for name in names]
             log = root / "overlap.jsonl"
             check("the 8-core run never holds more than eight threads, and runs "
@@ -3660,7 +3661,7 @@ sys.exit(0)
                                          "--xtb", str(xtb2),
                                          "--crest", str(standins2["crest"]),
                                          "--cores", "1")
-        sample2 = (folder2 / "scans" / name2 / "full" / "job.inp").read_text()
+        sample2 = (folder2 / "grids" / name2 / "full" / "job.inp").read_text()
         events2 = [json.loads(line) for line in
                    (root / "one" / "overlap.jsonl").read_text().splitlines()]
         starts2 = [event for event in events2 if event["event"] == "start"]
@@ -3696,9 +3697,9 @@ def test_a_charged_pair_carries_its_charge_through_the_route():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        scan = (folder / "scans" / name / "job.xtb").read_text()
-        stage = (folder / "scans" / name / "full" / "job.inp").read_text()
-        irc = (folder / "scans" / name / "irc" / "job.inp").read_text()
+        scan = (folder / "grids" / name / "job.xtb").read_text()
+        stage = (folder / "grids" / name / "full" / "job.inp").read_text()
+        irc = (folder / "grids" / name / "irc" / "job.inp").read_text()
         end = next((line for line in calls.read_text().splitlines()
                     if line.startswith("endF.xyz")), "")
         check("the scan carries --chrg -1 --uhf 1",
@@ -3772,7 +3773,7 @@ def test_explore_reference_not_ready_says_why():
         except _ReferenceNotReady as exc:
             message = str(exc)
         check("an unfinished CREST job says which job is not there",
-              message is not None and "crest/A" in message,
+              message is not None and "pools/A" in message,
               f"{message}")
         check("no reference.json is written",
               not (reference_doc(folder) is not None),
@@ -3798,7 +3799,7 @@ def test_the_orca_inputs_are_the_measured_ones():
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        base = folder / "scans" / name
+        base = folder / "grids" / name
         expected_full = (
             "! XTB OptTS Freq\n"
             "%geom\n"
@@ -3849,14 +3850,12 @@ def test_no_irc_then_ts_runs_the_irc():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb,
                                        "--no-irc")
-            first = json.loads((folder / "scans" / name /
-                                "saddle.json").read_text())
+            first = record_section(folder / "grids" / name, "saddle")
             code2, out2, err2 = _route_ts(root, folder, standins, xtb)
-        second = json.loads((folder / "scans" / name /
-                             "saddle.json").read_text())
+        second = record_section(folder / "grids" / name, "saddle")
         check("after --no-irc, a plain --ts runs the IRC",
               code == 0 and code2 == 0
-              and (folder / "scans" / name / "irc" / "job.out").is_file()
+              and (folder / "grids" / name / "irc" / "job.out").is_file()
               and first["verified"] is False and second["verified"] is True,
               f"{code} {code2} {first['verified']} {second['verified']}")
 
@@ -3879,12 +3878,10 @@ def test_ts_then_no_irc_keeps_the_verified_saddle():
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-            first = json.loads((folder / "scans" / name /
-                                "saddle.json").read_text())
+            first = record_section(folder / "grids" / name, "saddle")
             code2, out2, err2 = _route_ts(root, folder, standins, xtb,
                                           "--no-irc")
-        second = json.loads((folder / "scans" / name /
-                             "saddle.json").read_text())
+        second = record_section(folder / "grids" / name, "saddle")
         check("a later --no-irc leaves a verified saddle verified",
               code == 0 and code2 == 0 and first["verified"] is True
               and second["verified"] is True,
@@ -3911,10 +3908,9 @@ def test_a_saddle_with_two_imaginary_modes_is_not_verified():
                                   full={name: (-75.0, (-326.4, -5.6))})
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        path = folder / "scans" / name / "saddle.json"
-        record = json.loads(path.read_text()) if path.is_file() else {}
+        record = record_section(folder / "grids" / name, "saddle") or {}
         check("the IRC ran and the saddle names both modes",
-              code == 0 and (folder / "scans" / name / "irc" / "job.out").is_file()
+              code == 0 and (folder / "grids" / name / "irc" / "job.out").is_file()
               and record.get("imaginary_modes") == [-326.4, -5.6],
               f"{code} {record} {(out + err)[-400:]}")
         check("the saddle is not verified", record.get("verified") is False,
@@ -3959,7 +3955,7 @@ def test_a_retry_that_stalls_again_is_not_retried_twice():
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         for part in ("irc-first", "irc"):
-            job = bench_irc10(prepared, f"scans/{name}/{part}", (1.80,) * 7)
+            job = bench_irc10(prepared, f"grids/{name}/{part}", (1.80,) * 7)
             (job / "job.out").write_text(_stalled_irc_output())
 
         def irc_runs():
@@ -3971,12 +3967,11 @@ def test_a_retry_that_stalls_again_is_not_retried_twice():
             code, out, err = _route_ts(root, folder, standins, xtb)
             first = irc_runs()
             code2, out2, err2 = _route_ts(root, folder, standins, xtb)
-        scan = folder / "scans" / name
+        scan = folder / "grids" / name
         check("the IRC runs twice, and a second --ts starts no third",
               code == 0 and code2 == 0 and len(first) == 2
               and irc_runs() == first, f"{code} {code2} {irc_runs()}")
-        path = scan / "saddle.json"
-        record = json.loads(path.read_text()) if path.is_file() else {}
+        record = record_section(scan, "saddle") or {}
         check("the verdict is the stalled retry's: no change",
               (record.get("reaction") or {}) == {"formed": [], "broken": []},
               f"{record}")
@@ -4003,7 +3998,7 @@ def test_an_irc_at_its_step_cap_far_below_the_ts_is_not_retried():
                  for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
-        out_path = prepared / "scans" / name / "irc" / "job.out"
+        out_path = prepared / "grids" / name / "irc" / "job.out"
         text = out_path.read_text()
         marker = "         *                          BACKWARD IRC"
         out_path.write_text(text.replace(marker, (
@@ -4012,12 +4007,11 @@ def test_an_irc_at_its_step_cap_far_below_the_ts_is_not_retried():
             + marker), 1))
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        scan = folder / "scans" / name
+        scan = folder / "grids" / name
         calls = (root / "orca-calls.log").read_text().splitlines()
         irc_runs = [line for line in calls if line.split("|")[1:2]
                     and line.split("|")[1].endswith(f"{name}/irc")]
-        path = scan / "saddle.json"
-        record = json.loads(path.read_text()) if path.is_file() else {}
+        record = record_section(scan, "saddle") or {}
         check("the IRC runs once and nothing steps aside",
               code == 0 and len(irc_runs) == 1 and not (scan / "irc-short").exists()
               and "MAXIMUM NUMBER" in (scan / "irc" / "job.out").read_text(),
@@ -4046,11 +4040,11 @@ def test_a_short_irc_is_retried_once_with_tight_thresholds():
         # The first IRC: both paths stay at the TS geometry and within a
         # fraction of a kJ/mol of the full OptTS's energy (-74.998 Eh), the
         # forward one at MaxIter. Its ends alone would show no change.
-        first = bench_irc10(prepared, f"scans/{name}/irc-first", (1.80,) * 7)
+        first = bench_irc10(prepared, f"grids/{name}/irc-first", (1.80,) * 7)
         (first / "job.out").write_text(_stalled_irc_output())
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        scan = folder / "scans" / name
+        scan = folder / "grids" / name
         calls = (root / "orca-calls.log").read_text().splitlines()
         irc_runs = [line for line in calls
                     if line.split("|")[1:2] and line.split("|")[1].endswith(f"{name}/irc")]
@@ -4065,8 +4059,7 @@ def test_a_short_irc_is_retried_once_with_tight_thresholds():
         check("the retry runs 500 cycles with the tight gradient thresholds",
               "MaxIter 500" in lines and "TolMaxG 1e-4" in lines
               and "TolRMSG 3e-5" in lines, retry)
-        path = scan / "saddle.json"
-        record = json.loads(path.read_text()) if path.is_file() else {}
+        record = record_section(scan, "saddle") or {}
         check("the verdict is the retry's: verified, breaking the C-C bond",
               record.get("verified") is True
               and (record.get("reaction") or {}).get("broken") == [["C", "C"]],
@@ -4104,7 +4097,7 @@ def test_only_a_first_step_prints_a_partners_height():
             return any(line.startswith(start) for line in lines)
 
         check("the First step keeps its height and barrier",
-              shown("ts 1  p1-0-5  height +40.00 kJ/mol  barrier +30.00 kJ/mol"),
+              shown("ts-00  p1-0-5  height +40.00 kJ/mol  barrier +30.00 kJ/mol"),
               f"{code} {out[-800:]} {err[-200:]}")
         check("the Later step prints its mark and barrier, no height",
               shown("p2-0-5: Later step  barrier +30.00 kJ/mol  c1"), out[-800:])
@@ -4134,14 +4127,14 @@ def test_an_irc_end_far_below_partners_is_not_a_first_step():
                            bench_pair_atoms(1.40), energy=-75.035,
                            height=39.4, barrier=52.5)
         r1["rc_energy_eh"] = -75.055
-        (folder / "scans" / "p1-0-5" / "saddle.json").write_text(json.dumps(r1))
+        write_grid_section(folder, "p1-0-5", **{"saddle": r1})
         # p2-0-5: RC matches partners' graph but sits at -75.20 Eh (-393.8 kJ/mol
         # below reference) -> NOT a first step, no height, Not connected.
         r2 = _route_saddle(folder, "p2-0-5", bench_pair_atoms(2.10),
                            _hh_pair_atoms(), energy=-75.030,
                            height=52.5, barrier=446.3)
         r2["rc_energy_eh"] = -75.20
-        (folder / "scans" / "p2-0-5" / "saddle.json").write_text(json.dumps(r2))
+        write_grid_section(folder, "p2-0-5", **{"saddle": r2})
         saddles = exrecords.read_saddles(folder)
         by_scan = {s.scan: s for s in saddles}
         m1 = exstatus.route_marks(folder, document, by_scan["p1-0-5"])
@@ -4158,7 +4151,7 @@ def test_an_irc_end_far_below_partners_is_not_a_first_step():
         lines = out.splitlines()
         check("pot status prints the good first step's height and the bogus "
               "end's barrier with no height",
-              any(line.startswith("ts 1  p1-0-5  height +39.40 kJ/mol")
+              any(line.startswith("ts-00  p1-0-5  height +39.40 kJ/mol")
                   for line in lines)
               and any(line.startswith("p2-0-5: Not connected  barrier "
                                       "+446.30 kJ/mol") for line in lines),
@@ -4283,7 +4276,7 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
         saddles = exrecords.read_saddles(folder)
         check("the second guess of one saddle gets no second IRC",
               t_code == 0 and code == 0 and t2_code == 0
-              and not (folder / "scans" / other / "irc").exists(),
+              and not (folder / "grids" / other / "irc").exists(),
               f"{[s.scan for s in saddles]} {(t_out + t_err + t2_out + t2_err)[-300:]}")
         check("the table counts one saddle", len(saddles) == 1,
               f"{len(saddles)} saddles")
@@ -4324,14 +4317,14 @@ def test_a_merged_ts_stays_readable_in_pot_status():
         check("the guesses wrote one saddle", code == 0 and len(saddles) == 1,
               f"{code} {[s.scan for s in saddles]} {(out + err)[-400:]}")
         check("pot status names both TS jobs",
-              kept is not None and f"scans/{kept}/full" in text
-              and folded is not None and f"scans/{folded}/full" in text,
+              kept is not None and f"grids/{kept}/full" in text
+              and folded is not None and f"grids/{folded}/full" in text,
               f"kept {kept} folded {folded} {text[:400]}")
         line = next((line for line in text.splitlines()
                      if "merged into" in line and folded is not None
-                     and f"scans/{folded}/full" in line), "")
+                     and f"grids/{folded}/full" in line), "")
         check("a line names the folded job and every one of its modes",
-              folded is not None and f"scans/{kept}/full" in line
+              folded is not None and f"grids/{kept}/full" in line
               and "-460.00" in line and "-20.00" in line,
               line or text[-600:])
 
@@ -4373,14 +4366,14 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
               f"{(out + err)[-400:]}")
         check("each folded pass is named on exactly one line",
               len(lines) == 2
-              and all(sum(f"scans/{name}/full" in line for line in lines) == 1
+              and all(sum(f"grids/{name}/full" in line for line in lines) == 1
                       for name in folded),
               f"{lines}")
         between = ordered[1] if len(ordered) > 1 else None
         check("the pass between two kept saddles names the lower one",
               between is not None and any(
-                  f"scans/{between}/full" in line
-                  and f"scans/{ordered[0]}/full" in line for line in lines),
+                  f"grids/{between}/full" in line
+                  and f"grids/{ordered[0]}/full" in line for line in lines),
               f"{between} {ordered[:2]} {lines}")
 
 
@@ -4433,8 +4426,8 @@ def test_the_funnel_reads_the_route():
         for scan in plan["grids"]:
             _grid_with_guess(folder, scan)
         for name in names:
-            (folder / "scans" / name / "full").mkdir(parents=True, exist_ok=True)
-        (folder / "scans" / names[0] / "pass.json").write_text("{}\n")
+            (folder / "grids" / name / "full").mkdir(parents=True, exist_ok=True)
+        write_grid_section(folder, names[0], **{"pass": {}})
         document = candidates_doc(folder)
         _route_saddle(folder, names[0], bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
@@ -4445,7 +4438,7 @@ def test_the_funnel_reads_the_route():
               "grids 2, guesses 2, under the ceiling 2, gate passed 1, "
               "saddles 2, verified 1",
               funnel == {"candidates": 2, "coordinates": 1, "grids": 2,
-                         "under_ceiling": 2, "aligned": 2, "scans": 2,
+                         "under_ceiling": 2, "aligned": 2,
                          "guesses": 2, "gate_passed": 1, "saddles": 2,
                          "verified": 1},
               f"{funnel}")
@@ -4535,16 +4528,14 @@ def test_status_is_quick_on_a_large_route():
         write_plan_doc(folder, _route_plan())
         for index in range(200):
             scan = f"p1-{index}-{index + 1}"
-            path = folder / "scans" / scan / "saddle.json"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({
+            write_grid_section(folder, scan, saddle={
                 "scan": scan, "kind": "grid", "answer": 1,
-                "job": f"scans/{scan}/full", "energy_eh": -75.0 + index * 1e-4,
+                "job": f"grids/{scan}/full", "energy_eh": -75.0 + index * 1e-4,
                 "imaginary": -400.0 - index, "imaginary_modes": [-400.0],
                 "height_kj": 40.0, "verified": True, "no_irc": False,
                 "reaction": {"formed": [], "broken": []},
                 "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
-                "barrier_kj": None}))
+                "barrier_kj": None})
         started = []
         real = chain.subprocess.Popen
 
@@ -4585,7 +4576,7 @@ def test_status_returns_each_of_many_grids_under_its_own_candidate():
         for rank in range(1, 21):
             for number in range(rank):
                 start = f"s{rank:02d}-a{number + 1}b1-{rank * 100 + number:08x}"
-                directory = folder / "aligned" / start
+                directory = folder / "starts" / start
                 directory.mkdir(parents=True)
                 (directory / "start.json").write_text(json.dumps({
                     "schema": 1, "name": start}))
@@ -4631,8 +4622,8 @@ def test_status_returns_each_of_many_grids_under_its_own_candidate():
         rows = {row["rank"]: row for row in (status or {}).get("candidates") or []}
         check("each Candidate's row counts exactly its own grids",
               code == 0 and len(rows) == 20
-              and all(rows[rank]["scans"] == rank for rank in rows),
-              f"{code} {[(r, rows[r]['scans']) for r in sorted(rows)]} "
+              and all(rows[rank]["grids"] == rank for rank in rows),
+              f"{code} {[(r, rows[r]['grids']) for r in sorted(rows)]} "
               f"{err[-200:]}")
         check("status counts 210 starts and 210 grids",
               (status or {}).get("plan", {}).get("aligned") == 210
@@ -4676,7 +4667,7 @@ def test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate():
               f"{code} {sorted({e['answer'] for e in narrowed['aligned']})} "
               f"{(out + err)[-300:]}")
         check("the gone Candidate's start folders remain on disk",
-              all((folder / "aligned" / name).is_dir() for name in old_names),
+              all((folder / "starts" / name).is_dir() for name in old_names),
               f"{sorted(old_names)[:3]}")
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -4690,7 +4681,7 @@ def test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate():
                  for grid in narrowed["grids"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        ran = {path.name for path in (folder / "scans").iterdir()}
+        ran = {path.name for path in (folder / "grids").iterdir()}
         check("--ts runs only the kept Candidate's grids",
               code == 0 and ran == set(modes), f"{code} {sorted(ran)[:4]} "
               f"{(out + err)[-200:]}")
@@ -4712,7 +4703,7 @@ def test_status_starts_no_process_with_crest_searches():
         # can report these values, and the plan's stored record cannot (#314).
         wanted = {}
         for name, conformers, lowest in (("A", 11, -13.25), ("B", 5, -14.5)):
-            path = folder / "crest" / name / "job.out"
+            path = folder / "pools" / name / "job.out"
             text = path.read_text().replace("-12.51000", f"{lowest:.5f}")
             text = re.sub(r"(number of unique conformers for further calc\s+)\d+",
                           rf"\g<1>{conformers}", text)
@@ -4788,7 +4779,7 @@ def test_a_finished_full_optts_with_a_gate_failure_reads_gate_failed():
         name = exshared.scan_folder_name(plan["grids"][0])
         for item in plan["grids"]:
             _finish_scan(folder, item)
-        full = folder / "scans" / name / "full"
+        full = folder / "grids" / name / "full"
         full.mkdir(parents=True)
         (full / "job.out").write_text("****ORCA TERMINATED NORMALLY****\n")
         document = candidates_doc(folder)
@@ -4812,7 +4803,7 @@ def test_a_running_optts_is_not_job_failed():
         name = exshared.scan_folder_name(plan["grids"][0])
         for item in plan["grids"]:
             _finish_scan(folder, item)
-        active = folder / "scans" / name / "full"
+        active = folder / "grids" / name / "full"
         active.mkdir(parents=True)
         (active / "job.out").write_text("GEOMETRY OPTIMIZATION CYCLE 3\n")
         from chemchi.core import runner
@@ -4844,11 +4835,9 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         other = json.loads(json.dumps(document["candidates"][0]))
         other["changes"] = [{"bond": [0, 1], "kind": "forming"}]
         document["candidates"] = [other]
-        tree = folder / "scans" / name
-        tree.mkdir(parents=True, exist_ok=True)
-        (tree / "answer.json").write_text(json.dumps(
-            {"answer": 1, "atoms": scan["atoms"], "changes": scan["changes"],
-             "set": recorded_set}))
+        write_grid_section(folder, name, answer={
+            "answer": 1, "atoms": scan["atoms"], "changes": scan["changes"],
+            "set": recorded_set})
         rank = exrecords.scan_answer_rank(document, scan,
                                                   exrecords.read_answers(folder))
         check("a saddle whose set has gone answers to no Candidate",
@@ -4856,7 +4845,7 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         record = _route_saddle(folder, name, bench_pair_atoms(2.10),
                                bench_pair_atoms(1.40))
         record["kind"] = "grid"
-        (tree / "saddle.json").write_text(json.dumps(record, indent=1) + "\n")
+        write_grid_section(folder, name, saddle=record)
         write_candidates_doc(folder, document)
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -4900,11 +4889,11 @@ def test_a_killed_optts_reads_job_failed():
         for scan in plan["grids"]:
             name = exshared.scan_folder_name(scan)
             _finish_scan(folder, scan)
-            (folder / "scans" / name / "full").mkdir(exist_ok=True)
-            (folder / "scans" / name / "full" / "job.out").write_text(
+            (folder / "grids" / name / "full").mkdir(exist_ok=True)
+            (folder / "grids" / name / "full" / "job.out").write_text(
                 "                                 * O   R   C   A *\n"
                 "GEOMETRY OPTIMIZATION CYCLE   3\n")
-            os.utime(folder / "scans" / name / "full" / "job.out",
+            os.utime(folder / "grids" / name / "full" / "job.out",
                      (1, 1))
         document = candidates_doc(folder)
         row = exstatus.read_status(folder, document)["candidates"][0]
@@ -4990,8 +4979,8 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
         for scan in plan["grids"]:
             name = exshared.scan_folder_name(scan)
             _finish_scan(folder, scan)
-            (folder / "scans" / name / "full").mkdir(exist_ok=True)
-            (folder / "scans" / name / "full" / "job.inp").write_text(
+            (folder / "grids" / name / "full").mkdir(exist_ok=True)
+            (folder / "grids" / name / "full" / "job.inp").write_text(
                 "! OptTS\n")
         document = candidates_doc(folder)
         exruntime.write_route_pid(folder)
@@ -5024,7 +5013,7 @@ def test_lowering_starts_keeps_a_found_ts():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         check("the third start's saddle is found",
-              code == 0 and (folder / "scans" / third / "saddle.json").is_file(),
+              code == 0 and record_section(folder / "grids" / third, "saddle") is not None,
               f"{code} {(out + err)[-300:]}")
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_plan_run(root, folder, standins, xtb,

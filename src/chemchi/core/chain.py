@@ -255,7 +255,7 @@ class DeriveCrest(Step):
 
     @property
     def draft(self) -> str:
-        return f"crest/{self.name}"
+        return f"pools/{self.name}"
 
     def words(self) -> list:
         return ["derive", self.job, "--crest", crestsearch.RUNTYPE,

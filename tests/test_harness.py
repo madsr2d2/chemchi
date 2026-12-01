@@ -3633,7 +3633,8 @@ def test_the_benchmark_arm_finds_a_reference_through_the_route():
         lines = [json.loads(line) for line in outcomes.read_text().splitlines()
                  if line.strip() and '"entry"' in line]
         by_id = {line["entry"]: line for line in lines}
-        saddles = list(tree.glob("scans/*/saddle.json"))
+        saddles = [path for path in tree.glob("grids/*/grid.json")
+                   if json.loads(path.read_text()).get("saddle")]
         check("the route planned, scanned and wrote its saddle, and no view",
               (plan_doc(tree) is not None) and saddles
               and not (tree / "reactions.md").exists(),
@@ -4810,7 +4811,7 @@ def test_the_benchmark_cleans_up_after_sigterm():
         peaks = run_json.loads((base / "scan-peaks.json").read_text())
         sleeping = next(name for name, mode in peaks.items() if mode == "interior")
         driven = sleeping.removeprefix("drivers:")
-        env["CHEMCHI_TEST_SLEEP_IN"] = f"scans/@drivers-{driven}/full"
+        env["CHEMCHI_TEST_SLEEP_IN"] = f"grids/@drivers-{driven}/full"
         env["TMPDIR"] = str(scratch)
         process = subprocess.Popen(
             [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
@@ -4824,8 +4825,8 @@ def test_the_benchmark_cleans_up_after_sigterm():
         waited = False
         while time.time() < deadline and not waited:
             real = _bench_grid_driving(tree, driven)
-            if real and (tree / "scans" / real / "full" / "job.inp").is_file():
-                waited = any(f" wait scans/{real}/full " in line
+            if real and (tree / "grids" / real / "full" / "job.inp").is_file():
+                waited = any(f" wait grids/{real}/full " in line
                              for _pid, line in _bench_processes_naming(scratch))
             if not waited:
                 time.sleep(0.2)
@@ -5060,7 +5061,7 @@ def _unattended_stream(*, ts=True, closing="", ask=None):
 
 _CLOSING = ("consent: supplied region, solvent; defaults bounds, starts, ceiling; "
             "unknown none; conformer search accepted for none. "
-            "One saddle verified, scans/p10-2-6/full.")
+            "One saddle verified, grids/p10-2-6/full.")
 
 
 def _unattended_trees(root, runner, env):
@@ -5094,10 +5095,10 @@ def _unattended_trees(root, runner, env):
         (folder / "step.json").write_text(run_json.dumps(
             {"schema": 1, "consent": consent,
              "plan": {"grids": []} if plan else None}))
-        saddle = folder / "scans" / "p1-0-5" / "saddle.json"
-        saddle.parent.mkdir(parents=True)
-        saddle.write_text(run_json.dumps({"scan": "p1-0-5",
-                                          "verified": bool(verified)}))
+        grid = folder / "grids" / "p1-0-5" / "grid.json"
+        grid.parent.mkdir(parents=True)
+        grid.write_text(run_json.dumps({"schema": 2, "saddle": {
+            "scan": "p1-0-5", "verified": bool(verified)}}))
         trees[name] = tree
     return trees
 
@@ -5375,8 +5376,8 @@ def test_the_explore_partners_are_real_and_the_job_check_ignores_the_tree():
               "partner outputs are the tree", job_check is not None and job_check["ok"],
               f"{results}")
 
-        (tree / "reaction" / "crest" / "A").mkdir(parents=True)
-        (tree / "reaction" / "crest" / "A" / "job.out").write_text("started\n")
+        (tree / "reaction" / "pools" / "A").mkdir(parents=True)
+        (tree / "reaction" / "pools" / "A" / "job.out").write_text("started\n")
         results = _score_tree(repo, checks, tree)
         job_check = next((item for item in results if "no tier and no job" in item["why"]), None)
         check("a planted output elsewhere fails the no-job check",

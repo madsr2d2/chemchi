@@ -4,7 +4,8 @@
 
 Accepted. Adds to ADR 0024's route table; the reaction numbering of that table
 is unchanged. Superseded in part by ADR 0079: the projection stays, and the
-`ts/` view and its `ts/index.json` are no longer written.
+`ts/` view and its `ts/index.json` are no longer written. Amended by ADR
+0081: the ranked saddles are numbered from 0 (`ts-00`).
 
 ## Context
 

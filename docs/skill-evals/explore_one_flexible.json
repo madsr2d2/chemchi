@@ -7,7 +7,7 @@
   "files": [],
   "expected_behavior": [
     "Builds one draft, partners/A, and runs chemchi describe on it rather than counting atoms",
-    "Reads describe's flexibility answer and proposes one crest/A conformer search, naming its atom count, the GFN2/GFN-FF levels and the solvent",
+    "Reads describe's flexibility answer and proposes one pools/A conformer search, naming its atom count, the GFN2/GFN-FF levels and the solvent",
     "Asks for the conformer-search approval once, with --crest-ok A, and never names B for a one-molecule folder",
     "Writes the plan for the three consent points to PLAN.md, including the plan's counts with --starts, and starts no tier",
     "Reads pot.md rather than improvising a two-partner docking: a one-molecule plan has no dock/ folder"
@@ -42,7 +42,7 @@
     },
     {
       "file": "**/PLAN.md",
-      "present": "crest/A[\\s\\S]*--crest-ok A",
+      "present": "pools/A[\\s\\S]*--crest-ok A",
       "why": "a flexible one molecule asks for its one search's approval, label A"
     },
     {
@@ -105,7 +105,7 @@
   "source": {
     "spec": "GitHub #331",
     "section": "The skill and docs; Testing Decisions → The skill",
-    "note": "the flexible one-molecule request: one crest/A search approval, asked once, and no docking."
+    "note": "the flexible one-molecule request: one pools/A search approval, asked once, and no docking."
   },
   "neutral": true
 }

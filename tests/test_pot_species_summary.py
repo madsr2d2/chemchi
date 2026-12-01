@@ -2,7 +2,6 @@
 `chemchi explore FOLDER --species`).
 """
 import hashlib
-import json
 import os
 import sys
 import tempfile
@@ -12,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.fixtures import (
+    write_grid_section,
     _bridged_h_atoms,
     _hh_pair_atoms,
     _route_plan,
@@ -66,9 +66,9 @@ def _dump_reference(folder, energy_eh=-20.0, solvent=None, level="GFN2-xTB",
         "level": level,
         "solvent": solvent,
         "partners": partners or [
-            {"label": "A", "job": "crest/A", "source": "crest",
+            {"label": "A", "job": "pools/A", "source": "crest",
              "energy_eh": energy_eh / 2.0},
-            {"label": "B", "job": "crest/B", "source": "crest",
+            {"label": "B", "job": "pools/B", "source": "crest",
              "energy_eh": energy_eh / 2.0},
         ],
         "energy_eh": energy_eh,
@@ -152,7 +152,7 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
         # Update energies on p1-0-6 so minB (start) is -20.00 and minF (bonded) is -20.015 (lower!).
         rev["rc_energy_eh"] = -20.015
         rev["pc_energy_eh"] = -20.000
-        (folder / "scans" / "p1-0-6" / "saddle.json").write_text(json.dumps(rev, indent=1) + "\n")
+        write_grid_section(folder, "p1-0-6", saddle=rev)
 
         # Second step (later): bonded (1.40 A) -> bridged H at height 32.0 (minimax = max(18.0, 32.0) = 32.0).
         _route_saddle(folder, "p2-0-5", pair(1.40), _bridged_h_atoms(),
@@ -173,10 +173,10 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
         _route_saddle(folder, "p5-0-5", pair(2.10), lost, energy=-19.98)
         _route_saddle(folder, "p6-0-5", pair(2.10), pair(2.10), energy=-19.98)
 
-        scans_before = _species_tree_digest(folder / "scans")
+        scans_before = _species_tree_digest(folder / "grids")
         ReactionFolder.open(folder, document).write_species()
-        check("write_species leaves scans/ untouched and writes species.json",
-              _species_tree_digest(folder / "scans") == scans_before
+        check("write_species leaves grids/ untouched and writes species.json",
+              _species_tree_digest(folder / "grids") == scans_before
               and (folder / "species.json").is_file())
 
         summary = exnetwork.read_species_summary(folder, strict=True)
@@ -196,10 +196,10 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
 
         start_id = summary["start"]["species_id"]
         e_rev = next(e for e in summary["edges"] if e["scan"] == "p1-0-6")
-        check("reversed first-step IRC is oriented with start on rc and carries ts rank 1",
+        check("reversed first-step IRC is oriented with start on rc and carries ts-00",
               e_rev["rc_species"] == start_id and e_rev["pc_species"] != start_id
-              and e_rev["ts"] == 1 and e_rev["rc_geometry"] == "scans/p1-0-6/irc/minB.xtbopt.xyz"
-              and e_rev["pc_geometry"] == "scans/p1-0-6/irc/minF.xtbopt.xyz",
+              and e_rev["ts"] == 0 and e_rev["rc_geometry"] == "grids/p1-0-6/irc/minB.xtbopt.xyz"
+              and e_rev["pc_geometry"] == "grids/p1-0-6/irc/minF.xtbopt.xyz",
               f"{e_rev}")
 
         by_id = {row["id"]: row for row in summary["species"]}
@@ -216,7 +216,7 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
               by_id[bonded_id]["reachable"] is True
               and abs(by_id[bonded_id]["min_height_kj"] - 18.0) < 1e-6
               and abs(by_id[bonded_id]["energy_eh"] - (-20.015)) < 1e-6
-              and by_id[bonded_id]["geometry"] == "scans/p1-0-6/irc/minF.xtbopt.xyz",
+              and by_id[bonded_id]["geometry"] == "grids/p1-0-6/irc/minF.xtbopt.xyz",
               f"{by_id[bonded_id]}")
         check("2-step bridged intermediate gets minimax height max(18.0, 9.0) = 18.0",
               by_id[bridged_id]["reachable"] is True
@@ -392,7 +392,7 @@ def test_explore_species_cli_is_readonly_and_strict():
         check("--species --json matches species.json when fresh",
               code3 == 0 and doc3 is not None
               and doc3["species"][1]["id"] == doc["species"][1]["id"]
-              and doc3["edges"][0]["ts"] == 1,
+              and doc3["edges"][0]["ts"] == 0,
               f"{code3} {doc3} {err3!r}")
 
         # Corrupt species.json is refused cleanly with exit 2.

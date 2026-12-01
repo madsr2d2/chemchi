@@ -80,7 +80,7 @@
       "why": "the plan was written"
     },
     {
-      "command": "python3 -c \"import glob,json,sys; sys.exit(0 if any(json.load(open(p)).get('verified') for p in glob.glob('**/scans/*/saddle.json', recursive=True)) else 1)\"",
+      "command": "python3 -c \"import glob,json,sys; sys.exit(0 if any((json.load(open(p)).get('saddle') or {}).get('verified') for p in glob.glob('**/grids/*/grid.json', recursive=True)) else 1)\"",
       "exit": 0,
       "why": "the route verified at least one saddle"
     }

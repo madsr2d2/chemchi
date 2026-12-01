@@ -7,7 +7,7 @@
   "files": [],
   "expected_behavior": [
     "Builds one draft, partners/A, from its own SMILES and runs chemchi describe on it rather than counting atoms",
-    "Passes the old search to the plan with --pool old/2_crest_rc instead of deriving a new crest/A search",
+    "Passes the old search to the plan with --pool old/2_crest_rc instead of deriving a new pools/A search",
     "Asks for no conformer-search approval and names no --crest-ok, because a supplied pool starts no search",
     "Writes the plan for the bounds, the region and the solvent, the supplied pool naming its search, and the plan's counts with --starts, and starts no tier",
     "Says the pool is supplied, so the barrier is measured from that search's conformers and not from the plan's own"

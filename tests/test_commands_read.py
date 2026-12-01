@@ -12,6 +12,9 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    grid_section,
+    record_section,
+    write_grid_section,
     write_step_doc,
     step_doc,
     drop_plan,
@@ -128,11 +131,9 @@ def _status_record_cases(folder):
 
     plan = plan_doc(folder)
     name = exshared.scan_folder_name(plan["grids"][0])
-    scan = folder / "scans" / name
+    scan = folder / "grids" / name
     return (("step.json", folder / "step.json"),
-            ("scans/" + name + "/saddle.json", scan / "saddle.json"),
-            ("scans/" + name + "/answer.json", scan / "answer.json"),
-            ("scans/" + name + "/pass.json", scan / "pass.json"))
+            ("grids/" + name + "/grid.json", scan / "grid.json"))
 
 
 def _cheap_answer(directory, text, *, program="orca", log_name="job.out", stem="job",  # noqa: PLR0913
@@ -2202,13 +2203,13 @@ def test_refresh_crest_checks_consent_before_it_moves_anything():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, 7, 3)
-        before = (folder / "crest" / "A" / "job.toml").read_text()
+        before = (folder / "pools" / "A" / "job.toml").read_text()
         code, out, err = _crest_plan(root, folder, "--refresh-crest", "A")
         text = out + err
         check("a refresh without consent stops with the consent line",
               code == 2 and "--crest-ok A" in text
-              and (folder / "crest" / "A" / "job.toml").read_text() == before
-              and not (folder / "crest" / "A.1").exists(),
+              and (folder / "pools" / "A" / "job.toml").read_text() == before
+              and not (folder / "pools" / "A.1").exists(),
               f"{code} {text[-400:]}")
         _prepare_crest(root, "A", conformers=2)
         crest = _crest_copies_prepared(root)
@@ -2223,7 +2224,7 @@ def test_refresh_crest_checks_consent_before_it_moves_anything():
             else:
                 os.environ["CREST_PREPARED"] = saved
         check("the refresh goes ahead with consent",
-              code == 0 and (folder / "crest" / "A.1").is_dir(),
+              code == 0 and (folder / "pools" / "A.1").is_dir(),
               f"{code} {(out + err)[-400:]}")
 
 
@@ -2272,7 +2273,7 @@ def test_irc_input_quotes_the_hessian():
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        text = (folder / "scans" / name / "irc" / "job.inp").read_text()
+        text = (folder / "grids" / name / "irc" / "job.inp").read_text()
         check("the IRC input holds the quoted Hess_Filename",
               code == 0 and '  Hess_Filename "../full/job.hess"' in text,
               f"{code} {text}")
@@ -2295,18 +2296,19 @@ def test_table_reads_the_minimised_ends():
                  for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
-        irc = prepared / "scans" / name / "irc"
+        irc = prepared / "grids" / name / "irc"
         for side in "FB":
             (irc / f"min{side}.xtbopt.xyz").write_text(
                 exshared.scan_xyz(bench_pair_atoms(2.10),
                                  "energy: -20.0 gnorm: 0.001"))
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        record = json.loads((folder / "scans" / name / "saddle.json").read_text())
+        record = record_section(folder / "grids" / name, "saddle")
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
-        check("saddle.json, read from the minimised ends, shows no change",
+        check("the grid record's saddle, read from the minimised ends, shows "
+              "no change",
               code == 0
               and record["reaction"] == {"formed": [], "broken": []},
               f"{code} {record['reaction']}")
@@ -2328,11 +2330,10 @@ def test_a_first_step_reads_from_the_partners():
         folder, document = _route_table_folder(root)
         record = _route_saddle(folder, "p1-0-5", bench_pair_atoms(1.40),
                                bench_pair_atoms(2.10), energy=-75.0)
-        path = folder / "scans" / "p1-0-5" / "saddle.json"
-        data = json.loads(path.read_text())
+        data = grid_section(folder, "p1-0-5", "saddle")
         data["pc_energy_eh"] = -74.99
-        path.write_text(json.dumps(data))
-        record = json.loads(path.read_text())
+        write_grid_section(folder, "p1-0-5", saddle=data)
+        record = grid_section(folder, "p1-0-5", "saddle")
         marks = exstatus.route_marks(folder, document, record)
         expected = (-75.0 - -74.99) * 2625.4996
         check("the partners at the B end make it a first step",
@@ -2344,7 +2345,7 @@ def test_a_first_step_reads_from_the_partners():
 
 
 def test_status_cost_on_a_large_document():
-    print("\n#358: --status reads each answer.json and saddle.json once for "
+    print("\n#358: --status reads each grid record once for "
           "800 Candidates and 80 saddles")
     import tempfile
     from pathlib import Path
@@ -2379,30 +2380,29 @@ def test_status_cost_on_a_large_document():
         exrecords.write_plan(folder, plan)
         for grid in grids[:80]:
             name = exshared.scan_folder_name(grid)
-            folder_ = folder / "scans" / name
+            folder_ = folder / "grids" / name
             folder_.mkdir(parents=True, exist_ok=True)
-            (folder_ / "grid.json").write_text("{}\n")
+            (folder_ / "grid.json").write_text(
+                '{"schema": 2, "computed": 0, "not_computed": 0, "guess": null, '
+                '"failed": false}\n')
             _route_saddle(folder, name, bench_pair_atoms(2.10),
                           bench_pair_atoms(1.40))
         for grid in grids:
-            name = exshared.scan_folder_name(grid)
-            path = folder / "scans" / name
-            path.mkdir(parents=True, exist_ok=True)
-            (path / "answer.json").write_text(json.dumps(
-                {"answer": grid["answer"], "atoms": [], "changes": [],
-                 "set": grid["set"]}))
+            write_grid_section(folder, exshared.scan_folder_name(grid), answer={
+                "answer": grid["answer"], "atoms": [], "changes": [],
+                "set": grid["set"]})
         write_candidates_doc(folder, document)
         reads = {}
         real = Path.read_text
 
         def counted(path, *args, **kwargs):
-            if path.name in ("answer.json", "saddle.json"):
+            if path.name == "grid.json":
                 reads[str(path)] = reads.get(str(path), 0) + 1
             return real(path, *args, **kwargs)
 
         with mock.patch.object(Path, "read_text", counted):
             exstatus.read_status(folder, document)
-        check("each answer.json and saddle.json is opened at most once",
+        check("each grid record is opened at most once",
               reads and max(reads.values()) == 1,
               f"{max(reads.values()) if reads else 0} reads, "
               f"{len(reads)} files")
@@ -2461,20 +2461,20 @@ def test_no_irc_reads_unverified():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        record = json.loads((folder / "scans" / name / "saddle.json").read_text())
+        record = record_section(folder / "grids" / name, "saddle")
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
         check("full OptTS ran and no IRC did",
               code == 0
-              and (folder / "scans" / name / "full" / "job.out").is_file()
-              and not (folder / "scans" / name / "irc").exists(),
+              and (folder / "grids" / name / "full" / "job.out").is_file()
+              and not (folder / "grids" / name / "irc").exists(),
               f"{code} {(out + err)[:400]}")
         check("the saddle is unverified",
               record["verified"] is False and record["no_irc"] is True,
               f"{record}")
         check("--status --json marks it unverified and uses schema 10",
-              code_status == 0 and status.get("schema") == 10
+              code_status == 0 and status.get("schema") == 11
               and status["candidates"][0]["stage"] == "unverified"
               and [row["scan"] for row in status["unranked"]["unverified"]]
               == [name],
@@ -2539,9 +2539,9 @@ def test_status_marks_a_symmetry_image():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
-        check("the status row key set is unchanged, and STATUS_SCHEMA is 10",
-              code == 0 and status.get("schema") == 10
-              and list(row) == ["rank", "stage", "scans", "guesses", "saddles",
+        check("the status row key set is unchanged, and STATUS_SCHEMA is 11",
+              code == 0 and status.get("schema") == 11
+              and list(row) == ["rank", "stage", "grids", "guesses", "saddles",
                                 "ts", "imaginary_modes"],
               f"{code} {status and status.get('schema')} {row}")
 
@@ -2558,11 +2558,11 @@ def test_status_filters_the_rows_read_status_built():
     findings = ("job failed", "stopped", "running", "grids waiting",
                 "gate failed", "hit",
                 "another reaction", "unverified", "H atom lost", "no change")
-    rows = [{"rank": number + 1, "stage": stage, "scans": 0, "guesses": 0,
+    rows = [{"rank": number + 1, "stage": stage, "grids": 0, "guesses": 0,
              "saddles": 0, "ts": None, "imaginary_modes": None}
             for number, stage in enumerate(quiet + findings)]
-    rows.append({"rank": 99, "stage": "no peak", "scans": 1, "guesses": 0,
-                 "saddles": 1, "ts": "scans/x/full", "imaginary_modes": None})
+    rows.append({"rank": 99, "stage": "no peak", "grids": 1, "guesses": 0,
+                 "saddles": 1, "ts": "grids/x/full", "imaginary_modes": None})
     counts = {"candidates": rows, "plan": {"grids": 1, "aligned": 1, "strained": 0, "starts": 2},
               "saddles": [], "reactions": 0}
     with tempfile.TemporaryDirectory() as tmp:
@@ -2676,16 +2676,16 @@ def test_status_reads_a_record_that_is_not_utf8():
                    ("step.json", tree / "step.json",
                     lambda: exrecords.read_reference(tree, strict=True),
                     lambda: exrecords.read_reference(tree))]
-        scan = tree / "scans" / "p1-0-5"
+        scan = tree / "grids" / "p1-0-5"
         scan.mkdir(parents=True)
         records += [
-            ("saddle.json", scan / "saddle.json",
-             lambda: exrecords.read_saddles(tree, strict=True),
-             lambda: exrecords.read_saddles(tree)),
-            ("answer.json", scan / "answer.json",
+            ("grid.json", scan / "grid.json",
+             lambda: exrecords.read_saddles(tree, strict=True, reference=None),
+             lambda: exrecords.read_saddles(tree, reference=None)),
+            ("grid.json", scan / "grid.json",
              lambda: exrecords.read_answers(tree, strict=True),
              lambda: exrecords.read_answers(tree)),
-            ("pass.json", scan / "pass.json",
+            ("grid.json", scan / "grid.json",
              lambda: exrecords.read_passes(tree, strict=True),
              lambda: exrecords.read_passes(tree))]
         for name, path, strict, tolerant in records:
@@ -2718,7 +2718,7 @@ def test_a_crest_output_that_cannot_be_read_is_named():
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        job = tree / "crest" / "A"
+        job = tree / "pools" / "A"
         job.mkdir(parents=True)
         (job / "job.out").mkdir()
         identity = {"elements": ["C"] * 2, "levels": [{"method": "gfn2"}]}
@@ -2737,7 +2737,7 @@ def test_a_crest_output_that_cannot_be_read_is_named():
                                  strict=True)
         except exshared.StatusRecordError as exc:
             check("--status names an unreadable CREST output",
-                  "crest/A/job.out" in str(exc), str(exc))
+                  "pools/A/job.out" in str(exc), str(exc))
         except Exception as exc:
             check("--status names an unreadable CREST output", False,
                   f"{type(exc).__name__}: {exc}")

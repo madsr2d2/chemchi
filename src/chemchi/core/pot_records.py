@@ -1,6 +1,6 @@
 """The exploration's records: the step document `step.json`, one dataclass
-for each of its sections with its reader and writer, the grid records under
-`scans/`, and the queries over them.
+for each of its sections with its reader and writer, the one record each grid
+keeps (`grids/<name>/grid.json`), and the queries over them.
 
 A step holds one document. Its sections are `partners`, `candidates`,
 `consent`, `pools`, `plan`, `reference` and `parent`, versioned together by
@@ -22,6 +22,10 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, fields
 from typing import overload
 from pathlib import Path
@@ -31,7 +35,9 @@ from .units import EH_TO_KJ_PER_MOL
 from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
 from .pot_document import MISSING, Document, Missing, to_json
-from .pot_shared import (FRESH_FOLDER, REFERENCE_LEVEL, ROUTE_ENERGY,
+from .pot_grid import axis_record
+from .pot_shared import (FRESH_FOLDER, GRID_FILE, GRID_SCHEMA, GRIDS,
+                         REFERENCE_LEVEL, ROUTE_ENERGY,
                          ROUTE_FREQUENCY, STEP_FILE, STEP_SCHEMA,
                          StatusRecordError, scan_folder_name, set_signature)
 
@@ -434,18 +440,18 @@ def _record_problem(path: Path, name: str, current: int) -> str | None:
     return None
 
 
-# The entries only an older layout wrote: a scan's TS-active stage, the
-# nested-scan folders with the record that listed them, and the records a
-# step kept before its one document. Each is a glob under the folder and
-# what its refusal calls it.
-_OLDER_ENTRIES = (("scans/*/ts-active*", "an older TS-active stage"),
-                  ("scans/*/attempt-*/ts-active*", "an older TS-active stage"),
-                  ("scans/*-nested-*", "an older nested folder"),
+# The entries only an older layout wrote: the grids' older folder with its
+# per-outcome records, the nested-scan record, the records a step kept before
+# its one document, and the pool and start folders before `pools/` and
+# `starts/`. Each is a glob under the folder and what its refusal calls it.
+_OLDER_ENTRIES = (("scans", "an older grid folder"),
                   ("nested.json", "the older nested attempts"),
                   *((name, "an older step record") for name in OLDER_RECORDS),
                   ("c*/set.json", "an older step record"),
-                  ("pool/provenance.json", "an older step record"),
-                  ("pool/*/provenance.json", "an older step record"))
+                  ("pool", "an older pool folder"),
+                  ("crest", "an older pool folder"),
+                  ("conf", "an older pool folder"),
+                  ("aligned", "an older start folder"))
 
 
 def _older_entry(tree: Path) -> str | None:
@@ -459,8 +465,8 @@ def _older_entry(tree: Path) -> str | None:
 
 def unsupported_tree(tree: Path | str) -> str | None:
     """What makes a Reaction folder unreadable by this version, or None: an
-    entry only an older layout wrote, or a step document or pool record of
-    another schema, or one that exists and is malformed or unreadable. An
+    entry only an older layout wrote, or a step document, pool record or grid
+    record of another schema, or one that exists and is malformed or unreadable. An
     absent pool record is normal. The text names the entry or the record and
     its schema; the caller adds `FRESH_FOLDER` to it."""
     tree = Path(tree)
@@ -470,6 +476,11 @@ def unsupported_tree(tree: Path | str) -> str | None:
     for path, current in ((step_path(tree), STEP_SCHEMA),
                           (tree / "dock" / POOL_FILE, POOL_SCHEMA)):
         problem = _record_problem(path, str(path.relative_to(tree)), current)
+        if problem is not None:
+            return problem
+    for path in sorted(tree.glob(f"{GRIDS}/*/{GRID_FILE}")):
+        problem = _record_problem(path, path.relative_to(tree).as_posix(),
+                                  GRID_SCHEMA)
         if problem is not None:
             return problem
     return None
@@ -664,16 +675,158 @@ def _pose_entry(pose) -> dict:
             "energy_eh": pose.energy_eh}
 
 
-def scan_folder(tree: Path | str, name: str) -> Path:
-    return Path(tree) / "scans" / name
-
-
-def saddle_path(tree: Path | str, scan: dict) -> Path:
-    return scan_folder(tree, scan_folder_name(scan)) / "saddle.json"
+def grid_folder(tree: Path | str, name: str) -> Path:
+    """A grid's folder under the step's `grids/`."""
+    return Path(tree) / GRIDS / name
 
 
 # --------------------------------------------------------------------------
-# The three derived records: answer, pass and saddle
+# The grid record: one `grids/<name>/grid.json` per grid
+# --------------------------------------------------------------------------
+# One writer at a time for any grid record: the route's grids run beside each
+# other, and the merge rewrites another grid's pass.
+_GRID_LOCK = threading.Lock()
+
+# The grid records a render already read, as `(step folder, {name: record})`,
+# while `reading` holds them; None reads the files.
+_SNAPSHOT: ContextVar[tuple[Path, dict] | None] = ContextVar(
+    "grid_snapshot", default=None)
+
+
+def read_grid(folder: Path | str, *, tree: Path | str | None = None,
+              strict: bool = False) -> dict | None:
+    """The grid record in `folder`, or None when it holds none or (unless
+    `strict`) it does not parse. `tree` names the step a strict refusal is
+    reported from."""
+    snapshot = _SNAPSHOT.get()
+    if snapshot is not None and Path(folder).parent == snapshot[0] / GRIDS:
+        return snapshot[1].get(Path(folder).name)
+    path = Path(folder) / GRID_FILE
+    document = _read_record(tree if tree is not None else Path(folder).parent.parent,
+                            path, strict)
+    return document if isinstance(document, dict) else None
+
+
+# A section `update_grid` is given as DROP is removed from the record.
+DROP = Missing()
+
+
+def update_grid(folder: Path | str, **sections: object) -> None:
+    """Merge `sections` into the grid record in `folder`, written whole; a
+    section given as `DROP` is removed. The identity a grid is built from
+    (its start, Drivers and axes) and every outcome section live in this one
+    record."""
+    folder = Path(folder)
+    with _GRID_LOCK:
+        folder.mkdir(parents=True, exist_ok=True)
+        held = _read_record(folder.parent.parent, folder / GRID_FILE, False)
+        if not isinstance(held, dict):
+            held = {}
+        document = {"schema": GRID_SCHEMA,
+                    **{key: value for key, value in held.items()
+                       if key != "schema"}}
+        for key, value in sections.items():
+            if value is DROP:
+                document.pop(key, None)
+            else:
+                document[key] = to_json(value)
+        _write(folder / GRID_FILE, document)
+
+
+def grid_identity(grid: dict) -> dict:
+    """What a grid is built from, as its record stores it: its start, its
+    ordered Drivers and its axes."""
+    return json.loads(json.dumps({
+        "start": grid["start"], "drivers": grid["drivers"],
+        "axes": [axis_record(axis) for axis in grid["axes"]]}))
+
+
+def grid_matches(record: dict | None, grid: dict) -> bool:
+    """Whether a grid record was built from `grid`'s start, Drivers and axes:
+    a record that names other axes is another grid's work, and reruns."""
+    if record is None or "axes" not in record:
+        return True
+    identity = grid_identity(grid)
+    return all(record.get(key) == value for key, value in identity.items())
+
+
+def scan_ended(record: dict | None) -> bool:
+    """Whether a grid record holds its scan's outcome."""
+    return isinstance(record, dict) and "computed" in record
+
+
+def _grid_records(tree: Path | str, strict: bool) -> list:
+    """Every grid record under the step's `grids/`, as `(name, record)`, in
+    name order."""
+    snapshot = _SNAPSHOT.get()
+    if snapshot is not None and Path(tree) == snapshot[0]:
+        return sorted(snapshot[1].items())
+    found = []
+    for path in sorted(Path(tree).glob(f"{GRIDS}/*/{GRID_FILE}")):
+        document = _read_record(tree, path, strict)
+        if isinstance(document, dict):
+            found.append((path.parent.name, document))
+    return found
+
+
+def reference_stamp(reference: Reference | None) -> dict | None:
+    """The reference a grid's heights were measured from, as its record
+    names it: the energy and each partner's pool identity."""
+    if reference is None or reference.energy_eh is None:
+        return None
+    return {"energy_eh": reference.energy_eh,
+            "partners": {entry.get("label"): entry.get("identity")
+                         for entry in reference.partners
+                         if isinstance(entry, dict)}}
+
+
+def _height(energy, reference: Reference | None) -> float | None:
+    if (not isinstance(energy, (int, float)) or reference is None
+            or reference.energy_eh is None):
+        return None
+    return (energy - reference.energy_eh) * EH_TO_KJ_PER_MOL
+
+
+def _measured(record: dict, reference: Reference | None) -> dict:
+    """A grid record with every height and guess barrier measured from
+    `reference`, when the reference it names is another one: nothing reruns,
+    the stored energies are measured from the new zero."""
+    stamp = reference_stamp(reference)
+    if record.get("reference") == stamp or stamp is None:
+        return record
+    record = json.loads(json.dumps(record))
+    for key in ("guesses",):
+        if isinstance(record.get(key), list):
+            record[key] = [{**guess, "barrier": _height(guess.get("energy"),
+                                                        reference)}
+                           if isinstance(guess, dict) else guess
+                           for guess in record[key]]
+    saddles = [record.get("saddle")] + [attempt.get("saddle")
+                                        for attempt in record.get("attempts") or []
+                                        if isinstance(attempt, dict)]
+    for saddle in saddles:
+        if isinstance(saddle, dict):
+            saddle["height_kj"] = _height(saddle.get("energy_eh"), reference)
+    record["reference"] = stamp
+    return record
+
+
+def remeasure_grids(tree: Path | str, reference: Reference | None) -> None:
+    """Measure every grid record the step holds from `reference` when it
+    names another: a pool that changed is a different zero, and each height
+    and guess barrier moves with it without rerunning anything."""
+    if reference_stamp(reference) is None:
+        return
+    for name, record in _grid_records(tree, False):
+        measured = _measured(record, reference)
+        if measured is not record:
+            update_grid(grid_folder(tree, name), **{
+                key: value for key, value in measured.items()
+                if key in ("guesses", "saddle", "attempts", "reference")})
+
+
+# --------------------------------------------------------------------------
+# The grid record's outcome sections: answer, pass and saddle
 # --------------------------------------------------------------------------
 @dataclass
 class Answer(Document):
@@ -751,63 +904,54 @@ def _saddle_from(document: dict) -> Saddle:
 
 
 def read_answers(tree: Path | str, *, strict: bool = False) -> dict:
-    """Every scan folder's `answer.json`, keyed by folder name, read once
-    each. A record whose set the document no longer names is read too: it
-    answers to no Candidate (`scan_answer_rank`). `pot status` reads them
-    strictly."""
+    """Every grid record's answer, keyed by grid name, read once each. A
+    record whose set the document no longer names is read too: it answers
+    to no Candidate (`scan_answer_rank`). `pot status` reads them strictly."""
     found = {}
-    for path in sorted(Path(tree).glob("scans/*/answer.json")):
-        document = _read_record(tree, path, strict)
-        if isinstance(document, dict):
-            found[path.parent.name] = _answer_from(document)
+    for name, record in _grid_records(tree, strict):
+        answer = record.get("answer")
+        if isinstance(answer, dict) and "answer" in answer:
+            found[name] = _answer_from(answer)
     return found
 
 
 def read_passes(tree: Path | str, *, strict: bool = False) -> list:
-    """Every gate pass the route recorded, as `(scan name, pass record)`. A
+    """Every gate pass the route recorded, as `(grid name, pass record)`. A
     guess that merged into another Candidate's saddle still holds its own
     pass, which is how a saddle knows every Candidate it belongs to. `pot
     status` reads them strictly."""
     found = []
-    for path in sorted(Path(tree).glob("scans/*/pass.json")):
-        document = _read_record(tree, path, strict)
-        if isinstance(document, dict):
-            name = document.get("scan") or path.parent.name
-            found.append((name, _pass_from(document)))
+    for name, record in _grid_records(tree, strict):
+        held = record.get("pass")
+        if isinstance(held, dict):
+            found.append((held.get("scan") or name, _pass_from(held)))
     return found
 
 
-def read_saddles(tree: Path | str, *, strict: bool = False) -> list:
-    """Every saddle the route finished, from each scan folder's
-    `saddle.json`, ordered by energy. A saddle whose Candidate the document
-    no longer names is a real saddle and is read, answering to none. `pot
-    status` reads them strictly."""
+def read_saddles(tree: Path | str, *, strict: bool = False,
+                 reference: Reference | None | Missing = MISSING) -> list:
+    """Every saddle the route finished, from each grid record, ordered by
+    energy, its height measured from the step's reference (`reference`, when
+    the caller read it): a record measured from another reference is
+    measured again from the stored energy. A saddle whose Candidate the
+    document no longer names is a real saddle and is read, answering to
+    none. `pot status` reads them strictly."""
+    if isinstance(reference, Missing):
+        reference = read_reference(tree, strict=strict)
     found = []
-    for path in sorted(Path(tree).glob("scans/*/saddle.json")):
-        document = _read_record(tree, path, strict)
-        if isinstance(document, dict):
-            found.append(_saddle_from(document))
+    for _name, record in _grid_records(tree, strict):
+        if isinstance(record.get("saddle"), dict):
+            found.append(_saddle_from(_measured(record, reference)["saddle"]))
     found.sort(key=lambda item: (item.energy_eh is None, item.energy_eh or 0.0,
                                  item.scan or ""))
     return found
 
 
-def remeasure_saddles(tree: Path | str, held: Reference | None,
-                      reference: Reference) -> None:
-    """Measure every saddle the step holds from `reference`, when it replaced
-    a reference `held` of another energy: a pool that changed is a different
-    zero, and each height moves with it."""
-    if held is None or held.energy_eh == reference.energy_eh \
-            or reference.energy_eh is None:
-        return
-    for path in sorted(Path(tree).glob("scans/*/saddle.json")):
-        document = _read_record(tree, path, False)
-        if not isinstance(document, dict) or not isinstance(
-                document.get("energy_eh"), (int, float)):
-            continue
-        document["height_kj"] = ((document["energy_eh"] - reference.energy_eh)
-                                 * EH_TO_KJ_PER_MOL)
-        _write(path, document)
+def grid_saddle(tree: Path | str, name: str) -> dict | None:
+    """One grid's saddle section, or None when it holds none."""
+    record = read_grid(grid_folder(tree, name))
+    saddle = (record or {}).get("saddle")
+    return saddle if isinstance(saddle, dict) else None
 
 
 def as_saddle(record: Saddle | dict | None) -> Saddle | None:
@@ -818,28 +962,28 @@ def as_saddle(record: Saddle | dict | None) -> Saddle | None:
 
 
 def write_answer(folder: Path, answer: Answer | dict) -> None:
-    """Write one scan folder's `answer.json`."""
+    """Write one grid record's answer."""
     if isinstance(answer, dict):
         answer = _answer_from(answer)
-    Path(folder).mkdir(parents=True, exist_ok=True)
-    (Path(folder) / "answer.json").write_text(
-        json.dumps(to_json(answer), indent=1) + "\n")
+    update_grid(folder, answer=answer)
 
 
 def write_pass(folder: Path, record: Pass | dict) -> None:
-    """Write one scan folder's `pass.json`, the merge's rewrite included."""
+    """Write one grid record's pass, the merge's rewrite included."""
     if isinstance(record, dict):
         record = _pass_from(record)
-    (Path(folder) / "pass.json").write_text(
-        json.dumps(to_json(record), indent=1) + "\n")
+    update_grid(folder, **{"pass": record})
 
 
-def write_saddle(tree: Path | str, scan: dict, record: Saddle | dict) -> None:
+def write_saddle(tree: Path | str, scan: dict, record: Saddle | dict,
+                 reference: Reference | None = None) -> None:
+    """Write one grid record's saddle, naming the reference its height was
+    measured from."""
     if isinstance(record, dict):
         record = _saddle_from(record)
-    path = saddle_path(tree, scan)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(to_json(record), indent=1) + "\n")
+    stamp = reference_stamp(reference)
+    update_grid(grid_folder(tree, scan_folder_name(scan)), saddle=record,
+                **({} if stamp is None else {"reference": stamp}))
 
 
 def _rank_of_set(document, wanted) -> int | None:
@@ -862,7 +1006,7 @@ def scan_answer_rank(document: candidates.Candidates | dict, scan: dict,
     Candidates. Its recorded set is matched against the document's
     Candidates; when that set is gone the scan answers to no Candidate.
     A scan not yet run answers to the set the plan recorded, else to the rank
-    the plan named. `answers` is a render's one read of each `answer.json`."""
+    the plan named. `answers` is a render's one read of each grid record's answer."""
     document = candidates.as_candidates(document)
     name = scan.get("scan") or scan_folder_name(scan)
     recorded = answers.get(name)
@@ -964,13 +1108,15 @@ def one_consent(document: candidates.Candidates | dict) -> bool:
 @dataclass(frozen=True)
 class FolderRecords:
     """A Reaction folder's records, each read once: the plan and reference,
-    and the answers and saddles the folder holds. Every reader of a folder's
-    state takes these rather than reading the files again; the gate passes,
-    which only the status reads, are read there."""
+    every grid record by name, and the answers and saddles those hold. Every
+    reader of a folder's state takes these rather than reading the files
+    again: inside `reading(records)` a grid record is served from `grids`."""
     plan: Plan | None
     reference: Reference | None
     answers: dict
     saddles: list
+    tree: Path | None = None
+    grids: dict | None = None
 
 
 def read_folder_records(tree: Path | str, *,
@@ -980,10 +1126,31 @@ def read_folder_records(tree: Path | str, *,
     record is a normal absence."""
     reference = read_reference(tree, strict=strict)
     plan = read_plan(tree, strict=strict)
-    return FolderRecords(
-        plan=plan, reference=reference,
-        answers=read_answers(tree, strict=strict),
-        saddles=read_saddles(tree, strict=strict))
+    grids = dict(_grid_records(tree, strict))
+    token = _SNAPSHOT.set((Path(tree), grids))
+    try:
+        return FolderRecords(
+            plan=plan, reference=reference,
+            answers=read_answers(tree, strict=strict),
+            saddles=read_saddles(tree, strict=strict, reference=reference),
+            tree=Path(tree), grids=grids)
+    finally:
+        _SNAPSHOT.reset(token)
+
+
+@contextmanager
+def reading(records: FolderRecords) -> Iterator[None]:
+    """Serve every grid record of `records`' folder from its one read for the
+    duration: a render reads each record once, however many of its readers
+    look at one grid."""
+    if records.tree is None or records.grids is None:
+        yield
+        return
+    token = _SNAPSHOT.set((records.tree, records.grids))
+    try:
+        yield
+    finally:
+        _SNAPSHOT.reset(token)
 
 
 # --------------------------------------------------------------------------
@@ -1035,7 +1202,7 @@ def attempt_indices(folder: Path | str) -> list[int]:
 def has_standard_attempt(folder: Path | str) -> bool:
     """Whether the grid's standard folders hold its latest attempt."""
     folder = Path(folder)
-    return ((folder / "pass.json").is_file()
+    return (isinstance((read_grid(folder) or {}).get("pass"), dict)
             or any((folder / part).is_dir() for part in ATTEMPT_PARTS))
 
 

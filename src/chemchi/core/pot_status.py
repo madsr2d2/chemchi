@@ -3,7 +3,6 @@ funnel, the status rows and the CREST facts `pot status` prints.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from . import chain, crestsearch, liveness, runner
@@ -17,7 +16,8 @@ from . import pot_drivers as exdrivers
 from . import pot_ranked as exranked
 from .pot_drivers import SAME_DRIVERS
 from .pot_pools import pool_record, source_poses
-from .pot_shared import (StatusRecordError, FAILURE_MARKERS,
+from .pot_quality import saddle_quality
+from .pot_shared import (StatusRecordError, FAILURE_MARKERS, pool_job,
                              end_matches_reference_energy, scan_folder_name)
 from .candidates import Candidates, as_candidates
 from .pot_document import Document
@@ -25,8 +25,9 @@ from .pot_records import (FolderRecords, Plan, Reference, as_plan,
                               record_name, same_saddle, answer_ranks,
                               read_folder_records, read_passes, read_plan,
                               read_reference, read_saddles, saddle_members)
-from .pot_records import (attempt_count, attempt_indices,
-                              has_standard_attempt)
+from .pot_records import (attempt_count, attempt_indices, grid_folder,
+                              has_standard_attempt, read_grid, reading,
+                              scan_ended)
 from .pot_runtime import route_owner
 from .pot_shared import comment_energy
 from .pot_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, reactant_species, same_species
@@ -232,13 +233,9 @@ def route_groups(tree: Path | str, document: Candidates | dict, saddles: list,
             "h_lost": h_lost, "no_change": no_change}
 
 def grid_record(tree: Path | str, name: str) -> dict | None:
-    """One grid's `grid.json`, or None when it has not been written."""
-    path = Path(tree) / "scans" / name / "grid.json"
-    try:
-        document = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    return document if isinstance(document, dict) else None
+    """One grid's record, or None when its scan has not ended."""
+    document = read_grid(grid_folder(tree, name))
+    return document if scan_ended(document) else None
 
 
 def above_ceiling(tree: Path | str, grids: list, ceiling: float | None,
@@ -287,7 +284,7 @@ def skipped_extra_grids(tree: Path | str, grids: list,
         for extra in group[1:]:
             extra_name = scan_folder_name(extra)
             if (not _scan_ended(tree, extra_name)
-                    and not (Path(tree) / "scans" / extra_name / "scan").exists()):
+                    and not (grid_folder(tree, extra_name) / "scan.inp").is_file()):
                 skipped.add(extra_name)
     return skipped
 
@@ -311,7 +308,7 @@ def grid_facts(tree: Path | str, grids: list,
             # too, as its Candidate's row reads it.
             "above_ceiling": bool(record.get("above_ceiling"))
             or _stopped_early(tree, name),
-            "attempts": attempt_count(Path(tree) / "scans" / name),
+            "attempts": attempt_count(grid_folder(tree, name)),
         }
         if name in skipped:
             fact["skipped"] = True
@@ -335,10 +332,10 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         under = sum(1 for fact in facts if fact["guess"] is not None
                     and not fact["above_ceiling"])
     else:
-        started = {p.parent for p in Path(tree).glob("scans/*/full")}
+        started = {p.parent for p in Path(tree).glob("grids/*/full")}
         guesses = len(started)
         under = guesses
-    gates = len(list(Path(tree).glob("scans/*/pass.json")))
+    gates = len(read_passes(tree))
     if saddles is None:
         saddles = read_saddles(tree)
     saddles = [_plain(record) for record in saddles]
@@ -351,7 +348,6 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         "grids": len(grids),
         "under_ceiling": under,
         "aligned": len(plan.aligned or []),
-        "scans": len(grids),
         "guesses": guesses,
         "gate_passed": gates,
         "saddles": len(saddles),
@@ -368,7 +364,8 @@ def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
     ranks = answer_ranks(document, [*scans, *({"scan": record.get("scan"),
                                                "answer": record.get("answer")}
                                               for record in plain)], answers)
-    plain = [{**record, "candidate": ranks.get(record.get("scan"))}
+    plain = [{**record, "candidate": ranks.get(record.get("scan")),
+              "flags": [flag["code"] for flag in saddle_quality(tree, record)]}
              for record in plain]
     return exranked.project(exranked.entries(
         plain, marks, route_states(tree, document, plain)))
@@ -404,7 +401,7 @@ def merged_passes(saddles: list, passes: list) -> list:
     """Every pass the merge folded into a kept saddle, as `pot status`
     reports it: its grid, the saddle it went into, its own TS job and every
     imaginary mode it found, so a merge hides no job and no mode."""
-    return [{"scan": name, "into": kept, "job": f"scans/{name}/full",
+    return [{"scan": name, "into": kept, "job": f"grids/{name}/full",
              "imaginary_modes": list(_plain(record).get("imaginary_modes")
                                      or [])}
             for kept, found in _folded_passes(saddles, passes).items()
@@ -443,7 +440,7 @@ def _crest_facts(tree, name: str, strict: bool = False):
 
     An output that exists but cannot be read is a named record error with
     `strict` and `(None, None)` otherwise, as a missing one is."""
-    folder = Path(tree) / "crest" / name
+    folder = Path(tree) / pool_job(name)
     try:
         parser = new_parser(folder, "job", "crest", "job.out")
         update_job(parser)
@@ -466,10 +463,10 @@ def crest_record(name: str, identity: dict,  # noqa: PLR0913
 
     The identity is the one the plan compared; the conformer count and lowest
     energy come from the search's own `job.out` when no reader is given
-    (`pot status`), else from `show crest/<name> --json`; the spread from
+    (`pot status`), else from `show pools/<name> --json`; the spread from
     the ensemble's own frames, and the version from the first `Version` line
     of `job.out` -- reported, never compared. `strict` is `pot status`'s."""
-    job = f"crest/{name}"
+    job = pool_job(name)
     if reader is None:
         conformers, lowest = _crest_facts(tree, name, strict)
     else:
@@ -494,7 +491,7 @@ def crest_line(name: str, record: dict) -> str:
     `pot status` share: its state and what it found. A search below a declared
     floor says so instead, naming what it found and the floor."""
     if record.get("state") == "below_floor":
-        return (f"crest/{name}: below floor · "
+        return (f"{pool_job(name)}: below floor · "
                 f"{record.get('conformers')} conformers, "
                 f"floor {record.get('floor')}")
     state = "reused" if record.get("state") == "reused" else "ran"
@@ -506,7 +503,7 @@ def crest_line(name: str, record: dict) -> str:
     energy = f"lowest {lowest:.5f} Eh" if isinstance(lowest, (int, float)) else "lowest — Eh"
     spread_text = (f"spread {spread:.1f} kJ/mol"
                    if isinstance(spread, (int, float)) else "spread — kJ/mol")
-    return f"crest/{name}: {state} · {count} · {energy} · {spread_text} · CREST {version}"
+    return f"{pool_job(name)}: {state} · {count} · {energy} · {spread_text} · CREST {version}"
 
 def _status_crest(tree, plan: Plan | dict, strict: bool = False) -> dict:
     """The plan's crest records, read again from each search's own `job.out`:
@@ -551,7 +548,6 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
         "ceiling": plan.ceiling,
         "solvent": plan.solvent,
     }
-    counts["scans"] = counts["plan"]["grids"]
     counts["grids"] = grid_facts(tree, plan.grids or [], plan.ceiling)
     if saddles is None:
         saddles = read_saddles(tree)
@@ -562,22 +558,16 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["ts"] = len(saddles)
     counts["searched"] = len({
         grid["answer"] for grid in planned
-        if (Path(tree) / "scans" / scan_folder_name(grid) / "full").is_dir()})
+        if (grid_folder(tree, scan_folder_name(grid)) / "full").is_dir()})
 
 def _scan_ended(tree, name: str) -> bool:
-    folder = Path(tree) / "scans" / name
-    return (folder / "grid.json").is_file() or (
-        folder / "scan" / "job.out").is_file()
+    return grid_record(tree, name) is not None
 
 def _scan_failed(tree, name: str) -> bool:
-    """Whether the grid folder's record says its xtb scan ended in error or
-    wrote no frame, or an old scan folder's output shows xtb died."""
+    """Whether the grid's record says its xtb scan ended in error or wrote
+    no frame."""
     record = grid_record(tree, name)
-    if record is not None:
-        return bool(record.get("failed"))
-    # A folder from before the grids has no record: its scan's own output
-    # says whether xtb died.
-    return _job_died(Path(tree) / "scans" / name / "scan" / "job.out")
+    return record is not None and bool(record.get("failed"))
 
 def _stopped_early(tree, name: str) -> bool:
     """Whether a grid ended with no guess and points the early stop left
@@ -628,7 +618,7 @@ def _guess_state(tree, name: str, base: Path | None = None) -> str:
     without a termination line is `job failed`. This reads
     the pidfile, never starts a process. `base` is an attempt folder, or the
     grid's own folder for the latest attempt."""
-    base = Path(tree) / "scans" / name if base is None else Path(base)
+    base = grid_folder(tree, name) if base is None else Path(base)
     path = base / "full" / "job.out"
     if not path.is_file():
         return _waiting_state(tree)
@@ -650,7 +640,7 @@ def _guess_state(tree, name: str, base: Path | None = None) -> str:
 def _attempt_states(tree, name: str) -> list[str]:
     """Every attempt's own end: the ones that stepped aside, then the latest
     attempt if its folders still stand in the standard places."""
-    folder = Path(tree) / "scans" / name
+    folder = grid_folder(tree, name)
     states = [_guess_state(tree, name, folder / f"attempt-{index}")
               for index in attempt_indices(folder)]
     if has_standard_attempt(folder):
@@ -688,10 +678,8 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
     active_scans = [scan for scan in scans
                     if scan_folder_name(scan) not in skipped]
     guesses = [scan for scan in scans
-               if (has_standard_attempt(Path(tree) / "scans"
-                                        / scan_folder_name(scan))
-                   or attempt_indices(Path(tree) / "scans"
-                                      / scan_folder_name(scan)))]
+               if (has_standard_attempt(grid_folder(tree, scan_folder_name(scan)))
+                   or attempt_indices(grid_folder(tree, scan_folder_name(scan))))]
     mine = [record for record in saddles
             if rank in (members.get(record.scan) or set())]
     if not scans:
@@ -731,7 +719,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
         if above and all(scan_folder_name(scan) in above for scan in guesses):
             stage = "above the ceiling"
             return {
-                "rank": rank, "stage": stage, "scans": len(scans),
+                "rank": rank, "stage": stage, "grids": len(scans),
                 "guesses": len(guesses), "saddles": 0,
                 "ts": None, "imaginary_modes": None,
             }
@@ -766,7 +754,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                  else "gate failed")
     first = mine[0] if mine else None
     return {
-        "rank": rank, "stage": stage, "scans": len(scans),
+        "rank": rank, "stage": stage, "grids": len(scans),
         "guesses": len(guesses), "saddles": len(mine),
         "ts": None if first is None else first.job,
         "imaginary_modes": None if first is None else first.imaginary_modes,
@@ -780,7 +768,7 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
     route's plan, scans and saddles. A folder with no plan has only the
     Candidates; its rows carry the route's keys with nothing run.
 
-    A render reads each `answer.json` and `saddle.json` once: `records`, when
+    A render reads each grid record once: `records`, when
     the caller already read the folder, is that one read, and every row is
     built from it. The `pool` record is the plan's one source for a
     one-molecule folder and one record per partner for a pair.
@@ -790,6 +778,13 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
     tree = Path(tree)
     if records is None:
         records = read_folder_records(tree, strict=strict)
+    with reading(records):
+        return _status_counts(tree, document, records, strict)
+
+
+def _status_counts(tree: Path, document: Candidates, records: FolderRecords,
+                   strict: bool) -> dict:
+    """`read_status`'s document, built from the one read `records` serves."""
     counts: dict = {
         "candidate_count": len(document.candidates),
         "kept": len(document.candidates), "pushed": 0, "reached": 0,
@@ -803,7 +798,7 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
     passes = read_passes(tree, strict=strict)
     if plan is None:
         counts["candidates"] = [
-            {"rank": candidate["rank"], "stage": "no plan", "scans": 0,
+            {"rank": candidate["rank"], "stage": "no plan", "grids": 0,
              "guesses": 0, "saddles": 0, "ts": None, "imaginary_modes": None}
             for candidate in document.candidates]
         return counts

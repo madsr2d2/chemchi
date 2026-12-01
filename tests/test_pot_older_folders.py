@@ -49,7 +49,8 @@ def test_a_folder_holding_a_ts_active_stage_is_refused():
         stage = folder / "scans" / "p1-0-5" / "ts-active"
         stage.mkdir(parents=True)
         (stage / "job.out").write_text("")
-        _refused(root, folder, "scans/p1-0-5/ts-active", "--status", "--ts")
+        _refused(root, folder, "scans is an older grid folder",
+                 "--status", "--ts")
 
 
 def test_a_folder_holding_nested_attempts_is_refused():
@@ -65,7 +66,7 @@ def test_a_folder_holding_nested_attempts_is_refused():
         _refused(root, folder, "nested.json", "--status", "--ts")
         (folder / "nested.json").unlink()
         (folder / "scans" / "p1-nested-ef4925b6").mkdir(parents=True)
-        _refused(root, folder, "scans/p1-nested-ef4925b6", "--status")
+        _refused(root, folder, "scans is an older grid folder", "--status")
 
 
 def test_a_folder_of_separate_step_records_is_refused():
@@ -91,14 +92,53 @@ def test_an_older_record_beside_step_json_is_refused():
     import tempfile
     from pathlib import Path
 
-    for name in ("c1/set.json", "pool/A/provenance.json", "plan.json"):
+    for name, named in (("c1/set.json", "c1/set.json is an older step record"),
+                        ("pool/A/provenance.json",
+                         "pool is an older pool folder"),
+                        ("plan.json", "plan.json is an older step record")):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder, _document = _route_table_folder(root)
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_text('{"schema": 1}\n')
-            _refused(root, folder, f"{name} is an older step record",
-                     "--status", "--ts")
+            _refused(root, folder, named, "--status", "--ts")
+
+
+def test_a_folder_in_the_layout_before_grids_and_pools_is_refused():
+    print("\nolder folder: scans/ with its per-outcome records, crest/, conf/, "
+          "pool/ or aligned/ is refused, naming the folder")
+    import tempfile
+    from pathlib import Path
+
+    for name, named in (("scans/p1-0-5/saddle.json", "scans is an older grid folder"),
+                        ("scans/p1-0-5/pass.json", "scans is an older grid folder"),
+                        ("crest/A/job.out", "crest is an older pool folder"),
+                        ("conf/1/job.out", "conf is an older pool folder"),
+                        ("pool/conformers.xyz", "pool is an older pool folder"),
+                        ("aligned/s-1/relaxed.xyz",
+                         "aligned is an older start folder")):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder, _document = _route_table_folder(root)
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text("{}\n")
+            _refused(root, folder, named, "--status", "--ts")
+
+
+def test_a_grid_record_of_another_schema_is_refused():
+    print("\nolder folder: a grids/<name>/grid.json of the schema before the "
+          "one grid record is refused, naming it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _document = _route_table_folder(root)
+        (folder / "grids" / "p1-0-5").mkdir(parents=True)
+        (folder / "grids" / "p1-0-5" / "grid.json").write_text(
+            json.dumps({"schema": 1, "name": "p1-0-5"}) + "\n")
+        _refused(root, folder, "grids/p1-0-5/grid.json is schema 1, not 2",
+                 "--status", "--ts")
 
 
 def test_a_step_document_of_another_schema_is_refused():
@@ -148,6 +188,8 @@ BLACK_BOX_TESTS = [
     'test_a_folder_holding_nested_attempts_is_refused',
     'test_a_folder_of_separate_step_records_is_refused',
     'test_an_older_record_beside_step_json_is_refused',
+    'test_a_folder_in_the_layout_before_grids_and_pools_is_refused',
+    'test_a_grid_record_of_another_schema_is_refused',
     'test_a_step_document_of_another_schema_is_refused',
     'test_a_pot_holding_a_campaign_toml_is_refused',
 ]

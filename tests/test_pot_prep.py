@@ -124,7 +124,7 @@ def _prep_explore_folder(folder, partners_spec, *, solvent="water",
             "bonds": [list(pair) for pair in bonds(atoms)],
         })
         ref_partners.append({
-            "label": label, "job": f"crest/{label}", "source": "crest",
+            "label": label, "job": f"pools/{label}", "source": "crest",
             "energy_eh": ref_energy / len(partners_spec),
         })
     cand_doc = {

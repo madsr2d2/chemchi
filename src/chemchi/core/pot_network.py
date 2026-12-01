@@ -1,13 +1,13 @@
 """Compact per-folder species and reaction-edge summary (`species.json`).
 
-Built directly from a Reaction folder's existing `step.json` and verified `scans/*/saddle.json` records with their IRC
+Built directly from a Reaction folder's existing `step.json` and verified `grids/*/grid.json` saddles with their IRC
 ends (`rc`, `pc`). Each distinct species is keyed by its canonical connectivity
 graph (under the package's one bond rule) plus `(charge, mult)`, enriched with
 Hill formula, fragment breakdown, and RDKit metadata (canonical SMILES,
 fixed-H InChIKey, CIP stereocentres) when bond-order perception succeeds.
 
 Serves both the outer-loop human/agent workflow (`chemchi pot species
-FOLDER`) and cross-folder campaign composition without re-reading `scans/`.
+FOLDER`) and cross-folder campaign composition without re-reading `grids/`.
 """
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ from . import pot_species as exspecies
 from . import pot_status as exstatus
 from . import orca_input, selection
 from .geometry import read_xyz
-from .pot_shared import REFERENCE_LEVEL, STEP_FILE, StatusRecordError
+from .pot_shared import (REFERENCE_LEVEL, STEP_FILE, StatusRecordError,
+                         pool_job)
 from .units import EH_TO_KJ_PER_MOL
 
 SPECIES_FILE = "species.json"
@@ -59,7 +60,7 @@ def _partner_charge_mult(tree: Path, job: str,
                 return charge, mult
         except OSError:
             pass
-    for pool_dir in (tree / "pool" / label, tree / "pool"):
+    for pool_dir in (tree / pool_job(label),):
         prov = exrecords.read_provenance(pool_dir)
         if prov is not None and isinstance(prov.charge, int):
             mult_val = prov.mult if isinstance(prov.mult, int) else 1
@@ -624,7 +625,7 @@ def build_species_summary(tree: Path | str,
 
 
 def write_species_summary(tree: Path | str, summary: dict) -> bool:
-    """Atomically write `species.json` in `tree` without touching `scans/`."""
+    """Atomically write `species.json` in `tree` without touching `grids/`."""
     target = species_path(tree)
     replaced = target.exists()
     text = json.dumps(summary, indent=1, allow_nan=False) + "\n"
@@ -675,7 +676,7 @@ def _summary_is_fresh(tree: Path, path: Path) -> bool:
     except OSError:
         return False
     sources = [tree / STEP_FILE]
-    sources.extend((tree / "scans").glob("*/saddle.json"))
+    sources.extend((tree / "grids").glob("*/grid.json"))
     for src in sources:
         try:
             if src.stat().st_mtime_ns > summary_mtime:

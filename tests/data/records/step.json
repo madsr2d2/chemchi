@@ -139,7 +139,7 @@
   "crest_ok": []
  },
  "pools": {
-  "pool": {
+  "pools/A": {
    "source": "/tmp/chemchi-run-pofr7z5_/tmp/tmp_js6jb9t/old/2_crest_rc",
    "given": "/tmp/chemchi-run-pofr7z5_/tmp/tmp_js6jb9t/old/2_crest_rc",
    "conformers": 4,

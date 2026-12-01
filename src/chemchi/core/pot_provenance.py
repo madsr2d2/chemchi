@@ -93,7 +93,7 @@ def _resolve_candidate_path(raw: str, bases: list[Path]) -> Path | None:
 
 
 def _enclosing_member_dir(path: Path) -> Path | None:
-    """Walk upward from `path` (which may be a file inside `scans/.../irc/` or
+    """Walk upward from `path` (which may be a file inside `grids/.../irc/` or
     a job folder itself) to find its owning explore folder or job folder."""
     cur = path.parent if path.is_file() else path
     for ancestor in (cur, *cur.parents):
@@ -127,7 +127,7 @@ def _explore_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
         inp = job_inp(member_dir / rel_job)
         if inp is not None:
             refs.extend(_parse_header_refs(_leading_comments(inp)))
-        for pool_dir in (member_dir / "pool" / label, member_dir / "pool"):
+        for pool_dir in (member_dir / "pools" / label,):
             prov = exrecords.read_provenance(pool_dir)
             if prov is not None and isinstance(prov.source, str) and prov.source:
                 refs.append(

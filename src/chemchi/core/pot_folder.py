@@ -37,6 +37,11 @@ UNRANKED_WORDS = {"later_step": "Later step", "not_connected": "Not connected",
                   "no_change": "no change of bonds", "no_height": "no height"}
 
 
+def ts_name(number: int) -> str:
+    """A ranked saddle's name from its 0-based number: `ts-00`, `ts-01`."""
+    return f"ts-{number:02d}"
+
+
 def _kj(label: str, value: float | None) -> str | None:
     return None if value is None else f"{label} {value:+.2f} kJ/mol"
 
@@ -79,7 +84,8 @@ class StatusReport:
                 for name, record in (self.counts.get("crest") or {}).items()]
 
     def saddle_lines(self) -> list[str]:
-        """One line per ranked saddle, `ts N` in rank order, then one per
+        """One line per ranked saddle, its provisional `ts-NN` number in
+        height order with any quality flag beside it, then one per
         unranked saddle, flagged with why it takes no number, each followed
         by the passes merged into it. A Later step and a Not connected saddle
         print no height: their start is not the partners, so their IRC
@@ -101,7 +107,8 @@ class StatusReport:
                              f"\u00b7 imaginary {modes or 'none'} cm-1")
 
         for row in self.counts.get("ranked") or []:
-            add(f"ts {row['ts']}  {row['scan']}", row, True)
+            flags = "".join(f"  ! {flag}" for flag in row.get("flags") or ())
+            add(f"{ts_name(row['ts'])}  {row['scan']}{flags}", row, True)
         for name, rows in (self.counts.get("unranked") or {}).items():
             for row in rows:
                 add(f"{row['scan']}: {UNRANKED_WORDS[name]}", row,
@@ -148,9 +155,10 @@ class ReactionFolder:
         stored = exnetwork.stored_species_summary(self.tree, strict=self.strict)
         if stored is not None:
             return stored
-        return exnetwork.build_species_summary(
-            self.tree, self.document, records=self.records,
-            index=self._ranked_index())
+        with exrecords.reading(self.records):
+            return exnetwork.build_species_summary(
+                self.tree, self.document, records=self.records,
+                index=self._ranked_index())
 
     def _ranked_index(self) -> dict | None:
         """The ranked view the species summary numbers `ts` from, or None
@@ -173,10 +181,11 @@ class ReactionFolder:
         records = self.records
         if records.plan is None:
             return []
-        index = self._ranked_index()
-        exnetwork.write_species_summary(
-            self.tree, exnetwork.build_species_summary(
-                self.tree, self.document, records=records, index=index))
+        with exrecords.reading(records):
+            summary = exnetwork.build_species_summary(
+                self.tree, self.document, records=records,
+                index=self._ranked_index())
+        exnetwork.write_species_summary(self.tree, summary)
         return records.saddles
 
 

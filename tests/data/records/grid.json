@@ -1,0 +1,162 @@
+{
+ "schema": 2,
+ "name": "p1-0-5",
+ "start": "pose-1",
+ "drivers": [
+  [
+   0,
+   5
+  ],
+  [
+   1,
+   6
+  ]
+ ],
+ "axes": [
+  {
+   "atoms": [
+    0,
+    5
+   ],
+   "kind": "approach",
+   "begin": 3.0,
+   "end": 1.6,
+   "points": 8
+  }
+ ],
+ "answer": {
+  "answer": 1,
+  "atoms": [
+   0,
+   1,
+   5,
+   6
+  ],
+  "changes": [
+   {
+    "bond": [
+     0,
+     5
+    ],
+    "kind": "formed"
+   },
+   {
+    "bond": [
+     1,
+     6
+    ],
+    "kind": "formed"
+   }
+  ],
+  "set": [
+   {
+    "atoms": [
+     [
+      "A",
+      0
+     ],
+     [
+      "B",
+      0
+     ]
+    ],
+    "classes": [
+     0,
+     0
+    ],
+    "kind": "formed"
+   },
+   {
+    "atoms": [
+     [
+      "A",
+      1
+     ],
+     [
+      "B",
+      1
+     ]
+    ],
+    "classes": [
+     0,
+     0
+    ],
+    "kind": "formed"
+   }
+  ]
+ },
+ "e_stop": null,
+ "rows": [],
+ "computed": 8,
+ "not_computed": 0,
+ "guess": [
+  0,
+  4
+ ],
+ "guess_energy": -74.99,
+ "above_ceiling": false,
+ "guesses": [
+  {
+   "point": [
+    0,
+    4
+   ],
+   "energy": -74.99,
+   "barrier": null,
+   "above_ceiling": false
+  }
+ ],
+ "failed": false,
+ "failure": null,
+ "attempt": {
+  "attempt": 1,
+  "guess": {
+   "scan": "grid",
+   "point": [
+    0,
+    4
+   ]
+  }
+ },
+ "pass": {
+  "scan": "p1-0-5",
+  "kind": "one-bond",
+  "answer": 1,
+  "energy_eh": -74.998,
+  "imaginary": -460.0,
+  "imaginary_modes": [
+   -460.0
+  ],
+  "pairs": [
+   [
+    0,
+    5
+   ],
+   [
+    1,
+    6
+   ]
+  ],
+  "start": "guess",
+  "attempt": 1
+ },
+ "saddle": {
+  "scan": "p1-0-5",
+  "kind": "one-bond",
+  "answer": 1,
+  "job": "grids/p1-0-5/full",
+  "energy_eh": -74.998,
+  "imaginary": -460.0,
+  "imaginary_modes": [
+   -460.0
+  ],
+  "height_kj": -91887.23480332154,
+  "verified": false,
+  "no_irc": true,
+  "reaction": null,
+  "ends": null,
+  "rc_energy_eh": null,
+  "pc_energy_eh": null,
+  "barrier_kj": null
+ }
+}

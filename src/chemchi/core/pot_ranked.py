@@ -1,7 +1,7 @@
 """The ranked saddles: one projection of a route's kept saddles.
 
-The projection ranks the verified First-step saddles once per scan by their
-stored `E(TS) - reference` height, and sorts every other saddle into the
+The projection ranks the verified First-step saddles once per grid by their
+`E(TS) - reference` height, numbering them from 0 as `ts-NN`, and sorts every other saddle into the
 array that names why it has no rank. It is pure: it reads the classified
 entries it is given, so `pot status` and the species summary build the same
 document from the same records. Nothing writes it to disk.
@@ -67,6 +67,7 @@ def entry(record: dict, marks: dict, state: str | None) -> dict:
         "candidate": record.get("candidate"),
         "verified": bool(record.get("verified")),
         "job": record.get("job"),
+        "flags": list(record.get("flags") or []),
     }
 
 
@@ -108,8 +109,9 @@ def _order(item: dict) -> tuple:
 
 def project(items: list) -> dict:
     """The index document of classified `entries`: the First-step saddles with
-    a finite height ranked in `ranked` with their `ts` number from 1, every
-    other saddle in the array its class names, each array by scan name."""
+    a finite height ranked in `ranked` with their `ts` number from 0 and their
+    quality flags, every other saddle in the array its class names, each
+    array by scan name."""
     items = _once_per_scan(items)
     ranked: list = []
     rest: dict = {name: [] for name, _class in EXCLUDED}
@@ -123,8 +125,9 @@ def project(items: list) -> dict:
         rest[next(name for name, kind in EXCLUDED
                   if kind == item["class"])].append(item)
     ranked.sort(key=_order)
-    index: dict = {"ranked": [{**_row(item), "ts": number}
-                             for number, item in enumerate(ranked, 1)]}
+    index: dict = {"ranked": [{**_row(item), "ts": number,
+                               "flags": list(item.get("flags") or [])}
+                              for number, item in enumerate(ranked)]}
     for name, _kind in EXCLUDED:
         index[name] = [_row(item) for item in
                        sorted(rest[name], key=lambda item: item["scan"])]

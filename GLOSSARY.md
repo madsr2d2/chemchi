@@ -321,7 +321,7 @@ _Avoid_: live result, partial ensemble
 
 **Conformer search**:
 The CREST job that finds a flexible partner's ensemble for an exploration, one
-per partner under `crest/<name>/`. Its identity is the inputs that determine
+per partner in its pool folder `pools/<name>/`. Its identity is the inputs that determine
 what it finds — the partner, its geometry, charge and multiplicity, the
 solvent, the dynamics and optimisation levels, the runtype and the search
 options — and not the machine that ran it.
@@ -354,7 +354,8 @@ _Avoid_: intramolecular reaction, self-reaction
 
 **Start pool**:
 The starts a one-molecule Candidate may begin from: the conformers under
-`crest/A`, `conf/` or `pool/`, numbered from 1 upward as they are first read.
+`pools/A` (its CREST search, its ETKDG ensemble or a supplied search's),
+numbered from 1 upward as they are first read.
 A Candidate grids from a shortlist of its closest distinct starts: a set that
 forms a bond takes the lowest sums of its forming bonds' distances, ties by
 energy, and a set that forms no bond the lowest energies. The shortlist holds
@@ -389,8 +390,9 @@ _Avoid_: guest pose, host pose, docked conformer
 
 **Supplied pool**:
 A Start pool copied from a finished conformer search the plan did not derive,
-with that search's provenance recorded beside it under `pool/`: a one-molecule
-plan's whole pool, or one partner's conformers under `pool/<name>/` for two,
+with that search's provenance recorded in the step's `pools` section: a
+one-molecule plan's whole pool under `pools/A/`, or one partner's conformers
+under `pools/<name>/` for two,
 which its Aligned ECs are then built from. Its line says supplied, and never that it is the
 plan's own search.
 _Avoid_: imported pool, external search, stand-in pool
@@ -427,7 +429,7 @@ The `consent` section of a step's `step.json`: for each of the five
 exploration inputs, whether it was ever explicitly supplied in the folder, is
 a known default or is unknown, and the partners whose conformer search is
 accepted. It records explicitness, not a person's approval. It is not a
-conformer search's recorded acceptance (`crest/consent.json`, which `crest_ok`
+conformer search's recorded acceptance (`pools/consent.json`, which `crest_ok`
 reads) and not the skill's approval points.
 _Avoid_: approval log, mode
 
@@ -601,12 +603,13 @@ with its role, substrate or catalyst), the ranked Candidates, the Consent
 block, any supplied pools' records, the plan, the reference every saddle is
 measured from and the parent step. The plan names the Candidates it was made
 from and the reference the pools it was read from, so a changed input drops
-them. Beside it are the conformer searches (`crest/A` and `crest/B` for
-flexible partners, `crest/A` for a flexible molecule, or `conf/` for a rigid
-one), for two partners each Candidate's Aligned ECs, and one grid folder per
-start and Driver list under `scans/` (its outer scan, one folder per row,
-both OptTS stages, one IRC and both minimised ends). It holds no view of its
-own: `pot status` reads it.
+them. Beside it are the partners' pools (`pools/A` and `pools/B`: a CREST
+search for a flexible partner, a rigid molecule's ETKDG ensemble, or a
+supplied search), for two partners each Candidate's Aligned ECs under
+`starts/`, and one grid folder per start and Driver list under `grids/` (its
+one record `grid.json`, its outer scan, one folder per row, the full OptTS,
+one IRC and both minimised ends). It holds no view of its own: `pot status`
+reads it.
 _Avoid_: project folder, run folder
 
 **Seed set**:
@@ -636,10 +639,11 @@ network does not link, so its route is not one the partners can take:
 _Avoid_: unrelated reaction, side reaction
 
 **Ranked saddle**:
-A verified First step with a finite stored height, numbered from 1 by that
-height (ties by its IRC-local barrier, then the TS energy, then the grid
-name). The number is its `ts`: `ts 1` is the lowest, in the `ranked` list of a
-step's `pot status`. Later steps, Not connected, unverified, H-atom-lost and
+A verified First step with a finite height above the step's reference,
+numbered from 0 by that height (ties by its IRC-local barrier, then the TS
+energy, then the grid name). The number is its `ts`: `ts-00` is the lowest,
+in the `ranked` list of a step's `pot status`, with any quality flag beside
+it; the number is provisional until the step is pruned. Later steps, Not connected, unverified, H-atom-lost and
 no-change saddles are listed under `unranked`, by why, but take no number.
 _Avoid_: rank (a Candidate's), global saddle order
 

@@ -197,7 +197,7 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   ordered Drivers, and nothing a grid holds is shared between Candidates. A
   record answers to the Candidate in the document whose signature it
   carries. A record whose signature the document no longer names, such as a
-  grid an earlier, wider plan left under `scans/`, is still read and shown,
+  grid an earlier, wider plan left under `grids/`, is still read and shown,
   answering to no Candidate, because an orphaned saddle is real work. A plan
   built from the document holds no grid for it, so a replan starts no new
   work for it. A new record kind or a new reader is checked against this

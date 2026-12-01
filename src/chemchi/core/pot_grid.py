@@ -652,7 +652,7 @@ def replanned_grids(old: list, new: list) -> tuple[list, int]:
     """The re-planned grids: `old`'s that the new plan still wants, kept as
     they are, then the `new` ones it does not hold; and how many of `new` are
     new. A planned grid the new plan does not want leaves it, finished or
-    not. What a dropped grid already found stays in its own `saddle.json`."""
+    not. What a dropped grid already found stays in its own grid record."""
     wanted = {_grid_key(grid) for grid in new}
     held = {_grid_key(grid) for grid in old}
     kept = [grid for grid in old if _grid_key(grid) in wanted]

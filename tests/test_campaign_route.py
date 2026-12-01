@@ -147,7 +147,7 @@ def test_cross_folder_minimax_ranking_and_unreachable_target():
         run_json(["--root", str(root), "pot", "init", str(camp)])
         run_json(["--root", str(root), "pot", "add", str(camp), str(f1), str(f2)])
 
-        target_d = f2 / "scans" / "s_bd" / "irc" / "minB.xtbopt.xyz"
+        target_d = f2 / "grids" / "s_bd" / "irc" / "minB.xtbopt.xyz"
         code, doc, err = run_json(
             ["--root", str(root), "pot", "route", str(camp), "--to", str(target_d)])
         code_txt, text, err_txt = run_chemchi(
@@ -241,7 +241,7 @@ def test_tautomer_prep_never_teleports_and_cross_layer_route():
               f"{code_t} {doc_t} {txt_t!r} {err_t!r}")
 
         # Query 2: multi-generation cross-layer target D- (gen1 -> taut -> deprot -> gen2 -> D-).
-        target_d = gen2 / "scans" / "s_cd" / "irc" / "minB.xtbopt.xyz"
+        target_d = gen2 / "grids" / "s_cd" / "irc" / "minB.xtbopt.xyz"
         code_x, doc_x, err_x = run_json(
             ["--root", str(root), "pot", "route", str(camp), "--to", str(target_d)])
         route_x = (doc_x or {}).get("routes", [{}])[0]

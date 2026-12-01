@@ -71,7 +71,7 @@ def _camp_explore_folder(folder, partners_spec, *, solvent="water",
             "bonds": [list(pair) for pair in bonds(atoms)],
         })
         ref_partners.append({
-            "label": label, "job": f"crest/{label}", "source": "crest",
+            "label": label, "job": f"pools/{label}", "source": "crest",
             "energy_eh": ref_energy / len(partners_spec),
         })
     cand_doc = {
@@ -159,7 +159,7 @@ def test_campaign_init_add_walk_and_readonly_members():
         deprot = _camp_state_job(
             root / "deprot1", "deprotonate", eth_alt, [(alkoxide, -11.01)],
             {"charge": 0, "solvent": "water",
-             "header": "# chemchi crest job: gen1/scans/s1/irc/minB.xtbopt · point 1"})
+             "header": "# chemchi crest job: gen1/grids/s1/irc/minB.xtbopt · point 1"})
 
         # Gen 2: anion explore folder derived from deprot1:1
         gen2 = _camp_explore_folder(
@@ -173,7 +173,7 @@ def test_campaign_init_add_walk_and_readonly_members():
         taut = _camp_state_job(
             root / "taut1", "tautomerize", enolate, [(acetald, -10.99)],
             {"charge": -1, "solvent": "water",
-             "header": "# chemchi crest job: gen2/scans/s1/irc/minB.xtbopt"})
+             "header": "# chemchi crest job: gen2/grids/s1/irc/minB.xtbopt"})
 
         # Gen 3: explore folder derived from taut1:1
         gen3 = _camp_explore_folder(
@@ -265,7 +265,7 @@ def test_campaign_explicit_prep_edges_and_level_mismatch():
         _camp_explore_folder(
             root / "exp_ethene",
             [("A", ethene, 0, 1,
-              "# chemchi draft: exp_water/scans/s1/irc/minB.xtbopt")],
+              "# chemchi draft: exp_water/grids/s1/irc/minB.xtbopt")],
             solvent="water", ref_energy=-7.0)
         bimol = _camp_explore_folder(
             root / "exp_bimol",
@@ -385,17 +385,17 @@ def test_a_copied_pot_registers_only_its_own_steps():
         eth = _camp_smiles_atoms("CCO")
         old = root / "old"
         _camp_explore_folder(old / "step3", [("A", eth, 0, 1, None)])
-        _camp_write_xyz(old / "step3" / "crest" / "A" / "crest_conformers.xyz", eth)
+        _camp_write_xyz(old / "step3" / "pools" / "A" / "crest_conformers.xyz", eth)
         step4 = _camp_explore_folder(old / "step4", [("A", eth, 0, 1, None)])
-        (step4 / "pool" / "A").mkdir(parents=True)
-        searched = (old / "step3" / "crest" / "A").resolve()
+        (step4 / "pools" / "A").mkdir(parents=True)
+        searched = (old / "step3" / "pools" / "A").resolve()
         # A record as `pot ts --pool` writes it now, relative to itself, and
         # one written before, holding the absolute path of the search.
-        for name, source in (("relative", "../../../step3/crest/A"),
+        for name, source in (("relative", "../../../step3/pools/A"),
                              ("absolute", str(searched))):
             document = step_doc(step4)
-            document["pools"] = {"pool/A": {"source": source,
-                                            "given": "../step3/crest/A"}}
+            document["pools"] = {"pools/A": {"source": source,
+                                            "given": "../step3/pools/A"}}
             write_step_doc(step4, document)
             copy = root / name
             shutil.copytree(old, copy)

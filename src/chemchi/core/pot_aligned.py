@@ -26,7 +26,8 @@ from pathlib import Path
 from . import chain, pot_pools as expools
 from .candidates import Candidates
 from . import graph as graphs
-from .pot_shared import child_env, set_signature, stage_resources
+from .pot_shared import (child_env, pool_job, set_signature,
+                         stage_resources)
 from .geometry import read_xyz
 
 # The fit's held relaxation: xtb's `$constrain` force constant.
@@ -38,7 +39,7 @@ FORCE_CONSTANT = 1.0
 MAX_IMAGES = 24
 CHOICE_LIMIT = 4000
 
-START_FOLDER = "aligned"
+START_FOLDER = "starts"
 RECORD = "start.json"
 RECORD_SCHEMA = 1
 
@@ -160,9 +161,9 @@ def partner_conformers(name: str, draft: chain.Draft, folder: Path, xtb: Xtb,
         conformer, note = rigid_conformer(name, draft, folder, xtb)
         return [conformer], ([note] if note else [])
     if supplied:
-        poses = expools.supplied_pool(folder / "pool" / name)
+        poses = expools.supplied_pool(folder / pool_job(name))
     else:
-        poses = expools.crest_pool(folder / "crest" / name)
+        poses = expools.crest_pool(folder / pool_job(name))
     elements = [atom[0] for atom in draft.atoms]
     found = [Conformer(pose.index, tuple(pose.atoms), pose.energy_eh)
              for pose in poses

@@ -72,11 +72,11 @@ def _one_flexible(root):
 
 def _entries_not_accepted(root):
     """A finished, reused search is accepted only while its entry in
-    `crest/consent.json` is a dict whose digest is the current identity's."""
+    `pools/consent.json` is a dict whose digest is the current identity's."""
     import json
 
     folder = _one_flexible(root)
-    good = (folder / "crest" / "consent.json").read_bytes()
+    good = (folder / "pools" / "consent.json").read_bytes()
     check("a search the plan accepted is reported, and a rerun with no flag "
           "(a resume after the search finished) keeps it",
           _accepted(folder) == ["A"]
@@ -89,7 +89,7 @@ def _entries_not_accepted(root):
             ("an entry with no digest", json.dumps({"A": {"accepted": "x"}})),
             ("a stale-identity digest",
              json.dumps({"A": {"digest": "0" * 64, "accepted": "x"}}))):
-        path = folder / "crest" / "consent.json"
+        path = folder / "pools" / "consent.json"
         if text is None:
             path.unlink()
         else:
@@ -105,8 +105,8 @@ def _entries_not_accepted(root):
     # entry is there, the search folder is not, and no flag is passed.
     import shutil
 
-    (folder / "crest" / "consent.json").write_bytes(good)
-    shutil.rmtree(folder / "crest" / "A")
+    (folder / "pools" / "consent.json").write_bytes(good)
+    shutil.rmtree(folder / "pools" / "A")
     code, out, err = _plan(root, folder)
     check("a resume cut between the consent and the search folder derives "
           "the search on the recorded acceptance and reports it",
@@ -128,8 +128,8 @@ def _two_flexible(root):
           code == 0 and _accepted(folder) == []
           and "accepted for none" in _plan_consent_line(out),
           f"{code} {(out + err)[-300:]} {_accepted(folder)}")
-    shutil.rmtree(folder / "crest" / "A")
-    shutil.rmtree(folder / "crest" / "B")
+    shutil.rmtree(folder / "pools" / "A")
+    shutil.rmtree(folder / "pools" / "B")
     before = (folder / "step.json").read_bytes()
     _prepare_crest(root, "A", conformers=2)
     _prepare_crest(root, "B", conformers=2)
@@ -137,7 +137,7 @@ def _two_flexible(root):
     check("a partial acceptance (--crest-ok A while B also needs a search) is "
           "refused with candidates.json unchanged and no consent written",
           code == 2 and (folder / "step.json").read_bytes() == before
-          and not (folder / "crest" / "consent.json").exists(),
+          and not (folder / "pools" / "consent.json").exists(),
           f"{code} {(out + err)[-300:]}")
     code, out, err = _plan(root, folder, "--crest-ok", "all")
     check("--crest-ok all accepts both partners, in A, B order",
@@ -148,7 +148,7 @@ def _two_flexible(root):
     # A search folder copied elsewhere without its consent entry.
     copy = root / "copy" / "reaction"
     shutil.copytree(folder, copy)
-    (copy / "crest" / "consent.json").unlink()
+    (copy / "pools" / "consent.json").unlink()
     code, out, err = _crest_plan(root, copy, *PLAN_FLAGS)
     check("a copied search folder with no consent entry reuses its searches "
           "and accepts none",
@@ -171,7 +171,7 @@ def _no_search_to_accept(root):
     flexible = _one_molecule_flexible_folder(root / "supplied")
     source = _finished_supplied_search(root / "supplied", flexible)
     # A leftover acceptance of A must not count for a supplied pool.
-    crest_dir = Path(flexible) / "crest"
+    crest_dir = Path(flexible) / "pools"
     crest_dir.mkdir()
     (crest_dir / "consent.json").write_text(json.dumps(
         {"A": {"digest": "0" * 64, "accepted": "x"}}))
@@ -276,7 +276,7 @@ def _the_ts_planning_branches(root):
     check("the replan prints the line with its worst-case point count, "
           "between the crest lines and the plan line",
           code == 0 and consent_lines
-          and text.index("crest/A") < text.index(consent_lines[0])
+          and text.index("pools/A") < text.index(consent_lines[0])
           < text.index("plan: "),
           f"{code} {_plan_consent_line(text)} {err[-200:]}")
     code, text, err = _ts_text(root, folder, "--crest-ok", "A",

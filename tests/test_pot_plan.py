@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    record_section,
     pool_record_doc,
     step_doc,
     set_doc,
@@ -246,7 +247,7 @@ if log:
 prepared = os.environ.get("ROUTE_CREST_PREPARED")
 here = os.path.basename(os.getcwd())
 if prepared:
-    source = os.path.join(prepared, "crest", here)
+    source = os.path.join(prepared, "pools", here)
     for name in os.listdir(source):
         shutil.copy2(os.path.join(source, name), name)
 sys.exit(0)
@@ -1498,7 +1499,7 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
             else:
                 os.environ["ROUTE_XTB_CALLS"] = saved
         planned = plan_doc(folder)["aligned"]
-        held = (folder / "aligned" / planned[0]["name"] / "job.xtb"
+        held = (folder / "starts" / planned[0]["name"] / "job.xtb"
                 if planned else folder / "none")
         line = held.read_text().splitlines()[-1] if held.is_file() else ""
         tokens = line.split()
@@ -1508,13 +1509,13 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
               and tokens[tokens.index("--chrg") + 1] == "-1"
               and tokens[tokens.index("--uhf") + 1] == "1",
               f"{code} {line} {(out + err)[:300]}")
-        (folder / "crest").mkdir()
+        (folder / "pools").mkdir()
         derived = run_chemchi(["--root", str(folder), "derive",
                             "partners/A", "--crest", "imtd-gc",
                             "--md-method", "gfnff", "--method", "gfn2",
                             "--quick-mode", "quick", "--no-focus",
-                            "--draft", str(folder / "crest" / "A")])
-        path = folder / "crest" / "A" / "job.toml"
+                            "--draft", str(folder / "pools" / "A")])
+        path = folder / "pools" / "A" / "job.toml"
         toml = path.read_text() if path.is_file() else ""
         check("the CREST job carries the partner's charge and multiplicity",
               derived[0] == 0 and "chrg = -1" in toml and "uhf = 1" in toml,
@@ -1541,7 +1542,7 @@ def test_plan_runs_in_order():
         write_candidates_doc(folder, document)
 
         prepared = root / "prepared"
-        crest = prepared / "crest" / "A"
+        crest = prepared / "pools" / "A"
         crest.mkdir(parents=True)
         geometry = (folder / "partners" / "A" / "job.xyz").read_text()
         (crest / "job.out").write_text(
@@ -1629,23 +1630,23 @@ def test_plan_reuses_a_matching_crest_search():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, 7, 3)
-        before = {name: ((folder / "crest" / name / "job.toml").stat().st_mtime_ns,
-                         (folder / "crest" / name / "job.out").stat().st_mtime_ns)
+        before = {name: ((folder / "pools" / name / "job.toml").stat().st_mtime_ns,
+                         (folder / "pools" / name / "job.out").stat().st_mtime_ns)
                   for name in ("A", "B")}
         code, out, err = _crest_plan(root, folder)
         plan = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
         check("the plan reuses both searches, saying what each found",
               code == 0
-              and "crest/A: reused · 7 conformers · lowest -12.51000 Eh · "
+              and "pools/A: reused · 7 conformers · lowest -12.51000 Eh · "
                   "spread 15.8 kJ/mol · CREST 3.0.2" in out
-              and "crest/B: reused · 3 conformers · lowest -12.51000 Eh · "
+              and "pools/B: reused · 3 conformers · lowest -12.51000 Eh · "
                   "spread 5.3 kJ/mol · CREST 3.0.2" in out,
               f"{code} {(out + err)[:800]}")
         check("a reuse starts nothing: both search folders are untouched",
-              all((folder / "crest" / name / "job.toml").stat().st_mtime_ns
+              all((folder / "pools" / name / "job.toml").stat().st_mtime_ns
                   == before[name][0]
-                  and (folder / "crest" / name / "job.out").stat().st_mtime_ns
+                  and (folder / "pools" / name / "job.out").stat().st_mtime_ns
                   == before[name][1] for name in ("A", "B")),
               f"{before}")
         check("the plan carries crest",
@@ -1663,19 +1664,19 @@ def test_plan_reuses_a_matching_crest_search():
         code, status, err = pot_step_route(root, folder, "--status")
         check("--status prints the reuse line for each search",
               code == 0
-              and "crest/A: reused · 7 conformers · lowest -12.51000 Eh · "
+              and "pools/A: reused · 7 conformers · lowest -12.51000 Eh · "
                   "spread 15.8 kJ/mol · CREST 3.0.2" in status
-              and "crest/B: reused · 3 conformers · lowest -12.51000 Eh · "
+              and "pools/B: reused · 3 conformers · lowest -12.51000 Eh · "
                   "spread 5.3 kJ/mol · CREST 3.0.2" in status,
               f"{code} {(status + err)[:600]}")
         # The summary is read, not stored: change what the search found and
         # --status says the new values while plan.json keeps the plan's.
-        (folder / "crest" / "A" / "job.out").write_text(
+        (folder / "pools" / "A" / "job.out").write_text(
             BENCH_CREST_LOG.replace("-12.51000", "-13.00000").replace(
                 "COUNT", "9"))
         code, status, err = pot_step_route(root, folder, "--status")
         check("--status reads what the search holds now, not plan.json's copy",
-              code == 0 and "crest/A: reused · 9 conformers · lowest "
+              code == 0 and "pools/A: reused · 9 conformers · lowest "
                             "-13.00000 Eh" in status
               and plan["crest"]["A"]["conformers"] == 7,
               f"{code} {(status + err)[:600]}")
@@ -1727,7 +1728,7 @@ def test_plan_refuses_each_changed_crest_field():  # noqa: C901
         base = _plan_two_flexible(root, 7, 3)
         for number, (field, mutate) in enumerate(cases):
             case = _crest_case(base, root, number)
-            job = case / "crest" / "A"
+            job = case / "pools" / "A"
             mutate(job)
             before = set(case.rglob("*"))
             code, out, err = _crest_plan(root, case)
@@ -1743,10 +1744,10 @@ def test_plan_refuses_each_changed_crest_field():  # noqa: C901
                   f"{sorted(path.name for path in case.iterdir())}")
         # The tolerance is 0.001 A: half of it is the same coordinate.
         case = _crest_case(base, root, len(cases))
-        _edit_xyz(case / "crest" / "A", close)
+        _edit_xyz(case / "pools" / "A", close)
         code, out, err = _crest_plan(root, case)
         check("a coordinate moved 0.0005 A still reuses",
-              code == 0 and "crest/A: reused" in out,
+              code == 0 and "pools/A: reused" in out,
               f"{code} {(out + err)[:400]}")
         # Past the tolerance is refused even where rounding both sides to
         # 0.001 A would bring them within it (review finding 4): the move is
@@ -1768,7 +1769,7 @@ def test_plan_refuses_each_changed_crest_field():  # noqa: C901
             raise AssertionError("no move hidden by rounding was found")
 
         case = _crest_case(base, root, len(cases) + 10)
-        _edit_xyz(case / "crest" / "A", past)
+        _edit_xyz(case / "pools" / "A", past)
         code, out, err = _crest_plan(root, case)
         check("a coordinate moved past 0.001 A is refused, however it rounds",
               code == 2 and "coordinates" in out + err,
@@ -1777,7 +1778,7 @@ def test_plan_refuses_each_changed_crest_field():  # noqa: C901
         for number, missing in enumerate(("job.toml", "job.xyz"),
                                         start=len(cases) + 1):
             case = _crest_case(base, root, number)
-            (case / "crest" / "A" / missing).unlink()
+            (case / "pools" / "A" / missing).unlink()
             code, out, err = _crest_plan(root, case)
             text = out + err
             check(f"a search missing {missing} reads as unverified",
@@ -1797,13 +1798,13 @@ def test_plan_resumes_a_matching_unfinished_crest_search():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, 7, 3)
-        _crest_job(folder, "crest/A", finished=False)
-        _crest_job(folder, "crest/B", finished=False)
+        _crest_job(folder, "pools/A", finished=False)
+        _crest_job(folder, "pools/B", finished=False)
         crest = _crest_resume_standin(root)
         calls = root / "crest-calls.log"
         saved = os.environ.get("ROUTE_CREST_CALLS")
         os.environ["ROUTE_CREST_CALLS"] = str(calls)
-        before = (folder / "crest" / "A" / "job.toml").stat().st_mtime_ns
+        before = (folder / "pools" / "A" / "job.toml").stat().st_mtime_ns
         try:
             code, out, err = _crest_plan(root, folder,
                                          crest=crest)
@@ -1816,11 +1817,11 @@ def test_plan_resumes_a_matching_unfinished_crest_search():
         check("the unfinished search is run, never derived again",
               code == 0 and calls.is_file()
               and len(calls.read_text().splitlines()) == 2
-              and (folder / "crest" / "A" / "job.toml").stat().st_mtime_ns
+              and (folder / "pools" / "A" / "job.toml").stat().st_mtime_ns
               == before,
               f"{code} {text[-500:]} {calls.is_file()}")
         check("the finished run is reported in the reuse line's shape",
-              "crest/A: ran · 7 conformers" in text, text[-500:])
+              "pools/A: ran · 7 conformers" in text, text[-500:])
 
         dead = root / "dead-crest"
         dead.write_text("#!/bin/sh\n"
@@ -1829,13 +1830,13 @@ def test_plan_resumes_a_matching_unfinished_crest_search():
                         "  echo '        Version 3.0.2'\n  exit 0\nfi\n"
                         "echo boom\nexit 1\n")
         dead.chmod(0o755)
-        _crest_job(folder, "crest/A", finished=False)
+        _crest_job(folder, "pools/A", finished=False)
         code, out, err = _crest_plan(root, folder,
                                      crest=dead)
         text = out + err
         check("a search that ended without normal termination is not reused",
-              code != 0 and "crest/A: reused" not in text
-              and "crest/a" in text.lower(),
+              code != 0 and "pools/A: reused" not in text
+              and "pools/a" in text.lower(),
               f"{code} {text[-500:]}")
 
 
@@ -1849,27 +1850,27 @@ def test_plan_reuses_a_hand_derived_or_copied_crest_search():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, 7, 3)
-        shutil.rmtree(folder / "crest" / "A")
+        shutil.rmtree(folder / "pools" / "A")
         derived = run_chemchi(["--root", str(folder), "derive", "partners/A",
                             "--crest", "imtd-gc", "--md-method", "gfnff",
                             "--method", "gfn2", "--quick-mode", "quick",
                             "--threads", "1", "--no-focus",
-                            "--draft", str(folder / "crest" / "A")])
-        hand = folder / "crest" / "A"
+                            "--draft", str(folder / "pools" / "A")])
+        hand = folder / "pools" / "A"
         (hand / "job.out").write_text(BENCH_CREST_LOG.replace("COUNT", "7"))
         (hand / "crest_conformers.xyz").write_text(
             _ensemble_frames((folder / "partners" / "A" / "job.xyz").read_text(),
                              7))
         code, out, err = _crest_plan(root, folder)
         check("a hand derive with the plan's flags is reused",
-              derived[0] == 0 and code == 0 and "crest/A: reused" in out,
+              derived[0] == 0 and code == 0 and "pools/A: reused" in out,
               f"{derived[0]} {derived[1][:200]} {code} {(out + err)[:400]}")
         copy = root / "elsewhere"
         shutil.copytree(folder, copy / "reaction")
         code, out, err = _crest_plan(root, copy / "reaction")
         check("a search copied to another path still matches",
-              code == 0 and "crest/A: reused" in out
-              and "crest/B: reused" in out,
+              code == 0 and "pools/A: reused" in out
+              and "pools/B: reused" in out,
               f"{code} {(out + err)[:400]}")
 
 
@@ -1919,8 +1920,8 @@ def test_ts_stops_at_the_conformer_search_it_was_not_given_consent_for():
         check("it exits 2 naming --crest-ok A, with no plan, search or scan",
               code == 2 and "needs consent: pass --crest-ok A" in text
               and not (plan_doc(folder) is not None)
-              and not (folder / "crest").exists()
-              and not (folder / "scans").exists(),
+              and not (folder / "pools").exists()
+              and not (folder / "grids").exists(),
               f"{code} {text[-400:]}")
         for flag in ("--no-irc", "--no-early-stop"):
             code, out, err = pot_step_route(root, folder, "--plan", flag,
@@ -1948,7 +1949,7 @@ def test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on():
         plan = plan_doc(folder)
         record = (plan.get("crest") or {}).get("A") or {}
         check("the below-floor line names the count and the floor",
-              code == 0 and "crest/A: below floor · 7 conformers, floor 20"
+              code == 0 and "pools/A: below floor · 7 conformers, floor 20"
               in out,
               f"{code} {(out + err)[-500:]}")
         check("plan.json records below_floor and the declared floor",
@@ -1956,7 +1957,7 @@ def test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on():
               and record.get("floor") == 20,
               f"{record}")
         check("the plan goes on to the Aligned ECs",
-              (folder / "aligned").is_dir() and not (folder / "dock").exists(),
+              (folder / "starts").is_dir() and not (folder / "dock").exists(),
               f"{sorted(path.name for path in folder.iterdir())}")
 
         # No flag now: the floor recorded in plan.json still holds.
@@ -1995,8 +1996,8 @@ def test_ts_passes_crest_floor_and_replans():
 
 
 def test_a_refused_plan_writes_no_consent():
-    print("\nreview finding 2: a plan refused for crest/B writes no "
-          "crest/consent.json for crest/A, and deletes no docking")
+    print("\nreview finding 2: a plan refused for pools/B writes no "
+          "pools/consent.json for pools/A, and deletes no docking")
     import shutil
     import tempfile
     from pathlib import Path
@@ -2004,17 +2005,17 @@ def test_a_refused_plan_writes_no_consent():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, 7, 3)
-        shutil.rmtree(folder / "crest" / "A")
-        _edit_toml(folder / "crest" / "B", 'runtype = "imtd-gc"',
+        shutil.rmtree(folder / "pools" / "A")
+        _edit_toml(folder / "pools" / "B", 'runtype = "imtd-gc"',
                    'runtype = "nci-mtd"')
         before = set(folder.rglob("*"))
         for extra in (("--crest-ok", "A"), ("--crest-ok", "A", "--starts", "3")):
             code, out, err = _crest_plan(root, folder, *extra)
             text = out + err
-            check(f"the changed crest/B is refused ({' '.join(extra)})",
+            check(f"the changed pools/B is refused ({' '.join(extra)})",
                   code == 2 and "runtype" in text, f"{code} {text[-400:]}")
             check(f"the refusal wrote and deleted nothing ({' '.join(extra)})",
-                  not (folder / "crest" / "consent.json").exists()
+                  not (folder / "pools" / "consent.json").exists()
                   and set(folder.rglob("*")) == before,
                   f"{sorted(str(p.relative_to(folder)) for p in set(folder.rglob('*')) ^ before)}")
 
@@ -2051,7 +2052,7 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
                     start_new_session=True, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, env=child_environment())
                 deadline = time.time() + 60
-                job_out = folder / "crest" / "A" / "job.out"
+                job_out = folder / "pools" / "A" / "job.out"
                 while time.time() < deadline and not job_out.is_file():
                     time.sleep(0.2)
                 time.sleep(0.5)
@@ -2204,7 +2205,7 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         plan = (plan_doc(folder)
                 if (plan_doc(folder) is not None) else {})
         energies = []
-        members = [path for path in (folder / "conf").iterdir()
+        members = [path for path in (folder / "pools" / "A").iterdir()
                    if path.is_dir() and path.name.isdigit()]
         for member in members:
             text = (member / "job.out").read_text(errors="replace")
@@ -2223,7 +2224,7 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         check("the reference holds one entry, label A, at conf/'s lowest, "
               "naming the identity of the pool it was read from",
               _without_identity(reference.get("partners")) == [{
-                  "label": "A", "job": "conf", "source": "conf",
+                  "label": "A", "job": "pools/A", "source": "conf",
                   "energy_eh": lowest}]
               and len(reference["partners"][0]["identity"]) == 64
               and reference.get("energy_eh") == lowest,
@@ -2233,8 +2234,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         code3, text, err3 = pot_step_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
-        check("--status --json's pool is additive, under STATUS_SCHEMA 10",
-              code2 == 0 and status is not None and status["schema"] == 10
+        check("--status --json's pool is additive, under STATUS_SCHEMA 11",
+              code2 == 0 and status is not None and status["schema"] == 11
               and status["pool"] == {"source": "conf", "members": len(members),
                                      "lowest_eh": lowest},
               f"{code2} {status and status.get('pool')} "
@@ -2266,31 +2267,31 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
               f"{code} {text[-600:]}")
         check("it prints one supplied line naming the search, not itself",
               line in text, f"{text[-700:]}")
-        copied = folder / "pool" / "conformers.xyz"
+        copied = folder / "pools" / "A" / "conformers.xyz"
         check("the conformers are copied in byte for byte",
               copied.is_file()
               and copied.read_bytes()
               == (source / "crest_conformers.xyz").read_bytes(),
-              f"{sorted(path.name for path in (folder / 'pool').iterdir())}")
-        record = pool_record_doc(folder, "pool")
+              f"{sorted(path.name for path in (folder / 'pools' / 'A').iterdir())}")
+        record = pool_record_doc(folder, "pools/A")
         check("the provenance names the source relative to itself, its recipe "
               "and its digest",
               record.get("source") == os.path.relpath(
-                  source.resolve(), (folder / "pool").resolve())
+                  source.resolve(), (folder / "pools" / "A").resolve())
               and record.get("conformers") == 4
               and record.get("lowest_eh") == -12.51
               and record.get("runtype") == "nci-mtd"
               and record.get("identity") == "read"
               and len(record.get("sha256") or "") == 64,
               f"{record}")
-        check("it runs no search and writes no crest/ folder",
-              not (folder / "crest").exists(),
+        check("it runs no search: its pool folder holds no CREST job",
+              not (folder / "pools" / "A" / "job.toml").exists(),
               f"{sorted(path.name for path in folder.iterdir())}")
         reference = reference_doc(folder)
         check("the reference is the supplied pool's lowest, named pool, its "
               "identity the pool's digest",
               _without_identity(reference.get("partners")) == [{
-                  "label": "A", "job": "pool", "source": "supplied",
+                  "label": "A", "job": "pools/A", "source": "supplied",
                   "energy_eh": -12.51}]
               and reference["partners"][0]["identity"] == record["sha256"]
               and reference.get("energy_eh") == -12.51,
@@ -2336,7 +2337,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        shutil.rmtree(folder / "crest" / "B")
+        shutil.rmtree(folder / "pools" / "B")
         source = _finished_supplied_search(root, folder, conformers=5,
                                           lowest=-30.25,
                                           molecule=folder / "partners" / "B")
@@ -2359,19 +2360,19 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
                                              "B": {"source": "supplied"}},
               f"{code} {plan.get('pool')} {text[-600:]}")
         check("it prints the supplied line and the search it kept",
-              line in text and "crest/A: reused" in text
-              and "crest/B" not in text, text[-800:])
+              line in text and "pools/A: reused" in text
+              and "pools/B" not in text, text[-800:])
         check("it runs no search and copies no crest folder for B",
-              (folder / "crest" / "A").is_dir()
-              and not (folder / "crest" / "B").exists()
+              (folder / "pools" / "A").is_dir()
+              and not (folder / "pools" / "B" / "job.toml").exists()
               and sorted(plan["crest"]) == ["A"],
-              f"{sorted(path.name for path in (folder / 'crest').iterdir())} "
+              f"{sorted(path.name for path in (folder / 'pools').iterdir())} "
               f"{sorted(plan['crest'])}")
         frames = _xyz_frames(
-            (folder / "pool" / "B" / "conformers.xyz").read_text())
+            (folder / "pools" / "B" / "conformers.xyz").read_text())
         wrong = []
         for entry in plan["aligned"]:
-            rows = (folder / "aligned" / entry["name"] / "fit-input.xyz"
+            rows = (folder / "starts" / entry["name"] / "fit-input.xyz"
                     ).read_text().splitlines()[2:]
             wanted = frames[entry["conformers"]["B"] - 1]
             taken = rows[-len(wanted):]
@@ -2385,9 +2386,9 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
         reference = reference_doc(folder)
         check("B's reference entry is the pool's lowest frame",
               _without_identity(reference["partners"]) == [
-                  {"label": "A", "job": "crest/A", "source": "crest",
+                  {"label": "A", "job": "pools/A", "source": "crest",
                    "energy_eh": -12.51},
-                  {"label": "B", "job": "pool/B", "source": "supplied",
+                  {"label": "B", "job": "pools/B", "source": "supplied",
                    "energy_eh": -30.25}],
               f"{reference['partners']}")
         code2, status_text, err2 = pot_step_route(root, folder, "--status")
@@ -2405,7 +2406,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
               and status["pool"]["B"]["verified"] is True
               and status["pool"]["A"] == {"source": "derived"},
               f"{code3} {status and status.get('pool')} {(err3 or '')[:200]}")
-        copied = folder / "pool" / "B" / "conformers.xyz"
+        copied = folder / "pools" / "B" / "conformers.xyz"
         before = copied.stat().st_mtime_ns
         with _route_env(root, folder, root / "prepared"):
             code4, out4, err4 = _route_plan_run(root, folder, standins, xtb)
@@ -2421,11 +2422,11 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
         with _route_env(root, folder, root / "prepared"):
             code5, out5, err5 = _route_plan_run(root, folder, standins, xtb,
                                                 "--pool", f"B={other}")
-        record = pool_record_doc(folder, "pool/B")
+        record = pool_record_doc(folder, "pools/B")
         reference = reference_doc(folder)
         check("a second plan with --pool re-copies that partner's search",
               code5 == 0 and record["source"] == os.path.relpath(
-                  other.resolve(), (folder / "pool" / "B").resolve())
+                  other.resolve(), (folder / "pools" / "B").resolve())
               and record["conformers"] == 3
               and reference["partners"][1]["energy_eh"] == -31.5,
               f"{code5} {record.get('source')} {reference['partners']} "
@@ -2434,7 +2435,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
         check("it builds its starts again from the new pool, dropping the "
               "old B conformers",
               again and {e["conformers"]["B"] for e in again} <= {1, 2, 3}
-              and (folder / "pool" / "B" / "conformers.xyz").read_text()
+              and (folder / "pools" / "B" / "conformers.xyz").read_text()
               .count("\n") < copied.read_text().count("\n") + 1,
               f"{sorted({e['conformers']['B'] for e in again})}")
 
@@ -2450,7 +2451,7 @@ def test_a_pair_runs_no_search_for_a_supplied_pool():
         root = Path(tmp)
         folder = _plan_two_flexible(root)
         for name in "AB":
-            shutil.rmtree(folder / "crest" / name)
+            shutil.rmtree(folder / "pools" / name)
         sources = {
             name: _finished_supplied_search(
                 root / name.lower(), folder, conformers=4,
@@ -2469,8 +2470,8 @@ def test_a_pair_runs_no_search_for_a_supplied_pool():
         check("two supplied partners plan with no CREST on the path",
               code == 0 and plan["pool"] == {"A": {"source": "supplied"},
                                              "B": {"source": "supplied"}}
-              and not (folder / "crest" / "A").exists()
-              and not (folder / "crest" / "B").exists()
+              and not (folder / "pools" / "A" / "job.toml").exists()
+              and not (folder / "pools" / "B" / "job.toml").exists()
               and plan["crest"] == {},
               f"{code} {plan.get('pool')} {text[-600:]}")
         check("each supplied partner keeps its own line",
@@ -2481,8 +2482,8 @@ def test_a_pair_runs_no_search_for_a_supplied_pool():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        shutil.rmtree(folder / "crest" / "A")
-        shutil.rmtree(folder / "crest" / "B")
+        shutil.rmtree(folder / "pools" / "A")
+        shutil.rmtree(folder / "pools" / "B")
         source = _finished_supplied_search(root, folder, conformers=4,
                                           molecule=folder / "partners" / "B")
         standins = bench_arm_standins(root)
@@ -2497,13 +2498,13 @@ def test_a_pair_runs_no_search_for_a_supplied_pool():
         plan = plan_doc(folder)
         text = out + err
         check("one supplied and one derived partner runs exactly A's search",
-              code == 0 and (folder / "crest" / "A" / "job.out").is_file()
-              and not (folder / "crest" / "B").exists()
+              code == 0 and (folder / "pools" / "A" / "job.out").is_file()
+              and not (folder / "pools" / "B" / "job.toml").exists()
               and sorted(plan["crest"]) == ["A"]
               and plan["pool"]["B"] == {"source": "supplied"},
               f"{code} {sorted(plan['crest'])} {text[-600:]}")
         check("the derived search's line names A alone",
-              "crest/A:" in text and "crest/B" not in text, text[-600:])
+              "pools/A:" in text and "pools/B" not in text, text[-600:])
 
 
 def _ts_without_crest(root, folder, standins, xtb, *extra):
@@ -2527,7 +2528,7 @@ def test_ts_asks_for_crest_only_while_a_search_can_run():
         root = Path(tmp)
         folder = _plan_two_flexible(root)
         for name in "AB":
-            shutil.rmtree(folder / "crest" / name)
+            shutil.rmtree(folder / "pools" / name)
         sources = {
             name: _finished_supplied_search(
                 root / name.lower(), folder, conformers=4,
@@ -2575,7 +2576,7 @@ def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        shutil.rmtree(folder / "crest" / "B")
+        shutil.rmtree(folder / "pools" / "B")
         source = _finished_supplied_search(root, folder, conformers=3,
                                           molecule=folder / "partners" / "B")
         (source / "job.toml").unlink()
@@ -2585,7 +2586,7 @@ def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--pool", f"B={source}")
         text = out + err
-        record = pool_record_doc(folder, "pool/B")
+        record = pool_record_doc(folder, "pools/B")
         check("the unreadable search is accepted and recorded as unreadable",
               code == 0 and record["identity"] == "unreadable"
               and record["identity_reason"] == "job.toml is missing",
@@ -2635,7 +2636,7 @@ def test_a_one_molecule_plan_catches_a_stopped_crest_step():
         folder = _one_molecule_flexible_folder(root)
         standins = bench_arm_standins(root)
         with mock.patch.object(exruntime, "drive",
-                               side_effect=exshared.Stopped("crest/A: stopped")):
+                               side_effect=exshared.Stopped("pools/A: stopped")):
             code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(standins["crest"]),
                 "--crest-ok", "A")
@@ -2827,8 +2828,8 @@ def test_status_without_a_plan_prints_only_the_count():
               code == 0 and len(rows) == 3, f"{code} {rows}")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
-        check("--json without --all keeps every row under STATUS_SCHEMA 10",
-              code == 0 and status.get("schema") == 10
+        check("--json without --all keeps every row under STATUS_SCHEMA 11",
+              code == 0 and status.get("schema") == 11
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -2883,7 +2884,7 @@ def test_explore_status_names_the_plan_and_saddles():
                                    "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}])[0]
         check("the status is schema 10",
-              code == 0 and status.get("schema") == 10,
+              code == 0 and status.get("schema") == 11,
               f"{code} {status and status.get('schema')} {err[-200:]}")
         check("it names the plan's grids, their facts and the saddle",
               status.get("plan", {}).get("grids") == 1
@@ -2896,9 +2897,9 @@ def test_explore_status_names_the_plan_and_saddles():
               and len(status["saddles"]) == 1,
               f"{status}")
         check("each Candidate row has the route's own keys",
-              list(row) == ["rank", "stage", "scans", "guesses", "saddles",
+              list(row) == ["rank", "stage", "grids", "guesses", "saddles",
                             "ts", "imaginary_modes"]
-              and row["scans"] == 1 and row["guesses"] == 1
+              and row["grids"] == 1 and row["guesses"] == 1
               and row["saddles"] == 1 and row["stage"] == "hit",
               f"{row}")
 
@@ -3307,9 +3308,9 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
         # What a stopped route left: a guess whose full OptTS folder stands
         # before its job started, one whose full OptTS job has no
         # termination line, and the marker.
-        waiting = folder / "scans" / "s1"
+        waiting = folder / "grids" / "s1"
         (waiting / "full").mkdir(parents=True)
-        killed = folder / "scans" / "s2" / "full"
+        killed = folder / "grids" / "s2" / "full"
         killed.mkdir(parents=True)
         (killed / "job.out").write_text("partial output\n")
         exruntime.write_route_stopped(folder)
@@ -3457,18 +3458,18 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         check("the third start's saddle is found",
-              code == 0 and (folder / "scans" / third / "saddle.json").is_file(),
+              code == 0 and record_section(folder / "grids" / third, "saddle") is not None,
               f"{code} {(out + err)[-300:]}")
         dropped = [exshared.scan_folder_name(scan)
                    for scan in widened["grids"] if scan["start"] not in first]
         before = {path: path.stat().st_mtime_ns
-                  for path in (folder / "scans").rglob("job.out")
+                  for path in (folder / "grids").rglob("job.out")
                   if path.parent.parent.name in dropped}
         with _route_env(root, folder, prepared, modes):
             _route_plan_run(root, folder, standins, xtb, "--starts", "1")
             code, out, err = _route_ts(root, folder, standins, xtb)
         after = {path: path.stat().st_mtime_ns
-                 for path in (folder / "scans").rglob("job.out")
+                 for path in (folder / "grids").rglob("job.out")
                  if path.parent.parent.name in dropped}
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -3645,7 +3646,7 @@ def test_plan_counts_equal_the_scans_ts_runs():
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        scan_folders = sorted(path for path in (folder / "scans").iterdir()
+        scan_folders = sorted(path for path in (folder / "grids").iterdir()
                               if (path / "job.out").is_file())
         check("the plan's count is the grids --ts ran",
               code == 0 and len(plan["grids"]) == len(scan_folders),
@@ -4434,7 +4435,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
                 code, out, err = _route_ts(root / "high", folder, standins, xtb)
         finally:
             os.environ.pop("ROUTE_SCAN_TOP", None)
-        full_jobs = [path for path in (folder / "scans").glob("*/full")]
+        full_jobs = [path for path in (folder / "grids").glob("*/full")]
         code_status, status, err_status = run_json([
             "--root", str(root / "high"), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -4449,19 +4450,19 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
                         {scan: "interior" for scan in names}):
             code, out, err = _route_ts(root / "high", folder, standins, xtb,
                                        "--ceiling", "170")
-        full_jobs = [path for path in (folder / "scans").glob("*/full")]
+        full_jobs = [path for path in (folder / "grids").glob("*/full")]
         check("raising the ceiling to 170 (cutoff 270) runs the same guess",
               code == 0 and full_jobs,
               f"{code} {full_jobs} {(out + err)[-400:]}")
         kept = sorted(str(path.relative_to(folder))
-                      for path in (folder / "scans").rglob("*")
+                      for path in (folder / "grids").rglob("*")
                       if path.is_file())
         with _route_env(root / "high", folder, prepared,
                         {scan: "interior" for scan in names}):
             code, out, err = _route_ts(root / "high", folder, standins, xtb,
                                        "--ceiling", "100")
         after = sorted(str(path.relative_to(folder))
-                       for path in (folder / "scans").rglob("*")
+                       for path in (folder / "grids").rglob("*")
                        if path.is_file())
         check("lowering the ceiling deletes nothing",
               code == 0 and set(kept) <= set(after),
@@ -4474,7 +4475,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
                 code, out, err = _route_ts(root / "low", folder, standins, xtb)
         finally:
             os.environ.pop("ROUTE_SCAN_TOP", None)
-        full_jobs = [path for path in (folder / "scans").glob("*/full")]
+        full_jobs = [path for path in (folder / "grids").glob("*/full")]
         check("a guess at 160 kJ/mol, over the ceiling and inside the margin, starts OptTS",
               code == 0 and full_jobs, f"{code} {full_jobs} {(out + err)[-400:]}")
 

@@ -67,12 +67,12 @@ def test_each_document_record_round_trips_its_base_bytes():
         step = tmp / "step"
         step.mkdir()
         shutil.copyfile(base / "step.json", step / "step.json")
-        (step / "pool").mkdir()
+        (step / "pools" / "A").mkdir(parents=True)
         records.write_candidates(step, records.read_candidates(step))
         records.write_plan(step, records.read_plan(step))
         records.write_reference(step, records.read_reference(step))
-        records.write_provenance(step / "pool",
-                                 records.read_provenance(step / "pool"))
+        records.write_provenance(step / "pools" / "A",
+                                 records.read_provenance(step / "pools" / "A"))
         check("step.json's partners, Candidates, consent, plan, reference and "
               "pool record read and write back byte for byte",
               (step / "step.json").read_bytes()
@@ -184,9 +184,8 @@ def test_propose_resolve_rewrites_a_base_set():
 
 
 def test_each_derived_record_round_trips_its_base_bytes():
-    print("\n#467: every derived record reads a base-branch copy and writes "
-          "it back, an old pass gaining the new start key")
-    import json
+    print("\n#467: a grid record's answer, pass and saddle each read from the "
+          "one grid.json and write back byte for byte")
     import tempfile
     from pathlib import Path
 
@@ -195,33 +194,17 @@ def test_each_derived_record_round_trips_its_base_bytes():
     base = Path(DATA)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        scan = tree / "scans" / "p1-0-5"
-        scan.mkdir(parents=True)
-        (scan / "answer.json").write_bytes((base / "answer.json").read_bytes())
-        answer = records.read_answers(tree)["p1-0-5"]
-        records.write_answer(scan, answer)
-        check("answer.json reads and writes back byte for byte",
-              (scan / "answer.json").read_bytes()
-              == (base / "answer.json").read_bytes(),
-              f"{(scan / 'answer.json').read_text()[:200]}")
-        (scan / "pass.json").write_bytes((base / "pass.json").read_bytes())
-        pass_record = records.read_passes(tree)[0][1]
-        records.write_pass(scan, pass_record)
-        written_pass = json.loads((scan / "pass.json").read_text())
-        base_pass = json.loads((base / "pass.json").read_text())
-        check("pass.json keeps its base fields and adds start=guess and attempt=1",
-              {key: written_pass.get(key) for key in base_pass} == base_pass
-              and written_pass.get("start") == "guess"
-              and written_pass.get("attempt") == 1
-              and list(written_pass) == [*base_pass, "start", "attempt"],
-              f"{(scan / 'pass.json').read_text()[:200]}")
-        (scan / "saddle.json").write_bytes((base / "saddle.json").read_bytes())
-        saddle = records.read_saddles(tree)[0]
-        records.write_saddle(tree, {"name": "p1-0-5"}, saddle)
-        check("saddle.json reads and writes back byte for byte",
-              (scan / "saddle.json").read_bytes()
-              == (base / "saddle.json").read_bytes(),
-              f"{(scan / 'saddle.json').read_text()[:200]}")
+        grid = tree / "grids" / "p1-0-5"
+        grid.mkdir(parents=True)
+        expected = (base / "grid.json").read_bytes()
+        (grid / "grid.json").write_bytes(expected)
+        records.write_answer(grid, records.read_answers(tree)["p1-0-5"])
+        records.write_pass(grid, records.read_passes(tree)[0][1])
+        records.write_saddle(tree, {"name": "p1-0-5"},
+                             records.read_saddles(tree, reference=None)[0])
+        check("grid.json reads and writes back byte for byte",
+              (grid / "grid.json").read_bytes() == expected,
+              f"{(grid / 'grid.json').read_text()[:400]}")
 
 
 SLOW_TESTS = []

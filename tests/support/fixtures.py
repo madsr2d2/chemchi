@@ -1109,7 +1109,7 @@ if "--version" in args:
     print("   * xtb version 6.7.0 (fake, route)")
     sys.exit(0)
 here = os.path.basename(os.getcwd())
-if here.startswith(("row-", "coarse-row-")) or os.path.basename(os.path.dirname(os.getcwd())) != "scans":
+if here.startswith(("row-", "coarse-row-")) or os.path.basename(os.path.dirname(os.getcwd())) != "grids":
     here = os.path.basename(os.path.dirname(os.getcwd()))
 if os.environ.get("ROUTE_SCAN_HANG") == here:
     marker = os.environ.get("ROUTE_SCAN_HANG_MARKER")
@@ -1166,7 +1166,7 @@ if "--input" in args:
         here = "/".join(parts[at - 1:])
     elif here.startswith(("row-", "coarse-row-")):
         here = os.path.basename(os.path.dirname(os.getcwd())) + "/" + here
-    elif os.path.basename(os.path.dirname(os.getcwd())) != "scans":
+    elif os.path.basename(os.path.dirname(os.getcwd())) != "grids":
         here = os.path.basename(os.path.dirname(os.getcwd()))
     modes = {}
     if os.environ.get("ROUTE_SCAN_PEAKS"):
@@ -1730,10 +1730,10 @@ if "--version" in sys.argv[1:]:
     sys.exit(0)
 def drivers_alias(relative):
     """A grid's folder name hashes its start, which a test cannot know before
-    the plan: a job in `scans/<name>/...` is also known as
-    `scans/@drivers-<first>-<second>[,...]/...`, by the grid's Drivers."""
+    the plan: a job in `grids/<name>/...` is also known as
+    `grids/@drivers-<first>-<second>[,...]/...`, by the grid's Drivers."""
     parts = relative.split("/")
-    if len(parts) < 2 or parts[0] != "scans":
+    if len(parts) < 2 or parts[0] != "grids":
         return relative
     try:
         grids = json.load(open(os.path.join(
@@ -2114,15 +2114,15 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
     modes = {"drivers:0-5": "interior"}
     prepared = Path(root) / "prepared"
     prepared.mkdir(parents=True, exist_ok=True)
-    bench_ts(prepared, f"scans/{name}/full", bench_pair_at(1.55),
+    bench_ts(prepared, f"grids/{name}/full", bench_pair_at(1.55),
               imaginary=(-460.0,), amplitudes=BENCH_TS_MODE, energy=-75.0)
-    (prepared / "scans" / name / "full" / "job.hess").write_text(
+    (prepared / "grids" / name / "full" / "job.hess").write_text(
         "$hessian\n$end\n")
     rc = bench_pair_atoms(2.00)
     pc = list(bench_pair_atoms(1.40))
     pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.5, 0.0)
     middle = bench_pair_at(1.70)
-    irc = prepared / "scans" / name / "irc"
+    irc = prepared / "grids" / name / "irc"
     irc.mkdir(parents=True, exist_ok=True)
     (irc / "job.out").write_text(BENCH_IRC_OUT)
     # The route reads F as RC and B as PC.
@@ -3421,7 +3421,7 @@ def _crest_copies_prepared(root):
         "    print('Conformer-Rotamer Ensemble Sampling Tool')\n"
         "    print('        Version 3.0.2')\n"
         "    sys.exit(0)\n"
-        "source = os.path.join(os.environ['CREST_PREPARED'], 'crest',\n"
+        "source = os.path.join(os.environ['CREST_PREPARED'], 'pools',\n"
         "                      os.path.basename(os.getcwd()))\n"
         "for name in os.listdir(source):\n"
         "    shutil.copy2(os.path.join(source, name), name)\n"
@@ -3431,8 +3431,8 @@ def _crest_copies_prepared(root):
 
 
 def _prepare_crest(root, name, lowest=-12.51, conformers=2, shift=0.0):
-    """The finished log and ensemble a refreshed `crest/<name>` leaves."""
-    folder = root / "prepared" / "crest" / name
+    """The finished log and ensemble a refreshed `pools/<name>` leaves."""
+    folder = root / "prepared" / "pools" / name
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "job.out").write_text(
         BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}").replace(
@@ -3489,7 +3489,7 @@ def _long_crest(root, seconds, die=False, name="chunked-crest"):
     termination included) or dies without that line."""
     finish = (("print('CREST aborted', flush=True)\n"
                "sys.exit(1)\n") if die else
-              ("source = os.path.join(os.environ['CREST_PREPARED'], 'crest',\n"
+              ("source = os.path.join(os.environ['CREST_PREPARED'], 'pools',\n"
                "                      os.path.basename(os.getcwd()))\n"
                "sys.stdout.write(open(os.path.join(source, 'job.out')).read())\n"
                "for item in os.listdir(source):\n"
@@ -3625,15 +3625,15 @@ def _route_prepare(root, folder, plan, modes, full=None):
         energy, imaginary = (full or {}).get(name, (-75.0, -460.0))
         imaginary_modes = ((imaginary,) if isinstance(imaginary, (int, float))
                            else tuple(imaginary))
-        bench_ts(prepared, f"scans/{name}/full", bench_pair_at(1.55),
+        bench_ts(prepared, f"grids/{name}/full", bench_pair_at(1.55),
                   imaginary=imaginary_modes, amplitudes=BENCH_TS_MODE,
                   energy=energy)
-        (prepared / "scans" / name / "full" / "job.hess").write_text(
+        (prepared / "grids" / name / "full" / "job.hess").write_text(
             "$hessian\n$end\n")
-        bench_irc10(prepared, f"scans/{name}/irc",
+        bench_irc10(prepared, f"grids/{name}/irc",
                      (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.00), pair=(0, 5))
         for stage in ("full", "irc"):
-            path = prepared / "scans" / name / stage / "job.out"
+            path = prepared / "grids" / name / stage / "job.out"
             if path.is_file():
                 with path.open("a") as handle:
                     handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
@@ -3720,17 +3720,80 @@ def _same_heavy_bonds_entry(entry_id, remove, added):
                         forming=[[1, 6]])
 
 
+def grid_doc(tree, name):
+    """A grid's record, `grids/<name>/grid.json`, or None when it has none."""
+    from pathlib import Path
+
+    try:
+        return json.loads((Path(tree) / "grids" / name / "grid.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def grid_section(tree, name, key):
+    """One section of a grid's record (`saddle`, `pass`, `answer`, ...), or
+    None when the record or the section is absent."""
+    return (grid_doc(tree, name) or {}).get(key)
+
+
+def record_section(grid_folder, key):
+    """One section of the grid record in `grid_folder`, or None."""
+    from pathlib import Path
+
+    try:
+        document = json.loads((Path(grid_folder) / "grid.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return document.get(key) if isinstance(document, dict) else None
+
+
+def attempt_section(grid_folder, attempt, key):
+    """One section (`pass`, `saddle`, `guess`) of an attempt the grid stepped
+    aside, from its record's `attempts`, or None."""
+    for item in record_section(grid_folder, "attempts") or []:
+        if item.get("attempt") == attempt:
+            return item.get(key)
+    return None
+
+
+def write_grid_section(tree, grid, **sections):
+    """Merge `sections` into a grid's record as the route writes it (schema
+    2), making the record when it has none; a section given as None is
+    written as null. A saddle written without a `reference` names the step's current
+    reference, as the route's does, so its stored height is the one read.
+    Pure JSON, so a black-box test can build a grid with it."""
+    from pathlib import Path
+
+    if "saddle" in sections and "reference" not in sections:
+        try:
+            reference = step_doc(tree).get("reference")
+        except (OSError, ValueError):
+            reference = None
+        if isinstance(reference, dict) and reference.get("energy_eh") is not None:
+            sections["reference"] = {
+                "energy_eh": reference["energy_eh"],
+                "partners": {entry.get("label"): entry.get("identity")
+                             for entry in reference.get("partners") or []}}
+    folder = Path(tree) / "grids" / grid
+    folder.mkdir(parents=True, exist_ok=True)
+    held = grid_doc(tree, grid) or {}
+    document = {"schema": 2, **{key: value for key, value in held.items()
+                                if key != "schema"}}
+    document.update(sections)
+    (folder / "grid.json").write_text(json.dumps(document, indent=1) + "\n")
+    return document
+
+
 def _finish_scan(tree, scan):
     """A grid's finished output: the grid ran and gave no guess."""
 
-    folder = tree / "scans" / exshared.scan_folder_name(scan)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "grid.json").write_text(json.dumps({
-        "schema": 1, "name": exshared.scan_folder_name(scan),
-        "start": scan.get("start", ""), "drivers": scan.get("drivers") or [],
-        "axes": scan.get("axes") or [], "e_stop": None, "rows": [],
-        "computed": 0, "not_computed": 0, "guess": None,
-        "guess_energy": None, "above_ceiling": False}) + "\n")
+    write_grid_section(
+        tree, exshared.scan_folder_name(scan),
+        name=exshared.scan_folder_name(scan),
+        start=scan.get("start", ""), drivers=scan.get("drivers") or [],
+        axes=scan.get("axes") or [], e_stop=None, rows=[],
+        computed=0, not_computed=0, guess=None,
+        guess_energy=None, above_ceiling=False)
 
 
 def _one_molecule_irc_ends(atoms):
@@ -3776,11 +3839,11 @@ def _one_molecule_route_prepared(root, folder, plan):
                   + [0.1] * (3 * len(rc) - 6)}
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
-    bench_ts(prepared, f"scans/{name}/full", middle, imaginary=(-460.0,),
+    bench_ts(prepared, f"grids/{name}/full", middle, imaginary=(-460.0,),
               amplitudes=amplitudes, energy=-75.0)
-    (prepared / "scans" / name / "full" / "job.hess").write_text(
+    (prepared / "grids" / name / "full" / "job.hess").write_text(
         "$hessian\n$end\n")
-    irc = prepared / "scans" / name / "irc"
+    irc = prepared / "grids" / name / "irc"
     irc.mkdir(parents=True, exist_ok=True)
     (irc / "job.out").write_text(BENCH_IRC_OUT)
     (irc / "job_IRC_F_trj.xyz").write_text(
@@ -3811,10 +3874,10 @@ def _one_molecule_flexible_folder(root, smiles="OCCC"):
 
 
 def _finished_one_crest(folder, conformers=3):
-    """A finished `crest/A` search whose own inputs match the folder's
+    """A finished `pools/A` search whose own inputs match the folder's
     flexible molecule, with `conformers` frames to read as the pool."""
     source = (folder / "partners" / "A" / "job.xyz").read_text()
-    job = _crest_job(folder, "crest/A", conformers=conformers)
+    job = _crest_job(folder, "pools/A", conformers=conformers)
     (job / "crest_best.xyz").write_text(source)
     (job / "crest_conformers.xyz").write_text(
         _ensemble_frames(source, conformers))
@@ -3911,7 +3974,7 @@ def _route_table_folder(root, entry=None):
 
 def _route_end(tree, scan, side, atoms, energy=-20.0):
 
-    path = tree / "scans" / scan / "irc" / f"end{side}.xyz"
+    path = tree / "grids" / scan / "irc" / f"end{side}.xyz"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(exshared.scan_xyz(atoms, f"energy: {energy:.10f}"))
     return path
@@ -3924,25 +3987,23 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: P
     _route_end(tree, scan, "F", rc)
     _route_end(tree, scan, "B", pc)
     for side, atoms in (("F", rc), ("B", pc)):
-        (tree / "scans" / scan / "irc" / f"min{side}.xtbopt.xyz").write_text(
+        (tree / "grids" / scan / "irc" / f"min{side}.xtbopt.xyz").write_text(
             exshared.scan_xyz(atoms, "energy: -20.0 gnorm: 0.001"))
     reaction = exspecies.reaction_between(
         [atom[0] for atom in rc], bonds(rc), bonds(pc))
     record = {
         "scan": scan, "kind": "grid", "answer": 1,
-        "job": f"scans/{scan}/full", "energy_eh": energy,
+        "job": f"grids/{scan}/full", "energy_eh": energy,
         "imaginary": imaginary, "imaginary_modes": [imaginary],
         "height_kj": height, "verified": verified, "no_irc": False,
         "reaction": None if reaction is None else {
             "formed": reaction["changes"]["formed"],
             "broken": reaction["changes"]["broken"]},
-        "ends": {"rc": f"scans/{scan}/irc/minF.xtbopt",
-                 "pc": f"scans/{scan}/irc/minB.xtbopt"},
+        "ends": {"rc": f"grids/{scan}/irc/minF.xtbopt",
+                 "pc": f"grids/{scan}/irc/minB.xtbopt"},
         "rc_energy_eh": -20.0, "pc_energy_eh": -20.0, "barrier_kj": barrier,
     }
-    path = tree / "scans" / scan / "saddle.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=1) + "\n")
+    write_grid_section(tree, scan, saddle=record)
     return record
 
 
@@ -4070,9 +4131,10 @@ def _plan_slow_xtb(root, marker):
 
 
 def _finish_a_scan(folder, name):
-    scan = folder / "scans" / name / "scan"
-    scan.mkdir(parents=True, exist_ok=True)
-    (scan / "job.out").write_text("normal termination of xtb\n")
+    write_grid_section(folder, name, e_stop=None, rows=[], computed=1,
+                       not_computed=0, guess=None, guess_energy=None,
+                       above_ceiling=False, guesses=[], failed=False,
+                       failure=None)
 
 
 def _xyz_frames(text):
@@ -4122,7 +4184,7 @@ def _plan_two_flexible(root, a=20, b=3, smiles=("OCc1ccccc1", "OCCC"),
     for name, count in (("A", a), ("B", b)):
         if count is None:
             continue
-        job = _crest_job(folder, f"crest/{name}", conformers=count)
+        job = _crest_job(folder, f"pools/{name}", conformers=count)
         source = (folder / "partners" / name / "job.xyz").read_text()
         (job / "crest_best.xyz").write_text(source)
         (job / "crest_conformers.xyz").write_text(
@@ -4358,11 +4420,10 @@ def install_recorded_saddle(folder):
     atoms = _heavy_pair_atoms(2.0)
     record = _route_saddle(folder, name, atoms, atoms)
     record["answer"] = 2
-    (folder / "scans" / name / "saddle.json").write_text(json.dumps(record))
     candidate = document["candidates"][1]
-    (folder / "scans" / name / "answer.json").write_text(json.dumps(
-        {"answer": 2, "atoms": scan["atoms"], "changes": scan["changes"],
-         "set": candidate["changes"]}, indent=1) + "\n")
+    write_grid_section(folder, name, saddle=record, answer={
+        "answer": 2, "atoms": scan["atoms"], "changes": scan["changes"],
+        "set": candidate["changes"]})
     return name
 
 
@@ -4701,7 +4762,7 @@ def _crest_toml(name, charge=0, mult=1, solvent=None, quick=True):
     return "\n".join(lines) + "\n"
 
 
-def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True,  # noqa: PLR0913
+def _crest_job(folder, name="pools/B", lowest=-12.51, finished=True,  # noqa: PLR0913
                charge=0, mult=1, conformers=7):
     """A stand-in CREST job whose own inputs are what `chain.DeriveCrest`
     derives for `name`: its partner's geometry, both levels, the quick flag,
@@ -5266,20 +5327,20 @@ def bnoh_hpp_tree(root):
     }
     for scan, (height, parts) in products.items():
         product, _ = _bnoh_embed(*parts)
-        irc = folder / "scans" / scan / "irc"
+        irc = folder / "grids" / scan / "irc"
         _bnoh_xyz(irc / "minF.xtbopt.xyz", start, "energy: -20.0 gnorm: 0.001")
         _bnoh_xyz(irc / "minB.xtbopt.xyz", product, "energy: -20.01 gnorm: 0.001")
         ts_energy = -20.0 + height / _BNOH_EH_TO_KJ
-        (folder / "scans" / scan / "saddle.json").write_text(json.dumps({
+        write_grid_section(folder, scan, saddle={
             "scan": scan, "kind": "grid", "answer": 1,
-            "job": f"scans/{scan}/full", "energy_eh": ts_energy,
+            "job": f"grids/{scan}/full", "energy_eh": ts_energy,
             "imaginary": -460.0, "imaginary_modes": [-460.0],
             "height_kj": height, "verified": True, "no_irc": False,
             "reaction": {"formed": [["H", "H"]], "broken": [["C", "H"]]},
-            "ends": {"rc": f"scans/{scan}/irc/minF.xtbopt",
-                     "pc": f"scans/{scan}/irc/minB.xtbopt"},
+            "ends": {"rc": f"grids/{scan}/irc/minF.xtbopt",
+                     "pc": f"grids/{scan}/irc/minB.xtbopt"},
             "rc_energy_eh": -20.0, "pc_energy_eh": -20.01, "barrier_kj": height,
-        }, indent=1) + "\n")
+        })
         short = scan == "s_ald"
         # Every IRC reaches the route's step cap on its forward path; only
         # s_ald's is short, and it stands as the tight retry, its first run
@@ -5287,11 +5348,11 @@ def bnoh_hpp_tree(root):
         (irc / "job.out").write_text(_bnoh_irc_out(
             ts_energy, 0.3 if short else 60.0, 80.0, maxiter_forward=True))
         if short:
-            first = folder / "scans" / scan / "irc-short"
+            first = folder / "grids" / scan / "irc-short"
             first.mkdir(parents=True, exist_ok=True)
             (first / "job.out").write_text(_bnoh_irc_out(
                 ts_energy, 0.2, 80.0, maxiter_forward=False))
-            full = folder / "scans" / scan / "full"
+            full = folder / "grids" / scan / "full"
             full.mkdir(parents=True, exist_ok=True)
             (full / "job.out").write_text(RELAXED_OPTTS_OUT)
     return folder
@@ -5436,8 +5497,8 @@ def write_reference_doc(folder, reference):
 
 
 def pool_record_doc(folder, key):
-    """A supplied pool's record in the step's `pools` section, `pool` or
-    `pool/A`, or None."""
+    """A supplied pool's record in the step's `pools` section, by its
+    folder (`pools/A`), or None."""
     return (step_doc(folder).get("pools") or {}).get(key)
 
 

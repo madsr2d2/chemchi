@@ -238,9 +238,9 @@ def test_wave_scopes_long_donor_and_sizes_waves_for_cores():
         run._run_irc_phase = lambda: None  # type: ignore[method-assign]
         run._run_unchanged_rounds = lambda *_a: None  # type: ignore[method-assign]
         run.guesses["g1"] = [{"point": (0, 1), "barrier": 50.0, "above_ceiling": False,
-                              "base": tree / "scans" / "g1"}]
+                              "base": tree / "grids" / "g1"}]
         run.guesses["g2"] = [{"point": (0, 1), "barrier": 50.0, "above_ceiling": False,
-                              "base": tree / "scans" / "g2"}]
+                              "base": tree / "grids" / "g2"}]
 
         run._run_long_donor_phase(["g1"])
         run._run_long_donor_phase(["g2"])
@@ -299,7 +299,7 @@ def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides
             def fake_grid(entry):
                 name = entry["folder"]
                 out = outcomes.get(name, {"guess": None, "above_ceiling": False, "failed": False})
-                folder = tree / "scans" / name
+                folder = tree / "grids" / name
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / "grid.json").write_text(json.dumps({
                     "schema": 1, "name": name, "start": entry["start"],
@@ -332,8 +332,8 @@ def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides
 
         # Status derives skipped extra starts from start 0's grid.json with no fake grid.json.
         check("skipped extra starts wrote no grid.json",
-              not (tree / "scans" / "c2_s2" / "grid.json").exists()
-              and not (tree / "scans" / "c3_s2" / "grid.json").exists())
+              not (tree / "grids" / "c2_s2" / "grid.json").exists()
+              and not (tree / "grids" / "c3_s2" / "grid.json").exists())
         facts = {f["name"]: f for f in exstatus.grid_facts(tree, grids, 150.0)}
         check("grid_facts marks c2_s2 and c3_s2 as skipped and leaves others unskipped",
               facts["c2_s2"].get("skipped") is True
@@ -361,13 +361,13 @@ def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides
 
         # Clean skipped grid.json written by ceiling=None test, then verify --no-early-stop runs them.
         for name in ("c2_s2", "c3_s2"):
-            (tree / "scans" / name / "grid.json").unlink(missing_ok=True)
+            (tree / "grids" / name / "grid.json").unlink(missing_ok=True)
         run_all = make_run(no_early_stop=True)
         ran_all = [e["folder"] for e in run_all._run_group_grids(run_all._driver_groups())]
         check("--no-early-stop runs every planned start including previously skipped ones",
               set(ran_all) == {g["folder"] for g in grids}
-              and (tree / "scans" / "c2_s2" / "grid.json").is_file()
-              and (tree / "scans" / "c3_s2" / "grid.json").is_file(),
+              and (tree / "grids" / "c2_s2" / "grid.json").is_file()
+              and (tree / "grids" / "c3_s2" / "grid.json").is_file(),
               f"{ran_all}")
 
 

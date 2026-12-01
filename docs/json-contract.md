@@ -56,7 +56,7 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except a step's `pot status`: its document carries its own `schema`,
-currently 10. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 11. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy a step reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
@@ -64,12 +64,12 @@ and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
 held frame was no longer the pose's species and started from the pose; schema 6
 adds `ranked`, the First-step saddles numbered `ts` from 1 by their stored
 height (`scan`, `height_kj`, `barrier_kj`, `candidate`, `verified`, `job`, `ts`),
-`[]` for a folder with no ranked saddle. Schema 7 dropped the screen's counts
+`[]` for a folder with no ranked saddle (schema 11 numbers them from 0). Schema 7 dropped the screen's counts
 and the top-level `stable`, `unstable`, `open_shell` and `screened`. Schema 8
 reports the route as `Candidates → coordinates → grids → guesses under the
 ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `computed`,
 `not_computed`, `guess`, `above_ceiling` and `attempts` under `grids`; the
-`scans` row key still names the grid folders under `scans/`. Schema 9 renames the plan's and the funnel's `poses` to `aligned`, the number of
+`scans` row key still names the grid folders. Schema 9 renames the plan's and the funnel's `poses` to `aligned`, the number of
 Aligned ECs the plan holds (0 for one molecule, whose starts are its
 conformers), and adds the plan's `strained`. A Candidate row's `stage` reads
 `same Drivers as c<N>` when the plan gridded c<N> for its Driver set instead of it
@@ -78,8 +78,17 @@ number, in the array that names why: `later_step`, `not_connected`,
 `unverified`, `h_atom_lost`, `no_change` and `no_height`, always present, each
 row keyed as a `ranked` row without `ts`; and `merged`, each pass the merge
 folded into a kept saddle (`scan`, `into`, `job`, `imaginary_modes`), so a
-merge hides no TS job and no mode. A step writes no view of itself: `pot
-status` is the only reader. The plan document, which `pot ts --plan-only
+merge hides no TS job and no mode. Schema 11 renames a Candidate row's
+`scans` to `grids` (the grids that answer to it), drops the top-level and the
+funnel's `scans` (the plan's and the funnel's `grids` count the same grids),
+numbers `ranked` from 0 in height order -- `ts` 0 is the provisional
+`ts-00`, the lowest height above the step's reference -- and gives each
+ranked row `flags`, the quality codes of its saddle (`irc_not_converged`,
+`irc_short`, `ts_relaxed`; `[]` for none). Every saddle row carries
+`height_kj`, its TS energy above the step's reference, and `barrier_kj`, its
+intrinsic barrier: the TS energy above the IRC end the partners are at. A
+species summary's edge `ts` is that same 0-based number. A step writes no
+view of itself: `pot status` is the only reader. The plan document, which `pot ts --plan-only
 --json` prints with `tier` `plan`, carries `driver_sets`: `candidates`,
 `gridded`, `same_drivers`, `images` and `every_candidate`.
 `pot add --json` carries `outside`, the absolute paths of recorded ancestors
@@ -94,7 +103,7 @@ and `ranked`, one row per Candidate (`rank`, `changes`, `products`).
 `consent` is the Consent block (`supplied`, `defaults`, `unknown` and
 `crest_ok`: which inputs were supplied, are known defaults or are unknown,
 and which partners' conformer search is accepted). `pools` maps each
-supplied pool's folder relative to the step (`pool` or `pool/A`) to its
+supplied pool's folder relative to the step (`pools/A` or `pools/B`) to its
 record: `source` (relative to that folder), `given`, `conformers`,
 `lowest_eh`, `sha256`, `renumbered`, `identity`, `identity_reason`,
 `runtype`, `levels`, `quick`, `constraints`, `crest_version`, `note`,
@@ -129,20 +138,41 @@ molecule, `p<N>` for pool member N) it scans from and `answer` its own Candidate
 `points` and `driver`, and a Transferred hydrogen's axis (`kind`
 `hydrogen`) also `donor`, as `atoms`, `begin` and `end`: the donor-H pair the
 axis lengthens while it shortens the H-acceptor `atoms`, from the start's
-donor-H distance to the start's H-acceptor distance. `grid.json`'s axes carry
-`donor` too. Each start's folder `aligned/<name>/` holds `start.json` (its
+donor-H distance to the start's H-acceptor distance. A grid record's axes
+carry `donor` too. Each partner's conformer pool -- a supplied search's
+`conformers.xyz`, a CREST search, or a rigid molecule's ETKDG members `<N>/`
+-- is the folder `pools/<label>/`, and each start's folder `starts/<name>/`
+holds `start.json` (its
 `schema`, `name`, `signature`, `input_hash`, `conformers`, `image`, `fit_cost`,
 `strained`, `forming`, `energy_eh` and `pairs`), the fit's input and the held
 relaxation. The docking folder's `pool.json` (written by `chemchi dock`) is
 schema 2, its rows `point`, `a`, `b` and `structure`.
-A grid folder holds `grid.json` (its schema, `name`, `start`, `drivers`,
-`axes`, `e_stop`, `rows`, `computed`, `not_computed`, `guess`, `guess_energy`,
-`above_ceiling`, `guesses`, `failed` and `failure`), the outer scan, and one
-`row-<N>` folder per row. A grid with a Transferred hydrogen that ended with no
-Found saddle also holds `long-donor/`, laid out the same (its own
-`grid.json`, outer scan and rows), for the scan with each donor end at the
-start's H-acceptor distance; its guesses run as the grid's attempts after its
-own. `guesses` lists each guess the grid could make, as
+A grid folder, `grids/<name>/`, holds the grid's one record, `grid.json`
+(schema 2), the outer scan, one `row-<N>` folder per row and the attempts'
+`full/` and `irc/` jobs. The record names what the grid was built from --
+`name`, `start`, `drivers` and `axes`, its identity: a record whose axes are
+not the plan's grid's is another grid's work, and the grid runs again -- and
+`reference`, the reference its heights and guess barriers were measured from
+(`energy_eh` and each partner's pool `identity` by label): a record measured
+from another reference is measured again from its stored energies, and
+nothing reruns. It holds `answer` (the Candidate it answers to: `answer`,
+`atoms`, `changes`, `set`), the scan's outcome once it ended (`e_stop`,
+`rows`, `computed`, `not_computed`, `guess`, `guess_energy`,
+`above_ceiling`, `guesses`, `failed`, `failure`), `attempt` (the attempt
+standing in `full/`: its number and `guess`, the guess point it runs, as
+`scan` -- `grid` or `long-donor` -- and `point`), `attempts` (each attempt
+stepped aside under `attempt-<n>/`: `attempt`, `guess`, `folder`, `pass`,
+`saddle`), `pass` (the gate pass: `scan`, `kind`, `answer`, `energy_eh`,
+`imaginary`, `imaginary_modes`, `pairs`, `start`, `attempt` and, once the
+merge folded it, `merged_into`) and `saddle` (`scan`, `kind`, `answer`,
+`job`, `energy_eh`, `imaginary`, `imaginary_modes`, `height_kj`,
+`verified`, `no_irc`, `reaction`, `ends`, `rc_energy_eh`, `pc_energy_eh`,
+`barrier_kj`). An attempt is matched to its guess by that point, never by
+its place in the guess list. A grid with a Transferred hydrogen that ended
+with no Found saddle also holds `long-donor/` (its outer scan and rows), for
+the scan with each donor end at the start's H-acceptor distance, its outcome
+under the record's `long_donor`; its guesses run as the grid's attempts after
+its own. `guesses` lists each guess the grid could make, as
 `point`, `energy`, `barrier` and `above_ceiling`; `guess`, `guess_energy` and
 `above_ceiling` describe guess 1, so a reader that knew only those three is
 unchanged. `failed` is true and `failure` names why when the outer scan

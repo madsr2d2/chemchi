@@ -204,7 +204,7 @@ def _stop_a_route_job(signum):
                 env = {**child_environment(), "CHEMCHI_TEST_SLEEP": "1",
                        "CHEMCHI_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
-                job = folder / "scans" / name / "full" / "job.inp"
+                job = folder / "grids" / name / "full" / "job.inp"
                 deadline = time.time() + 120
                 while time.time() < deadline and not (
                         job.is_file() and marker.is_file()):
@@ -223,11 +223,11 @@ def _stop_a_route_job(signum):
                      "sys.exit(main(sys.argv[1:]))",
                      "--root", str(root), "--liveness", "mtime",
                      "--no-cache", "show",
-                     str(folder / "scans" / name / "full")],
+                     str(folder / "grids" / name / "full")],
                     capture_output=True, text=True, env=child_environment())
             with _route_env(root, folder, prepared, modes):
                 code, out2, err2 = _route_ts(root, folder, standins, xtb)
-            resumed = folder / "scans" / name / "full" / "job.out"
+            resumed = folder / "grids" / name / "full" / "job.out"
             return (process.returncode, out, left, show.stdout, code,
                     resumed.read_text() if resumed.is_file() else "")
         finally:
@@ -237,7 +237,7 @@ def _stop_a_route_job(signum):
 def _hanging_xtb(root):
     """The stand-in xtb, with the hang keyed by the grid folder's own name.
     The shared stand-in reads the folder above the working directory, which
-    is `scans/` for a grid's outer 1-D scan."""
+    is `grids/` for a grid's outer 1-D scan."""
     from pathlib import Path
 
     path = Path(root) / "hanging-xtb"
@@ -245,7 +245,7 @@ def _hanging_xtb(root):
         f"#!{sys.executable}\n"
         "import os, sys, time\n"
         "here = os.path.basename(os.getcwd())\n"
-        "if os.path.basename(os.path.dirname(os.getcwd())) != 'scans':\n"
+        "if os.path.basename(os.path.dirname(os.getcwd())) != 'grids':\n"
         "    here = os.path.basename(os.path.dirname(os.getcwd()))\n"
         "if os.environ.get('ROUTE_SCAN_HANG') == here "
         "and '--input' in sys.argv[1:]:\n"
@@ -2243,11 +2243,11 @@ def test_a_first_crest_search_without_consent_stops():
         text = out + err
         check("the plan stops with one consent line naming --crest-ok A",
               code == 2 and "--crest-ok A" in text
-              and "crest/A (16 atoms" in text and "gfn2/gfnff" in text
+              and "pools/A (16 atoms" in text and "gfn2/gfnff" in text
               and "solvent none" in text and "needs consent" in text,
               f"{code} {text[-400:]}")
         check("nothing is derived, started or written",
-              not (folder / "crest").exists()
+              not (folder / "pools").exists()
               and not (folder / "dock").exists(),
               f"{sorted(path.name for path in folder.iterdir())}")
 
@@ -2280,11 +2280,11 @@ def test_a_crest_search_outliving_a_chunk_is_waited_on_again():
               code == 0 and len(progress) >= 2,
               f"{code} {elapsed:.1f}s {text[-600:]}")
         check("each progress line names the search and its chunk",
-              all(line.startswith("crest/A: still running")
+              all(line.startswith("pools/A: still running")
                   and "chunk " in line for line in progress),
               f"{progress}")
         check("the plan goes on once the search finishes",
-              code == 0 and "crest/A: ran · 2 conformers" in out
+              code == 0 and "pools/A: ran · 2 conformers" in out
               and (plan_doc(folder) is not None),
               f"{code} {text[-600:]}")
 
@@ -2313,7 +2313,7 @@ def test_a_crest_search_that_dies_in_a_chunk_ends_the_wait():
         progress = [line for line in out.splitlines() if "still running" in line]
         check("the dead search ends the plan, named as CREST did not finish",
               code != 0 and "CREST did not finish" in text
-              and "crest/a" in text.lower(),
+              and "pools/a" in text.lower(),
               f"{code} {text[-600:]}")
         check("no chunk starts after the search died",
               progress == [] and elapsed < 30,
@@ -2403,7 +2403,7 @@ def test_the_run_cores_reach_the_starts_and_crest():
         document["solvent"] = "none"
         write_candidates_doc(folder, document)
         prepared = root / "prepared"
-        crest = prepared / "crest" / "A"
+        crest = prepared / "pools" / "A"
         crest.mkdir(parents=True)
         geometry = (folder / "partners" / "A" / "job.xyz").read_text()
         (crest / "job.out").write_text(
@@ -2424,7 +2424,7 @@ def test_the_run_cores_reach_the_starts_and_crest():
             "prepared = os.environ.get('ROUTE_CREST_PREPARED')\n"
             "here = os.path.basename(os.getcwd())\n"
             "if prepared:\n"
-            "    source = os.path.join(prepared, 'crest', here)\n"
+            "    source = os.path.join(prepared, 'pools', here)\n"
             "    for name in os.listdir(source):\n"
             "        shutil.copy2(os.path.join(source, name), name)\n"
             "sys.exit(0)\n")
@@ -2493,10 +2493,12 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
             poses=[bench_pair_at(2.0)])
         name = exshared.scan_folder_name(plan["grids"][0])
         for item in plan["grids"]:
-            scan = folder / "scans" / exshared.scan_folder_name(item)
+            scan = folder / "grids" / exshared.scan_folder_name(item)
             scan.mkdir(parents=True, exist_ok=True)
-            (scan / "grid.json").write_text("{}\n")
-        active = folder / "scans" / name / "full"
+            (scan / "grid.json").write_text(
+                '{"schema": 2, "computed": 0, "not_computed": 0, "guess": null, '
+                '"failed": false}\n')
+        active = folder / "grids" / name / "full"
         active.mkdir(parents=True, exist_ok=True)
         (active / "job.out").write_text(
             "ORCA finished by error termination in SCF\n")
@@ -2530,7 +2532,7 @@ def test_sigterm_during_an_orca_job_stops_the_run():
             env = {**child_environment(), "CHEMCHI_TEST_SLEEP": "1",
                    "CHEMCHI_TEST_SLEEP_MARKER": str(marker)}
             process = _start_route(root, folder, standins, xtb, env)
-            job = folder / "scans" / name / "full" / "job.inp"
+            job = folder / "grids" / name / "full" / "job.inp"
             deadline = time.time() + 120
             while time.time() < deadline and not (job.is_file()
                                                   and marker.is_file()):
@@ -2543,11 +2545,11 @@ def test_sigterm_during_an_orca_job_stops_the_run():
             except subprocess.TimeoutExpired:
                 stopped = False
                 out = ""
-            waits = _children_named(f"wait scans/{name}/full")
+            waits = _children_named(f"wait grids/{name}/full")
             deadline = time.time() + 3
             while waits and time.time() < deadline:
                 time.sleep(0.2)
-                waits = _children_named(f"wait scans/{name}/full")
+                waits = _children_named(f"wait grids/{name}/full")
         check("SIGTERM during an ORCA job ends the command within 40 s",
               stopped and process.returncode == 130,
               f"code {process.returncode} {out[-300:]}")
@@ -2588,7 +2590,7 @@ def test_a_stop_signals_only_the_runs_children():
                 env = {**child_environment(), "CHEMCHI_TEST_SLEEP": "1",
                        "CHEMCHI_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
-                job = folder / "scans" / name / "full" / "job.inp"
+                job = folder / "grids" / name / "full" / "job.inp"
                 deadline = time.time() + 120
                 while time.time() < deadline and not (job.is_file()
                                                       and marker.is_file()):
@@ -2601,7 +2603,7 @@ def test_a_stop_signals_only_the_runs_children():
                     pass
             check("the bystander named orca is still alive",
                   bystander.poll() is None, f"return {bystander.poll()}")
-            for line in _children_named(f"wait scans/{name}/full"):
+            for line in _children_named(f"wait grids/{name}/full"):
                 try:
                     os.kill(int(line.split()[0]), signal.SIGKILL)
                 except OSError:
@@ -2643,7 +2645,7 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
             while time.time() < deadline and first is None:
                 if marker.is_file():
                     for name in sorted(names):
-                        if (folder / "scans" / name / "full" /
+                        if (folder / "grids" / name / "full" /
                                 "job.inp").is_file():
                             first = name
                             break
@@ -2652,7 +2654,7 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
             os.killpg(process.pid, signal.SIGINT)
             time.sleep(25)
             started = sorted(str(path.parent.relative_to(folder))
-                             for path in folder.glob("scans/*/*/job.inp"))
+                             for path in folder.glob("grids/*/*/job.inp"))
             running = process.poll() is None
             print("started after the signal:", started, "still running:", running)
         check("Ctrl-C starts no further ORCA job", len(started) == 1, str(started))
@@ -2789,7 +2791,7 @@ def test_a_stopped_job_does_not_read_running():
                 env = {**child_environment(), "CHEMCHI_TEST_SLEEP": "1",
                        "CHEMCHI_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
-                job = folder / "scans" / name / "full" / "job.inp"
+                job = folder / "grids" / name / "full" / "job.inp"
                 deadline = time.time() + 120
                 while time.time() < deadline and not (
                         job.is_file() and marker.is_file()):

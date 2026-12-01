@@ -15,8 +15,7 @@
 partners at GFN2-xTB. A **pot** is a folder holding `pot.toml`: the reaction
 `[conditions]`, an optional Target, and its **steps**. A step is a Reaction
 folder: `partners/`, one `step.json` holding the ranked Candidates
-(Bond-change sets), the plan and the reference, and the grids and saddles
-the tiers write. A step's
+(Bond-change sets), the plan and the reference, `pools/` and `grids/`. A step's
 result is a table of the reactions its IRCs observed, each with its saddles
 and Seed set: fast, steerable starting points for DFT, not reliable barriers
 and not a complete search; a reaction not found is not ruled out.
@@ -141,7 +140,8 @@ failed`, `running`, `stopped`), its saddles and TS with every imaginary mode;
 `--all` prints every row, `--json` every key. `chemchi pot species FOLDER`
 lists the distinct verified species and reaction edges, with each species'
 height. Heights are E(TS) − E(separated partners), one scale per step,
-with the IRC-local barrier beside them. A verified saddle has one imaginary
+with the intrinsic barrier beside them; first steps are numbered `ts-00`
+up by height. A verified saddle has one imaginary
 mode and both IRC ends minimised and identified; the IRC stops after 10 steps
 each way, and one that barely leaves the TS runs once more with tight
 thresholds before the verdict. A `first step` starts from the partners, a
