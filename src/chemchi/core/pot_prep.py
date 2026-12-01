@@ -21,7 +21,7 @@ from . import pot_manifest as pmanifest
 from . import pot_graph as pgraph
 from . import pot_provenance as pprov
 from .pot_manifest import (
-    CAMPAIGN_SCHEMA,
+    POT_SCHEMA,
     DEFAULT_TEMPERATURE_K,
     Conditions,
     PotError,
@@ -510,7 +510,7 @@ def check_prep_ensemble(
             f"{ensemble_file}: no frames carried an electronic energy")
 
     return {
-        "schema": CAMPAIGN_SCHEMA,
+        "schema": POT_SCHEMA,
         "name": manifest.name,
         "folder": str(pot),
         "job": pmanifest.relative_path(pot, job_dir),

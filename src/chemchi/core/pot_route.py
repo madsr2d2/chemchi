@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import pot_manifest as pmanifest
 from .pot_graph import Endpoint, LayerKey, PotGraph, PotLayer, PrepTransition, ReactionEdge
-from .pot_manifest import CAMPAIGN_SCHEMA, PotError
+from .pot_manifest import POT_SCHEMA, PotError
 from .units import EH_TO_KJ_PER_MOL
 
 MAX_LAYER_ROUTES = 10
@@ -425,7 +425,7 @@ def find_pot_routes(graph: PotGraph, root: Path | str, to_ref: str,
     routes = _routes_between(graph, source, tgt_layer, tgt_info.species_id)
     ranked_routes = [{**route, "rank": idx} for idx, route in enumerate(routes, 1)]
     return {
-        "schema": CAMPAIGN_SCHEMA,
+        "schema": POT_SCHEMA,
         "name": graph.name,
         "folder": str(graph.pot_dir),
         "target": _endpoint_summary(tgt_info, tgt_layer) | {"ref": norm_to},

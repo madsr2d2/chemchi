@@ -325,7 +325,7 @@ def test_pot_check_prep_ranking_and_route_annotations():
         _route_saddle(gen2, "s1", alkoxide, enolate, energy=-10.98,
                       height=78.8, barrier=78.8)
 
-        run_json(["--root", str(root), "pot", "add", str(pot_dir), str(gen2)])
+        run_json(["--root", str(root), "pot", "add", str(pot_dir), str(deprot)])
         # Route from gen1 to enolate in gen2 crosses the deprotonate prep edge.
         sp_code, sp_doc, _ = run_json(
             ["--root", str(root), "pot", "species", str(pot_dir), str(gen2)])

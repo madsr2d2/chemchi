@@ -412,6 +412,19 @@ def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
     return _plan_from(document)
 
 
+def read_parent(tree: Path | str) -> tuple[str, str] | None:
+    """The step this one starts from, as its `parent` section records it:
+    `(step path relative to this step, species id)`, or None for a step
+    that starts from no other step."""
+    document = _section(tree, "parent", False)
+    if not isinstance(document, dict):
+        return None
+    step, species = document.get("step"), document.get("species")
+    if not isinstance(step, str) or not isinstance(species, str):
+        return None
+    return step, species
+
+
 def write_plan(tree: Path | str, plan: Plan | dict) -> None:
     """Write the step's plan section. It names the Candidates' signatures it
     was made from."""

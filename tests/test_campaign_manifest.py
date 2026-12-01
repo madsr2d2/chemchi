@@ -1,7 +1,9 @@
-"""`chemchi pot`'s manifest (`pot.toml`), provenance walk, typed
-preparation edges, read-only member contract, and layer mismatch checks.
+"""`chemchi pot`'s document (`pot.json`), step discovery, a job's provenance
+walk, a step's parent, typed preparation edges, the read-only member contract,
+and layer mismatch checks.
 """
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -47,9 +49,11 @@ def _camp_write_xyz(path, atoms, comment="energy: -10.0"):
 
 
 def _camp_explore_folder(folder, partners_spec, *, solvent="water",
-                         ref_energy=-20.0):
+                         ref_energy=-20.0, parent=None):
     """Build a minimal valid Reaction folder with 1 or 2 partners, optional
-    provenance comment lines, plan.json, and reference.json."""
+    provenance comment lines, a plan and a reference. `parent` is `(parent
+    step, atoms, charge, mult)`: the step and the geometry this step's
+    partner came from, recorded as `pot propose` records it."""
     from chemchi.core.geometry import bonds
 
     folder = Path(folder)
@@ -97,6 +101,15 @@ def _camp_explore_folder(folder, partners_spec, *, solvent="water",
         "partners": ref_partners, "energy_eh": ref_energy,
     }
     write_reference_doc(folder, ref_doc)
+    if parent is not None:
+        from chemchi.core.pot_species import species_id_of_atoms
+
+        parent_step, atoms, charge, mult = parent
+        document = step_doc(folder)
+        document["parent"] = {
+            "step": os.path.relpath(parent_step, folder),
+            "species": species_id_of_atoms(atoms, charge, mult)}
+        write_step_doc(folder, document)
     return folder
 
 
@@ -139,7 +152,8 @@ def _camp_state_job(folder, runtype, in_atoms, out_frames, options=None):
 
 
 def test_campaign_init_add_walk_and_readonly_members():
-    print("\ncampaign: multi-generation provenance walk (explore -> deprotonate -> explore -> tautomerize -> explore)")
+    print("\ncampaign: steps are found, state jobs registered with their walk "
+          "(explore -> deprotonate -> explore -> tautomerize -> explore)")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         eth = _camp_smiles_atoms("CCO")
@@ -184,15 +198,18 @@ def test_campaign_init_add_walk_and_readonly_members():
         # Snapshot every member folder before any campaign command runs.
         snapshots = {p.name: _camp_digest(p) for p in (gen1, deprot, gen2, taut, gen3)}
 
-        # The pot is the tree its steps sit in: a walk registers no ancestor
-        # outside it.
         camp = root
         code, init_doc, err = run_json(
             ["--root", str(root), "pot", "init", str(camp), "--name", "multi-gen"])
-        check("pot init writes pot.toml with schema 1",
-              code == 0 and init_doc is not None and init_doc["schema"] == 1
-              and init_doc["name"] == "multi-gen" and (camp / "pot.toml").is_file(),
-              f"{code} {init_doc} {err!r}")
+        written = (json.loads((camp / "pot.json").read_text())
+                   if (camp / "pot.json").is_file() else None)
+        check("pot init writes pot.json with schema 2 and no steps list",
+              code == 0 and init_doc is not None and init_doc["schema"] == 2
+              and init_doc["name"] == "multi-gen" and written is not None
+              and list(written) == ["schema", "name", "conditions", "target",
+                                    "jobs", "prep_edges"]
+              and not (camp / "pot.toml").exists(),
+              f"{code} {init_doc} {written} {err!r}")
 
         # Duplicate init is refused.
         code_dup, _out_dup, err_dup = run_chemchi(
@@ -201,34 +218,44 @@ def test_campaign_init_add_walk_and_readonly_members():
               code_dup == 2 and "already exists" in err_dup,
               f"{code_dup} {err_dup!r}")
 
-        # Adding only gen3 walks provenance and pulls all 5 folders + prep edges!
-        code_add, add_doc, err_add = run_json(
+        # A step is found, never registered.
+        code_step, _out_step, err_step = run_chemchi(
             ["--root", str(root), "pot", "add", str(camp), str(gen3)])
-        member_paths = [m["path"] for m in (add_doc or {}).get("added_members", [])]
-        edge_kinds = [e["kind"] for e in (add_doc or {}).get("added_edges", [])]
-        check("provenance walk pulls gen1 -> deprot1 -> gen2 -> taut1 -> gen3",
-              code_add == 0 and member_paths == [
-                  "gen1", "deprot1", "gen2", "taut1", "gen3"]
-              and "deprotonate" in edge_kinds and "tautomerize" in edge_kinds,
-              f"{code_add} {member_paths} {edge_kinds} {err_add!r}")
+        check("pot add refuses a step: the pot finds it by its step.json",
+              code_step == 2 and "a step is not registered" in err_step
+              and "step.json" in err_step, f"{code_step} {err_step!r}")
 
-        # Re-adding gen3 is idempotent (0 new members, 0 new edges).
+        # Each state job's walk stops at the step it came from.
+        code_add, add_doc, err_add = run_json(
+            ["--root", str(root), "pot", "add", str(camp), str(deprot), str(taut)])
+        job_paths = [m["path"] for m in (add_doc or {}).get("added_jobs", [])]
+        edges = [(e["kind"], e["parent"], e["child"])
+                 for e in (add_doc or {}).get("added_edges", [])]
+        check("pot add registers the state jobs and the edges from their steps",
+              code_add == 0 and job_paths == ["deprot1", "taut1"]
+              and edges == [
+                  ("deprotonate", "gen1/grids/s1/irc/minB.xtbopt.xyz:1", "deprot1"),
+                  ("tautomerize", "gen2/grids/s1/irc/minB.xtbopt.xyz", "taut1")],
+              f"{code_add} {job_paths} {edges} {err_add!r}")
+
         code_again, again_doc, err_again = run_json(
-            ["--root", str(root), "pot", "add", str(camp), str(gen3)])
-        check("re-adding an existing lineage is idempotent",
-              code_again == 0 and again_doc["added_members"] == []
+            ["--root", str(root), "pot", "add", str(camp), str(deprot), str(taut)])
+        check("re-adding registered jobs is idempotent",
+              code_again == 0 and again_doc["added_jobs"] == []
               and again_doc["added_edges"] == []
-              and again_doc["total_members"] == 5,
+              and again_doc["total_jobs"] == 2,
               f"{code_again} {again_doc} {err_again!r}")
 
-        # campaign status inspects all members and edges cleanly.
         code_st, st_doc, err_st = run_json(
             ["--root", str(root), "pot", "status", str(camp)])
         code_txt, st_txt, err_txt = run_chemchi(
             ["--root", str(root), "pot", "status", str(camp)])
-        check("campaign status succeeds in JSON and text with 0 mismatches",
+        check("campaign status lists the found steps, then the jobs, with 0 "
+              "mismatches",
               code_st == 0 and code_txt == 0 and st_doc is not None
-              and len(st_doc["members"]) == 5 and len(st_doc["prep_edges"]) == 2
+              and [m["path"] for m in st_doc["members"]]
+              == ["gen1", "gen2", "gen3", "deprot1", "taut1"]
+              and len(st_doc["prep_edges"]) == 2
               and st_doc["mismatches"] == []
               and "pot: multi-gen" in st_txt
               and "prep deprotonate" in st_txt and "prep tautomerize" in st_txt,
@@ -241,7 +268,8 @@ def test_campaign_init_add_walk_and_readonly_members():
 
 
 def test_campaign_explicit_prep_edges_and_level_mismatch():
-    print("\ncampaign: add_partner / drop_fragment / supplied prep edges and level/solvent mismatch")
+    print("\ncampaign: add_partner / drop_fragment edges from each step's "
+          "parent, a declared supplied edge, and level/solvent mismatch")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         eth = _camp_smiles_atoms("CCO")
@@ -262,32 +290,36 @@ def test_campaign_explicit_prep_edges_and_level_mismatch():
         shifted_water = [(el, x + 8.0, y, z) for el, x, y, z in water]
         _route_saddle(water_exp, "s1", eth, ethene + shifted_water,
                       energy=-11.46, height=105.0, barrier=95.0)
-        _camp_explore_folder(
-            root / "exp_ethene",
+        ethene_exp = _camp_explore_folder(
+            root / "deeper" / "exp_ethene",
             [("A", ethene, 0, 1,
               "# chemchi draft: exp_water/grids/s1/irc/minB.xtbopt")],
-            solvent="water", ref_energy=-7.0)
-        bimol = _camp_explore_folder(
-            root / "exp_bimol",
+            solvent="water", ref_energy=-7.0,
+            parent=(water_exp, ethene + shifted_water, 0, 1))
+        _camp_explore_folder(
+            root / "deeper" / "exp_bimol",
             [("A", ethene, 0, 1,
               "# chemchi draft: exp_ethene/partners/A/job.xyz"),
              ("B", nh3, 0, 1, "# chemchi new: smiles N")],
-            solvent="water", ref_energy=-11.5)
+            solvent="water", ref_energy=-11.5,
+            parent=(ethene_exp, ethene, 0, 1))
 
         camp = root
         run_json(["--root", str(root), "pot", "init", str(camp)])
-        code, add_doc, err = run_json(
-            ["--root", str(root), "pot", "add", str(camp), str(bimol)])
-        inferred_kinds = [e["kind"] for e in (add_doc or {}).get("added_edges", [])]
-        check("provenance walk infers drop_fragment and add_partner edges",
-              code == 0 and "drop_fragment" in inferred_kinds
-              and "add_partner" in inferred_kinds,
-              f"{code} {add_doc} {err!r}")
+        code, st_doc, err = run_json(["--root", str(root), "pot", "status", str(camp)])
+        derived = {(e["kind"], e["parent"], e["child"])
+                   for e in (st_doc or {}).get("prep_edges", [])}
+        check("each step's parent derives its drop_fragment and add_partner edge",
+              code == 0 and derived == {
+                  ("drop_fragment", "exp_water/grids/s1/irc/minB.xtbopt.xyz",
+                   "deeper/exp_ethene"),
+                  ("add_partner", "deeper/exp_ethene/partners/A/job.xyz",
+                   "deeper/exp_bimol")},
+              f"{code} {derived} {err!r}")
 
-        # Add exp_gas with --no-walk and declare an explicit supplied prep edge.
         code2, add2, err2 = run_json(
-            ["--root", str(root), "pot", "add", str(camp), str(gas_exp),
-             "--no-walk", "--edge", "supplied",
+            ["--root", str(root), "pot", "add", str(camp),
+             "--edge", "supplied",
              "--from", str(water_exp), "--to", str(gas_exp),
              "--reason", "re-evaluated in gas phase"])
         check("explicit --edge supplied is recorded with note",
@@ -303,6 +335,7 @@ def test_campaign_explicit_prep_edges_and_level_mismatch():
         check("status detects the water vs gas mismatch on C2H6O (0, 1)",
               code3 == 0 and code4 == 0 and len(st_doc["mismatches"]) == 1
               and st_doc["mismatches"][0]["formula"] == "C2H6O"
+              and len(st_doc["prep_edges"]) == 3
               and "warning: level/solvent mismatch" in st_txt,
               f"{code3} {st_doc and st_doc.get('mismatches')} {st_txt!r} {err3!r}")
 
@@ -322,11 +355,10 @@ def test_an_endpoint_geometry_with_no_energy_reads_its_reaction_folder():
         other = _camp_explore_folder(
             root / "other", [("A", eth, 0, 1, None)],
             solvent=None, ref_energy=-11.4)
-        camp = root / "camp"
+        camp = root
         run_json(["--root", str(root), "pot", "init", str(camp)])
         code, add_doc, err = run_json(
-            ["--root", str(root), "pot", "add", str(camp), str(other),
-             "--no-walk", "--edge", "supplied",
+            ["--root", str(root), "pot", "add", str(camp), "--edge", "supplied",
              "--from", str(exp / "partners" / "A" / "job.xyz"),
              "--to", str(other)])
         code2, status, err2 = run_json(
@@ -339,89 +371,163 @@ def test_an_endpoint_geometry_with_no_energy_reads_its_reaction_folder():
 
 
 def test_campaign_refuses_missing_moved_or_malformed():
-    print("\ncampaign: named errors for missing/moved members, bad schema, and bad endpoints")
+    print("\ncampaign: a step moved out leaves the pot; a moved job, a bad "
+          "schema and malformed JSON are named errors")
     import shutil
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         eth = _camp_smiles_atoms("CCO")
-        exp = _camp_explore_folder(
-            root / "exp1", [("A", eth, 0, 1, None)], solvent="water")
         camp = root / "camp"
         run_json(["--root", str(root), "pot", "init", str(camp)])
-        run_json(["--root", str(root), "pot", "add", str(camp), str(exp)])
+        exp = _camp_explore_folder(
+            camp / "exp1", [("A", eth, 0, 1, None)], solvent="water")
+        job = _camp_state_job(camp / "prot1", "protonate", eth, [(eth, -11.0)])
+        run_json(["--root", str(root), "pot", "add", str(camp), str(job)])
+        code0, doc0, err0 = run_json(["--root", str(root), "pot", "status", str(camp)])
 
-        # Move member folder -> status must fail with named error, never silent skip.
+        # A step moved out of the pot is no longer one of its steps.
         shutil.move(str(exp), str(root / "exp1_moved"))
-        code, out, err = run_chemchi(
-            ["--root", str(root), "pot", "status", str(camp)])
-        check("moved member exits 2 naming the missing member path",
-              code == 2 and "../exp1" in (out + err),
-              f"{code} {(out + err)!r}")
+        code, doc, err = run_json(["--root", str(root), "pot", "status", str(camp)])
+        check("a step moved out of the pot leaves its graph, with no error",
+              code0 == 0 and [m["path"] for m in doc0["members"]] == ["exp1", "prot1"]
+              and code == 0 and [m["path"] for m in doc["members"]] == ["prot1"],
+              f"{code0} {doc0 and doc0['members']} {code} {doc} {err0!r} {err!r}")
 
-        # Unknown schema in pot.toml exits 2.
-        (camp / "pot.toml").write_text('schema = 99\nname = "bad"\n')
+        # A registered job moved away is a named error, never a silent skip.
+        shutil.move(str(job), str(root / "prot1_moved"))
+        code1, out1, err1 = run_chemchi(
+            ["--root", str(root), "pot", "status", str(camp)])
+        check("a moved job exits 2 naming its path",
+              code1 == 2 and "prot1: member folder is missing or moved" in (out1 + err1),
+              f"{code1} {(out1 + err1)!r}")
+
+        (camp / "pot.json").write_text('{"schema": 99, "name": "bad"}\n')
         code2, out2, err2 = run_chemchi(
             ["--root", str(root), "pot", "status", str(camp)])
-        check("unknown schema exits 2 naming pot.toml",
-              code2 == 2 and "schema 99" in (out2 + err2),
+        check("unknown schema exits 2 naming pot.json",
+              code2 == 2 and "schema 99" in (out2 + err2)
+              and "pot.json" in (out2 + err2),
               f"{code2} {(out2 + err2)!r}")
 
-        # Malformed TOML exits 2.
-        (camp / "pot.toml").write_text("schema = [unclosed\n")
+        (camp / "pot.json").write_text('{"schema": [unclosed\n')
         code3, out3, err3 = run_chemchi(
             ["--root", str(root), "pot", "status", str(camp)])
-        check("malformed TOML exits 2 naming pot.toml",
-              code3 == 2 and "malformed TOML" in (out3 + err3),
+        check("malformed JSON exits 2 naming pot.json",
+              code3 == 2 and "malformed JSON" in (out3 + err3),
               f"{code3} {(out3 + err3)!r}")
 
 
-def test_a_copied_pot_registers_only_its_own_steps():
-    print("\npot: a copied pot's supplied pool names its own search, never the old pot's")
+def test_steps_are_found_at_any_depth_without_registration():
+    print("\npot: every query finds the steps under the pot at any depth, not "
+          "a step inside a step, not one in a hidden folder")
     import shutil
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         eth = _camp_smiles_atoms("CCO")
+        eth_alt = _camp_smiles_atoms("COC")
+        pot = root / "pot"
+        run_json(["--root", str(root), "pot", "init", str(pot)])
+        shallow = _camp_explore_folder(pot / "a", [("A", eth, 0, 1, None)],
+                                       ref_energy=-11.5)
+        _route_saddle(shallow, "s1", eth, eth_alt, energy=-11.45, height=131.0,
+                      barrier=120.0)
+        _camp_explore_folder(pot / "b" / "c" / "d",
+                                    [("A", eth_alt, 0, 1, None)], ref_energy=-11.48)
+        _camp_explore_folder(shallow / "inner", [("A", eth, 0, 1, None)])
+        _camp_explore_folder(pot / ".hidden" / "e", [("A", eth, 0, 1, None)])
+
+        code, doc, err = run_json(["--root", str(root), "pot", "status", str(pot)])
+        check("pot status finds a and b/c/d, not a/inner nor .hidden/e",
+              code == 0 and [m["path"] for m in doc["members"]] == ["a", "b/c/d"],
+              f"{code} {doc} {err!r}")
+        code_f, front, err_f = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot), "--all"])
+        species = {row["species_id"] for row in (front or {}).get("frontier", [])}
+        code_r, routed, err_r = run_json(
+            ["--root", str(root), "pot", "route", str(pot), "--from", "a",
+             "--to", "b/c/d"])
+        check("pot frontier and pot route read the found steps",
+              code_f == 0 and len(species) >= 2
+              and code_r == 0 and routed["connected"] is True,
+              f"{code_f} {front} {err_f!r} {code_r} {routed} {err_r!r}")
+        code_s, _s, err_s = run_chemchi(["--root", str(root), "pot", "species", str(pot)])
+        check("pot species without STEP_DIR names the found steps",
+              code_s == 2 and "multiple steps" in err_s and "a, b/c/d" in err_s,
+              f"{code_s} {err_s!r}")
+
+        shutil.move(str(pot / "b"), str(root / "b"))
+        code_m, doc_m, err_m = run_json(["--root", str(root), "pot", "status", str(pot)])
+        code_one, one, err_one = run_json(
+            ["--root", str(root), "pot", "species", str(pot)])
+        code_ex, ex, err_ex = run_json(["--root", str(root), "pot", "species", str(shallow)])
+        check("a step moved out leaves the pot, and the one left is its only step",
+              code_m == 0 and [m["path"] for m in doc_m["members"]] == ["a"]
+              and code_one == 0 and code_ex == 0 and one == ex,
+              f"{code_m} {doc_m} {code_one} {err_one!r} {err_ex!r}")
+
+
+def test_a_parent_link_survives_renaming_inside_the_parent_step():
+    print("\npot: a step's parent names its parent step and species, so "
+          "renaming the folder the partner came from keeps the link")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        eth = _camp_smiles_atoms("CCO")
+        ethene = _camp_smiles_atoms("C=C")
+        water = [(el, x + 8.0, y, z) for el, x, y, z in _camp_smiles_atoms("O")]
+        pot = root / "pot"
+        run_json(["--root", str(root), "pot", "init", str(pot)])
+        first = _camp_explore_folder(pot / "first", [("A", eth, 0, 1, None)],
+                                     ref_energy=-11.5)
+        _route_saddle(first, "s1", eth, ethene + water, energy=-11.46,
+                      height=105.0, barrier=95.0)
+        _camp_explore_folder(
+            pot / "later" / "second",
+            [("A", ethene, 0, 1, "# chemchi new: ../../first/grids/s1/irc/endB.xyz")],
+            ref_energy=-7.0, parent=(first, ethene + water, 0, 1))
+
+        def edges():
+            code, doc, err = run_json(["--root", str(root), "pot", "status", str(pot)])
+            assert code == 0, err
+            return [(e["kind"], e["child"], e["parent_info"]["species_id"])
+                    for e in doc["prep_edges"]]
+
+        before = edges()
+        source = first / "grids" / "s1" / "irc" / "endB.xyz"
+        source.rename(source.with_name("renamed.xyz"))
+        after = edges()
+        check("the drop_fragment edge from first to later/second holds after "
+              "the source geometry is renamed",
+              len(before) == 1 and before[0][:2] == ("drop_fragment", "later/second")
+              and after == before, f"{before} {after}")
+
+
+def test_a_copied_pot_holds_only_its_own_steps():
+    print("\npot: a copied pot finds its own steps, and a parent link inside "
+          "it points at the copy's own step")
+    import shutil
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        eth = _camp_smiles_atoms("CCO")
+        ethene = _camp_smiles_atoms("C=C")
         old = root / "old"
-        _camp_explore_folder(old / "step3", [("A", eth, 0, 1, None)])
-        _camp_write_xyz(old / "step3" / "pools" / "A" / "crest_conformers.xyz", eth)
-        step4 = _camp_explore_folder(old / "step4", [("A", eth, 0, 1, None)])
-        (step4 / "pools" / "A").mkdir(parents=True)
-        searched = (old / "step3" / "pools" / "A").resolve()
-        # A record as `pot ts --pool` writes it now, relative to itself, and
-        # one written before, holding the absolute path of the search.
-        for name, source in (("relative", "../../../step3/pools/A"),
-                             ("absolute", str(searched))):
-            document = step_doc(step4)
-            document["pools"] = {"A": {
-                "source": "supplied", "inputs": {"from": source},
-                "identity": "0" * 64, "frames": [], "lowest_eh": None,
-                "charge": 0, "mult": 1}}
-            write_step_doc(step4, document)
-            copy = root / name
-            shutil.copytree(old, copy)
-            run_json(["--root", str(copy), "pot", "init", str(copy)])
-            code, doc, err = run_json(
-                ["--root", str(copy), "pot", "add", str(copy), str(copy / "step4")])
-            code_txt, text, _err = run_chemchi(
-                ["--root", str(copy), "pot", "add", str(copy), str(copy / "step4")])
-            manifest = (copy / "pot.toml").read_text()
-            members = [m["path"] for m in (doc or {}).get("added_members", [])]
-            if name == "relative":
-                check("a relative record pulls the copy's own step3, nothing outside",
-                      code == 0 and members == ["step3", "step4"]
-                      and doc["outside"] == [] and ".." not in manifest,
-                      f"{code} {doc} {manifest!r} {err!r}")
-            else:
-                check("an absolute record into the old pot adds nothing outside "
-                      "and names the path it left out",
-                      code == 0 and members == ["step4"]
-                      and doc["outside"] == [str(searched)]
-                      and doc["added_edges"] == [] and ".." not in manifest
-                      and code_txt == 0
-                      and f"not added, outside the pot: {searched}" in text,
-                      f"{code} {doc} {manifest!r} {text!r} {err!r}")
+        run_json(["--root", str(root), "pot", "init", str(old)])
+        step3 = _camp_explore_folder(old / "step3", [("A", eth, 0, 1, None)])
+        _camp_explore_folder(old / "step4", [("A", ethene, 0, 1, None)],
+                             parent=(step3, eth, 0, 1))
+        copy = root / "copy"
+        shutil.copytree(old, copy)
+        shutil.rmtree(old / "step3")
+        code, doc, err = run_json(["--root", str(copy), "pot", "status", str(copy)])
+        edges = (doc or {}).get("prep_edges") or []
+        check("the copy's status lists its own two steps and the edge between "
+              "them, nothing outside",
+              code == 0 and [m["path"] for m in doc["members"]] == ["step3", "step4"]
+              and [(e["kind"], e["child"]) for e in edges] == [("drop_fragment", "step4")]
+              and all(".." not in e["parent"] for e in edges),
+              f"{code} {doc} {err!r}")
 
 
 def test_derive_from_crest_deprotonate_preserves_provenance_and_charge():
@@ -464,7 +570,9 @@ TESTS = [
     "test_campaign_explicit_prep_edges_and_level_mismatch",
     "test_an_endpoint_geometry_with_no_energy_reads_its_reaction_folder",
     "test_campaign_refuses_missing_moved_or_malformed",
-    "test_a_copied_pot_registers_only_its_own_steps",
+    "test_steps_are_found_at_any_depth_without_registration",
+    "test_a_parent_link_survives_renaming_inside_the_parent_step",
+    "test_a_copied_pot_holds_only_its_own_steps",
     "test_derive_from_crest_deprotonate_preserves_provenance_and_charge",
 ]
 

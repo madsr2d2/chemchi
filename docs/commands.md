@@ -1040,17 +1040,17 @@ example: chemchi pot status my_pot
 
 positional arguments:
   ACTION
-    init                initialize a new pot directory with pot.toml
-    conditions          view or update [conditions] in pot.toml
+    init                initialize a new pot directory with pot.json
+    conditions          view or update the conditions in pot.json
     target              store or evaluate the pot Target
-    add                 register steps, state jobs, or prep edges
+    add                 register state or supplied jobs, or prep edges
     status              inspect a pot, or one step's Candidates, grids and saddles
     propose             write a step's Bond-change set or its ranked Candidates
     frontier            list open reachable intermediates across layers
     check-prep          score a protonate/deprotonate ensemble at pot pH
     route               query minimax routes across pot layers
-    ts                  plan one step when needed, run its TS search and register it
-    species             list one step's verified species and register it
+    ts                  plan one step when needed and run its TS search
+    species             list one step's verified species
 
 options:
   -h, --help            show this help message and exit

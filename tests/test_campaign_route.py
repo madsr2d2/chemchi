@@ -143,9 +143,8 @@ def test_cross_folder_minimax_ranking_and_unreachable_target():
         unconn_xyz = root / "f2" / "unconn.xyz"
         _cr_write_xyz(unconn_xyz, sp_e, comment=f"energy: {start_e:.6f}")
 
-        camp = root / "camp"
+        camp = root
         run_json(["--root", str(root), "pot", "init", str(camp)])
-        run_json(["--root", str(root), "pot", "add", str(camp), str(f1), str(f2)])
 
         target_d = f2 / "grids" / "s_bd" / "irc" / "minB.xtbopt.xyz"
         code, doc, err = run_json(
@@ -158,11 +157,11 @@ def test_cross_folder_minimax_ranking_and_unreachable_target():
               and headlines == [95.0, 120.0, 160.0]
               and doc["routes"][0]["via_prep"] is False
               and [s["folder"] for s in doc["routes"][0]["segments"][0]["steps"]]
-              == ["../f1", "../f2"],
+              == ["f1", "f2"],
               f"{code} {headlines} {doc} {err!r}")
         check("text prints start, cheapest minimax route, folders and imaginary modes",
-              "start: ../f1" in text and "minimax +95.0 kJ/mol" in text
-              and "../f1" in text and "../f2" in text and "-460.0 cm-1" in text,
+              "start: f1" in text and "minimax +95.0 kJ/mol" in text
+              and "f2" in text and "-460.0 cm-1" in text,
               f"{text!r}")
 
         # Override start via --from f2 (starts at B, energy = start_e - 0.01 Eh = -26.25 kJ/mol lower).
@@ -222,7 +221,8 @@ def test_tautomer_prep_never_teleports_and_cross_layer_route():
 
         camp = root
         run_json(["--root", str(root), "pot", "init", str(camp)])
-        run_json(["--root", str(root), "pot", "add", str(camp), str(gen2)])
+        run_json(["--root", str(root), "pot", "add", str(camp), str(root / "taut1"),
+                  str(root / "deprot1")])
 
         # Query 1: same-layer tautomer target (gen1 -> taut1 -> gen1_b).
         # Must NOT report a 0 kJ/mol reaction barrier; must mark via_prep=True, headline_kj=None!
@@ -262,11 +262,10 @@ def test_campaign_route_refuses_method_or_solvent_mismatch():
         root = Path(tmp)
         sp_a = _cr_embed("CCO")
         f_water = _cr_explore(root / "f_water", sp_a, {"solvent": "water", "ref_energy": -11.5})
-        f_gas = _cr_explore(root / "f_gas", sp_a, {"solvent": None, "ref_energy": -11.4})
+        _cr_explore(root / "f_gas", sp_a, {"solvent": None, "ref_energy": -11.4})
 
-        camp = root / "camp"
+        camp = root
         run_json(["--root", str(root), "pot", "init", str(camp)])
-        run_json(["--root", str(root), "pot", "add", str(camp), str(f_water), str(f_gas)])
 
         code, out, err = run_chemchi(
             ["--root", str(root), "pot", "route", str(camp), "--to", str(f_water)])

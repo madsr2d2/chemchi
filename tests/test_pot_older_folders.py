@@ -1,5 +1,6 @@
 """A step folder or pot an older chemchi wrote is refused, never read: `pot
-status` and `pot ts` exit 2 with one line naming what the folder holds and
+status` and `pot ts` (and the pot-level queries, for a step found under a pot)
+exit 2 with one line naming what the folder holds and
 ending `rerun in a fresh folder`, and change nothing in it."""
 import json
 import os
@@ -164,30 +165,65 @@ def test_a_step_document_of_another_schema_is_refused():
                  "--status", "--ts")
 
 
-def test_a_pot_holding_a_campaign_toml_is_refused():
-    print("\nolder pot: campaign.toml is refused by pot status, naming it")
+def test_a_pot_holding_an_older_manifest_is_refused():
+    print("\nolder pot: pot.toml and campaign.toml are refused by pot status, "
+          "naming them")
+    import tempfile
+    from pathlib import Path
+
+    for name in ("pot.toml", "campaign.toml"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pot = root / "old_pot"
+            pot.mkdir()
+            (pot / name).write_text('schema = 1\nname = "old"\n')
+            for argv in (["pot", "status", str(pot)],
+                         ["pot", "conditions", str(pot), "--solvent", "water"],
+                         ["pot", "init", str(pot)]):
+                code, out, err = run_chemchi(["--root", str(root), *argv])
+                text = (out + err).strip()
+                check(f"{argv[1]} exits 2 naming {name} and ending '{FRESH}'",
+                      code == 2 and name in text and text.endswith(FRESH)
+                      and len(text.splitlines()) == 1,
+                      f"{code} {text[-400:]}")
+            check(f"no pot.json was written beside {name}",
+                  not (pot / "pot.json").exists()
+                  and (pot / name).read_text() == 'schema = 1\nname = "old"\n')
+
+
+def test_a_pot_holding_an_older_step_is_refused():
+    print("\nolder step in a pot: the pot-level queries refuse a step found "
+          "under the pot in an older format, as the step's own actions do")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        pot = root / "old_pot"
-        pot.mkdir()
-        (pot / "campaign.toml").write_text('schema = 1\nname = "old"\n')
-        for argv in (["pot", "status", str(pot)],
-                     ["pot", "conditions", str(pot), "--solvent", "water"]):
-            code, out, err = run_chemchi(["--root", str(root), *argv])
+        pot = root / "pot"
+        code, _out, err = run_chemchi(["--root", str(root), "pot", "init", str(pot)])
+        assert code == 0, err
+        folder, _document = _route_table_folder(pot / "deep")
+        (folder / "scans").mkdir()
+        before = _snapshot(pot)
+        for action in ("status", "frontier"):
+            code, out, err = run_chemchi(["--root", str(root), "pot", action, str(pot)])
             text = (out + err).strip()
-            check(f"{argv[1]} exits 2 naming campaign.toml and ending "
-                  f"'{FRESH}'",
-                  code == 2 and "campaign.toml" in text
-                  and text.endswith(FRESH)
-                  and len(text.splitlines()) == 1,
-                  f"{code} {text[-400:]}")
-        check("no pot.toml was written beside it",
-              not (pot / "pot.toml").exists()
-              and (pot / "campaign.toml").read_text()
-              == 'schema = 1\nname = "old"\n')
+            check(f"pot {action} exits 2 naming the step's older entry and "
+                  f"ending '{FRESH}'",
+                  code == 2 and "scans is an older grid folder" in text
+                  and "deep/" in text and text.endswith(FRESH)
+                  and len(text.splitlines()) == 1, f"{code} {text[-400:]}")
+        (folder / "scans").rmdir()
+        older = pot / "old_step"
+        older.mkdir()
+        (older / "candidates.json").write_text('{"schema": 5}\n')
+        code, out, err = run_chemchi(["--root", str(root), "pot", "status", str(pot)])
+        text = (out + err).strip()
+        check("a folder holding only an older step record is refused, not "
+              "skipped", code == 2 and "candidates.json is an older step record"
+              in text and text.endswith(FRESH), f"{code} {text[-400:]}")
+        check("nothing in the pot changed",
+              set(_snapshot(pot)) - set(before) == {older / "candidates.json"})
 
 
 BLACK_BOX_TESTS = [
@@ -198,7 +234,8 @@ BLACK_BOX_TESTS = [
     'test_a_folder_in_the_layout_before_grids_and_pools_is_refused',
     'test_a_grid_record_of_another_schema_is_refused',
     'test_a_step_document_of_another_schema_is_refused',
-    'test_a_pot_holding_a_campaign_toml_is_refused',
+    'test_a_pot_holding_an_older_manifest_is_refused',
+    'test_a_pot_holding_an_older_step_is_refused',
 ]
 
 SLOW_TESTS = []

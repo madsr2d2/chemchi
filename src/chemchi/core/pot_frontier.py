@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from . import pot_route as proute
 from . import pot_target as ptarget
 from .pot_graph import LayerKey, PotGraph, PotLayer, SpeciesNode
-from .pot_manifest import CAMPAIGN_SCHEMA, Conditions, PotError, Target
+from .pot_manifest import POT_SCHEMA, Conditions, PotError, Target
 from .units import EH_TO_KJ_PER_MOL
 
 SORT_CHOICES = ("barrier", "target")
@@ -347,7 +347,7 @@ def pot_frontier(
         filtered = filtered[:top]
 
     return {
-        "schema": CAMPAIGN_SCHEMA,
+        "schema": POT_SCHEMA,
         "name": graph.name,
         "folder": str(graph.pot_dir),
         "sort": sort,

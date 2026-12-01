@@ -199,7 +199,7 @@ Composite ones name that owner instead of its numbers: pot, barrier, ts-multilev
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
-| exploring a reaction at the xtb level, one step or many: one molecule (a Unimolecular reaction: rearrangement, elimination, ring opening, sigmatropic shift, dissociation) or two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets; then `[conditions]`, the Target, `pot frontier` for the next step, `pot check-prep` and minimax routes | [pot.md](pot.md) — read the whole file |
+| exploring a reaction at the xtb level, one step or many: one molecule (a Unimolecular reaction: rearrangement, elimination, ring opening, sigmatropic shift, dissociation) or two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets; then the conditions, the Target, `pot frontier` for the next step, `pot check-prep` and minimax routes | [pot.md](pot.md) — read the whole file |
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | a transition state on a multilayer host: one QM-first round, a second only when the saddle was lost, the full `OptTS Freq` and the single point | [ts-multilevel.md](ts-multilevel.md) |
 | relaxing a multilayer host around a minimum or a TS: the bounded CREST search, the discard, the ranking and the keeper | [host-relax.md](host-relax.md) |

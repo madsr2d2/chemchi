@@ -13,7 +13,7 @@ from . import pot_species as exspecies
 from . import pot_manifest as pmanifest
 from . import pot_route as proute
 from .pot_graph import LayerKey, PotGraph, SpeciesNode
-from .pot_manifest import CAMPAIGN_SCHEMA, PotError, Target
+from .pot_manifest import POT_SCHEMA, PotError, Target
 
 
 def _parse_query(motif: str | None, smiles: str | None,
@@ -235,12 +235,12 @@ def query_pot_target(graph: PotGraph) -> dict:
     target = graph.manifest.target
     if target is None:
         raise PotError(
-            "no Target is set in pot.toml; pass --motif or --smiles")
+            "no Target is set in pot.json; pass --motif or --smiles")
     compiled = _compiled_target(target)
     graph.require_one_level_per_composition()
     rows, searched, not_searched = _search_species(graph, target, compiled)
     return {
-        "schema": CAMPAIGN_SCHEMA,
+        "schema": POT_SCHEMA,
         "name": graph.name,
         "folder": str(graph.pot_dir),
         "target": compiled["doc"],
@@ -248,7 +248,7 @@ def query_pot_target(graph: PotGraph) -> dict:
         "searched": searched,
         "not_searched": len(not_searched),
         "not_searched_species": not_searched,
-        "member_count": sum(1 for m in graph.manifest.members if m.kind == "explore"),
+        "member_count": sum(1 for m in graph.members if m.kind == "explore"),
     }
 
 

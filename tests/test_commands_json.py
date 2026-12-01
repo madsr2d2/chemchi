@@ -56,13 +56,13 @@ CASES = {
     "describe": [("water",), ("sel",), ("water", "--ref", "water")],
     "pot": [("init", "{tmp}/pot_dir"),
             ("conditions", "{tmp}/pot_dir", "--solvent", "water", "--medium", "neutral"),
-            ("add", "{tmp}/pot_dir", "{tmp}/reaction"),
+            ("add", "{tmp}/pot_dir", "{root}/water"),
             ("status", "{tmp}/pot_dir"),
-            ("route", "{tmp}/pot_dir", "--to", "{tmp}/reaction"),
+            ("route", "{tmp}/pot_dir", "--to", "{tmp}/pot_dir/reaction"),
             ("species", "{tmp}/pot_dir"),
             ("propose", "water", "water", "--enumerate", "--out", "{tmp}/set.json"),
-            ("status", "{tmp}/reaction"),
-            ("species", "{tmp}/reaction")],
+            ("status", "{tmp}/pot_dir/reaction"),
+            ("species", "{tmp}/pot_dir/reaction")],
     "changes": [("opt_done", "ts/final")],
     "run": [("notyet", "--dry-run")],
     "clean": [("scratchjob", "--scratch", "--yes")],
@@ -478,11 +478,11 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
              'conditions': (('acid_ref', 'base_ref', 'medium', 'ph',
                              'reagents', 'ref_pka', 'solvent', 'temperature_k'),),
          },
-         ('add', '{tmp}/pot_dir', '{tmp}/reaction'): {
-             '': (('action', 'added_edges', 'added_members', 'folder',
+         ('add', '{tmp}/pot_dir', '{root}/water'): {
+             '': (('action', 'added_edges', 'added_jobs', 'folder',
                    'name', 'outside', 'schema', 'total_edges',
-                   'total_members'),),
-             'added_members[]': (('kind', 'path'),),
+                   'total_jobs'),),
+             'added_jobs[]': (('kind', 'path'),),
          },
          ('status', '{tmp}/pot_dir'): {
              '': (('action', 'conditions', 'folder', 'layers', 'members',
@@ -497,7 +497,7 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
              'members[].layer': (('charge', 'formula', 'method',
                                   'mult', 'solvent'),),
          },
-         ('route', '{tmp}/pot_dir', '--to', '{tmp}/reaction'): {
+         ('route', '{tmp}/pot_dir', '--to', '{tmp}/pot_dir/reaction'): {
              '': (('action', 'connected', 'folder', 'name', 'routes',
                    'schema', 'start', 'target'),),
              'routes[]': (('headline_kj', 'prep_steps', 'rank',
@@ -528,7 +528,7 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
              'start.partners[]': (('energy_eh', 'job', 'label',
                                    'reference_job', 'source'),),
          },
-         ('status', '{tmp}/reaction'): {'': (('candidate_count',
+         ('status', '{tmp}/pot_dir/reaction'): {'': (('candidate_count',
                                                     'candidates',
                                                     'ceiling',
                                                     'folder',
@@ -558,7 +558,7 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
                                                                 'saddles',
                                                                 'stage',
                                                                 'ts'),)},
-             ('species', '{tmp}/reaction'): {'': (('edges',
+             ('species', '{tmp}/pot_dir/reaction'): {'': (('edges',
                                                      'folder',
                                                      'layer',
                                                      'schema',
@@ -1372,7 +1372,7 @@ def test_every_command_document_has_the_pinned_keys():
             os.environ[name] = str(tmp_path / name)
         try:
             root = compare_trees.build_fixtures(tmp_path)
-            _explore_folder(tmp_path, [{"rank": 1, "entry": _explore_entry(False, "c1"),
+            _explore_folder(tmp_path / "pot_dir", [{"rank": 1, "entry": _explore_entry(False, "c1"),
                                         "product": {"smiles": "CC", "charge": 0,
                                                     "unpaired": 0}}], None)
             _fake_view(root, tmp_path)

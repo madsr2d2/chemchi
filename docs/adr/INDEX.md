@@ -64,6 +64,9 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/pool.py` | `pair_union` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pot_document.py` | `module` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/core/pot_folder.py` | `ReactionFolder.write_species` | [0079](0079-a-step-writes-no-view-of-itself.md) |
+| `src/chemchi/core/pot_graph.py` | `PotGraph._child_refs` | [0083](0083-a-pot-finds-its-steps.md) |
+| `src/chemchi/core/pot_graph.py` | `PotGraph.members` | [0083](0083-a-pot-finds-its-steps.md) |
+| `src/chemchi/core/pot_manifest.py` | `discover_steps` | [0083](0083-a-pot-finds-its-steps.md) |
 | `src/chemchi/core/pot_optimise.py` | `partner_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/pot_plan.py` | `_accepted_searches` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `src/chemchi/core/pot_plan.py` | `_foreign_pools` | [0082](0082-one-planning-path-and-one-pool-record.md) |
@@ -76,6 +79,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/pot_pools.py` | `etkdg_members` | [0027](0027-a-unimolecular-reaction-starts-from-its-conformers.md) |
 | `src/chemchi/core/pot_pools.py` | `module` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/core/pot_pools.py` | `settle_pool` | [0082](0082-one-planning-path-and-one-pool-record.md) |
+| `src/chemchi/core/pot_provenance.py` | `step_parent` | [0083](0083-a-pot-finds-its-steps.md) |
 | `src/chemchi/core/pot_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/pot_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/pot_records.py` | `consent_shape_ok` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |

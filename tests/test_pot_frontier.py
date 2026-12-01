@@ -134,7 +134,7 @@ def test_frontier_open_branched_spectators_delta_e_and_hints():
         _set_end_energy(gen1, "s3", "B", -11.505000)
 
         # Branch ethene (stripping spectator H2O) into gen2!
-        gen2 = _fr_explore_folder(
+        _fr_explore_folder(
             root / "gen2",
             [("A", ethene, 0, 1, "# chemchi draft: gen1/grids/s1/irc/minB.xtbopt")],
             solvent="water", ref_energy=-7.000000)
@@ -143,7 +143,6 @@ def test_frontier_open_branched_spectators_delta_e_and_hints():
         run_json(["--root", str(root), "pot", "init", str(pot_dir),
                   "--name", "eth-frontier",
                   "--solvent", "water", "--medium", "basic", "--ph", "9.0"])
-        run_json(["--root", str(root), "pot", "add", str(pot_dir), str(gen2)])
 
         # Default frontier: hides ethene+H2O (branched via stripped fragment in gen2)
         # and starts, leaving only acetald+H2 (110 kJ) and dme (140 kJ) sorted by barrier!
@@ -213,10 +212,9 @@ def test_frontier_target_steering_smiles_and_motif():
         _set_end_energy(gen1, "s2", "F", -15.0)
         _set_end_energy(gen1, "s2", "B", -14.98)
 
-        pot_dir = root / "target_pot"
+        pot_dir = root
         run_json(["--root", str(root), "pot", "init", str(pot_dir),
                   "--solvent", "water"])
-        run_json(["--root", str(root), "pot", "add", str(pot_dir), str(gen1)])
 
         # 1. SMILES Target: propanoic acid (CCC(=O)O) — not yet reached.
         # close_mol (CCC=O + H2) shares 3 heavy bonds (C-C-C=O) vs far_mol (C=CC + O) shares 2.
@@ -266,10 +264,9 @@ def test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss():
     print("\npot frontier --sort target: fragment-level MCS and Δformula; pot frontier / species flag weak IRCs")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = bnoh_hpp_tree(root)
-        pot = root / "pot"
+        bnoh_hpp_tree(root)
+        pot = root
         run_json(["--root", str(root), "pot", "init", str(pot)])
-        run_json(["--root", str(root), "pot", "add", str(pot), str(folder)])
         run_json(["--root", str(root), "pot", "target", str(pot), "--smiles", "O=Cc1ccccc1"])
 
         code, doc, err = run_json(["--root", str(root), "pot", "frontier", str(pot),

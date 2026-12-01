@@ -4,6 +4,9 @@
 
 Accepted (2026-11-28). Settled in a grilling on #595 and outer-loop agent steering.
 
+Amended by ADR 0083: the manifest is `pot.json`, and a pot finds its steps
+by `step.json` instead of registering them.
+
 ## Context
 
 `explore` (single-generation deterministic PES search) and `campaign` (multi-generation layered species graph, Target search, and minimax routing) currently have two separate problems:

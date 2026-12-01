@@ -1,7 +1,8 @@
-"""`chemchi pot`: `pot.toml` + `[conditions]`,
-the step actions (`propose`, `plan`, `ts`, `species`, a step's
-`status`) with auto-registration, and the exploration commands `pot` replaced.
+"""`chemchi pot`: `pot.json` and its conditions, the step actions
+(`propose`, `plan`, `ts`, `species`, a step's `status`) on steps the pot finds
+under it, a step's parent, and the exploration commands `pot` replaced.
 """
+import json
 import os
 import sys
 import tempfile
@@ -93,8 +94,8 @@ def _pot_explore_folder(folder, partners_spec, *, solvent="water",
     return folder
 
 
-def test_pot_toml_roundtrip_and_conditions_validation():
-    print("\npot: pot.toml round-trip, [conditions] updates, and validation")
+def test_pot_json_roundtrip_and_conditions_validation():
+    print("\npot: pot.json round-trip, conditions updates, and validation")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         pot_dir = root / "epox"
@@ -114,10 +115,12 @@ def test_pot_toml_roundtrip_and_conditions_validation():
             "--base-ref", "CC(=O)[O-]",
             "--ref-pka", "4.76",
         ])
-        check("pot init writes pot.toml (not campaign.toml) with full [conditions]",
+        written = (json.loads((pot_dir / "pot.json").read_text())
+                   if (pot_dir / "pot.json").is_file() else {})
+        check("pot init writes pot.json (no TOML) with the full conditions",
               code == 0 and doc is not None
-              and (pot_dir / "pot.toml").is_file()
-              and not (pot_dir / "campaign.toml").exists()
+              and written.get("conditions") == doc["conditions"]
+              and not (pot_dir / "pot.toml").exists()
               and doc["name"] == "epoxidation"
               and doc["conditions"]["solvent"] == "water"
               and doc["conditions"]["temperature_k"] == 310.0
@@ -175,8 +178,8 @@ def test_pot_toml_roundtrip_and_conditions_validation():
               == [("H2O2", "oxidant"), ("cat", "catalyst")],
               f"{code_u} {u_doc} {err_u!r}")
 
-        # Validation errors exit 2 and never corrupt pot.toml.
-        before = (pot_dir / "pot.toml").read_text()
+        # Validation errors exit 2 and never corrupt pot.json.
+        before = (pot_dir / "pot.json").read_text()
         bad_invocations = [
             ("non-positive temperature", ["--temperature", "0"]),
             ("negative temperature", ["--temperature", "-5"]),
@@ -189,86 +192,91 @@ def test_pot_toml_roundtrip_and_conditions_validation():
             bcode, _bo, berr = run_chemchi(
                 ["--root", str(root), "pot", "conditions", str(pot_dir), *extra])
             check(f"pot conditions refuses {label}",
-                  bcode == 2 and (pot_dir / "pot.toml").read_text() == before,
+                  bcode == 2 and (pot_dir / "pot.json").read_text() == before,
                   f"{label}: {bcode} {berr!r}")
 
-        # --clear removes [conditions] cleanly.
+        # --clear removes the conditions cleanly.
         code_clr, clr_doc, err_clr = run_json(
             ["--root", str(root), "pot", "conditions", str(pot_dir), "--clear"])
-        check("pot conditions --clear removes [conditions]",
+        check("pot conditions --clear removes the conditions",
               code_clr == 0 and clr_doc["conditions"] is None
-              and "[conditions]" not in (pot_dir / "pot.toml").read_text(),
+              and json.loads((pot_dir / "pot.json").read_text())["conditions"] is None,
               f"{code_clr} {clr_doc} {err_clr!r}")
 
 
-def test_pot_step_wrappers_auto_register_and_default_step():
-    print("\npot: pot ts --plan-only / species auto-registration, default step, and explore parity")
+def test_pot_step_wrappers_find_their_step_and_default_step():
+    print("\npot: pot ts --plan-only / species on steps found under the pot, "
+          "the default step, and explore parity")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        eth = _pot_smiles_atoms("CCO")
-        eth_alt = _pot_smiles_atoms("COC")
-        step1 = _pot_explore_folder(
-            root / "step1", [("A", eth, 0, 1, "# chemchi new: smiles CCO")],
-            solvent="water", ref_energy=-11.5)
-        _route_saddle(step1, "s1", eth, eth_alt, energy=-11.45, height=131.0,
-                      barrier=120.0)
-        step2 = _pot_explore_folder(
-            root / "step2", [("A", eth_alt, 0, 1, "# chemchi new: smiles COC")],
-            solvent="water", ref_energy=-11.48)
-
         pot_dir = root / "study"
         run_json(["--root", str(root), "pot", "init", str(pot_dir),
                   "--solvent", "water"])
 
-        # With 0 registered steps, omitting STEP_DIR is refused cleanly.
+        # With no step under the pot, omitting STEP_DIR is refused cleanly.
         code0, _o0, err0 = run_chemchi(
             ["--root", str(root), "pot", "species", str(pot_dir)])
-        check("pot species with 0 steps refuses when STEP_DIR omitted",
-              code0 == 2 and "no step registered" in err0,
+        check("pot species with no step refuses when STEP_DIR omitted",
+              code0 == 2 and "holds step.json" in err0 and "STEP_DIR" in err0,
               f"{code0} {err0!r}")
 
-        # `pot species POT STEP` matches `explore STEP --species` and auto-registers STEP.
+        eth = _pot_smiles_atoms("CCO")
+        eth_alt = _pot_smiles_atoms("COC")
+        step1 = _pot_explore_folder(
+            pot_dir / "step1", [("A", eth, 0, 1, "# chemchi new: smiles CCO")],
+            solvent="water", ref_energy=-11.5)
+        _route_saddle(step1, "s1", eth, eth_alt, energy=-11.45, height=131.0,
+                      barrier=120.0)
+
+        # `pot species POT STEP` matches `pot species STEP`, and the pot's
+        # document is unchanged: nothing is registered.
+        manifest = (pot_dir / "pot.json").read_text()
         code_ps, ps_doc, err_ps = run_json(
             ["--root", str(root), "pot", "species", str(pot_dir), str(step1)])
         code_ex, ex_doc, err_ex = run_json(
             ["--root", str(root), "pot", "species", str(step1)])
         code_st, st_doc, _ = run_json(
             ["--root", str(root), "pot", "status", str(pot_dir)])
-        check("pot species POT STEP matches pot species STEP and auto-registers step1",
+        check("pot species POT STEP matches pot species STEP, and the pot finds step1",
               code_ps == 0 and code_ex == 0 and ps_doc == ex_doc
-              and [m["path"] for m in st_doc["members"]] == ["../step1"],
+              and [m["path"] for m in st_doc["members"]] == ["step1"]
+              and (pot_dir / "pot.json").read_text() == manifest,
               f"{code_ps} {code_ex} {st_doc and st_doc.get('members')} {err_ps!r} {err_ex!r}")
 
-        # With 1 registered step, omitting STEP_DIR defaults to that step!
+        # With one step under the pot, omitting STEP_DIR defaults to it.
         code_def, def_doc, err_def = run_json(
             ["--root", str(root), "pot", "species", str(pot_dir)])
-        check("pot species defaults to the pot's only explore step when unambiguous",
+        check("pot species defaults to the pot's only step",
               code_def == 0 and def_doc["species"] == ex_doc["species"],
               f"{code_def} {err_def!r}")
 
-        # Adding a second explore step makes omitting STEP_DIR ambiguous -> exit 2.
-        run_json(["--root", str(root), "pot", "add", str(pot_dir), str(step2)])
+        # A second step makes omitting STEP_DIR ambiguous -> exit 2.
+        _pot_explore_folder(
+            pot_dir / "more" / "step2", [("A", eth_alt, 0, 1, "# chemchi new: smiles COC")],
+            solvent="water", ref_energy=-11.48)
         code_amb, _oa, err_amb = run_chemchi(
             ["--root", str(root), "pot", "species", str(pot_dir)])
-        check("pot species refuses ambiguous default when >1 explore steps exist",
-              code_amb == 2 and "multiple steps" in err_amb,
+        check("pot species refuses an ambiguous default naming both steps",
+              code_amb == 2 and "multiple steps" in err_amb
+              and "more/step2, step1" in err_amb,
               f"{code_amb} {err_amb!r}")
 
-        # `pot ts --plan-only` plans, inherits [conditions].solvent, and auto-registers.
+        # `pot ts --plan-only` plans and inherits the conditions' solvent.
         plan_pot = root / "plan_pot"
         run_json(["--root", str(root), "pot", "init", str(plan_pot),
                   "--solvent", "none"])
-        rxn = one_molecule_rigid_folder(root)
+        rxn = one_molecule_rigid_folder(plan_pot)
         standin_xtb = route_xtb(root)
         code_pl, pl_doc, err_pl = run_json(
-            ["--root", str(root), "pot", "ts", str(plan_pot), str(rxn), "--plan-only",
+            ["--root", str(root), "pot", "ts", str(plan_pot), "--plan-only",
              "--xtb", str(standin_xtb), "--cores", "1"])
         code_pst, pst_doc, _ = run_json(
             ["--root", str(root), "pot", "status", str(plan_pot)])
-        check("pot ts --plan-only plans, inherits solvent, and auto-registers rxn",
+        check("pot ts --plan-only on the pot's only step plans it, solvent inherited",
               code_pl == 0 and pl_doc is not None and pl_doc["tier"] == "plan"
               and code_pst == 0
-              and [m["path"] for m in pst_doc["members"]] == [f"../{rxn.name}"],
+              and [m["path"] for m in pst_doc["members"]] == [rxn.name]
+              and pst_doc["members"][0]["layer"]["solvent"] is None,
               f"{code_pl} {pl_doc} {pst_doc and pst_doc.get('members')} {err_pl!r}")
 
 
@@ -304,38 +312,51 @@ def _pot_propose(step):
                         "--max-break", "1", "--out", str(step / "step.json")])
 
 
-def test_pot_propose_registers_its_step_in_the_enclosing_pot():
-    print("\npot propose: a step's Candidates written inside a pot register "
-          "the step in its pot.toml; outside a pot nothing is registered")
+def test_pot_propose_records_the_step_its_partner_came_from():
+    print("\npot propose: a step's Candidates name, as its parent, the step "
+          "and species its partner came from; the pot finds the step with "
+          "nothing registered")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         pot_dir = root / "study"
         run_json(["--root", str(root), "pot", "init", str(pot_dir)])
-        step = pot_dir / "step1"
-        _pot_partner(step, "C1CO1")
-        code, out, err = _pot_propose(step)
+        manifest = (pot_dir / "pot.json").read_text()
+        first = pot_dir / "first"
+        _pot_partner(first, "C1CO1")
+        code, out, err = _pot_propose(first)
+        later = pot_dir / "deeper" / "later"
+        (later / "partners").mkdir(parents=True)
+        code_new, _out_new, err_new = run_chemchi(
+            ["--root", str(later), "new", str(first / "partners" / "A" / "job.xyz"),
+             "--charge", "0", "--mult", "1", "--draft", str(later / "partners" / "A"),
+             "--no-focus"])
+        code_l, out_l, err_l = _pot_propose(later)
         code_st, st_doc, err_st = run_json(
             ["--root", str(root), "pot", "status", str(pot_dir)])
-        check("pot propose --enumerate inside a pot registers the step",
-              code == 0 and (step / "step.json").is_file()
-              and "registered" in out and "pot.toml" in out
-              and code_st == 0
-              and [m["path"] for m in st_doc["members"]] == ["step1"],
-              f"{code} {out!r} {err!r} {st_doc} {err_st!r}")
-
-        lone = root / "lone"
-        _pot_partner(lone, "C1CO1")
-        code_l, out_l, err_l = _pot_propose(lone)
-        check("pot propose outside a pot registers nothing",
-              code_l == 0 and (lone / "step.json").is_file()
-              and "registered" not in out_l,
-              f"{code_l} {out_l!r} {err_l!r}")
+        members = {m["path"]: m for m in (st_doc or {}).get("members", [])}
+        later_doc = (json.loads((later / "step.json").read_text())
+                     if (later / "step.json").is_file() else {})
+        first_doc = (json.loads((first / "step.json").read_text())
+                     if (first / "step.json").is_file() else {})
+        check("the later step's parent is the first step and its start species",
+              code == 0 and code_new == 0 and code_l == 0 and code_st == 0
+              and first_doc.get("parent") is None
+              and later_doc.get("parent") == {
+                  "step": "../../first",
+                  "species": members.get("first", {}).get("start_species_id")},
+              f"{code} {err!r} {code_new} {err_new!r} {code_l} {err_l!r} "
+              f"{later_doc.get('parent')} {members} {err_st!r}")
+        check("the pot finds both steps and its document is unchanged",
+              sorted(members) == ["deeper/later", "first"]
+              and "registered" not in out + out_l
+              and (pot_dir / "pot.json").read_text() == manifest,
+              f"{sorted(members)} {out!r} {out_l!r}")
 
 
 def test_pot_status_prints_a_steps_candidates():
     print("\npot status DIR STEP: the step's Candidates, grids and outcomes; a "
-          "Reaction folder alone reads the same, and a plan on a step inside a "
-          "pot registers it there")
+          "Reaction folder alone reads the same, and the pot finds a planned "
+          "step inside it")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         rxn = one_molecule_rigid_folder(root)
@@ -345,7 +366,7 @@ def test_pot_status_prints_a_steps_candidates():
              "--xtb", str(route_xtb(root)), "--cores", "1"])
         code_pot, pot_doc, err_pot = run_json(
             ["--root", str(root), "pot", "status", str(root)])
-        check("pot ts --plan-only on a Reaction folder inside a pot registers it there",
+        check("pot ts --plan-only on a Reaction folder inside a pot: the pot finds it",
               code_pl == 0 and pl_doc["tier"] == "plan" and code_pot == 0
               and [m["path"] for m in pot_doc["members"]] == [rxn.name],
               f"{code_pl} {err_pl!r} {pot_doc} {err_pot!r}")
@@ -377,14 +398,14 @@ def test_pot_status_prints_a_steps_candidates():
 
 BLACK_BOX_TESTS = [
     "test_pot_is_the_only_exploration_command",
-    "test_pot_propose_registers_its_step_in_the_enclosing_pot",
+    "test_pot_propose_records_the_step_its_partner_came_from",
 ]
 SLOW_TESTS = []
 TESTS = [
-    "test_pot_toml_roundtrip_and_conditions_validation",
-    "test_pot_step_wrappers_auto_register_and_default_step",
+    "test_pot_json_roundtrip_and_conditions_validation",
+    "test_pot_step_wrappers_find_their_step_and_default_step",
     "test_pot_is_the_only_exploration_command",
-    "test_pot_propose_registers_its_step_in_the_enclosing_pot",
+    "test_pot_propose_records_the_step_its_partner_came_from",
     "test_pot_status_prints_a_steps_candidates",
 ]
 

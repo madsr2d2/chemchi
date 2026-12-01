@@ -12,8 +12,9 @@
 - Routes
 
 `chemchi pot` is the one exploration interface, from one molecule or two
-partners at GFN2-xTB. A **pot** is a folder holding `pot.toml`: the reaction
-`[conditions]`, an optional Target, and its **steps**. A step is a Reaction
+partners at GFN2-xTB. A **pot** is a folder holding `pot.json`: the reaction
+conditions, an optional Target, state jobs and edges; its **steps** are the
+folders under it holding a `step.json`. A step is a Reaction
 folder: `partners/`, one `step.json` holding the ranked Candidates
 (Bond-change sets), the plan and the reference, `pools/` and `grids/`. A step's
 result is a table of the reactions its IRCs observed, each with its saddles
@@ -42,7 +43,7 @@ and not a complete search; a reaction not found is not ruled out.
 ## One step
 
 Run every step command from inside the step folder, where `FOLDER` is `.`;
-the step registers itself in the pot above it. **One molecule** (a
+the pot above it finds the step. **One molecule** (a
 rearrangement, elimination, ring opening, shift or dissociation):
 ```sh sequence
 chemchi pot init POT --solvent NAME
@@ -173,11 +174,10 @@ branch waits for the person's yes; there is no autonomous loop.
 - Before branching from a finished CREST `protonate` or `deprotonate` job,
   `chemchi pot check-prep POT JOB` ranks its sites by exploratory
   `ΔG_prep(pH)` and `pKa` (xtb isodesmic estimates, not barriers).
-- `chemchi pot add POT FOLDER` registers an existing step or state job and
-  walks its provenance, adding only ancestors inside the pot (one outside is
-  printed as `not added, outside the pot`);
-  `--edge KIND --from SRC --to JOB --reason TEXT` declares a preparation edge
-  by hand.
+- `chemchi pot add POT JOB` registers a state job and walks its provenance
+  to the step it came from (an ancestor outside the pot is printed as `not
+  added, outside the pot`); `--edge KIND --from SRC --to JOB --reason TEXT`
+  declares a preparation edge by hand. A step is never added.
 
 ## Routes
 
@@ -185,4 +185,4 @@ branch waits for the person's yes; there is no autonomous loop.
 frontier`, with `--from SRC`) gives the minimax route. Reaction edges stay
 inside one formula, charge, multiplicity, method and solvent; a preparation
 edge carries no barrier, only its `ΔG_prep(pH)` when a pH is set. The pot
-owns only `pot.toml` and `refs/`, never a step's files.
+owns only `pot.json` and `refs/`, never a step's files.

@@ -2,6 +2,7 @@
 and frontier scoring run on graphs built from parts, with no folder on disk;
 one test pins that a real pot's queries read each Reaction folder once.
 """
+import json
 import os
 import sys
 import tempfile
@@ -62,11 +63,9 @@ def _pg_layer(key, folder, nodes, edges):
 
 def _pg_graph(layers, transitions=(), target=None):
     from chemchi.core.pot_graph import PotGraph
-    from chemchi.core.pot_manifest import Member, PotManifest
+    from chemchi.core.pot_manifest import PotManifest
 
-    members = [Member(path=folder, kind="explore")
-               for layer in layers for folder in layer.folders]
-    manifest = PotManifest(schema=1, name="mem", members=members,
+    manifest = PotManifest(schema=2, name="mem",
                            prep_edges=[tr.edge for tr in transitions],
                            target=target)
     return PotGraph.in_memory(manifest, layers, transitions)
@@ -283,13 +282,13 @@ def test_each_pot_query_reads_each_reaction_folder_once():
         pot = Path(tmp) / "pot"
         _pg_explore(pot / "s1", water, -5.0)
         _pg_explore(pot / "s2", peroxide, -9.0)
-        (pot / "pot.toml").write_text(
-            'schema = 1\nname = "once"\n\n[target]\nkind = "smiles"\n'
-            'value = "OO"\nmult = 1\n\n'
-            '[[members]]\npath = "s1"\nkind = "explore"\n\n'
-            '[[members]]\npath = "s2"\nkind = "explore"\n\n'
-            '[[prep_edges]]\nkind = "add_partner"\n'
-            'parent = "s1/partners/A/job.xyz"\nchild = "s2"\n')
+        (pot / "pot.json").write_text(json.dumps({
+            "schema": 2, "name": "once", "conditions": None,
+            "target": {"kind": "smiles", "value": "OO", "mult": 1},
+            "jobs": [],
+            "prep_edges": [{"kind": "add_partner",
+                            "parent": "s1/partners/A/job.xyz", "child": "s2",
+                            "job": None, "note": ""}]}))
         ReactionFolder.species = counted
         try:
             for argv in (["pot", "status", str(pot)],

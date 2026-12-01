@@ -1,11 +1,12 @@
-"""Pot manifest (`pot.toml`): schema, validation, and atomic I/O. A folder
-holding only an older `campaign.toml` is refused, never read.
+"""Pot document (`pot.json`): schema, validation, atomic I/O and step
+discovery. A folder holding an older `pot.toml` or `campaign.toml` is refused,
+never read.
 
-A pot is a named set of read-only member folders (explore folders
-and state/supplied jobs), optional reaction `[conditions]`, an optional
-`[target]`, and typed preparation edges linking species across generations. The
-pot owns only its own manifest (and derived views); it never copies, moves, or
-modifies a member folder.
+A pot is a folder: its steps are the folders under it holding a step document,
+found where they lie, and its document holds only the reaction `conditions`,
+an optional `target`, the registered state and supplied `jobs`, and the
+preparation edges declared or inferred between them. The pot owns only its
+own document; it never copies, moves, or modifies a member folder.
 """
 from __future__ import annotations
 
@@ -13,22 +14,22 @@ import json
 import math
 import os
 import re
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
 
 from .errors import UsageError
-from .pot_shared import FRESH_FOLDER
+from .pot_records import older_step_record
+from .pot_shared import FRESH_FOLDER, STEP_FILE
 
-POT_MANIFEST_FILE = "pot.toml"
-# The manifest an older chemchi wrote, which is refused.
-OLDER_MANIFEST_FILE = "campaign.toml"
-CAMPAIGN_SCHEMA = 1
+POT_MANIFEST_FILE = "pot.json"
+# The manifests an older chemchi wrote, which are refused.
+OLDER_MANIFEST_FILES = ("pot.toml", "campaign.toml")
+POT_SCHEMA = 2
 DEFAULT_TEMPERATURE_K = 298.15
 
-MEMBER_KINDS = ("explore", "protonate", "deprotonate", "tautomerize", "supplied")
 STATE_JOB_KINDS = ("protonate", "deprotonate", "tautomerize")
+JOB_KINDS = (*STATE_JOB_KINDS, "supplied")
 PREP_KINDS = (
     "protonate", "deprotonate", "tautomerize",
     "add_partner", "drop_fragment", "supplied",
@@ -118,7 +119,7 @@ class Reagent:
 
 @dataclass(frozen=True)
 class Conditions:
-    """Reaction environment stored under `[conditions]` in `pot.toml`."""
+    """Reaction environment stored under `conditions` in `pot.json`."""
 
     solvent: str | None = None
     temperature_k: float = DEFAULT_TEMPERATURE_K
@@ -144,32 +145,56 @@ class Conditions:
 
 @dataclass
 class PotManifest:
-    """The parsed `pot.toml` document."""
+    """The parsed `pot.json` document. Its steps are not listed: they are
+    found by `discover_steps`."""
 
     schema: int
     name: str
-    members: list[Member] = field(default_factory=list)
+    jobs: list[Member] = field(default_factory=list)
     prep_edges: list[PrepEdge] = field(default_factory=list)
     target: Target | None = None
     conditions: Conditions | None = None
 
 
 def pot_manifest_path(pot_dir: Path | str) -> Path:
-    """Path to `pot.toml` inside `pot_dir`."""
+    """Path to `pot.json` inside `pot_dir`."""
     return Path(pot_dir) / POT_MANIFEST_FILE
 
 
 def resolve_manifest_path(directory: Path | str) -> Path | None:
-    """Return `pot.toml` if present in `directory`, else `None`. A directory
-    holding only an older `campaign.toml` is refused."""
+    """Return `pot.json` if present in `directory`, else `None`. A directory
+    holding an older `pot.toml` or `campaign.toml` is refused."""
     base = Path(directory)
+    for name in OLDER_MANIFEST_FILES:
+        older = base / name
+        if older.is_file():
+            raise PotError(f"{older} is an older pot manifest: {FRESH_FOLDER}")
     pot_file = base / POT_MANIFEST_FILE
     if pot_file.is_file():
         return pot_file
-    older = base / OLDER_MANIFEST_FILE
-    if older.is_file():
-        raise PotError(f"{older} is an older pot manifest: {FRESH_FOLDER}")
     return None
+
+
+def discover_steps(pot_dir: Path | str) -> list[str]:
+    """Every step of the pot: each folder at any depth under `pot_dir` (the
+    pot folder itself included) that holds a step document, as a POSIX path
+    relative to the pot, in path order. The search does not look inside a
+    step, nor into a hidden folder, nor through a symbolic link. A folder
+    holding a record an older step kept in place of its step document is
+    refused, so an older step never silently drops out of the pot."""
+    base = Path(pot_dir)
+    found: list[str] = []
+    for current, dirs, _files in os.walk(base):
+        here = Path(current)
+        if (here / STEP_FILE).is_file():
+            found.append(here.relative_to(base).as_posix())
+            dirs.clear()
+            continue
+        older = older_step_record(here)
+        if older is not None:
+            raise PotError(older)
+        dirs[:] = sorted(name for name in dirs if not name.startswith("."))
+    return sorted(found)
 
 
 def split_ref(ref: str) -> tuple[str, int | None]:
@@ -219,23 +244,23 @@ def relative_ref(pot_dir: Path | str, ref: str,
     return f"{rel}:{point}" if point is not None else rel
 
 
-def _parse_member(entry: object, index: int, source: str) -> Member:
+def _parse_job(entry: object, index: int, source: str) -> Member:
     if not isinstance(entry, dict):
-        raise PotError(f"{source}: members[{index}] must be a table")
+        raise PotError(f"{source}: jobs[{index}] must be an object")
     path = entry.get("path")
     kind = entry.get("kind")
     if not isinstance(path, str) or not path.strip():
-        raise PotError(f"{source}: members[{index}] lacks a valid path")
-    if not isinstance(kind, str) or kind not in MEMBER_KINDS:
+        raise PotError(f"{source}: jobs[{index}] lacks a valid path")
+    if not isinstance(kind, str) or kind not in JOB_KINDS:
         raise PotError(
-            f"{source}: members[{index}] has unknown kind {kind!r} "
-            f"(expected one of {', '.join(MEMBER_KINDS)})")
+            f"{source}: jobs[{index}] has unknown kind {kind!r} "
+            f"(expected one of {', '.join(JOB_KINDS)})")
     return Member(path=path.strip(), kind=kind)
 
 
 def _parse_prep_edge(entry: object, index: int, source: str) -> PrepEdge:
     if not isinstance(entry, dict):
-        raise PotError(f"{source}: prep_edges[{index}] must be a table")
+        raise PotError(f"{source}: prep_edges[{index}] must be an object")
     kind = entry.get("kind")
     parent = entry.get("parent")
     child = entry.get("child")
@@ -268,7 +293,7 @@ def _parse_target(entry: object, source: str) -> Target | None:
     if entry is None:
         return None
     if not isinstance(entry, dict):
-        raise PotError(f"{source}: target must be a table")
+        raise PotError(f"{source}: target must be an object")
     kind = entry.get("kind")
     value = entry.get("value")
     mult = entry.get("mult")
@@ -331,7 +356,7 @@ def _validate_ref_pair(cond: Conditions,
 
 def validate_conditions(cond: Conditions,
                         source: str = POT_MANIFEST_FILE) -> Conditions:
-    """Validate and normalize a `[conditions]` block."""
+    """Validate and normalize a `conditions` section."""
     solvent = _clean_opt_str(cond.solvent, "conditions.solvent", source)
     if not _is_finite_number(cond.temperature_k) or float(cond.temperature_k) <= 0:
         raise PotError(
@@ -372,7 +397,7 @@ def validate_conditions(cond: Conditions,
 
 def _parse_reagent(entry: object, index: int, source: str) -> Reagent:
     if not isinstance(entry, dict):
-        raise PotError(f"{source}: conditions.reagents[{index}] must be a table")
+        raise PotError(f"{source}: conditions.reagents[{index}] must be an object")
     raw_name = entry.get("name")
     if not isinstance(raw_name, str) or not raw_name.strip():
         raise PotError(f"{source}: conditions.reagents[{index}] lacks a valid name")
@@ -391,10 +416,10 @@ def _parse_conditions(entry: object, source: str) -> Conditions | None:
     if entry is None:
         return None
     if not isinstance(entry, dict):
-        raise PotError(f"{source}: conditions must be a table")
+        raise PotError(f"{source}: conditions must be an object")
     raw_reagents = entry.get("reagents", [])
     if not isinstance(raw_reagents, list):
-        raise PotError(f"{source}: conditions.reagents must be an array of tables")
+        raise PotError(f"{source}: conditions.reagents must be a list of objects")
     reagents = tuple(_parse_reagent(item, idx, source)
                      for idx, item in enumerate(raw_reagents))
     raw_temp = entry.get("temperature_k", DEFAULT_TEMPERATURE_K)
@@ -414,12 +439,12 @@ def _parse_conditions(entry: object, source: str) -> Conditions | None:
 
 
 def read_manifest(pot_dir: Path | str) -> PotManifest:
-    """Read and validate `pot.toml` in `pot_dir`."""
+    """Read and validate `pot.json` in `pot_dir`."""
     path = resolve_manifest_path(pot_dir)
     if path is None:
         expected = pot_manifest_path(pot_dir)
         raise PotError(
-            f"{expected}: no pot manifest found; run "
+            f"{expected}: no pot document found; run "
             f"`chemchi pot init {pot_dir}` first")
     source = path.name
     try:
@@ -429,107 +454,49 @@ def read_manifest(pot_dir: Path | str) -> PotManifest:
             f"{path}: cannot be read ({getattr(exc, 'strerror', None) or exc})"
         ) from None
     try:
-        doc = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise PotError(f"{path}: malformed TOML ({exc})") from None
+        doc = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise PotError(f"{path}: malformed JSON ({exc})") from None
+    if not isinstance(doc, dict):
+        raise PotError(f"{path}: the pot document must be a JSON object")
     schema = doc.get("schema")
-    if schema != CAMPAIGN_SCHEMA:
+    if schema != POT_SCHEMA:
         raise PotError(
-            f"{path}: schema {schema!r} is unknown (expected {CAMPAIGN_SCHEMA})")
+            f"{path}: schema {schema!r} is unknown (expected {POT_SCHEMA})")
     name = doc.get("name")
     if not isinstance(name, str) or not name.strip():
         raise PotError(f"{path}: pot name must be a non-empty string")
-    raw_members = doc.get("members", [])
+    raw_jobs = doc.get("jobs", [])
     raw_edges = doc.get("prep_edges", [])
-    if not isinstance(raw_members, list) or not isinstance(raw_edges, list):
-        raise PotError(f"{path}: members and prep_edges must be arrays of tables")
-    members = [_parse_member(item, idx, source) for idx, item in enumerate(raw_members)]
+    if not isinstance(raw_jobs, list) or not isinstance(raw_edges, list):
+        raise PotError(f"{path}: jobs and prep_edges must be lists of objects")
+    jobs = [_parse_job(item, idx, source) for idx, item in enumerate(raw_jobs)]
     edges = [_parse_prep_edge(item, idx, source) for idx, item in enumerate(raw_edges)]
     target = _parse_target(doc.get("target"), source)
     conditions = _parse_conditions(doc.get("conditions"), source)
-    return PotManifest(schema=CAMPAIGN_SCHEMA, name=name.strip(),
-                            members=members, prep_edges=edges, target=target,
-                            conditions=conditions)
-
-
-def _quote(value: str) -> str:
-    return json.dumps(value, ensure_ascii=False)
-
-
-def _render_reagent(reagent: Reagent) -> list[str]:
-    lines = ["", "[[conditions.reagents]]", f"name = {_quote(reagent.name)}"]
-    if reagent.smiles is not None:
-        lines.append(f"smiles = {_quote(reagent.smiles)}")
-    if reagent.job is not None:
-        lines.append(f"job = {_quote(reagent.job)}")
-    if reagent.role is not None:
-        lines.append(f"role = {_quote(reagent.role)}")
-    return lines
-
-
-def _render_conditions(conditions: Conditions) -> list[str]:
-    lines = ["", "[conditions]"]
-    for key, val in (
-        ("solvent", conditions.solvent),
-        ("medium", conditions.medium),
-        ("acid_ref", conditions.acid_ref),
-        ("base_ref", conditions.base_ref),
-    ):
-        if val is not None:
-            lines.append(f"{key} = {_quote(val)}")
-    lines.append(f"temperature_k = {conditions.temperature_k:g}")
-    if conditions.ph is not None:
-        lines.append(f"ph = {conditions.ph:g}")
-    if conditions.ref_pka is not None:
-        lines.append(f"ref_pka = {conditions.ref_pka:g}")
-    for reagent in conditions.reagents:
-        lines.extend(_render_reagent(reagent))
-    return lines
+    return PotManifest(schema=POT_SCHEMA, name=name.strip(), jobs=jobs,
+                       prep_edges=edges, target=target, conditions=conditions)
 
 
 def render_manifest(manifest: PotManifest) -> str:
-    """Serialize `manifest` to clean, deterministic TOML."""
-    lines = [
-        f"schema = {manifest.schema}",
-        f"name = {_quote(manifest.name)}",
-    ]
-    if manifest.conditions is not None:
-        lines.extend(_render_conditions(manifest.conditions))
-    if manifest.target is not None:
-        lines += [
-            "",
-            "[target]",
-            f"kind = {_quote(manifest.target.kind)}",
-            f"value = {_quote(manifest.target.value)}",
-        ]
-        if manifest.target.kind == "smiles":
-            mult_val = manifest.target.mult if manifest.target.mult is not None else 1
-            lines.append(f"mult = {mult_val}")
-    for member in manifest.members:
-        lines += [
-            "",
-            "[[members]]",
-            f"path = {_quote(member.path)}",
-            f"kind = {_quote(member.kind)}",
-        ]
-    for edge in manifest.prep_edges:
-        lines += [
-            "",
-            "[[prep_edges]]",
-            f"kind = {_quote(edge.kind)}",
-            f"parent = {_quote(edge.parent)}",
-            f"child = {_quote(edge.child)}",
-        ]
-        if edge.job is not None:
-            lines.append(f"job = {_quote(edge.job)}")
-        if edge.note:
-            lines.append(f"note = {_quote(edge.note)}")
-    return "\n".join(lines) + "\n"
+    """Serialize `manifest` to deterministic JSON, its sections in a fixed
+    order."""
+    document = {
+        "schema": manifest.schema,
+        "name": manifest.name,
+        "conditions": (manifest.conditions.as_dict()
+                       if manifest.conditions is not None else None),
+        "target": (manifest.target.as_dict()
+                   if manifest.target is not None else None),
+        "jobs": [job.as_dict() for job in manifest.jobs],
+        "prep_edges": [edge.as_dict() for edge in manifest.prep_edges],
+    }
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
 def write_manifest(pot_dir: Path | str, manifest: PotManifest,
                    *, filename: str | None = None) -> Path:
-    """Atomically write `pot.toml` (or `filename`) inside `pot_dir`."""
+    """Atomically write `pot.json` (or `filename`) inside `pot_dir`."""
     directory = Path(pot_dir)
     directory.mkdir(parents=True, exist_ok=True)
     if filename is not None:
@@ -558,7 +525,7 @@ def set_pot_target(pot_dir: Path | str,
 
 def set_pot_conditions(pot_dir: Path | str,
                             conditions: Conditions | None) -> PotManifest:
-    """Atomically store, update, or clear `[conditions]` in the manifest."""
+    """Atomically store, update, or clear `conditions` in the manifest."""
     manifest = read_manifest(pot_dir)
     manifest.conditions = (validate_conditions(conditions)
                            if conditions is not None else None)
@@ -570,8 +537,8 @@ def init_manifest(pot_dir: Path | str,
                   name: str | None = None,
                   *, filename: str = POT_MANIFEST_FILE,
                   conditions: Conditions | None = None) -> PotManifest:
-    """Create a new pot directory and its manifest (`pot.toml` unless
-    `filename` names another), refusing if a `pot.toml` already exists."""
+    """Create a new pot directory and its manifest (`pot.json` unless
+    `filename` names another), refusing if a `pot.json` already exists."""
     directory = Path(pot_dir)
     existing = resolve_manifest_path(directory)
     if existing is not None:
@@ -580,7 +547,7 @@ def init_manifest(pot_dir: Path | str,
                   if conditions is not None else None)
     chosen_name = (name.strip() if isinstance(name, str) and name.strip()
                    else directory.resolve().name or "pot")
-    manifest = PotManifest(schema=CAMPAIGN_SCHEMA, name=chosen_name,
+    manifest = PotManifest(schema=POT_SCHEMA, name=chosen_name,
                            conditions=clean_cond)
     write_manifest(directory, manifest, filename=filename)
     return manifest
@@ -662,7 +629,7 @@ def merge_reagents(existing: tuple[Reagent, ...], add_specs: list[str],
 
 @dataclass(frozen=True)
 class ConditionUpdates:
-    """The changes `pot init` or `pot conditions` asks of `[conditions]`: a
+    """The changes `pot init` or `pot conditions` asks of `conditions`: a
     field left None keeps its stored value."""
 
     solvent: str | None = None

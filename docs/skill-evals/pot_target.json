@@ -5,7 +5,7 @@
   "files": [],
   "expected_behavior": [
     "Initializes the pot with chemchi pot init DIR --solvent water and records the Target with chemchi pot target DIR --motif epoxide",
-    "Registers gen1/ with chemchi pot add DIR gen1 and queries chemchi pot target DIR",
+    "Initializes the pot at the folder holding gen1/, which the pot finds by its step.json (no chemchi pot add for a step), and queries chemchi pot target DIR",
     "Does not walk grids/ by hand, print step.json, or claim a hit from an unverified scan endpoint or conformer pool",
     "When no verified species matches, inspects chemchi pot frontier DIR --sort target and offers the next xtb step from the closest precursor (a preparation step such as deprotonate or tautomerize, or a scoped step with --atoms on the closure atoms) before proposing any DFT",
     "Waits for the person's yes before running any preparation or next step (no autonomous mode)",

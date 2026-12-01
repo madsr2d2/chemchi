@@ -793,31 +793,34 @@ _Avoid_: concentration correction
 ## Pots and campaigns
 
 **Pot**:
-A named reaction study directory holding a `pot.toml` manifest (a directory
-holding only an older `campaign.toml` is refused). A Pot is
+A named reaction study directory holding a `pot.json` document (a directory
+holding an older `pot.toml` or `campaign.toml` is refused). A Pot is
 the one exploration interface, for a single step (a one-step Pot) and for a
-multi-step mechanism search: it records optional `[conditions]`, an optional
-Target, read-only member folders (its steps, each a Reaction folder, and CREST
-state or supplied jobs), and typed preparation edges linking species across
-steps. Managed via `chemchi pot`: `pot propose` writes a step's Candidates and
-registers the step in the Pot above it, `pot ts` plans one step (stopping
-there with `--plan-only`) and searches it, and `pot species` and `pot status`
-read it. Registering a step walks its recorded
-provenance and adds the ancestors it finds inside the Pot directory; one
-outside it is named, never added, so a copied or moved Pot keeps to its own
-steps.
+multi-step mechanism search: its document records optional Conditions, an
+optional Target, its registered CREST state or supplied jobs, and the typed
+preparation edges declared or inferred between them. Its steps are not
+listed: each folder under the Pot holding a `step.json`, at any depth, not
+inside another step and not in a hidden folder, is one of its steps, so a
+step moved out of the Pot leaves it and a copied Pot keeps to its own steps.
+Managed via `chemchi pot`: `pot propose` writes a step's Candidates, `pot
+ts` plans one step (stopping there with `--plan-only`) and searches it, and
+`pot species` and `pot status` read it. `pot add` registers a job and walks
+its recorded provenance to the step it came from, adding the job ancestors it
+finds inside the Pot directory; one outside it is named, never added. A
+step's `parent` section (the step it starts from and that species' id)
+derives its `add_partner` or `drop_fragment` edge.
 _Avoid_: workspace, project, session
 
 **Pot step**:
-A Reaction folder registered in a Pot: `pot ts` and `pot species`
-act on one, and the Pot above it records it as a member. Not a **Step** (an
+A Reaction folder under a Pot, found by its `step.json`: `pot ts` and `pot
+species` act on one, and the Pot's queries read it as a member. Not a **Step** (an
 edit press) and not a **First step** or **Later step** (a reaction found inside
 one Pot step's network).
 _Avoid_: step (alone, for this meaning), exploration, explore run
 
 **Conditions**:
-The reaction environment stored in the optional `[conditions]` section of
-`pot.toml`: `solvent`, `temperature_k` (default `298.15`), acid-base `medium`
+The reaction environment stored in the optional `conditions` section of
+`pot.json`: `solvent`, `temperature_k` (default `298.15`), acid-base `medium`
 (`acidic`, `neutral`, or `basic`), optional `ph`, named `reagents` (each a
 SMILES or job path with an optional role tag such as `substrate`, `reagent`,
 `catalyst`, `acid`, `base`, or `solvent`), and an optional custom conjugate
@@ -826,7 +829,7 @@ thermodynamics.
 _Avoid_: settings, config, environment
 
 **Target**:
-What a Pot is looking for, stored in its manifest: either a Motif
+What a Pot is looking for, stored in its document: either a Motif
 or an exact SMILES. An exact SMILES of one molecule is found as that molecule
 in any fragment of a species; one of several molecules (written with `.`) is
 the whole species. A Pot has at most one Target at a time.

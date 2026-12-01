@@ -1,5 +1,5 @@
 """`chemchi pot target`: store a Target (Motif or exact SMILES) in
-`pot.toml` and list its Target species ranked by minimax route height.
+`pot.json` and list its Target species ranked by minimax route height.
 """
 import json
 import os
@@ -152,11 +152,9 @@ def _ct_build_ammonolysis_campaign(root: Path) -> Path:
     _ct_saddle(f1, "s_elim", ti_atoms, prod_atoms, 75.0)
     _ct_saddle(f1, "s_unconn", acet_atoms, acid_atoms, 50.0)
 
-    camp = root / "camp"
+    camp = root
     code_i, _, err_i = run_json(["--root", str(root), "pot", "init", str(camp)])
     assert code_i == 0, err_i
-    code_a, _, err_a = run_json(["--root", str(root), "pot", "add", str(camp), str(f1)])
-    assert code_a == 0, err_a
     return camp
 
 
@@ -248,7 +246,7 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
               code_bm == 2 and "dioxirane" in err_bm
               and code_bs == 2 and "not a valid SMILES" in err_bs,
               f"{code_bm} {err_bm!r} / {code_bs} {err_bs!r}")
-        check("failed queries do not overwrite the stored Target in pot.toml",
+        check("failed queries do not overwrite the stored Target in pot.json",
               code_after == 0 and doc_after["target"]["value"] == "dioxirane",
               f"{doc_after}")
 
@@ -259,11 +257,10 @@ def test_campaign_target_reports_failed_perception_as_not_searched():
         root = Path(tmp)
         methane, ch4_bonds = _ct_embed_one("C")
         # Impossible charge +3 on CH4: DetermineBondOrders fails.
-        f1 = _ct_explore(root / "bad_charge", [("A", methane, ch4_bonds)],
+        _ct_explore(root / "bad_charge", [("A", methane, ch4_bonds)],
                          charge=3, ref_energy=-10.0)
-        camp = root / "camp"
+        camp = root
         run_json(["--root", str(root), "pot", "init", str(camp)])
-        run_json(["--root", str(root), "pot", "add", str(camp), str(f1)])
 
         code, doc, err = run_json(
             ["--root", str(root), "pot", "target", str(camp), "--motif", "[#6]"])
@@ -345,11 +342,10 @@ def test_pot_target_smiles_finds_a_one_molecule_target_as_a_fragment():
     print("\npot target --smiles: a one-molecule Target matches as a fragment of a bimolecular species")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = bnoh_hpp_tree(root)
-        pot = root / "pot"
+        bnoh_hpp_tree(root)
+        pot = root
         code_i, _, err_i = run_json(["--root", str(root), "pot", "init", str(pot)])
-        code_a, _, err_a = run_json(["--root", str(root), "pot", "add", str(pot), str(folder)])
-        assert code_i == 0 and code_a == 0, (err_i, err_a)
+        assert code_i == 0, err_i
 
         code, doc, err = run_json(["--root", str(root), "pot", "target", str(pot),
                                    "--smiles", "O=Cc1ccccc1"])

@@ -1,9 +1,10 @@
-"""Pot provenance walking, member registration and the pot-level status.
+"""Pot provenance walking, job registration, a step's parent and the
+pot-level status.
 
-Walks a step's supplied pools and leading `# chemchi ...` comment headers to pull
-ancestor folders and infer typed preparation edges automatically, adds them to
-the manifest, and reads a loaded `PotGraph` into `pot status`'s document.
-Members are only ever read.
+Walks a job folder's leading `# chemchi ...` comment headers to pull ancestor
+job folders and infer typed preparation edges, adds them to the pot document,
+finds the step a new step starts from, and reads a loaded `PotGraph` into
+`pot status`'s document. Members are only ever read.
 """
 from __future__ import annotations
 
@@ -11,7 +12,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import pot_records as exrecords
 from .pot_shared import STEP_FILE
 from . import legacy
 from . import pot_manifest as pmanifest
@@ -24,7 +24,7 @@ from .pot_graph import (
     level_mismatches,
 )
 from .pot_manifest import (
-    CAMPAIGN_SCHEMA,
+    POT_SCHEMA,
     PREP_KINDS,
     STATE_JOB_KINDS,
     Member,
@@ -108,34 +108,6 @@ def _enclosing_member_dir(path: Path) -> Path | None:
     return None
 
 
-def _partner_atom_count(explore_dir: Path) -> int | None:
-    try:
-        doc = exrecords.read_candidates(explore_dir)
-    except Exception:
-        return None
-    return sum(len(p.get("elements") or []) for p in doc.partners)
-
-
-def _explore_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
-    refs: list[tuple[str, int | None]] = []
-    try:
-        doc = exrecords.read_candidates(member_dir)
-        jobs = exrecords.partner_jobs(doc)
-    except Exception:
-        return refs
-    for label, rel_job in sorted(jobs.items()):
-        inp = job_inp(member_dir / rel_job)
-        if inp is not None:
-            refs.extend(_parse_header_refs(_leading_comments(inp)))
-        pool_dir = member_dir / "pools" / label
-        record = exrecords.read_pool_folder(pool_dir)
-        origin = (exrecords.pool_origin(pool_dir, record)
-                  if record is not None else None)
-        if origin is not None:
-            refs.append((str(origin), None))
-    return refs
-
-
 def _job_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
     refs: list[tuple[str, int | None]] = []
     for file_path in (member_dir / "job.toml", job_inp(member_dir)):
@@ -144,12 +116,11 @@ def _job_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
     return refs
 
 
-def _member_provenance_sources(member_dir: Path, kind: str,
+def _member_provenance_sources(member_dir: Path,
                                bases: list[Path]) -> list[tuple[Path, int | None]]:
-    """Return resolved `(parent_path, point)` provenance targets referenced by
-    `member_dir`."""
-    raw_refs = (_explore_raw_refs(member_dir) if kind == "explore"
-                else _job_raw_refs(member_dir))
+    """Return resolved `(parent_path, point)` provenance targets the job
+    folder `member_dir`'s input headers name."""
+    raw_refs = _job_raw_refs(member_dir)
     found: list[tuple[Path, int | None]] = []
     seen: set[tuple[Path, int | None]] = set()
     search_bases = [member_dir, member_dir.parent, *bases]
@@ -164,94 +135,56 @@ def _member_provenance_sources(member_dir: Path, kind: str,
     return found
 
 
-def step_parent(step: Path, partners: list) -> dict | None:
+def step_parent(step: Path, partner_jobs: list[Path]) -> dict | None:
     """The step a new step starts from, as its `parent` section records it:
-    the first partner whose provenance names a geometry inside another step,
-    as that step's path relative to this one and the partner's species id.
-    `partners` holds `(job folder, atoms, charge, mult)` for each partner;
-    None when no partner came from another step."""
-    from .pot_species import species_id_of_atoms
-
+    the first partner job whose provenance names a geometry inside another
+    step, as that step's path relative to this one and the species id of
+    that geometry (in the other step's charge and multiplicity), so the link
+    names the species, not a file the other step may later rename. None when
+    no partner came from another step."""
     step = Path(step)
-    for job_dir, atoms, charge, mult in partners:
-        for target, _point in _member_provenance_sources(
-                Path(job_dir), "supplied", [step]):
+    for job_dir in partner_jobs:
+        for target, point in _member_provenance_sources(Path(job_dir), [step]):
             target = target.resolve()
             owner = next((ancestor for ancestor in (target, *target.parents)
                           if (ancestor / STEP_FILE).is_file()), None)
             if owner is None or owner.resolve() == step.resolve():
                 continue
+            ref = f"{target}:{point}" if point is not None else str(target)
+            try:
+                species = inspect_endpoint(owner, ref).species_id
+            except PotError:
+                species = None
+            if species is None:
+                continue
             return {"step": pmanifest.relative_path(step, owner),
-                    "species": species_id_of_atoms(atoms, charge, mult)}
+                    "species": species}
     return None
 
 
 def _infer_prep_edge(pot_dir: Path, child: tuple[Path, str],
-                     parent: tuple[Path, Path, str],
-                     point: int | None) -> PrepEdge | None:
-    """Infer a typed preparation edge between `parent` `(target, dir, kind)`
-    and `child` `(dir, kind)` when provenance crosses a preparation step."""
+                     parent_target: Path, point: int | None) -> PrepEdge | None:
+    """The typed preparation edge a state job `child` `(dir, kind)` makes
+    from the geometry `parent_target` it was derived from; None for a child
+    that is no state job."""
     child_dir, child_kind = child
-    parent_target, parent_dir, parent_kind = parent
+    if child_kind not in STATE_JOB_KINDS:
+        return None
     parent_rel = pmanifest.relative_path(pot_dir, parent_target)
     if point is not None:
         parent_rel = f"{parent_rel}:{point}"
     child_rel = pmanifest.relative_path(pot_dir, child_dir)
-    if child_kind in STATE_JOB_KINDS:
-        return PrepEdge(kind=child_kind, parent=parent_rel, child=child_rel,
-                        job=child_rel)
-    if child_kind != "explore":
-        return None
-    if parent_kind in STATE_JOB_KINDS:
-        return PrepEdge(
-            kind=parent_kind,
-            parent=parent_rel,
-            child=child_rel,
-            job=pmanifest.relative_path(pot_dir, parent_dir),
-        )
-    if parent_kind == "explore":
-        doc = exrecords.read_candidates(child_dir)
-        if len(doc.partners) > 1:
-            return PrepEdge(kind="add_partner", parent=parent_rel,
-                            child=child_rel)
-        child_n = _partner_atom_count(child_dir)
-        parent_n = _partner_atom_count(parent_dir)
-        if child_n is not None and parent_n is not None and child_n < parent_n:
-            return PrepEdge(kind="drop_fragment", parent=parent_rel,
-                            child=child_rel)
-        return None
-    if parent_kind == "supplied":
-        return PrepEdge(kind="supplied", parent=parent_rel, child=child_rel,
-                        job=pmanifest.relative_path(pot_dir, parent_dir))
-    return None
-
-
-def _record_inferred_edge(edges: list[PrepEdge], edge: PrepEdge,
-                          child_kind: str, parent_kind: str) -> None:
-    """Append `edge`, or collapse a redundant `state_job[:point] -> explore`
-    edge into the existing `ancestor -> state_job` edge of the same state job
-    so one state job produces one clean preparation edge."""
-    if child_kind == "explore" and parent_kind in STATE_JOB_KINDS and edge.job:
-        _p_path, p_point = pmanifest.split_ref(edge.parent)
-        target_child = edge.parent if p_point is not None else edge.child
-        for idx, prior in enumerate(edges):
-            if prior.kind == edge.kind and prior.job == edge.job:
-                edges[idx] = PrepEdge(
-                    kind=prior.kind,
-                    parent=prior.parent,
-                    child=target_child,
-                    job=prior.job,
-                    note=prior.note,
-                )
-                return
-    edges.append(edge)
+    return PrepEdge(kind=child_kind, parent=parent_rel, child=child_rel,
+                    job=child_rel)
 
 
 @dataclass
 class Walk:
     """What a provenance walk found: the members and preparation edges inside
     the pot, oldest first, and the recorded ancestors outside it, which it
-    names instead of registering."""
+    names instead of registering. A step the walk reaches is listed among
+    the members but not walked further: a step is found by its step
+    document, and its own parent is its `parent` section."""
     members: list[Member]
     edges: list[PrepEdge]
     outside: list[str]
@@ -263,8 +196,8 @@ def _inside(path: Path, pot: Path) -> bool:
 
 def walk_provenance(pot_dir: Path | str, root: Path | str,
                     member_path: Path | str) -> Walk:
-    """Walk recorded provenance (supplied pools and `# chemchi ...` headers)
-    starting from `member_path`, returning ancestors + `member_path` in
+    """Walk recorded provenance (`# chemchi ...` headers) starting from the
+    job folder `member_path`, returning ancestors + `member_path` in
     oldest-first order together with any inferred preparation edges. An
     ancestor outside the pot directory is neither visited nor joined by an
     edge: a copied or moved pot whose records still name the old location
@@ -280,7 +213,11 @@ def walk_provenance(pot_dir: Path | str, root: Path | str,
             return
         visited.add(real)
         kind = classify_member(real)
-        for parent_target, point in _member_provenance_sources(real, kind, bases):
+        if kind == "explore":
+            walk.members.append(
+                Member(path=pmanifest.relative_path(pot, real), kind=kind))
+            return
+        for parent_target, point in _member_provenance_sources(real, bases):
             parent_dir = _enclosing_member_dir(parent_target)
             if parent_dir is None or parent_dir.resolve() == real:
                 continue
@@ -289,13 +226,10 @@ def walk_provenance(pot_dir: Path | str, root: Path | str,
                 if shown not in walk.outside:
                     walk.outside.append(shown)
                 continue
-            parent_kind = classify_member(parent_dir)
             visit(parent_dir)
-            edge = _infer_prep_edge(
-                pot, (real, kind), (parent_target, parent_dir, parent_kind),
-                point)
+            edge = _infer_prep_edge(pot, (real, kind), parent_target, point)
             if edge is not None:
-                _record_inferred_edge(walk.edges, edge, kind, parent_kind)
+                walk.edges.append(edge)
         walk.members.append(
             Member(path=pmanifest.relative_path(pot, real), kind=kind))
 
@@ -303,9 +237,9 @@ def walk_provenance(pot_dir: Path | str, root: Path | str,
     return walk
 
 
-def _merge_members(manifest: PotManifest,
-                   candidates_list: list[Member]) -> list[Member]:
-    existing = {m.path: m for m in manifest.members}
+def _merge_jobs(manifest: PotManifest,
+                candidates_list: list[Member]) -> list[Member]:
+    existing = {m.path: m for m in manifest.jobs}
     added: list[Member] = []
     for member in candidates_list:
         prior = existing.get(member.path)
@@ -315,7 +249,7 @@ def _merge_members(manifest: PotManifest,
                     f"{member.path}: already registered as {prior.kind}, "
                     f"not {member.kind}")
             continue
-        manifest.members.append(member)
+        manifest.jobs.append(member)
         existing[member.path] = member
         added.append(member)
     return added
@@ -364,13 +298,14 @@ def _build_explicit_edge(pot_dir: Path, root: Path, edge: dict,
 def add_to_pot(pot_dir: Path | str, root: Path | str,
                members: list[str], *, walk: bool = True,
                edge: dict | None = None) -> dict:
-    """Add members (optionally walking provenance) and/or an explicit
-    preparation edge to the pot's manifest, atomically updating the manifest."""
+    """Register state or supplied job folders (optionally walking their
+    provenance) and/or an explicit preparation edge in the pot document,
+    atomically. A step is refused: the pot finds it by its step document."""
     pot = Path(pot_dir)
     root_path = Path(root)
     manifest = pmanifest.read_manifest(pot)
     if not members and edge is None:
-        raise PotError("pot add requires at least one MEMBER or --edge")
+        raise PotError("pot add requires at least one JOB or --edge")
 
     new_members: list[Member] = []
     new_edges: list[PrepEdge] = []
@@ -379,13 +314,17 @@ def add_to_pot(pot_dir: Path | str, root: Path | str,
     for raw in members:
         resolved = pmanifest.resolve_user_path(raw, root_path, pot)
         resolved_args.append(resolved)
+        kind = classify_member(resolved)
+        if kind == "explore":
+            raise PotError(
+                f"{raw}: a step is not registered: the pot finds every folder "
+                f"under it holding {STEP_FILE}")
         if walk:
             found = walk_provenance(pot, root_path, resolved)
-            new_members.extend(found.members)
+            new_members.extend(m for m in found.members if m.kind != "explore")
             new_edges.extend(found.edges)
             outside.extend(path for path in found.outside if path not in outside)
         else:
-            kind = classify_member(resolved)
             new_members.append(
                 Member(path=pmanifest.relative_path(pot, resolved), kind=kind))
 
@@ -393,17 +332,17 @@ def add_to_pot(pot_dir: Path | str, root: Path | str,
         default_child = resolved_args[0] if resolved_args else None
         new_edges.append(_build_explicit_edge(pot, root_path, edge, default_child))
 
-    added_members = _merge_members(manifest, new_members)
+    added_jobs = _merge_jobs(manifest, new_members)
     added_edges = _merge_edges(manifest, new_edges)
     pmanifest.write_manifest(pot, manifest)
     return {
-        "schema": CAMPAIGN_SCHEMA,
+        "schema": POT_SCHEMA,
         "name": manifest.name,
         "folder": str(pot),
-        "added_members": [m.as_dict() for m in added_members],
+        "added_jobs": [m.as_dict() for m in added_jobs],
         "added_edges": [e.as_dict() for e in added_edges],
         "outside": outside,
-        "total_members": len(manifest.members),
+        "total_jobs": len(manifest.jobs),
         "total_edges": len(manifest.prep_edges),
     }
 
@@ -431,7 +370,7 @@ def pot_status(graph: PotGraph) -> dict:
     mismatches = level_mismatches(
         (row["path"], LayerKey.of(row["layer"])) for row in rows)
     return {
-        "schema": CAMPAIGN_SCHEMA,
+        "schema": POT_SCHEMA,
         "name": graph.name,
         "folder": str(graph.pot_dir),
         "conditions": (graph.manifest.conditions.as_dict()

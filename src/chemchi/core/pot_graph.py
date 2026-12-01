@@ -1,5 +1,6 @@
-"""A pot read once: its manifest, its members, the composition layers its
-Reaction folders build and the preparation edges between them.
+"""A pot read once: its document, its members (the steps found under it and
+the jobs it registers), the composition layers its Reaction folders build and
+the preparation edges between them.
 
 Every pot query (`pot status`, `pot route`, `pot target`, `pot frontier`)
 takes one `PotGraph` and asks it in memory. Each part is read on the first
@@ -11,13 +12,15 @@ A layer is the species graph of every Reaction folder sharing one
 `(formula, charge, mult, method, solvent)`; its reaction edges are verified
 saddles inside that layer, and the preparation edges (`protonate`,
 `deprotonate`, `tautomerize`, `add_partner`, `drop_fragment`, `supplied`) are
-the only links between layers, none of which carries a barrier.
+the only links between layers, none of which carries a barrier. An edge is
+declared in the pot document, inferred when a job is registered, or derived
+from a step's `parent` section.
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 
@@ -28,7 +31,7 @@ from . import pot_species as exspecies
 from . import geometry, orca_input, selection
 from . import pot_manifest as pmanifest
 from .pot_folder import ReactionFolder
-from .pot_shared import REFERENCE_LEVEL, STEP_FILE, StatusRecordError
+from .pot_shared import FRESH_FOLDER, REFERENCE_LEVEL, STEP_FILE, StatusRecordError
 from .pot_manifest import STATE_JOB_KINDS, Member, PotError, PotManifest, PrepEdge
 
 _ENERGY_RE = re.compile(r"(?:energy:\s*|^\s*)(-?\d+\.\d+)", re.IGNORECASE)
@@ -271,12 +274,73 @@ def _checked_kind(member: Member, resolved: Path) -> str:
     return detected
 
 
+def _checked_step(member: Member, resolved: Path) -> None:
+    """Refuse a step in a layout or format this version does not read, as
+    the step's own actions refuse it."""
+    problem = exrecords.unsupported_tree(resolved)
+    if problem is not None:
+        raise PotError(f"{member.path}: {problem}: {FRESH_FOLDER}")
+
+
+def _partner_atom_count(step: Path) -> int | None:
+    try:
+        doc = exrecords.read_candidates(step)
+    except Exception:
+        return None
+    return sum(len(p.get("elements") or []) for p in doc.partners)
+
+
+def _parent_kind(step: Path, parent: Path) -> str | None:
+    """The preparation a step's start took from its parent step's species:
+    `add_partner` when the step pairs partners, `drop_fragment` when it holds
+    fewer atoms than its parent, else None (the two share a layer and need no
+    edge)."""
+    try:
+        if len(exrecords.read_candidates(step).partners) > 1:
+            return "add_partner"
+    except Exception:
+        return None
+    child_n, parent_n = _partner_atom_count(step), _partner_atom_count(parent)
+    if child_n is not None and parent_n is not None and child_n < parent_n:
+        return "drop_fragment"
+    return None
+
+
+def _steps_parents_first(pot_dir: Path, steps: list[str]) -> list[str]:
+    """`steps` in path order, each step's parent (when it is one of them)
+    moved ahead of it, so a layer starts at the oldest step that holds it."""
+    found = set(steps)
+    parent_of: dict[str, str] = {}
+    for path in steps:
+        parent = exrecords.read_parent(pot_dir / path)
+        if parent is not None:
+            parent_path = pmanifest.relative_path(pot_dir, pot_dir / path / parent[0])
+            if parent_path in found and parent_path != path:
+                parent_of[path] = parent_path
+    ordered: list[str] = []
+    placed: set[str] = set()
+
+    def place(path: str, seen: frozenset[str]) -> None:
+        if path in placed:
+            return
+        parent = parent_of.get(path)
+        if parent is not None and parent not in seen:
+            place(parent, seen | {path})
+        placed.add(path)
+        ordered.append(path)
+
+    for path in steps:
+        place(path, frozenset({path}))
+    return ordered
+
+
 def inspect_member(pot_dir: Path | str, member: Member) -> dict:
     """Inspect one pot member strictly read-only, raising `PotError` if
     missing, moved, or unreadable."""
     resolved = _member_folder(Path(pot_dir), member)
     _checked_kind(member, resolved)
     if member.kind == "explore":
+        _checked_step(member, resolved)
         return _explore_member_row(member, read_species_summary(resolved, member.path))
     return _job_member_row(member, resolved)
 
@@ -687,9 +751,10 @@ def build_layers(summaries: Iterable[tuple[str, dict]]) -> dict[LayerKey, PotLay
 # -- The pot ------------------------------------------------------------------
 
 class PotGraph:
-    """One pot, read once. `load` reads only the manifest; members, layers,
-    transitions and geometries are read on first use and kept. `in_memory`
-    builds a graph from parts already in hand, which reads nothing."""
+    """One pot, read once. `load` reads only the document; the steps found
+    under the pot, layers, transitions and geometries are read on first use
+    and kept. `in_memory` builds a graph from parts already in hand, which
+    reads nothing."""
 
     def __init__(self, pot_dir: Path, manifest: PotManifest) -> None:
         self.pot_dir = pot_dir
@@ -713,6 +778,9 @@ class PotGraph:
         graph = cls(Path(pot_dir), manifest)
         layer_map = {layer.key: layer for layer in layers}
         graph.__dict__.update(
+            members=[*(Member(path=folder, kind="explore")
+                       for layer in layer_map.values() for folder in layer.folders),
+                     *manifest.jobs],
             explore_summaries={}, layers=layer_map,
             folder_to_layer={folder: layer.key for layer in layer_map.values()
                              for folder in layer.folders},
@@ -725,14 +793,26 @@ class PotGraph:
         return self.manifest.name
 
     @cached_property
+    def members(self) -> list[Member]:
+        """Every member: the steps found under the pot, each parent ahead of
+        the steps that start from it, then the registered jobs in document
+        order."""
+        steps = _steps_parents_first(
+            self.pot_dir, pmanifest.discover_steps(self.pot_dir))
+        return [*(Member(path=path, kind="explore") for path in steps),
+                *self.manifest.jobs]
+
+    @cached_property
     def explore_summaries(self) -> dict[str, dict]:
-        """Each explore member's species summary by member path, every member
-        folder checked present and recognised."""
+        """Each step's species summary by its path, every member folder
+        checked present and recognised and every step in this version's
+        format."""
         found: dict[str, dict] = {}
-        for member in self.manifest.members:
+        for member in self.members:
             resolved = _member_folder(self.pot_dir, member)
             _checked_kind(member, resolved)
             if member.kind == "explore":
+                _checked_step(member, resolved)
                 found[member.path] = read_species_summary(resolved, member.path)
         return found
 
@@ -743,13 +823,13 @@ class PotGraph:
 
     @cached_property
     def member_rows(self) -> list[dict]:
-        """`pot status`'s row for every member, in manifest order."""
+        """`pot status`'s row for every member, steps first."""
         summaries = self.explore_summaries
         return [
             _explore_member_row(member, summaries[member.path])
             if member.kind == "explore"
             else _job_member_row(member, self.pot_dir / member.path)
-            for member in self.manifest.members
+            for member in self.members
         ]
 
     @cached_property
@@ -800,14 +880,76 @@ class PotGraph:
 
     @cached_property
     def transitions(self) -> tuple[PrepTransition, ...]:
-        """Every declared preparation edge, read and placed, in manifest
-        order."""
+        """Every preparation edge, read and placed: the pot document's in
+        its order, then each one a step's `parent` section derives. A state
+        job named as a child without a point stands for each of its frames a
+        step starts from."""
         placed = []
-        for edge in self.manifest.prep_edges:
-            parent, p_layer = self.resolve_endpoint(edge.parent)
-            child, c_layer = self.resolve_endpoint(edge.child)
-            placed.append(PrepTransition(edge, parent, child, p_layer, c_layer))
+        for declared_edge in self.manifest.prep_edges:
+            parent, p_layer = self.resolve_endpoint(declared_edge.parent)
+            for child_ref in self._child_refs(declared_edge):
+                edge = (declared_edge if child_ref == declared_edge.child
+                        else replace(declared_edge, child=child_ref))
+                child, c_layer = self.resolve_endpoint(child_ref)
+                placed.append(PrepTransition(edge, parent, child, p_layer, c_layer))
+        declared = {tr.edge.key() for tr in placed}
+        placed.extend(tr for tr in self._parent_transitions()
+                      if tr.edge.key() not in declared)
         return tuple(placed)
+
+    def _child_refs(self, edge: PrepEdge) -> list[str]:
+        """The references an edge's child stands for: a state job named
+        without a point, each of its frames whose species some step starts
+        from (`JOB:POINT`), else the child as named. The step's start is
+        matched by species id, so no step's provenance is read."""
+        path_part, point = pmanifest.split_ref(edge.child)
+        folder = self.pot_dir / path_part
+        if point is not None or edge.kind not in STATE_JOB_KINDS or not folder.is_dir():
+            return [edge.child]
+        starts = {start.species_id for layer in self.layers.values()
+                  for start in layer.folder_starts.values()}
+        refs = []
+        for number in range(1, len(_ensemble_frames(folder, edge.kind)) + 1):
+            ref = f"{edge.child}:{number}"
+            try:
+                species = inspect_endpoint(self.pot_dir, ref,
+                                           self._summaries_by_folder).species_id
+            except PotError:
+                continue
+            if species in starts:
+                refs.append(ref)
+        return refs or [edge.child]
+
+    def _parent_transitions(self) -> list[PrepTransition]:
+        """The edge from each step's parent to it: from the parent's species
+        the `parent` section names, by its id, to the step's start. A parent
+        no longer under the pot gives no edge."""
+        summaries = self.explore_summaries
+        found = []
+        for path, summary in summaries.items():
+            step = self.pot_dir / path
+            parent = exrecords.read_parent(step)
+            if parent is None:
+                continue
+            parent_path = pmanifest.relative_path(self.pot_dir, step / parent[0])
+            if parent_path not in summaries or parent_path == path:
+                continue
+            kind = _parent_kind(step, self.pot_dir / parent_path)
+            if kind is None:
+                continue
+            p_layer = self.folder_to_layer[parent_path]
+            node = self.layers[p_layer].nodes.get(parent[1])
+            ref = (node.geometry if node is not None and node.geometry
+                   else parent_path)
+            parent_end = Endpoint(
+                ref, parent[1], node.formula if node is not None else p_layer.formula,
+                p_layer.charge, p_layer.mult,
+                node.energy_eh if node is not None else None)
+            edge = PrepEdge(kind=kind, parent=ref, child=path)
+            found.append(PrepTransition(edge, parent_end,
+                                        _summary_endpoint(path, summary),
+                                        p_layer, self.folder_to_layer[path]))
+        return found
 
     def atoms(self, rel_geom: str | None) -> list:
         """The atoms of a geometry path relative to the pot, read once."""

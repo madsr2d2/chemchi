@@ -97,7 +97,20 @@ view of itself: `pot status` is the only reader. The plan document, which `pot t
 --json` prints with `tier` `plan`, carries `driver_sets`: `candidates`,
 `gridded`, `same_drivers`, `images` and `every_candidate`.
 `pot add --json` carries `outside`, the absolute paths of recorded ancestors
-the provenance walk left out for lying outside the pot (`[]` when none). 
+the provenance walk left out for lying outside the pot (`[]` when none), and
+`added_jobs` and `total_jobs` for the state and supplied jobs it registers (a
+step is found, never added). A pot holds one document, `pot.json`, schema 2,
+with the sections `schema`, `name`, `conditions`, `target`, `jobs` (each
+`path` and `kind`) and `prep_edges` (each `kind`, `parent`, `child`, `job`
+and `note`), in that order. It lists no step: a step is any folder under the
+pot, not inside another step or a hidden folder, that holds a `step.json`.
+`pot init`, `pot conditions`, `pot add`, `pot status POT`, `pot route`, `pot
+frontier`, `pot target` and `pot check-prep` carry that schema, 2, where
+schema 1 was the `pot.toml` manifest that listed its steps. A step's `parent`
+derives an `add_partner` or `drop_fragment` edge in `pot status`'s
+`prep_edges` from the parent's species to the step's start; a state job named
+as an edge's child without a point stands for each of its frames a step
+starts from (`JOB:POINT`). 
 A step holds one document, `step.json`, schema 2, with the sections
 `schema`, `partners`, `candidates`, `consent`, `pools`, `plan`, `reference`
 and `parent`, in that order. `partners` is the labelled list, A then B, each
@@ -119,8 +132,8 @@ search was derived for; an ETKDG pool's are `atoms`, `elements`, `bonds`,
 `charge`, `mult`, `solvent` and `count`. The record's `identity` is the
 SHA-256 of its source, its inputs and its frames file. Schema 2 replaced
 schema 1's supplied-only record keyed by folder. `parent` is null, or the step this one starts from
-(`step`, relative to this step) and the species id of the partner taken from
-it (`species`). A derived section names the inputs it was built from: the
+(`step`, relative to this step) and the species id of the geometry in it a
+partner was taken from (`species`, in that step's charge and multiplicity). A derived section names the inputs it was built from: the
 plan's `candidates` lists the set signature of every Candidate it was planned
 from, and a `pot propose` that writes another set drops the plan, so the
 next `pot ts` replans; each `reference` partner carries `identity`, its
@@ -215,8 +228,10 @@ document (`candidates.json`, `plan.json`, `reference.json`, a
 `c<rank>/set.json` or a pool's `provenance.json`), or a `step.json` or
 `pool.json` of another schema or one that is malformed or unreadable, is
 named and the message ends `rerun in a fresh folder`. A folder holding no
-`step.json` is refused the same way when it holds an older step record. A pot directory holding only a
-`campaign.toml` is refused by every `pot` action the same way.
+`step.json` is refused the same way when it holds an older step record. A pot directory holding a
+`pot.toml` or `campaign.toml` is refused by every `pot` action the same way,
+and the pot-level queries refuse a step found under the pot in an older
+format, or a folder under it holding only an older step record, naming it.
 A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an

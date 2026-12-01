@@ -1171,16 +1171,11 @@ def _reacted(document, bonds: list, atoms: list) -> str | None:
 
 def _parent(out: str, jobs: list) -> dict | None:
     """The step this one starts from: the first partner derived from a
-    geometry in another step, and that partner's species id."""
-    from ...core.orca_input import read_input, whole_system_charge
+    geometry in another step, and that geometry's species id."""
     from ...core.pot_provenance import step_parent
 
-    partners = []
-    for job in jobs:
-        charge, mult = whole_system_charge(read_input(job.inp_path))
-        partners.append((job.state.path, requested_point(job, Address()).atoms,
-                         charge, mult))
-    return step_parent(Path(out).resolve().parent, partners)
+    return step_parent(Path(out).resolve().parent,
+                       [Path(job.state.path) for job in jobs])
 
 
 def _refuse_resolve(flags: ProposeRequest, out: str) -> None:

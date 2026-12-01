@@ -1,4 +1,4 @@
-"""The text renderers of `chemchi pot`'s manifest actions: the conditions,
+"""The text renderers of `chemchi pot`'s document actions: the conditions,
 the status, an add, a route and a Target query, each from the document its
 core function returns."""
 from __future__ import annotations
@@ -16,7 +16,7 @@ def _status_target_line(target: dict | None) -> str | None:
 
 
 def conditions_lines(cond: dict | None) -> list[str]:
-    """Compact human-readable rendering of `[conditions]` for status and
+    """Compact human-readable rendering of the conditions for status and
     `pot conditions`."""
     if cond is None:
         return []
@@ -94,11 +94,11 @@ def status_lines(doc: dict) -> list[str]:
 
 def add_lines(doc: dict) -> list[str]:
     lines = [
-        f"pot {doc['name']}: +{len(doc['added_members'])} members "
-        f"({doc['total_members']} total), +{len(doc['added_edges'])} prep edges "
+        f"pot {doc['name']}: +{len(doc['added_jobs'])} jobs "
+        f"({doc['total_jobs']} total), +{len(doc['added_edges'])} prep edges "
         f"({doc['total_edges']} total)"
     ]
-    for member in doc["added_members"]:
+    for member in doc["added_jobs"]:
         lines.append(f"  + {member['kind']:<11s}  {member['path']}")
     for edge in doc["added_edges"]:
         lines.append(
