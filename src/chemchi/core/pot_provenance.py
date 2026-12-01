@@ -142,6 +142,13 @@ def _job_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
     return refs
 
 
+def job_parent_refs(job_dir: Path,
+                    bases: list[Path]) -> list[tuple[Path, int | None]]:
+    """Resolved `(parent_path, point)` provenance targets named in `job_dir`'s
+    input headers, searching `job_dir`, its parent, and `bases`."""
+    return _member_provenance_sources(job_dir, "supplied", bases)
+
+
 def _member_provenance_sources(member_dir: Path, kind: str,
                                bases: list[Path]) -> list[tuple[Path, int | None]]:
     """Return resolved `(parent_path, point)` provenance targets referenced by

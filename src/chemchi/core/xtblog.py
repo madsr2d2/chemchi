@@ -261,15 +261,26 @@ def _method(tokens: list[str]) -> str:
     return "GFN2-xTB"
 
 
+def _solvent_flag(tokens: list[str]) -> tuple[str, str] | None:
+    for at, token in enumerate(tokens):
+        name = _SOLVENT_NAMES.get(token)
+        if name is not None and at + 1 < len(tokens) and not tokens[at + 1].startswith("-"):
+            return name, tokens[at + 1]
+    return None
+
+
 def _solvent(tokens: list[str]) -> str | None:
     """The implicit-solvation flag and its solvent, as `NAME(solvent)`.
 
     A flag with no value (the next token is another flag) names no solvent."""
-    for at, token in enumerate(tokens):
-        name = _SOLVENT_NAMES.get(token)
-        if name is not None and at + 1 < len(tokens) and not tokens[at + 1].startswith("-"):
-            return f"{name}({tokens[at + 1]})"
-    return None
+    found = _solvent_flag(tokens)
+    return f"{found[0]}({found[1]})" if found is not None else None
+
+
+def command_level(tokens: list[str]) -> tuple[str, str | None]:
+    """`(method, solvent_name)` of an xtb command line."""
+    found = _solvent_flag(tokens)
+    return _method(tokens), (found[1] if found is not None else None)
 
 
 def _run_types(tokens: list[str]) -> list[str]:

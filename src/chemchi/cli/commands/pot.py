@@ -380,11 +380,15 @@ def _check_prep_lines(doc: dict[str, object]) -> list[str]:
         f"pot {doc['name']}: check-prep {doc['kind']} {doc['job']} \u00b7 "
         f"{doc['method']} / {solvent} \u00b7 pH {float(doc['ph']):g} \u00b7 "  # type: ignore[arg-type]
         f"T={float(doc['temperature_k']):g} K",  # type: ignore[arg-type]
+        f"parent: E={float(doc['parent_energy_eh']):.6f} Eh "  # type: ignore[arg-type]
+        f"({doc['parent_energy_source']})",
         f"ref: {ref['label']} (pKa {float(ref['ref_pka']):g}, "
         f"{ref['acid_source']}/{ref['base_source']}) \u00b7 {doc['label']}",
     ]
     sites = doc["sites"]
     assert isinstance(sites, list)
+    if not sites:
+        lines.append("  (no intact protomers to rank)")
     for site in sites:
         smi = f"  {site['smiles']}" if site.get("smiles") else ""
         lines.append(
@@ -393,6 +397,16 @@ def _check_prep_lines(doc: dict[str, object]) -> list[str]:
             f"pKa~{site['pka_est']:5.1f}  "
             f"\u0394E_iso {site['delta_e_iso_kj']:+7.1f} kJ/mol  "
             f"E={site['energy_eh']:.6f} Eh  {site['formula']}{smi}")
+    rearranged = doc.get("rearranged") or []
+    assert isinstance(rearranged, list)
+    if rearranged:
+        lines.append("rearranged (excluded from ranking):")
+        for item in rearranged:
+            smi = f"  {item['smiles']}" if item.get("smiles") else ""
+            lines.append(
+                f"  point {item['point']:<2d}  "
+                f"E={item['energy_eh']:.6f} Eh  {item['formula']}{smi}  "
+                f"\u2014 {item['reason']}")
     return lines
 
 
