@@ -181,7 +181,7 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
 
         summary = exnetwork.read_species_summary(folder, strict=True)
         check("schema and layer metadata are recorded",
-              summary is not None and summary["schema"] == 1
+              summary is not None and summary["schema"] == 2
               and summary["layer"]["solvent"] == "water"
               and summary["layer"]["method"] == "GFN2-xTB"
               and summary["layer"]["charge"] == 0
@@ -376,7 +376,7 @@ def test_explore_species_cli_is_readonly_and_strict():
                                          "--no-cache", "pot", "species", str(folder)])
         check("--species works before species.json exists and writes nothing to disk",
               code == 0 and code2 == 0 and doc is not None
-              and doc["tier"] == "species" and doc["schema"] == 1
+              and doc["tier"] == "species" and doc["schema"] == 2
               and len(doc["species"]) == 2 and len(doc["edges"]) == 1
               and _species_tree_digest(folder) == before,
               f"{code} {code2} {err!r} {err2!r}")

@@ -29,7 +29,7 @@ from .pot_shared import (REFERENCE_LEVEL, STEP_FILE, StatusRecordError,
 from .units import EH_TO_KJ_PER_MOL
 
 SPECIES_FILE = "species.json"
-SPECIES_SCHEMA = 1
+SPECIES_SCHEMA = 2
 
 
 def species_path(tree: Path | str) -> Path:

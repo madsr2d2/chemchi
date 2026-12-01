@@ -86,8 +86,10 @@ numbers `ranked` from 0 in height order -- `ts` 0 is the provisional
 ranked row `flags`, the quality codes of its saddle (`irc_not_converged`,
 `irc_short`, `ts_relaxed`; `[]` for none). Every saddle row carries
 `height_kj`, its TS energy above the step's reference, and `barrier_kj`, its
-intrinsic barrier: the TS energy above the IRC end the partners are at. A
-species summary's edge `ts` is that same 0-based number. A step writes no
+intrinsic barrier: the TS energy above the IRC end the partners are at. The
+species summary (`species.json` and `pot species --json`) carries its own
+`schema`, currently 2: schema 2 numbers each edge's `ts` from 0, the same
+number as `ranked`, where schema 1 numbered it from 1. A step writes no
 view of itself: `pot status` is the only reader. The plan document, which `pot ts --plan-only
 --json` prints with `tier` `plan`, carries `driver_sets`: `candidates`,
 `gridded`, `same_drivers`, `images` and `every_candidate`.
