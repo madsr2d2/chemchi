@@ -4770,7 +4770,7 @@ def _bench_grid_driving(tree, driven):
 
     try:
         grids = plan_doc(Path(tree))["grids"]
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError):
         return None
     return next((grid["name"] for grid in grids
                  if ",".join(f"{first}-{second}"

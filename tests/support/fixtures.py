@@ -1690,17 +1690,18 @@ def bench_pair_at(distance=1.52):
 
 
 def bench_candidates_document(tree, entry, rank=1, starts=3, source=None):
-    """A Reaction folder's candidates.json and Candidate `rank`'s partner set,
-    with the mapped reaction's changes, so an exploration tier reads it
-    instead of running `propose`."""
+    """A Reaction folder's step document holding Candidate `rank`, with the
+    mapped reaction's changes, so an exploration tier reads it instead of
+    running `propose`. The partner set that builds it is not left beside it:
+    a step keeps no per-Candidate set file."""
     import json
     from pathlib import Path
 
     tree = Path(tree)
     document = json.loads(bench_write_set(tree, f"c{rank}", entry,
                                            resolved=False).read_text())
+    shutil.rmtree(tree / f"c{rank}")
     payload = {
-        "schema": 5,
         "partners": document["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,

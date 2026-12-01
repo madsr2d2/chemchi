@@ -2917,7 +2917,7 @@ def fill_region_counts(result: RunResult, scenario: dict, tree, counter: dict) -
 def _propose_count(counter: dict, place: dict, proposal: dict,
                    atoms: list | None) -> tuple:
     """(count, reason) from `chemchi pot propose … --enumerate` in the copy. The
-    count is the Candidates document's list length; a refusal, a timeout or
+    count is the step document's ranked Candidates; a refusal, a timeout or
     an unreadable document is (None, reason)."""
     arm, scratch, driver = counter["arm"], counter["scratch"], counter["driver"]
     copy, original, plan_file = place["copy"], place["original"], place["plan_file"]
@@ -2946,7 +2946,7 @@ def _propose_count(counter: dict, place: dict, proposal: dict,
         return None, f"propose exited {proc.returncode}: {(tail or [''])[0][:300]}"
     try:
         document = json.loads(out.read_text())
-        return len(document.get("candidates") or []), ""
+        return len((document.get("candidates") or {}).get("ranked") or []), ""
     except (OSError, ValueError) as exc:
         return None, f"no Candidates document: {exc}"
 
