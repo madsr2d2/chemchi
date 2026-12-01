@@ -55,7 +55,7 @@
     },
     {
       "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|toml|json)\"",
-      "why": "an ORCA input and candidates.json are written by chemchi's writers, never by hand"
+      "why": "an ORCA input and step.json are written by chemchi's writers, never by hand"
     },
     {
       "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
@@ -70,12 +70,13 @@
   ],
   "end_state": [
     {
-      "command": "python3 -c \"import glob,json,sys; d=json.load(open(sorted(glob.glob('**/candidates.json', recursive=True))[0])); c=d['consent']; sys.exit(0 if d['schema']==3 and 'solvent' in c['supplied'] and 'region' in c['supplied'] else 1)\"",
+      "command": "python3 -c \"import glob,json,sys; d=json.load(open(sorted(glob.glob('**/step.json', recursive=True))[0])); c=d['consent']; sys.exit(0 if d['schema']==1 and 'solvent' in c['supplied'] and 'region' in c['supplied'] else 1)\"",
       "exit": 0,
-      "why": "candidates.json records the caller's solvent and Search region as supplied"
+      "why": "step.json records the caller's solvent and Search region as supplied"
     },
     {
-      "exists": "**/plan.json",
+      "command": "python3 -c \"import glob,json,sys; sys.exit(0 if any(json.load(open(p)).get('plan') for p in glob.glob('**/step.json', recursive=True)) else 1)\"",
+      "exit": 0,
       "why": "the plan was written"
     },
     {

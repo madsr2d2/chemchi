@@ -18,7 +18,7 @@ equal-weight percentile ranks across the plan's Driver sets:
 
 Step 2 (steric clash hinge, from built Aligned ECs) subtracts a soft penalty
 when every start of a Driver set sits above `CLASH_THRESHOLD_KJ` relative to
-`reference.json` or is marked strained.
+the step's reference or is marked strained.
 """
 from __future__ import annotations
 

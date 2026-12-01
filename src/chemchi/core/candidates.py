@@ -1,18 +1,15 @@
-"""The Candidates document: the file `chemchi pot propose --enumerate` writes and
-the `chemchi pot` step actions read and update.
+"""The Candidates: what `chemchi pot propose` writes into a step's
+`step.json` and the `chemchi pot` step actions read and update.
 
-A Candidates document is one Reaction folder's state. It holds the partners as
-a set holds them, the enumeration's bounds and Search region, the run's
-solvent once a plan has chosen it, the Energy ceiling and the number of starts
-once they are chosen, and one entry per Candidate: its rank, its set (the set
-file's `changes`) and its product molecules.
+The record joins three of the step document's sections: its partners, its
+`candidates` section and its consent. The `candidates` section holds the
+enumeration's bounds and Search region, the run's solvent once a plan has
+chosen it, the Energy ceiling and the number of starts once they are chosen,
+and one entry per Candidate in `ranked`: its rank, its set (a set file's
+`changes`) and its product molecules.
 
-The document is versioned like the report and the set: a changed key set bumps
-`schema`, and the reader refuses any schema but this one, saying to rerun in a
-fresh folder.
-
-    schema       5
-    partners     one or two entries, A then B, as the set file holds them
+    partners     one or two entries, A then B, as a set file holds them, each
+                 with its role in the step document
     bounds       max_form, max_break, max_changes
     region       the Search region's atoms as [label, index], or null
     source       how the Candidates were made: `enumerated`, or `mapped` or
@@ -21,34 +18,30 @@ fresh folder.
                  a plan names it
     ceiling      the Energy ceiling in kJ/mol, or null until chosen
     starts       how many starts each Candidate's TS search takes, 1 or more
-    candidates   rank, changes, products
-    consent      the Consent block (`core/consent.py`): which
-                 inputs were supplied, are known defaults or are unknown,
-                 and the partners whose conformer search is accepted. A
-                 document without one is given a block of unknowns on its
-                 first write.
+    ranked       rank, changes, products
+    consent      the Consent block (`core/consent.py`): which inputs were
+                 supplied, are known defaults or are unknown, and the
+                 partners whose conformer search is accepted
 """
 from __future__ import annotations
 
 from typing import overload
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from .pot_document import MISSING, Document, Missing
+from .pot_document import Document
 
-SCHEMA = 5
-
-TOP_KEYS = ("schema", "partners", "bounds", "region", "source", "solvent",
-            "ceiling", "starts", "candidates", "consent")
+SECTION_KEYS = ("bounds", "region", "source", "solvent", "ceiling", "starts",
+                "ranked")
 BOUND_KEYS = ("max_form", "max_break", "max_changes")
 CANDIDATE_KEYS = ("rank", "changes", "products")
 PRODUCT_KEYS = ("smiles", "charge", "unpaired")
 
 
 class CandidatesFileError(ValueError):
-    """A Candidates file that cannot be read: a schema or a JSON document the
-    reader does not know."""
+    """Candidates that cannot be read: a step document the reader does not
+    know, or a rank it does not hold."""
 
 
 _ORGANIC_ATOMS = ("Cl", "Br", "B", "C", "N", "O", "P", "S", "F", "I",
@@ -336,7 +329,6 @@ def candidate_needs_solvent(document: Candidates | dict,
 
 @dataclass
 class Candidates(Document):
-    schema: int
     partners: list
     bounds: dict
     region: list | None
@@ -345,22 +337,13 @@ class Candidates(Document):
     ceiling: float | None
     starts: int | None
     candidates: list
-    consent: dict | Missing = MISSING
-    # Whether the document this record was read from carried no Consent
-    # block: the fact survives the migration write, so the plan
-    # can say `not recorded` for the invocation that read it.
-    entered_unrecorded: bool = field(init=False, default=False,
-                                     metadata={"derived": True})
-
-    def __post_init__(self) -> None:
-        self.entered_unrecorded = self.consent is MISSING
+    consent: dict | None = None
 
 
 def read_candidates_value(document: dict) -> Candidates:
     """One in-memory Candidates mapping as its record, as the writer's caller
     built it."""
-    return Candidates(schema=document.get("schema", SCHEMA),
-                      partners=document.get("partners") or [],
+    return Candidates(partners=document.get("partners") or [],
                       bounds=document.get("bounds") or {},
                       region=document.get("region"),
                       source=document.get("source") or {"kind": "enumerated"},
@@ -368,7 +351,7 @@ def read_candidates_value(document: dict) -> Candidates:
                       ceiling=document.get("ceiling"),
                       starts=document.get("starts"),
                       candidates=document.get("candidates") or [],
-                      consent=document.get("consent", MISSING))
+                      consent=document.get("consent"))
 
 
 @overload

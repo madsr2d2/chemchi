@@ -27,6 +27,7 @@ from support.fixtures import (
     one_molecule_rigid_folder,
     route_xtb,
     run_json,
+    candidates_doc,
 )
 
 PLAN_FLAGS = ()
@@ -34,10 +35,9 @@ PLAN_FLAGS = ()
 
 def _accepted(folder):
     """The file's `crest_ok` list."""
-    import json
     from pathlib import Path
 
-    return json.loads((Path(folder) / "candidates.json").read_text())[
+    return candidates_doc(Path(folder))[
         "consent"]["crest_ok"]
 
 
@@ -130,13 +130,13 @@ def _two_flexible(root):
           f"{code} {(out + err)[-300:]} {_accepted(folder)}")
     shutil.rmtree(folder / "crest" / "A")
     shutil.rmtree(folder / "crest" / "B")
-    before = (folder / "candidates.json").read_bytes()
+    before = (folder / "step.json").read_bytes()
     _prepare_crest(root, "A", conformers=2)
     _prepare_crest(root, "B", conformers=2)
     code, out, err = _plan(root, folder, "--crest-ok", "A")
     check("a partial acceptance (--crest-ok A while B also needs a search) is "
           "refused with candidates.json unchanged and no consent written",
-          code == 2 and (folder / "candidates.json").read_bytes() == before
+          code == 2 and (folder / "step.json").read_bytes() == before
           and not (folder / "crest" / "consent.json").exists(),
           f"{code} {(out + err)[-300:]}")
     code, out, err = _plan(root, folder, "--crest-ok", "all")
@@ -326,7 +326,7 @@ def _the_one_molecule_branch(root):
 
 def _status_writes_nothing(root):
     folder = _plan_one_flexible(root)
-    path = folder / "candidates.json"
+    path = folder / "step.json"
     before = (path.read_bytes(), path.stat().st_mtime_ns)
     code, text, err = pot_step_route(root, folder, "--status")
     check("--status leaves candidates.json byte-identical, mtime included, "

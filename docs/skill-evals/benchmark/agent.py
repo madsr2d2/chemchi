@@ -31,6 +31,8 @@ QUESTION_CHARS = 300
 NO_FOLDER = "no reaction folder"
 SET_SCHEMA = 2
 
+STEP_SCHEMA = 1
+
 
 def prompt(smiles_a: str, smiles_b: str) -> str:
     """The driver's one message: the two partners, and the reaction to
@@ -108,14 +110,13 @@ def converse(arm, tree, entry, binaries, driver, model, limit_seconds, api,  # n
 def exploration_results(arm, folder, entries: list):
     """Score a folder the exploration command made: each entry is a hit when
     the table's observed reactions hold its reference CGR. None when the
-    folder holds no `candidates.json`."""
-    import json
+    folder holds no readable `step.json`."""
+    from chemchi.core import graph as core, pot_records
 
     try:
-        candidates = json.loads((Path(folder) / "candidates.json").read_text())
+        candidates = pot_records.read_candidates(Path(folder))
     except (OSError, ValueError):
         return None
-    from chemchi.core import graph as core
 
     try:
         records = scorer.route_records(folder, candidates)
@@ -175,22 +176,29 @@ def score_folder(arm, folder, entries: list) -> dict:
 
 def set_of(folder):
     """(the set the agent's `propose` wrote, or None; why it cannot be read,
-    or None). A folder with no `set.json` gives `(None, None)`; one whose
-    document is not a schema-2 set gives `(None, the reason)`, as the
+    or None): the one Candidate of the folder's `step.json`, as a set. A
+    folder with no `step.json` gives `(None, None)`; one whose document is not
+    a schema-1 step holding one Candidate gives `(None, the reason)`, as the
     package's reader refuses it."""
-    path = Path(folder) / "set.json"
+    path = Path(folder) / "step.json"
     try:
         document = json.loads(path.read_text())
     except OSError:
         return None, None
     except ValueError as exc:
-        return None, f"set.json is not JSON ({exc})"
+        return None, f"step.json is not JSON ({exc})"
     if not isinstance(document, dict):
-        return None, "set.json is not a JSON document"
-    if document.get("schema") != SET_SCHEMA:
-        return None, (f"set schema {document.get('schema')!r} is unknown: "
-                      f"this arm reads schema {SET_SCHEMA}")
-    return document, None
+        return None, "step.json is not a JSON document"
+    if document.get("schema") != STEP_SCHEMA:
+        return None, (f"step schema {document.get('schema')!r} is unknown: "
+                      f"this arm reads schema {STEP_SCHEMA}")
+    section = document.get("candidates") or {}
+    ranked = section.get("ranked") or []
+    if len(ranked) != 1:
+        return None, f"step.json holds {len(ranked)} Candidates, not one set"
+    return {"schema": SET_SCHEMA, "partners": document.get("partners") or [],
+            "changes": ranked[0]["changes"],
+            "source": section.get("source")}, None
 
 
 def planned_of(document: dict, entries: list) -> dict:

@@ -12,6 +12,9 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    pool_record_doc,
+    step_doc,
+    set_doc,
     dock_poses,
     skill_body,
     BENCH_MAPPED_ETHANE_354,
@@ -112,6 +115,9 @@ from support.fixtures import (
     run_chemchi,
     pair_dock_job,
     xtb_dock_job,
+    candidates_doc,
+    plan_doc,
+    write_candidates_doc,
 )
 
 
@@ -152,9 +158,15 @@ SET_PARTNER_KEYS = ["label", "job", "smiles", "elements", "bonds"]
 SET_CHANGE_KEYS = ["atoms", "classes", "kind"]
 
 
-CANDIDATES_TOP_KEYS = ["schema", "partners", "bounds", "region", "source",
-                       "solvent", "ceiling", "starts", "candidates",
-                       "consent"]
+STEP_TOP_KEYS = ["schema", "partners", "candidates", "consent", "pools",
+                 "plan", "reference", "parent"]
+
+
+STEP_CANDIDATES_KEYS = ["bounds", "region", "source", "solvent", "ceiling",
+                        "starts", "ranked"]
+
+
+STEP_PARTNER_KEYS = ["label", "job", "smiles", "elements", "bonds", "role"]
 
 
 CANDIDATES_CONSENT_KEYS = ["supplied", "defaults", "unknown", "crest_ok"]
@@ -232,14 +244,13 @@ def _status_findings_folder(root):
     """A planned one-molecule folder where c2's grid waits and c1 and c3 have
     nothing to report: the #399 image document plus a plan whose one grid
     answers c2, with no grid folder behind it."""
-    import json
 
     folder = root / "reaction"
     folder.mkdir()
     document = _one_molecule_image_document()
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
     exrecords.write_plan(folder, {
-        "schema": exshared.PLAN_SCHEMA, "solvent": None, "ceiling": 250.0,
+        "candidates": [], "solvent": None, "ceiling": 250.0,
         "starts": 2, "poses": [{"point": 1}],
         "grids": [{
             "name": "p1-g-test", "start": "p1", "answer": 2,
@@ -313,7 +324,7 @@ def test_a_reacted_xtb_pose_is_never_a_start():
         pair_dock_job(dock, 1, 1, [(-41.0, bench_pair_atoms(1.20)),
                                 (-40.9, bench_pair_atoms(1.20)),
                                 (-40.8, bench_pair_at(2.0))])
-        setdoc = pot_records.read_set(tree / "c1" / "set.json")
+        setdoc = pot_records.read_named_set(tree, 1)
         poses = dock_poses(dock)
         starts = pool.shortlist(setdoc, poses)
         check("the reacted poses are not a start",
@@ -1807,9 +1818,9 @@ def test_ordinary_commands_answer_for_every_program():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
-def test_the_chain_refuses_a_schema_1_set_by_name():
-    print("\n#286: --status and --ts refuse a schema-1 set by name, not as "
-          "'not pushed'")
+def test_the_chain_refuses_a_per_candidate_set_file_by_name():
+    print("\n#286: --status and --ts refuse a per-Candidate set file by name, "
+          "not as 'not pushed'")
     import json
     import tempfile
     from pathlib import Path
@@ -1828,14 +1839,14 @@ def test_the_chain_refuses_a_schema_1_set_by_name():
                 "source": {"kind": "given"}, "resolved": None}))
         for tier in ("--status", "--ts"):
             code, out, err = pot_step_route(root, folder, tier)
-            check(f"explore {tier} exits non-zero naming schema 1",
-                  code != 0 and "schema 1" in (out + err),
+            check(f"explore {tier} exits non-zero naming c1/set.json as an "
+                  "older step record",
+                  code != 0 and "c1/set.json is an older step record" in (out + err),
                   f"exit {code} {(out + err).strip()[:300]}")
 
 
 def test_the_bond_change_set_from_a_mapped_reaction():
     print("\n#272: propose --mapped writes the reaction's Bond-change set")
-    import json
     import re
     import tempfile
     from pathlib import Path
@@ -1870,7 +1881,7 @@ def test_the_bond_change_set_from_a_mapped_reaction():
             failed = partner_drafts(root, list(zip(("A", "B"), partners)))
             code, out, err = _propose_mapped(root, reaction)
             path = root / "set.json"
-            document = json.loads(path.read_text()) if path.is_file() else None
+            document = set_doc(path) if path.is_file() else None
             check(f"{name}: exit 0 writes set.json with the expected changes",
                   failed is None and code == 0 and document is not None
                   and _set_changes(document) == expected,
@@ -1912,7 +1923,6 @@ def test_the_bond_change_set_from_a_mapped_reaction():
 def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
     print("\n#272: the set does not depend on the order of the reaction's molecules "
           "or of two equivalent hydrogens")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1924,7 +1934,7 @@ def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
             root = Path(tmp)
             failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
             code, out, err = _propose_mapped(root, reaction)
-            documents.append(json.loads((root / "set.json").read_text())
+            documents.append(set_doc(root / "set.json")
                              if failed is None and code == 0 else None)
     first, second = documents
     check("the same reaction with B's molecule written first gives the same set",
@@ -1944,7 +1954,7 @@ def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
             root = Path(tmp)
             failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
             code, out, err = _propose_mapped(root, reaction)
-            document = (json.loads((root / "set.json").read_text())
+            document = (set_doc(root / "set.json")
                         if failed is None and code == 0 else None)
             sets.append(None if document is None else
                         [(change["kind"], tuple(change["classes"]))
@@ -1961,7 +1971,6 @@ def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
 def test_the_writers_put_the_lowest_bond_formed_between_partners_first():
     print("\n#272, #349: the change put first is a heavy bond between the "
           "partners, lowest atoms first")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1986,7 +1995,7 @@ def test_the_writers_put_the_lowest_bond_formed_between_partners_first():
             root = Path(tmp)
             failed = partner_drafts(root, list(zip(("A", "B"), partners)))
             code, out, err = _propose_mapped(root, reaction)
-            document = (json.loads((root / "set.json").read_text())
+            document = (set_doc(root / "set.json")
                         if failed is None and code == 0 else None)
             chosen = (document["changes"][0]["atoms"]
                       if document is not None else None)
@@ -2010,7 +2019,7 @@ def test_the_set_file_keys_are_stable():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_mapped(root, reaction)
-        document = pot_records.read_set(root / "set.json").as_dict()
+        document = pot_records.read_named_set(root / "set.json", None).as_dict()
         check("the two partner drafts were written", failed is None, f"{failed}")
         check("the set's top-level keys are exactly these",
               list(document) == SET_TOP_KEYS and document["schema"] == 2,
@@ -2148,7 +2157,6 @@ def test_a_one_molecule_enumeration_computes_no_symmetry_key():
 def test_a_given_product_keeps_a_charge_separated_product():
     print("\n#404: --product and --mapped return a product a free enumeration "
           "refuses")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2163,8 +2171,8 @@ def test_a_given_product_keeps_a_charge_separated_product():
             root, "--atoms", "a0 a1 b0 b1", "--max-form", "1",
             "--max-break", "0", "--max-changes", "1",
             "--product", "[CH2+]CC[CH2-]")
-        path = root / "candidates.json"
-        given = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        given = (candidates_doc(path.parent) if path.is_file() else None)
         check("--product returns the plain C–C addition",
               failed is None and code == 0 and given is not None
               and _candidate_shapes(given) == [plain] and "pruned:" not in out,
@@ -2174,8 +2182,8 @@ def test_a_given_product_keeps_a_charge_separated_product():
         code2, out2, err2 = _propose_enumerate(
             root, "--atoms", "a0 a1 b0 b1", "--max-form", "1",
             "--max-break", "0", "--max-changes", "1")
-        free = (json.loads(path.read_text())
-                if (root / "candidates.json").is_file() else None)
+        free = (candidates_doc(path.parent)
+                if (root / "step.json").is_file() else None)
         check("the free enumeration refuses the same Candidate and says so",
               code2 == 0 and free is not None
               and plain not in _candidate_shapes(free)
@@ -2185,7 +2193,7 @@ def test_a_given_product_keeps_a_charge_separated_product():
 
         reaction = "[CH2:1]=[CH2:2].[CH2:3]=[CH2:4]>>[CH2+:1][CH2:2][CH2:3][CH2-:4]"
         code3, out3, err3 = _propose_enumerate(root, "--mapped", reaction)
-        mapped = (json.loads(path.read_text()) if path.is_file() else None)
+        mapped = (candidates_doc(path.parent) if path.is_file() else None)
         check("--mapped returns it too",
               code3 == 0 and mapped is not None
               and _candidate_shapes(mapped) == [plain] and "pruned:" not in out3,
@@ -2196,7 +2204,6 @@ def test_a_given_product_keeps_a_charge_separated_product():
 def test_a_neutral_homolysis_is_still_a_candidate():
     print("\n#404: a neutral molecule's homolysis is a radical pair, not a "
           "refused ion pair")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2205,8 +2212,8 @@ def test_a_neutral_homolysis_is_still_a_candidate():
         failed = _one_partner_draft(root, "CC")
         code, out, err = _propose_enumerate_one(
             root, "--max-form", "0", "--max-break", "1", "--max-changes", "1")
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         candidates = (document or {}).get("candidates") or []
         check("ethane's C-C cleavage is one Candidate",
               failed[0] == 0 and code == 0 and document is not None
@@ -2231,7 +2238,6 @@ def test_a_neutral_homolysis_is_still_a_candidate():
 def test_a_formed_only_charge_separation_is_refused():
     print("\n#404: a formed-only addition is not a homolysis, so the radical "
           "retry does not keep its charge-separated product")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2241,8 +2247,8 @@ def test_a_formed_only_charge_separation_is_refused():
         code, out, err = _propose_enumerate(
             root, "--atoms", "a0 a1 b0 b1", "--max-form", "1",
             "--max-break", "0", "--max-changes", "1")
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         check("the formed-only addition is refused, not kept as a diradical",
               failed is None and code == 0 and document is not None
               and document["candidates"] == [],
@@ -2292,7 +2298,6 @@ def test_a_marked_symmetry_image_is_a_real_image():
 def test_a_saturated_molecule_forms_no_bond():
     print("\n#331: with no bond broken, every atom of methane is at its valence, "
           "so no Candidate forms a bond")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2301,8 +2306,8 @@ def test_a_saturated_molecule_forms_no_bond():
         failed = _one_partner_draft(root, "C")
         code, out, err = _propose_enumerate_one(root, "--max-form", "1",
                                                 "--max-break", "0")
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         formed = [candidate for candidate in (document or {}).get("candidates", [])
                   if any(change["kind"] == "formed"
                          for change in candidate["changes"])]
@@ -2334,7 +2339,6 @@ def test_one_partner_refuses_mapped_and_product():
 
 def test_the_candidates_file_keys_are_stable():
     print("\n#304: candidates.json's key sets and schema 5 are the contract")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2342,19 +2346,29 @@ def test_the_candidates_file_keys_are_stable():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
-        check("the Candidates document's top-level keys are exactly these",
-              document is not None and list(document) == CANDIDATES_TOP_KEYS,
-              f"{list(document) if document else None}")
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
+        raw = step_doc(root) if document is not None else {}
+        check("the step document's sections are exactly these, schema 1, with "
+              "no pool, plan, reference or parent before a plan",
+              list(raw) == STEP_TOP_KEYS and raw["schema"] == 1
+              and raw["pools"] == {} and raw["plan"] is None
+              and raw["reference"] is None and raw["parent"] is None,
+              f"{list(raw)}")
+        check("the candidates section's and each partner's keys are exactly "
+              "these, each partner a substrate",
+              list(raw.get("candidates") or {}) == STEP_CANDIDATES_KEYS
+              and all(list(partner) == STEP_PARTNER_KEYS
+                      and partner["role"] == "substrate"
+                      for partner in raw.get("partners") or [None]),
+              f"{list(raw.get('candidates') or {})} {raw.get('partners')}")
         check("the bounds' keys are exactly these",
               document is not None
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
-              and document["schema"] == 5
               and document["source"] == {"kind": "enumerated"}
               and document["bounds"] == {"max_form": 2, "max_break": 3,
                                          "max_changes": 5},
-              f"{document and (document['schema'], document['bounds'], document['source'])}")
+              f"{document and (document['bounds'], document['source'])}")
         check("the Consent block's keys are exactly these, and a fresh "
               "enumeration's lists partition the five names",
               document is not None
@@ -2403,7 +2417,7 @@ def test_the_candidates_file_keys_are_stable():
 
 
 def test_plan_json_keys_are_stable():
-    print("\n#358: plan.json's keys and schema are the contract")
+    print("\n#358: the plan section's keys are the contract")
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2414,11 +2428,13 @@ def test_plan_json_keys_are_stable():
                    {"rank": 2, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        check("the plan's top-level keys are exactly these",
-              plan["schema"] == exshared.PLAN_SCHEMA
-              and list(plan) == ["schema", "solvent", "ceiling", "starts",
-                                 "pool", "poses", "aligned", "grids",
-                                 "conformers", "crest"]
+        check("the plan's top-level keys are exactly these, and it names the "
+              "two Candidates' signatures it was planned from",
+              list(plan) == ["candidates", "solvent", "ceiling", "starts",
+                             "pool", "poses", "aligned", "grids",
+                             "conformers", "crest"]
+              and len(plan["candidates"]) == 2
+              and all(isinstance(item, str) for item in plan["candidates"])
               and "scans" not in plan and "nested_bound" not in plan,
               f"{list(plan)}")
         grid_keys = [list(grid) for grid in plan["grids"]]
@@ -2636,7 +2652,6 @@ def test_a_partner_of_unknown_charge_is_a_one_line_refusal():
 def test_a_changed_bond_graph_member_leaves_the_rigid_pool():
     print("\n#331: a conf/ member whose optimisation changes the bond graph is "
           "not a pool member, and the count and line say so")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2647,8 +2662,8 @@ def test_a_changed_bond_graph_member_leaves_the_rigid_pool():
         xtb.write_text(_RIGID_CHANGED_XTB)
         xtb.chmod(0o755)
         code, out, err = one_molecule_plan(root, folder, xtb=xtb)
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         check("the plan exits 0 with 9 kept members",
               code == 0 and "pool: conf · 9 members" in out
               and len(plan.get("poses") or []) == 9,
@@ -2711,7 +2726,6 @@ def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
 def test_a_supplied_pool_is_renumbered_into_the_molecules_order():
     print("\n#397: a search written in another atom order is renumbered into "
           "the molecule's own order, and its record says so")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2729,9 +2743,7 @@ def test_a_supplied_pool_is_renumbered_into_the_molecules_order():
             index += count + 2
         (source / "crest_conformers.xyz").write_text(reversed_text)
         code, out, err = one_molecule_plan(root, folder, "--pool", str(source))
-        record = json.loads(
-            (folder / "pool" / "provenance.json").read_text()) if (
-                folder / "pool" / "provenance.json").is_file() else {}
+        record = pool_record_doc(folder, "pool") or {}
         wanted = [line.split()[0] for line in
                   (folder / "partners" / "A" / "job.xyz").read_text(
                   ).splitlines()[2:]]
@@ -2767,7 +2779,7 @@ def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
               f"{code} {text[-500:]}")
         check("the refused plan copies nothing in",
               not (folder / "pool").exists()
-              and not (folder / "plan.json").exists(),
+              and not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
         empty = _finished_supplied_search(root, folder, conformers=1)
         (empty / "crest_conformers.xyz").write_text("")
@@ -2783,7 +2795,7 @@ def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
               code == 2 and "--crest-ok" in text and "name nothing" in text,
               f"{code} {text[-500:]}")
         check("it writes nothing either",
-              not (folder / "plan.json").exists(),
+              not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
@@ -2815,7 +2827,7 @@ def test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search():
                   and "supplied pool" in text, f"{code} {text[-500:]}")
         check("the refusals write no pool and no plan",
               not (folder / "pool").exists()
-              and not (folder / "plan.json").exists(),
+              and not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
@@ -2841,7 +2853,7 @@ def test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair():
               f"{code} {text[-600:]}")
         check("the refused plan copies nothing and writes no plan",
               not (folder / "pool").exists()
-              and not (folder / "plan.json").exists(),
+              and not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
@@ -2937,7 +2949,7 @@ def test_hit_is_the_answering_candidates_set():
                     "product": one},
                    {"rank": 2, "entry": _explore_entry(False, "c2"),
                     "product": one}], None)
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         record = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                                bench_pair_atoms(1.40))
         marks = exstatus.route_marks(folder, document, record)
@@ -2969,7 +2981,7 @@ def test_a_charged_candidate_is_planned_like_any_other():
                                              "--every-candidate")
         with _route_env(root, folder, root):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         check("the charged Candidate has its own grid, from its own start",
               code == 0 and [grid["answer"] for grid in plan["grids"]] == [1, 2]
               and len({grid["start"] for grid in plan["grids"]}) == 2
@@ -3188,7 +3200,6 @@ def test_crest_runs_gfnff_dynamics_and_gfn2_optimisation():
 def test_a_merged_candidates_set_can_be_the_hit():
     print("\n#379: the IRC is c1's reaction on c2's scan: it is a hit for c1 and "
           "is credited to c2, and a Later step is credited to neither")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3212,7 +3223,7 @@ def test_a_merged_candidates_set_can_be_the_hit():
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         saddles = exrecords.read_saddles(folder)
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         rows = {row["rank"]: row
                 for row in exstatus.read_status(folder, document)["candidates"]}
         saddle = saddles[0] if saddles else {}
@@ -3306,7 +3317,6 @@ def test_a_failed_irc_retries_on_the_next_ts():
 def test_a_mapped_reaction_runs_two_starts():
     print("\n#369: a mapped reaction and a given product store two starts, and "
           "the route plans no more than two starts for it")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3319,7 +3329,7 @@ def test_a_mapped_reaction_runs_two_starts():
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             document, standins, xtb = _given_reaction_route(root, propose)
-            plan = json.loads((root / "plan.json").read_text())
+            plan = plan_doc(root)
             modes = {exshared.scan_folder_name(scan): "last"
                      for scan in plan["grids"]}
             with _route_env(root, root, root / "prepared", modes):
@@ -4076,7 +4086,7 @@ BLACK_BOX_TESTS = [
     'test_a_saturated_molecule_forms_no_bond',
     'test_one_partner_refuses_mapped_and_product',
     'test_the_candidates_file_keys_are_stable',
-    'test_the_chain_refuses_a_schema_1_set_by_name',
+    'test_the_chain_refuses_a_per_candidate_set_file_by_name',
     'test_propose_product_json_keys',
     'test_refresh_crest_all_covers_every_flexible_partner',
     'test_consent_is_recorded_for_the_searches_identity',
@@ -4146,7 +4156,7 @@ TESTS = [
     "test_a_saturated_molecule_forms_no_bond",
     "test_one_partner_refuses_mapped_and_product",
     "test_the_candidates_file_keys_are_stable",
-    "test_the_chain_refuses_a_schema_1_set_by_name",
+    "test_the_chain_refuses_a_per_candidate_set_file_by_name",
     "test_the_changes_json_keys_and_registration",
     "test_the_duplicate_rule_merges_swapped_symmetric_atoms",
     "test_the_shortlist_is_the_closest_forming_distances",

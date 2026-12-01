@@ -24,7 +24,7 @@ from .units import EH_TO_KJ_PER_MOL
 from . import pot_records as exrecords
 from . import pot_shared as shared
 from .pot_shared import (CoreBudget, PotStepError, INTERRUPTED,
-                             PLAN_SCHEMA, USAGE, child_env, comment_energy,
+                             USAGE, child_env, comment_energy,
                              end_matches_reference_energy, scan_xyz,
                              stage_resources)
 from . import pot_aligned as explaligned
@@ -152,7 +152,7 @@ def read_scan_profile(path: Path | str) -> list:
 
 def _scan_barrier_kj(profile_energy: float | None,
                     reference: Reference | None) -> float | None:
-    """A guess frame's barrier against `reference.json`, in kJ/mol, or None
+    """A guess frame's barrier against the step's reference, in kJ/mol, or None
     when the scan has no peak or no reference measures it."""
     if profile_energy is None or reference is None or reference.energy_eh is None:
         return None
@@ -1246,7 +1246,7 @@ class _RouteRun:
             # No reference means no barrier: the guess cannot be judged
             # against a missing zero, so it starts nothing.
             self.notes.append(f"{name}: the guess's barrier is unknown without "
-                              "reference.json; no OptTS")
+                              "a reference; no OptTS")
             return False
         if guesses[0].get("above_ceiling"):
             self.notes.append(f"{name}: the guess's barrier {barrier:.1f} "
@@ -1731,7 +1731,7 @@ class _RouteRun:
 
 
 def run_route(inputs: RouteInputs) -> dict:
-    """Run the route's jobs for a folder that holds `plan.json`: every
+    """Run the route's jobs for a folder that holds the step's plan: every
     planned scan, each guess's two OptTS stages, the gate, the merge and one
     IRC per distinct saddle, with both ends minimised. With `no_irc`, the
     route stops at the merge and records unverified saddles. Returns the
@@ -1892,10 +1892,10 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
 
 
 def _needs_plan(options: PotStepRequest, plan: Plan | None) -> bool:
-    """Whether `pot ts` plans before it searches: the folder holds no plan
-    this chemchi reads, an older plan schema, or a flag that changes the
-    plan was given."""
-    return (plan is None or plan.schema != PLAN_SCHEMA
+    """Whether `pot ts` plans before it searches: the step holds no plan
+    (none yet, or a re-propose of another Candidate set dropped it), or a
+    flag that changes the plan was given."""
+    return (plan is None
             or options.solvent is not None
             or options.starts is not None
             or options.ceiling is not None

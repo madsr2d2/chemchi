@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends ADR 0027.
+Accepted. Amends ADR 0027. Amended by ADR 0080: the pool's record is a section of `step.json`, and a changed pool is told by the identity the reference names.
 
 ## Context
 

@@ -1,7 +1,6 @@
 """Catalysed Candidates (Relay proton shuttle and Spectator H-bonded
 rearrangements) in `build.catalysis`, `build.enumeration`, `core.pot_aligned`,
 and `cli.commands.propose`."""
-import json
 import os
 import sys
 import tempfile
@@ -9,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.fixtures import run_chemchi
+from support.fixtures import candidates_doc, run_chemchi, step_doc
 from support.runner import FAILURES, check, run_script
 
 from chemchi.build import catalysis, enumeration
@@ -168,8 +167,14 @@ def test_spectator_docking_pairs_and_propose_catalyst_cli():
         code_bad, _out_bad, err_bad = run_chemchi(
             ["pot", "propose", str(root / "A"), "--enumerate",
              "--catalyst", "A", "--out", str(root / "bad.json")])
-        auto_doc = json.loads(out_auto.read_text()) if out_auto.is_file() else {}
-        none_doc = json.loads(out_none.read_text()) if out_none.is_file() else {}
+        auto_doc = candidates_doc(out_auto) if out_auto.is_file() else {}
+        none_doc = candidates_doc(out_none) if out_none.is_file() else {}
+        roles = {name: [partner["role"] for partner in step_doc(path)["partners"]]
+                 for name, path in (("auto", out_auto), ("none", out_none))
+                 if path.is_file()}
+        check("the step document names the detected catalyst partner's role",
+              roles == {"auto": ["catalyst", "substrate"],
+                        "none": ["substrate", "substrate"]}, f"{roles}")
         check("propose --enumerate auto-enables catalysis and --catalyst none disables it",
               code_auto == 0 and code_none == 0
               and len(auto_doc.get("candidates") or []) > len(none_doc.get("candidates") or [])

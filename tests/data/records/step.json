@@ -1,0 +1,229 @@
+{
+ "schema": 1,
+ "partners": [
+  {
+   "label": "A",
+   "job": "partners/A",
+   "smiles": "C",
+   "elements": [
+    "C",
+    "H",
+    "H",
+    "H",
+    "H"
+   ],
+   "bonds": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ]
+   ],
+   "role": "substrate"
+  },
+  {
+   "label": "B",
+   "job": "partners/B",
+   "smiles": "C",
+   "elements": [
+    "C",
+    "H",
+    "H",
+    "H",
+    "H"
+   ],
+   "bonds": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ]
+   ],
+   "role": "substrate"
+  }
+ ],
+ "candidates": {
+  "bounds": {
+   "max_form": 2,
+   "max_break": 2,
+   "max_changes": 5
+  },
+  "region": null,
+  "source": {
+   "kind": "enumerated"
+  },
+  "solvent": null,
+  "ceiling": 250.0,
+  "starts": 2,
+  "ranked": [
+   {
+    "rank": 1,
+    "changes": [
+     {
+      "atoms": [
+       [
+        "A",
+        0
+       ],
+       [
+        "B",
+        0
+       ]
+      ],
+      "classes": [
+       0,
+       0
+      ],
+      "kind": "formed"
+     },
+     {
+      "atoms": [
+       [
+        "A",
+        1
+       ],
+       [
+        "A",
+        2
+       ]
+      ],
+      "classes": [
+       0,
+       0
+      ],
+      "kind": "formed"
+     }
+    ],
+    "products": [
+     {
+      "smiles": "CC",
+      "charge": 0,
+      "unpaired": 0
+     }
+    ]
+   }
+  ]
+ },
+ "consent": {
+  "supplied": [],
+  "defaults": [],
+  "unknown": [
+   "bounds",
+   "region",
+   "starts",
+   "solvent",
+   "ceiling"
+  ],
+  "crest_ok": []
+ },
+ "pools": {
+  "pool": {
+   "source": "/tmp/chemchi-run-pofr7z5_/tmp/tmp_js6jb9t/old/2_crest_rc",
+   "given": "/tmp/chemchi-run-pofr7z5_/tmp/tmp_js6jb9t/old/2_crest_rc",
+   "conformers": 4,
+   "lowest_eh": -12.51,
+   "sha256": "e698c61c7a67dff865ed1f931c2ffcf0735bd13e88ee251c9712f6b3e866c6d1",
+   "renumbered": false,
+   "identity": "read",
+   "identity_reason": null,
+   "runtype": "nci-mtd",
+   "levels": [
+    {
+     "method": "gfn2",
+     "charge": 0,
+     "multiplicity": 1,
+     "solvent": null
+    },
+    {
+     "method": "gfnff",
+     "charge": 0,
+     "multiplicity": 1,
+     "solvent": null
+    }
+   ],
+   "quick": "--quick",
+   "constraints": "job.xcontrol",
+   "crest_version": "3.0.2",
+   "note": "supplied; not the plan's own search",
+   "charge": 0,
+   "mult": 1
+  }
+ },
+ "plan": {
+  "candidates": [
+   "[{\"atoms\":[[\"A\",0],[\"B\",0]],\"classes\":[0,0],\"kind\":\"formed\"},{\"atoms\":[[\"A\",1],[\"A\",2]],\"classes\":[0,0],\"kind\":\"formed\"}]"
+  ],
+  "solvent": null,
+  "ceiling": 250.0,
+  "starts": 2,
+  "pool": {
+   "source": "dock"
+  },
+  "poses": [
+   {
+    "point": 1,
+    "label": "A1 \u00b7 B1, structure 1",
+    "a": 1,
+    "b": 1,
+    "structure": 1,
+    "energy_eh": -41.0
+   },
+   {
+    "point": 2,
+    "label": "A1 \u00b7 B1, structure 2",
+    "a": 1,
+    "b": 1,
+    "structure": 2,
+    "energy_eh": -40.99
+   }
+  ],
+  "aligned": [],
+  "grids": [],
+  "conformers": 10,
+  "crest": {}
+ },
+ "reference": {
+  "level": "GFN2-xTB",
+  "solvent": null,
+  "partners": [
+   {
+    "label": "A",
+    "job": "partners/A",
+    "source": "xtb",
+    "identity": "0000000000000000000000000000000000000000000000000000000000000000",
+    "energy_eh": -20.0
+   },
+   {
+    "label": "B",
+    "job": "partners/B",
+    "source": "xtb",
+    "identity": "0000000000000000000000000000000000000000000000000000000000000000",
+    "energy_eh": -20.0
+   }
+  ],
+  "energy_eh": -40.0
+ },
+ "parent": null
+}

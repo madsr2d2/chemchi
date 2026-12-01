@@ -608,7 +608,6 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
                                                                                             'consent',
                                                                                             'partners',
                                                                                             'region',
-                                                                                            'schema',
                                                                                             'solvent',
                                                                                             'source',
                                                                                             'starts'),),

@@ -2,7 +2,6 @@
 preparation edges, read-only member contract, and layer mismatch checks.
 """
 import hashlib
-import json
 import os
 import sys
 import tempfile
@@ -11,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.fixtures import _route_saddle, run_chemchi, run_json
+from support.fixtures import step_doc, write_candidates_doc, write_plan_doc, write_reference_doc, write_step_doc
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 
@@ -85,18 +85,18 @@ def _camp_explore_folder(folder, partners_spec, *, solvent="water",
         "starts": 1,
         "candidates": [{"rank": 1, "changes": [], "products": []}],
     }
-    (folder / "candidates.json").write_text(json.dumps(cand_doc, indent=1) + "\n")
+    write_candidates_doc(folder, cand_doc)
     plan_doc = {
         "schema": 8, "solvent": solvent, "ceiling": 150.0, "starts": 1,
         "pool": {}, "poses": [], "aligned": [], "grids": [],
         "conformers": 1, "crest": {},
     }
-    (folder / "plan.json").write_text(json.dumps(plan_doc, indent=1) + "\n")
+    write_plan_doc(folder, plan_doc)
     ref_doc = {
         "schema": 1, "level": "GFN2-xTB", "solvent": solvent,
         "partners": ref_partners, "energy_eh": ref_energy,
     }
-    (folder / "reference.json").write_text(json.dumps(ref_doc, indent=1) + "\n")
+    write_reference_doc(folder, ref_doc)
     return folder
 
 
@@ -387,15 +387,16 @@ def test_a_copied_pot_registers_only_its_own_steps():
         _camp_explore_folder(old / "step3", [("A", eth, 0, 1, None)])
         _camp_write_xyz(old / "step3" / "crest" / "A" / "crest_conformers.xyz", eth)
         step4 = _camp_explore_folder(old / "step4", [("A", eth, 0, 1, None)])
-        record = step4 / "pool" / "A" / "provenance.json"
-        record.parent.mkdir(parents=True)
+        (step4 / "pool" / "A").mkdir(parents=True)
         searched = (old / "step3" / "crest" / "A").resolve()
         # A record as `pot ts --pool` writes it now, relative to itself, and
         # one written before, holding the absolute path of the search.
         for name, source in (("relative", "../../../step3/crest/A"),
                              ("absolute", str(searched))):
-            record.write_text(json.dumps(
-                {"schema": 1, "source": source, "given": "../step3/crest/A"}))
+            document = step_doc(step4)
+            document["pools"] = {"pool/A": {"source": source,
+                                            "given": "../step3/crest/A"}}
+            write_step_doc(step4, document)
             copy = root / name
             shutil.copytree(old, copy)
             run_json(["--root", str(copy), "pot", "init", str(copy)])

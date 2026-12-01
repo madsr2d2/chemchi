@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.runner import FAILURES, check, run_script
 from support.fixtures import (
+    set_doc,
     DONE,
     WATER_XYZ,
     _fake_orca,
@@ -44,7 +45,6 @@ def _spelled(text, name):
 
 def test_describe_and_propose_read_a_legacy_new_header():
     print("\ndescribe and propose: `# orcamon new: smiles …` names the same SMILES as `# chemchi new: …`")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -77,7 +77,7 @@ def test_describe_and_propose_read_a_legacy_new_header():
             code, out, err = run_chemchi([*_legacy_argv(root), "pot", "propose", "partners/A",
                                           "partners/B", "--mapped", REACTION,
                                           "--out", str(root / "set.json")])
-            document = (json.loads((root / "set.json").read_text())
+            document = (set_doc(root / "set.json")
                         if (root / "set.json").is_file() else {})
             sets[name] = (failed, code, err,
                           [item["smiles"] for item in document.get("partners", [])])

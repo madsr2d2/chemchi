@@ -1,5 +1,13 @@
-"""The exploration's record files: one dataclass, one reader and one writer
-for each document under a Reaction folder, and the queries over them.
+"""The exploration's records: the step document `step.json`, one dataclass
+for each of its sections with its reader and writer, the grid records under
+`scans/`, and the queries over them.
+
+A step holds one document. Its sections are `partners`, `candidates`,
+`consent`, `pools`, `plan`, `reference` and `parent`, versioned together by
+the document's `schema`. A derived section names the identity of what it was
+built from: the plan names its Candidates' set signatures, so a re-propose
+that changes them drops it, and the reference names each pool's identity, so
+a pool that changed is measured again.
 
 A record's fields are its JSON keys, in the order the writer emits them. Its
 nested rows stay the lists and mappings the planner and the build tier build:
@@ -22,8 +30,10 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
-from .pot_document import MISSING, Document, to_json
-from .pot_shared import scan_folder_name, FRESH_FOLDER, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .pot_document import MISSING, Document, Missing, to_json
+from .pot_shared import (FRESH_FOLDER, REFERENCE_LEVEL, ROUTE_ENERGY,
+                         ROUTE_FREQUENCY, STEP_FILE, STEP_SCHEMA,
+                         StatusRecordError, scan_folder_name, set_signature)
 
 
 @overload
@@ -42,7 +52,7 @@ def as_plan(plan: Plan | dict | None) -> Plan | None:
     """The plan record, whether the caller holds the record or a mapping."""
     if isinstance(plan, Plan) or not isinstance(plan, dict):
         return plan
-    return _plan_from({**{"schema": PLAN_SCHEMA}, **plan})
+    return _plan_from(plan)
 
 
 def _write(path, record) -> bool:
@@ -65,7 +75,122 @@ def _write(path, record) -> bool:
 
 
 # --------------------------------------------------------------------------
-# The set: c<rank>/set.json, and the EC's resolved copy
+# The step document: step.json
+# --------------------------------------------------------------------------
+SECTIONS = ("schema", "partners", "candidates", "consent", "pools", "plan",
+            "reference", "parent")
+
+# The roles a partner takes in a step.
+SUBSTRATE = "substrate"
+
+CATALYST = "catalyst"
+
+# The files a step kept before its one document. A folder holding one is an
+# older step, and each is refused by name.
+OLDER_RECORDS = ("candidates.json", "plan.json", "reference.json")
+
+
+class StepFileError(candidates.CandidatesFileError):
+    """A step document that cannot be read or written: absent, not JSON, of
+    another schema, or a folder that cannot be written."""
+
+
+def step_path(tree: Path | str) -> Path:
+    return Path(tree) / STEP_FILE
+
+
+def document_path(path: Path | str) -> Path:
+    """The step document a path names: a folder's `step.json`, or a JSON
+    file named directly, such as the file `pot propose --out` writes."""
+    path = Path(path)
+    return path if path.suffix == ".json" and not path.is_dir() else step_path(path)
+
+
+def older_step_record(tree: Path | str) -> str | None:
+    """The refusal of a folder holding a record an older step kept in place
+    of its step document, or None."""
+    for name in OLDER_RECORDS:
+        if (Path(tree) / name).is_file():
+            return f"{Path(tree) / name} is an older step record: {FRESH_FOLDER}"
+    return None
+
+
+def _no_step(tree: Path) -> str:
+    """Why a folder with no step document cannot be read: a record an older
+    step kept, or no Candidates written yet."""
+    return older_step_record(tree) or (
+        f"{tree} holds no {STEP_FILE}: write the step's Candidates with "
+        "`chemchi pot propose`")
+
+
+def _load_step(tree: Path | str) -> dict | None:
+    """The step document's sections, or None when there is none. `tree` is a
+    step folder or a step document's path. A document that cannot be read, is
+    not a JSON mapping or is of another schema raises `StepFileError` naming
+    it."""
+    path = document_path(tree)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise StepFileError(f"{path}: the step document cannot be read "
+                            f"({getattr(exc, 'strerror', None) or exc}): "
+                            f"{FRESH_FOLDER}") from None
+    try:
+        document = json.loads(text)
+    except ValueError as exc:
+        raise StepFileError(f"{path}: the step document is not JSON "
+                            f"({exc}): {FRESH_FOLDER}") from None
+    if not isinstance(document, dict):
+        raise StepFileError(f"{path}: the step document is not a JSON "
+                            f"document: {FRESH_FOLDER}")
+    schema = document.get("schema")
+    if schema != STEP_SCHEMA:
+        raise StepFileError(f"{path} is schema {schema!r}, not {STEP_SCHEMA}: "
+                            f"{FRESH_FOLDER}")
+    return document
+
+
+def _section(tree: Path | str, name: str, strict: bool):
+    """One section of the folder's step document, or None when the folder
+    holds no readable document. With `strict`, a document that exists but
+    cannot be read raises `StatusRecordError` naming it."""
+    try:
+        document = _load_step(tree)
+    except StepFileError as exc:
+        if strict:
+            raise StatusRecordError(str(exc)) from None
+        return None
+    return None if document is None else document.get(name)
+
+
+def update_step(tree: Path | str, **sections: object) -> bool:
+    """Replace the named sections of the folder's step document and keep the
+    others, as one write a temporary file is replaced over. Returns whether a
+    document was there. A document this chemchi cannot read is refused before
+    anything is written; one writer at a time holds a step (the folder's
+    route record), as for every other record. `tree` is a step folder or a
+    step document's path."""
+    path = document_path(tree)
+    unknown = sorted(set(sections) - set(SECTIONS[1:]))
+    if unknown:
+        raise ValueError(f"the step document has no section {unknown[0]}")
+    held = _load_step(tree)
+    document = {"schema": STEP_SCHEMA, "partners": [], "candidates": None,
+                "consent": consent.block(), "pools": {}, "plan": None,
+                "reference": None, "parent": None, **(held or {}),
+                **{name: to_json(value) for name, value in sections.items()}}
+    try:
+        _write(path, {name: document[name] for name in SECTIONS})
+    except OSError as exc:
+        raise StepFileError(f"{path}: the step document cannot be "
+                            f"written ({exc})") from None
+    return held is not None
+
+
+# --------------------------------------------------------------------------
+# A set file: an encounter complex's resolved copy, and a step's Candidate
 # --------------------------------------------------------------------------
 def read_set(path: Path | str) -> bondset.BondSet:
     """The set document `path` holds. A schema this chemchi does not know is
@@ -91,6 +216,44 @@ def read_set(path: Path | str) -> bondset.BondSet:
                    resolved=document.get("resolved"))
 
 
+def read_named_set(path: Path | str, rank: int | None) -> bondset.BondSet:
+    """The set `path` names: Candidate `rank` of a step document (a step
+    folder or a step document's path), which may leave `rank` out when it
+    holds one Candidate, or a set file such as an encounter complex's
+    resolved copy."""
+    path = Path(path)
+    if path.is_dir() or is_step_document(path):
+        try:
+            document = read_candidates(path)
+        except candidates.CandidatesFileError as exc:
+            raise bondset.SetFileError(str(exc)) from None
+        if rank is None:
+            if len(document.candidates) != 1:
+                raise bondset.SetFileError(
+                    f"{path} holds {len(document.candidates)} Candidates: "
+                    "name one with --candidate N")
+            return candidate_set(document, document.candidates[0])
+        try:
+            return candidate_set(document, candidates.candidate(document, rank))
+        except candidates.CandidatesFileError as exc:
+            raise bondset.SetFileError(f"--candidate: {exc}") from None
+    if rank is not None:
+        raise bondset.SetFileError(f"--candidate names a step's Candidate: "
+                                   f"{path} is a set file")
+    return read_set(path)
+
+
+def is_step_document(path: Path) -> bool:
+    """Whether a file holds a step document rather than a set file: it
+    names a step schema and a `candidates` section."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return path.name == STEP_FILE
+    return isinstance(document, dict) and "changes" not in document \
+        and ("candidates" in document or path.name == STEP_FILE)
+
+
 def write_set(path: Path | str, document: bondset.BondSet | dict) -> bool:
     """Write `document` as `path`, returning whether it replaced a file that
     was there. A set is written whole and never merged."""
@@ -108,46 +271,34 @@ def write_set(path: Path | str, document: bondset.BondSet | dict) -> bool:
 
 
 # --------------------------------------------------------------------------
-# The Candidates document: candidates.json
+# The partners, the Candidates and the consent
 # --------------------------------------------------------------------------
-def read_candidates(path: Path | str) -> candidates.Candidates:
-    """The Candidates document `path` holds. A schema this chemchi does not
-    know is refused, naming it, before any of the document is used."""
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise candidates.CandidatesFileError(
-            f"{path}: the Candidates cannot be read ({exc})") from None
-    try:
-        document = json.loads(text)
-    except ValueError as exc:
-        raise candidates.CandidatesFileError(
-            f"{path}: the Candidates are not JSON ({exc})") from None
-    if not isinstance(document, dict):
-        raise candidates.CandidatesFileError(
-            f"{path}: the Candidates are not a JSON document")
-    schema = document.get("schema")
-    if schema != candidates.SCHEMA:
-        raise candidates.CandidatesFileError(
-            f"{path} is schema {schema!r}, not {candidates.SCHEMA}: "
-            f"{FRESH_FOLDER}")
-    missing = [key for key in ("partners", "bounds", "candidates")
-               if key not in document]
-    if missing:
-        raise candidates.CandidatesFileError(
-            f"{path}: the Candidates lack " + ", ".join(missing))
-    if "consent" in document and not consent_shape_ok(document["consent"]):
-        raise candidates.CandidatesFileError(
-            f"{path}: the Candidates' consent block is not a partition of "
-            "the exploration inputs")
-    return candidates.Candidates(schema=schema, partners=document["partners"],
-                      bounds=document["bounds"], region=document.get("region"),
-                      source=document.get("source") or {"kind": "enumerated"},
-                      solvent=document.get("solvent"),
-                      ceiling=document.get("ceiling"),
-                      starts=document.get("starts"),
-                      candidates=document["candidates"],
-                      consent=document.get("consent", MISSING))
+def read_candidates(tree: Path | str) -> candidates.Candidates:
+    """The step's partners, Candidates and consent as one record, from a
+    step folder or a step document's path. A step with no document, or one
+    this chemchi cannot read, is refused naming it before any of it is
+    used."""
+    path = document_path(tree)
+    document = _load_step(path)
+    if document is None:
+        raise StepFileError(_no_step(path.parent) if path.name == STEP_FILE
+                            else f"{path}: no step document")
+    section = document.get("candidates")
+    if not isinstance(section, dict) or not isinstance(
+            section.get("ranked"), list):
+        raise StepFileError(f"{path}: the step holds no Candidates")
+    if not consent_shape_ok(document.get("consent")):
+        raise StepFileError(f"{path}: the step's consent block is "
+                            "not a partition of the exploration inputs")
+    return candidates.Candidates(
+        partners=[{key: value for key, value in partner.items()
+                   if key != "role"}
+                  for partner in document.get("partners") or []],
+        bounds=section.get("bounds") or {}, region=section.get("region"),
+        source=section.get("source") or {"kind": "enumerated"},
+        solvent=section.get("solvent"), ceiling=section.get("ceiling"),
+        starts=section.get("starts"), candidates=section["ranked"],
+        consent=document["consent"])
 
 
 def consent_shape_ok(block: object) -> bool:
@@ -165,24 +316,65 @@ def consent_shape_ok(block: object) -> bool:
                                if name in block[kind]] for kind in kinds)
 
 
-def write_candidates(path: Path | str, document: candidates.Candidates | dict) -> bool:
-    """Write `document` as `path`, returning whether it replaced a file that
-    was there. The document is written whole and never merged."""
-    if isinstance(document, dict):
-        document = candidates.read_candidates_value(document)
-    try:
-        return _write(path, document)
-    except OSError as exc:
-        raise candidates.CandidatesFileError(
-            f"{path}: the Candidates cannot be written ({exc})") from None
+def candidate_signatures(document: candidates.Candidates | dict) -> list:
+    """Each Candidate's set signature, in rank order: the identity the plan
+    records of the Candidates it was made from."""
+    return [set_signature(item.get("changes"))
+            for item in candidates.as_candidates(document).candidates]
+
+
+def _roles(partners: list, catalyst: str | None) -> list:
+    """The partners as the step document holds them: each with its role."""
+    return [{**partner, "role": CATALYST if partner.get("label") == catalyst
+             else SUBSTRATE} for partner in partners]
+
+
+def _held_roles(held: dict) -> str | None:
+    """The catalyst partner a step document already names, or None."""
+    for partner in held.get("partners") or []:
+        if isinstance(partner, dict) and partner.get("role") == CATALYST:
+            return partner.get("label")
+    return None
+
+
+def write_candidates(tree: Path | str, document: candidates.Candidates | dict,
+                     *, catalyst: str | None | Missing = MISSING,
+                     parent: dict | None | Missing = MISSING) -> bool:
+    """Write the step's partners, Candidates and consent, returning whether a
+    step document was there. A Candidate set other than the one the plan was
+    made from drops the plan, so the next `pot ts` replans from this set; the
+    same set keeps it byte for byte. `catalyst` names the partner the
+    Candidates treat as a catalyst, and `parent` the step this one starts
+    from; each left out keeps what the document holds."""
+    document = candidates.as_candidates(document)
+    held = _load_step(tree) or {}
+    plan = held.get("plan")
+    if isinstance(plan, dict) and plan.get("candidates") != \
+            candidate_signatures(document):
+        plan = None
+    role = _held_roles(held) if isinstance(catalyst, Missing) else catalyst
+    sections = {
+        "partners": _roles(document.partners, role),
+        "candidates": {"bounds": document.bounds, "region": document.region,
+                       "source": document.source,
+                       "solvent": document.solvent,
+                       "ceiling": document.ceiling,
+                       "starts": document.starts,
+                       "ranked": document.candidates},
+        "consent": consent.current(document),
+        "plan": plan,
+    }
+    if not isinstance(parent, Missing):
+        sections["parent"] = parent
+    return update_step(tree, **sections)
 
 
 # --------------------------------------------------------------------------
-# The plan: plan.json
+# The plan
 # --------------------------------------------------------------------------
 @dataclass
 class Plan(Document):
-    schema: int
+    candidates: list
     solvent: str | None
     ceiling: float | None
     starts: int | None
@@ -194,12 +386,9 @@ class Plan(Document):
     crest: dict
 
 
-def plan_path(tree: Path | str):
-    return Path(tree) / "plan.json"
-
-
 def _plan_from(document: dict) -> Plan:
-    return Plan(schema=document["schema"], solvent=document.get("solvent"),
+    return Plan(candidates=document.get("candidates") or [],
+                solvent=document.get("solvent"),
                 ceiling=document.get("ceiling"), starts=document.get("starts"),
                 pool=document.get("pool") or {}, poses=document.get("poses") or [],
                 aligned=document.get("aligned") or [],
@@ -209,14 +398,20 @@ def _plan_from(document: dict) -> Plan:
 
 
 def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
-    """The folder's `plan.json`, or None when it holds none or it does not
-    read as this schema. `pot status` reads it strictly."""
-    document = _read_record(tree, plan_path(tree), strict)
+    """The step's plan, or None when it holds none: before a first plan, or
+    after a re-propose dropped it. `pot status` reads it strictly."""
+    document = _section(tree, "plan", strict)
     if not isinstance(document, dict):
         return None
-    if document.get("schema") != PLAN_SCHEMA:
-        return None
     return _plan_from(document)
+
+
+def write_plan(tree: Path | str, plan: Plan | dict) -> None:
+    """Write the step's plan section. It names the Candidates' signatures it
+    was made from."""
+    if isinstance(plan, dict):
+        plan = _plan_from(plan)
+    update_step(tree, plan=plan)
 
 
 def _record_problem(path: Path, name: str, current: int) -> str | None:
@@ -239,13 +434,18 @@ def _record_problem(path: Path, name: str, current: int) -> str | None:
     return None
 
 
-# The entries only an older layout wrote: a scan's TS-active stage, and the
-# nested-scan folders with the record that listed them. Each is a glob under the
-# folder and what its refusal calls it.
+# The entries only an older layout wrote: a scan's TS-active stage, the
+# nested-scan folders with the record that listed them, and the records a
+# step kept before its one document. Each is a glob under the folder and
+# what its refusal calls it.
 _OLDER_ENTRIES = (("scans/*/ts-active*", "an older TS-active stage"),
                   ("scans/*/attempt-*/ts-active*", "an older TS-active stage"),
                   ("scans/*-nested-*", "an older nested folder"),
-                  ("nested.json", "the older nested attempts"))
+                  ("nested.json", "the older nested attempts"),
+                  *((name, "an older step record") for name in OLDER_RECORDS),
+                  ("c*/set.json", "an older step record"),
+                  ("pool/provenance.json", "an older step record"),
+                  ("pool/*/provenance.json", "an older step record"))
 
 
 def _older_entry(tree: Path) -> str | None:
@@ -259,15 +459,15 @@ def _older_entry(tree: Path) -> str | None:
 
 def unsupported_tree(tree: Path | str) -> str | None:
     """What makes a Reaction folder unreadable by this version, or None: an
-    entry only an older layout wrote, or a pool or plan record of another
-    schema, or one that exists and is malformed or unreadable. An absent
-    record is normal. The text names the entry or the record and its schema;
-    the caller adds `FRESH_FOLDER` to it."""
+    entry only an older layout wrote, or a step document or pool record of
+    another schema, or one that exists and is malformed or unreadable. An
+    absent pool record is normal. The text names the entry or the record and
+    its schema; the caller adds `FRESH_FOLDER` to it."""
     tree = Path(tree)
     problem = _older_entry(tree)
     if problem is not None:
         return problem
-    for path, current in ((plan_path(tree), PLAN_SCHEMA),
+    for path, current in ((step_path(tree), STEP_SCHEMA),
                           (tree / "dock" / POOL_FILE, POOL_SCHEMA)):
         problem = _record_problem(path, str(path.relative_to(tree)), current)
         if problem is not None:
@@ -275,67 +475,65 @@ def unsupported_tree(tree: Path | str) -> str | None:
     return None
 
 
-def write_plan(tree: Path | str, plan: Plan | dict) -> None:
-    if isinstance(plan, dict):
-        plan = _plan_from(plan)
-    plan_path(tree).write_text(json.dumps(to_json(plan), indent=1) + "\n")
-
-
 # --------------------------------------------------------------------------
-# The reference: reference.json
+# The reference
 # --------------------------------------------------------------------------
 @dataclass
 class Reference(Document):
-    schema: int
     level: str | None
     solvent: str | None
     partners: list
     energy_eh: float | None
 
 
-def reference_path(tree: Path | str):
-    return Path(tree) / "reference.json"
-
-
 def read_reference(tree: Path | str, *, strict: bool = False) -> Reference | None:
-    """The folder's `reference.json`, or None when it holds none or cannot
-    be read. `pot status` and a re-render only read it; `pot status`
-    reads it strictly."""
-    data = _read_record(tree, reference_path(tree), strict)
-    if not isinstance(data, dict) or data.get("schema") != REFERENCE_SCHEMA \
+    """The step's reference, or None when it holds none. `pot status` reads
+    it strictly."""
+    data = _section(tree, "reference", strict)
+    if not isinstance(data, dict) \
             or not isinstance(data.get("energy_eh"), (int, float)) \
             or not isinstance(data.get("partners"), list):
         return None
-    return Reference(schema=REFERENCE_SCHEMA, level=data.get("level"),
-                    solvent=data.get("solvent"),
-                    partners=data["partners"], energy_eh=data["energy_eh"])
+    return Reference(level=data.get("level"), solvent=data.get("solvent"),
+                     partners=data["partners"], energy_eh=data["energy_eh"])
 
 
 def reference_record(document: candidates.Candidates | dict,
                      partners: list) -> Reference:
-    """`reference.json`'s record: each partner's source and energy, the level
-    and solvent, and the sum the TS heights are measured from."""
+    """The reference section: each partner's source, the identity of the
+    pool its energy was read from and that energy, the level and solvent, and
+    the sum the TS heights are measured from."""
     document = candidates.as_candidates(document)
     return Reference(
-        schema=REFERENCE_SCHEMA, level=REFERENCE_LEVEL,
+        level=REFERENCE_LEVEL,
         solvent=document.solvent if document is not None else None,
         partners=partners,
         energy_eh=sum(float(partner["energy_eh"]) for partner in partners))
 
 
+def reference_is_current(reference: Reference | None,
+                         identities: dict) -> bool:
+    """Whether `reference` was measured from the pools as they stand now:
+    each partner it names carries the identity `identities` gives that
+    partner's pool, and it names every partner there."""
+    if reference is None:
+        return False
+    held = {entry.get("label"): entry.get("identity")
+            for entry in reference.partners if isinstance(entry, dict)}
+    return held == identities
+
+
 def write_reference(tree: Path | str, reference: Reference) -> Reference:
-    """Write `reference.json`. It is written once, and a later call reads
-    it."""
-    reference_path(tree).write_text(json.dumps(to_json(reference), indent=1) + "\n")
+    """Write the step's reference section, and return it."""
+    update_step(tree, reference=reference)
     return reference
 
 
 # --------------------------------------------------------------------------
-# A supplied pool: pool/provenance.json, and the docking's pool.json
+# A supplied pool's record: the step's `pools` section
 # --------------------------------------------------------------------------
 @dataclass
 class Provenance(Document):
-    schema: int
     source: str
     given: str
     conformers: int
@@ -351,46 +549,63 @@ class Provenance(Document):
     crest_version: str | None
     note: str
     # The molecule's own charge and multiplicity, from the partner's draft:
-    # a pool has no job input for the docking to read them from. A record
-    # written before they were recorded keeps them out.
-    charge: object = MISSING
-    mult: object = MISSING
+    # a pool has no job input for the docking to read them from.
+    charge: int | None = None
+    mult: int | None = None
+
+
+def _pool_key(directory: Path | str) -> tuple[Path, str] | None:
+    """The step a pool folder belongs to and the key its record has there:
+    the folder's path relative to the step, `pool` or `pool/A`. None for a
+    folder no step holds."""
+    directory = Path(directory)
+    for tree in (directory.parent, directory.parent.parent):
+        if step_path(tree).is_file():
+            return tree, directory.relative_to(tree).as_posix()
+    return None
 
 
 def read_provenance(directory: Path) -> Provenance | None:
     """A supplied pool's record: the finished search it was copied from, the
     identity that search carried and the note it is not the plan's own search.
-    None when the folder holds no readable record. A field the file does not
-    carry stays absent when the record is written again."""
-    try:
-        record = json.loads((Path(directory) / "provenance.json").read_text())
-    except (OSError, ValueError):
+    None when the folder's step holds no readable record of it."""
+    found = _pool_key(directory)
+    if found is None:
         return None
+    pools = _section(found[0], "pools", False)
+    record = pools.get(found[1]) if isinstance(pools, dict) else None
     if not isinstance(record, dict):
         return None
     try:
-        return Provenance(**{item.name: record.get(item.name, MISSING)
-                             for item in fields(Provenance)})
+        values: dict = {item.name: record.get(item.name)
+                        for item in fields(Provenance)}
+        return Provenance(**values)
     except TypeError:
         return None
 
 
 def write_provenance(directory: Path, record: Provenance) -> None:
-    (Path(directory) / "provenance.json").write_text(
-        json.dumps(to_json(record), indent=1) + "\n")
+    """Record a supplied pool in its step's `pools` section."""
+    found = _pool_key(directory)
+    if found is None:
+        raise StepFileError(f"{directory}: no step document holds this pool")
+    tree, key = found
+    pools = _section(tree, "pools", False)
+    update_step(tree, pools={**(pools if isinstance(pools, dict) else {}),
+                             key: record})
 
 
 def stored_source(directory: Path, source: Path) -> str:
     """The search a supplied pool came from, as its record stores it: relative
-    to the record's own folder, so a pot copied or moved with the search
-    inside it still names that search."""
+    to the pool's own folder, so a pot copied or moved with the search inside
+    it still names that search."""
     return Path(os.path.relpath(Path(source).resolve(),
                                 Path(directory).resolve())).as_posix()
 
 
 def provenance_source(directory: Path, record: Provenance) -> Path:
     """The search a supplied pool's record names: a relative `source` read
-    from the record's own folder, an absolute one as it stands."""
+    from the pool's own folder, an absolute one as it stands."""
     source = Path(str(record.source))
     if source.is_absolute():
         return source
@@ -433,7 +648,7 @@ def _read_record(tree, path, strict: bool):
 
 
 def pose_entries(poses: list) -> list:
-    """The pool's poses as `plan.json` names them: the point, the label, the
+    """The pool's poses as the step's plan names them: the point, the label, the
     structure and the energy, and for a docking pose the upstream conformers
     `a` and `b` that name it; another pool's pose names its side and guest."""
     return [_pose_entry(pose) for pose in poses]
@@ -577,6 +792,24 @@ def read_saddles(tree: Path | str, *, strict: bool = False) -> list:
     return found
 
 
+def remeasure_saddles(tree: Path | str, held: Reference | None,
+                      reference: Reference) -> None:
+    """Measure every saddle the step holds from `reference`, when it replaced
+    a reference `held` of another energy: a pool that changed is a different
+    zero, and each height moves with it."""
+    if held is None or held.energy_eh == reference.energy_eh \
+            or reference.energy_eh is None:
+        return
+    for path in sorted(Path(tree).glob("scans/*/saddle.json")):
+        document = _read_record(tree, path, False)
+        if not isinstance(document, dict) or not isinstance(
+                document.get("energy_eh"), (int, float)):
+            continue
+        document["height_kj"] = ((document["energy_eh"] - reference.energy_eh)
+                                 * EH_TO_KJ_PER_MOL)
+        _write(path, document)
+
+
 def as_saddle(record: Saddle | dict | None) -> Saddle | None:
     """A saddle record, whether the caller holds the record or a mapping."""
     if isinstance(record, Saddle) or not isinstance(record, dict):
@@ -708,12 +941,10 @@ def _saddle_facts(record):
 
 
 def route_grid_entries(tree: Path | str) -> list:
-    """`plan.json`'s grids with the folder each one runs in."""
-    plan = read_plan(tree) or Plan(schema=PLAN_SCHEMA, solvent=None,
-                                   ceiling=None, starts=0, pool={}, poses=[],
-                                   aligned=[], grids=[], conformers=0,
-                                   crest={})
-    return [{**grid, "folder": grid["name"]} for grid in plan.grids]
+    """The plan's grids with the folder each one runs in."""
+    plan = read_plan(tree)
+    return [{**grid, "folder": grid["name"]}
+            for grid in (plan.grids if plan is not None else [])]
 
 
 # --------------------------------------------------------------------------
@@ -728,13 +959,6 @@ def one_consent(document: candidates.Candidates | dict) -> bool:
     """Whether a given mapped reaction made this document. Its one Candidate
     has no Energy ceiling and no top-K: the reaction itself is the consent."""
     return candidates.is_mapped(candidates.as_candidates(document))
-
-
-def refuse_unknown_sets(tree: Path | str) -> None:
-    """Refuse a `c<rank>/set.json` this chemchi does not read, naming its
-    schema, before a tier reads a folder written by another schema."""
-    for path in sorted(Path(tree).glob("c*/set.json")):
-        read_set(path)
 
 
 @dataclass(frozen=True)
@@ -783,32 +1007,6 @@ def candidate_set(document: candidates.Candidates | dict,
     return bondset.BondSet(schema=bondset.SCHEMA, partners=document.partners,
                            changes=candidate["changes"],
                            source=candidates.source(document), resolved=None)
-
-
-def write_candidate_set(tree: Path | str, document: candidates.Candidates | dict,
-                        candidate: dict) -> bondset.BondSet:
-    """Candidate N's set, written once to `c<N>/set.json` and returned.
-
-    A wider region renumbers the Candidates, so a rank's file may hold
-    another Candidate's set: a file that is not this set as the Candidates
-    file now gives it is written again, so the file and the plan agree. A set that cannot be written raises `SetFileError`, so a
-    caller never takes a set an earlier numbering left as this Candidate's."""
-    found = candidate_set(document, candidate)
-    path = Path(tree) / f"c{candidate['rank']}" / "set.json"
-    if path.is_file():
-        try:
-            held = read_set(path)
-        except (OSError, bondset.SetFileError):
-            held = None
-        if held is not None and held.as_dict() == found.as_dict():
-            return found
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise bondset.SetFileError(f"{path}: the set cannot be written "
-                                   f"({exc})") from None
-    write_set(path, found)
-    return found
 
 
 def partner_jobs(document: candidates.Candidates | dict) -> dict:

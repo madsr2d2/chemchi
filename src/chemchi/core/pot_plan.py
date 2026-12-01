@@ -1,6 +1,6 @@
 """The exploration's planning tier: the binaries it runs, the conformer
 searches it derives, resumes and verifies, the start pool it builds, the
-reference it makes and the grids it plans into `plan.json`.
+reference it makes and the grids it plans into the step's plan.
 
 It starts no ORCA job; a one-molecule plan's pool is its conformers, and a
 two-partner plan builds each Candidate's Aligned ECs from the partners'
@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bondset, chain, crestsearch, cresttoml
+from . import chain, crestsearch, cresttoml
 from . import pot_records as exrecords
 from . import pot_runtime as exruntime
 from . import pot_shared as exshared
@@ -152,16 +152,10 @@ def plan_tail_lines(no_grid: list[str], notes: list[str]) -> list[str]:
 
 def _candidate_sets(folder: Path, document: Candidates, kept: list,
                     notes: list) -> dict:
-    """Each kept Candidate's set by rank, written to its `c<rank>/set.json`;
-    a set that cannot be written is noted and its Candidate left out."""
-    sets = {}
-    for candidate in kept:
-        try:
-            sets[candidate["rank"]] = exrecords.write_candidate_set(
-                folder, document, candidate)
-        except bondset.SetFileError as exc:
-            notes.append(f"c{candidate['rank']}: {exc}")
-    return sets
+    """Each kept Candidate's set by rank: the step's partners with the
+    Candidate's changes."""
+    return {candidate["rank"]: exrecords.candidate_set(document, candidate)
+            for candidate in kept}
 
 
 def _plan_crew(document: Candidates | dict, view, cores: int,
@@ -310,8 +304,7 @@ def _record_consent(document: Candidates, how: dict,
     """Record what this plan knows of its inputs' provenance, `how` naming
     each of ceiling and solvent as SUPPLIED, DEFAULT or None for no
     new evidence, and `accepted` the partners whose conformer search is
-    accepted. A document with no block is migrated either way."""
-    consent.migrate(document)
+    accepted."""
     consent.accept(document, accepted)
     for name, kind in how.items():
         if kind is not None:
@@ -320,7 +313,7 @@ def _record_consent(document: Candidates, how: dict,
 
 def _crest_floor(old_plan: Plan | dict | None, name: str, flag: int | None) -> int | None:
     """The floor a search is held to now: the flag when given, else the floor
-    its `plan.json` entry recorded, so a resume applies the same standard."""
+    its plan entry recorded, so a resume applies the same standard."""
     stored = as_plan(old_plan)
     if flag is not None:
         return flag
@@ -353,7 +346,7 @@ def _plan_crest(options: PotStepRequest, plan: chain.Plan | _OneCrestPlan,  # no
     It writes nothing itself: a refusal of the second search must leave the
     first one's consent unwritten too, so the consents to
     record come back to the caller, which writes them once every search is
-    decided. Returns `(steps, report lines, plan.json records, searches
+    decided. Returns `(steps, report lines, plan records, searches
     to read after the wait, consents to write)`."""
     lines: list = []
     reports: list = []
@@ -496,7 +489,7 @@ def _plan_pose_count(held: Plan | None, poses) -> int:
 
 def _ceiling_line(ceiling: float | None, reference: Reference | None) -> str:
     """The plan's line naming what the Energy ceiling judges: a TS guess's
-    barrier against `reference.json`, not a product's energy, with the
+    barrier against the step's reference, not a product's energy, with the
     reference energy itself, its level and solvent when the record holds
     them."""
     if ceiling is None:
@@ -507,7 +500,7 @@ def _ceiling_line(ceiling: float | None, reference: Reference | None) -> str:
                   if reference.solvent not in (None, "none") else "gas phase")
         level = f"{reference.level} " if reference.level else ""
         detail = f"{reference.energy_eh:.6f} Eh, {level}{medium}; "
-    return (f"ceiling: {ceiling:g} kJ/mol against reference.json "
+    return (f"ceiling: {ceiling:g} kJ/mol against the reference "
             f"({detail}a TS guess's barrier)")
 
 
@@ -630,16 +623,6 @@ def _kept_supplied(folder: Path, old_plan) -> set:
             and (folder / "pool" / name / "conformers.xyz").is_file()}
 
 
-def _pool_differs(folder: Path, name: str | None,
-                  search: _SuppliedSearch) -> bool:
-    """Whether the search this call names is a different one from the pool the
-    folder holds, for partner `name` or the folder's own: its conformers'
-    digest decides."""
-    directory = folder / "pool" / name if name else folder / "pool"
-    previous = exrecords.read_provenance(directory)
-    return previous is None or previous.sha256 != search.digest
-
-
 @dataclass
 class _PlanState:
     """What a planning tier and its shared wrapper exchange: the arm and
@@ -657,7 +640,6 @@ class _PlanState:
     binaries: dict = field(default_factory=dict)
     draft: chain.Draft | None = None
     pools: dict = field(default_factory=dict)
-    changed_pool: bool = False
 
 
 def _opened(state: _PlanState) -> tuple:
@@ -776,11 +758,9 @@ def _plan_one(options: PotStepRequest, document: Candidates | dict, path: Path) 
         if draft is None:  # `prepare` stored partner A's draft
             raise PotStepError("pot ts: the document names no partner A")
         arm, env, job_env, view = _opened(state)
-        changed_pool = False
         if supplied:
             if named:
                 search = _read_supplied_search(named["A"], draft)
-                changed_pool = _pool_differs(folder, None, search)
                 _copy_supplied_pool(folder, None, search, draft)
             pool_source = "supplied"
             poses = expools.supplied_pool(folder / "pool")
@@ -800,16 +780,14 @@ def _plan_one(options: PotStepRequest, document: Candidates | dict, path: Path) 
                                     job_env, draft, core_count, notes,
                                     crest_reports, crest_records,
                                     state.started)
-        old_reference = exrecords.read_reference(folder)
-        if changed_pool:
-            # A different supplied pool is a different zero: the reference is
-            # rewritten from it, as a first plan writes it.
-            old_reference = None
         how_ceiling = _how_ceiling(options)
         ceiling = (options.ceiling if options.ceiling is not None
                    else DEFAULT_CEILING)
-        reference = old_reference
-        if reference is None:
+        identity = expools.source_identity(folder, pool_source, poses)
+        reference = held = exrecords.read_reference(folder)
+        if not exrecords.reference_is_current(reference, {"A": identity}):
+            # A pool that is not the one the reference was read from is a
+            # different zero: the reference is measured from it again.
             lowest = min(poses, key=lambda pose: pose.energy_eh)
             if pool_source == "supplied":
                 job, source = "pool", "supplied"
@@ -820,7 +798,9 @@ def _plan_one(options: PotStepRequest, document: Candidates | dict, path: Path) 
             reference = exrecords.write_reference(
                 folder, exrecords.reference_record(document, [{
                     "label": "A", "job": job, "source": source,
+                    "identity": identity,
                     "energy_eh": lowest.energy_eh}]))
+            exrecords.remeasure_saddles(folder, held, reference)
         state.reference = reference
         document.ceiling = ceiling
         _record_consent(document, {
@@ -828,7 +808,7 @@ def _plan_one(options: PotStepRequest, document: Candidates | dict, path: Path) 
             "solvent": solvent_how},
             _accepted_searches(_OneCrestPlan(draft, document.solvent, core_count),
                                folder) if pool_source == "crest/A" else [])
-        write_candidates(path, document)
+        write_candidates(folder, document)
         kept, driver_info["value"], orders, shared = _gridded(
             options, folder, document, state, notes)
         state.kept = kept
@@ -843,7 +823,7 @@ def _plan_one(options: PotStepRequest, document: Candidates | dict, path: Path) 
                 document, merged,
                 expriority.PriorityContext(orders, shared, sites, [], reference))
         exrecords.write_plan(folder, {
-            "schema": exshared.PLAN_SCHEMA,
+            "candidates": exrecords.candidate_signatures(document),
             "solvent": document.solvent,
             "ceiling": ceiling,
             "starts": starts,
@@ -1028,7 +1008,7 @@ def _copy_supplied_pool(folder: Path, name: str | None,
                         search: _SuppliedSearch, draft) -> None:
     """Copy a read search into `folder/pool/` as the folder's supplied pool,
     or into `folder/pool/<name>/` as one partner's, and record where it came
-    from in its `provenance.json`: the search's path relative to the record,
+    from in the step's `pools` section: the search's path relative to the pool,
     its frame count, lowest energy, the file's digest, the identity its own
     inputs carry (or the reason they cannot be read) and the note that it is
     not the plan's own search. It also records the molecule's own charge and multiplicity, which
@@ -1039,7 +1019,6 @@ def _copy_supplied_pool(folder: Path, name: str | None,
     identity = search.identity
     document = search.document
     exrecords.write_provenance(directory, exrecords.Provenance(
-        schema=1,
         source=exrecords.stored_source(directory, search.source),
         given=search.given,
         conformers=search.conformers,
@@ -1107,7 +1086,7 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, then each kept Candidate's Aligned ECs and the
     Coordinate grids planned from them. It starts no ORCA job, runs no
-    docking and writes `plan.json`.
+    docking and writes the step's plan.
 
     A stored `starts` is the plan's when no `--starts` is given. A person's
     stop still exits as a stop and rewrites `species.json` from what finished."""
@@ -1166,8 +1145,6 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
         # of it leaves the folder as it was.
         state.pools = {name: _read_supplied_search(named[name], drafts[name])
                        for name in sorted(named)}
-        state.changed_pool = any(_pool_differs(folder, name, search)
-                                 for name, search in state.pools.items())
         return _plan_binaries(options, crest=bool(derived))
 
     with _plan_session(options, folder, core_count, document,
@@ -1176,7 +1153,6 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
         view = state.view
         notes = state.notes
         started = state.started
-        changed_pool = state.changed_pool
         try:
             plan = _plan_crew(document, view, core_count, supplied)
         except exshared.PotStepError as exc:
@@ -1225,16 +1201,19 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
                 + (f": {detail}" if detail else ""))
         _finish_crest(crest_pending, crest_records,
                       crest_reports, folder, view)
-        old_reference = exrecords.read_reference(folder)
-        if changed_pool:
-            # A different supplied pool is a different zero: the reference is
-            # rewritten from it, as a first plan writes it.
-            old_reference = None
-        reference = state.reference = old_reference
+        reference = held = exrecords.read_reference(folder)
+        if not exrecords.reference_is_current(
+                reference, _partner_identities(folder, document, plan.drafts,
+                                               supplied)):
+            # A pool that is not the one the reference was read from is a
+            # different zero: the reference is measured from it again.
+            reference = None
+        state.reference = reference
         if reference is None:
             try:
                 reference = _make_reference(
                     arm, folder, document, state.binaries, env, supplied)
+                exrecords.remeasure_saddles(folder, held, reference)
             except _ReferenceNotReady as exc:
                 notes.append(f"reference: "
                              f"{' '.join(str(exc).split())}")
@@ -1249,7 +1228,7 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
             "ceiling": how_ceiling,
             "solvent": solvent_how},
             _accepted_searches(plan, folder))
-        write_candidates(path, document)
+        write_candidates(folder, document)
         kept, driver_info["value"], orders, shared = _gridded(
             options, folder, document, state, notes)
         state.kept = kept
@@ -1270,7 +1249,7 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
                 expriority.PriorityContext(orders, shared, sites,
                                            aligned_entries, reference))
         exrecords.write_plan(folder, {
-            "schema": exshared.PLAN_SCHEMA,
+            "candidates": exrecords.candidate_signatures(document),
             "solvent": document.solvent,
             "ceiling": ceiling,
             "starts": starts,
@@ -1376,7 +1355,7 @@ class _ReferenceNotReady(Exception):
 
 def _make_reference(arm, folder: Path, document: Candidates | dict, binaries: dict,  # noqa: PLR0913
                     env: dict, supplied=()) -> Reference:
-    """Make `reference.json` from each partner's own energy: a flexible
+    """Make the step's reference from each partner's own energy: a flexible
     partner's lowest CREST conformer, read directly, and a rigid partner's
     internal xtb optimisation in a temporary folder. A supplied partner's is
     its copied pool's lowest frame."""
@@ -1434,5 +1413,32 @@ def _make_reference(arm, folder: Path, document: Candidates | dict, binaries: di
                 raise _ReferenceNotReady(f"{crest} has no lowest conformer")
             partners.append({"label": item["label"], "job": crest,
                              "source": "crest", "energy_eh": energy})
+    identities = _partner_identities(folder, document, drafts, supplied)
+    partners = [{"label": entry["label"], "job": entry["job"],
+                 "source": entry["source"],
+                 "identity": identities.get(entry["label"]),
+                 "energy_eh": entry["energy_eh"]} for entry in partners]
     return exrecords.write_reference(
         folder, exrecords.reference_record(document, partners))
+
+
+def _partner_identities(folder: Path, document: Candidates | dict,
+                        drafts: dict, supplied=()) -> dict:
+    """Each partner's pool identity, by label, as the reference records it:
+    a supplied pool's conformers, a flexible partner's CREST ensemble, and a
+    rigid partner's own molecule, whose energy is its own optimisation."""
+    document = as_candidates(document)
+    found = {}
+    for position, item in enumerate(document.partners):
+        name = "A" if position == 0 else "B"
+        draft = drafts.get(name)
+        if name in supplied:
+            found[item["label"]] = expools.file_identity(
+                folder / "pool" / name / "conformers.xyz")
+        elif draft is not None and draft.rigid:
+            found[item["label"]] = expools.text_identity(
+                json.dumps(item, sort_keys=True))
+        else:
+            found[item["label"]] = expools.file_identity(
+                folder / "crest" / name / "crest_conformers.xyz")
+    return found

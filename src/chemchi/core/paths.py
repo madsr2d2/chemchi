@@ -252,7 +252,7 @@ def supplied_pool(directory: Path) -> bool:
     copied in beside the record of where they came from."""
     directory = Path(directory)
     return ((directory / "conformers.xyz").is_file()
-            and (directory / "provenance.json").is_file())
+            and read_provenance(directory) is not None)
 
 
 def supplied_pool_charge(directory: Path) -> tuple:

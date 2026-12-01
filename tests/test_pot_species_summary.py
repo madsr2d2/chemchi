@@ -20,6 +20,9 @@ from support.fixtures import (
     bench_pair_atoms,
     run_chemchi,
     run_json,
+    write_candidates_doc,
+    write_plan_doc,
+    write_reference_doc,
 )
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
@@ -70,7 +73,7 @@ def _dump_reference(folder, energy_eh=-20.0, solvent=None, level="GFN2-xTB",
         ],
         "energy_eh": energy_eh,
     }
-    (folder / "reference.json").write_text(json.dumps(record, indent=1) + "\n")
+    write_reference_doc(folder, record)
 
 
 def test_canonical_species_id_invariance_and_separation():
@@ -138,7 +141,7 @@ def test_species_summary_builds_minimax_and_filters_artifacts():
         _dump_reference(folder, energy_eh=-20.0, solvent="water")
         plan_doc = _route_plan()
         plan_doc["solvent"] = "water"
-        (folder / "plan.json").write_text(json.dumps(plan_doc))
+        write_plan_doc(folder, plan_doc)
 
         # First step: start (2.10 A) -> bonded (1.40 A) at two heights (55.5 and 18.0).
         # Put the 18.0 one with reversed IRC ends (pc=start, rc=bonded) to verify orientation.
@@ -260,7 +263,7 @@ def test_species_summary_handles_unimolecular_multifragment_and_perception_failu
             "starts": 1,
             "candidates": [{"rank": 1, "changes": [], "products": []}],
         }
-        (folder / "candidates.json").write_text(json.dumps(doc, indent=1) + "\n")
+        write_candidates_doc(folder, doc)
         _dump_reference(folder, energy_eh=-20.5, solvent=None,
                         partners=[{"label": "A", "job": "conf", "source": "conf",
                                    "energy_eh": -20.5}])
@@ -334,7 +337,7 @@ def test_a_partner_with_no_geometry_file_reads_by_connectivity():
             "starts": 1,
             "candidates": [{"rank": 1, "changes": [], "products": []}],
         }
-        (folder / "candidates.json").write_text(json.dumps(doc, indent=1) + "\n")
+        write_candidates_doc(folder, doc)
         _dump_reference(folder, energy_eh=-20.5, solvent=None,
                         partners=[{"label": "A", "job": "conf", "source": "conf",
                                    "energy_eh": -20.5}])
@@ -361,7 +364,7 @@ def test_explore_species_cli_is_readonly_and_strict():
         _dump_reference(folder, energy_eh=-20.0, solvent="water")
         plan_doc = _route_plan()
         plan_doc["solvent"] = "water"
-        (folder / "plan.json").write_text(json.dumps(plan_doc))
+        write_plan_doc(folder, plan_doc)
         _route_saddle(folder, "p1-0-5", pair(2.10), pair(1.40),
                       energy=-19.985, height=40.0, barrier=25.0)
 

@@ -763,6 +763,7 @@ class ChangesRequest:
     a_atoms: list
     b_atoms: list
     against: str | None = None
+    candidate: int | None = None
 
 
 @dataclass(frozen=True)
@@ -782,7 +783,8 @@ def read_changes(request: ChangesRequest) -> ChangesAnswer:
     against = None
     if request.against is not None:
         try:
-            setdoc = pot_records.read_set(request.against)
+            setdoc = pot_records.read_named_set(request.against,
+                                                request.candidate)
         except bondset.SetFileError as exc:
             raise UsageError(str(exc)) from None
         observed = graph.cgr([atom[0] for atom in a_atoms], before, after)

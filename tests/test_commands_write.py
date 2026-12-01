@@ -82,6 +82,9 @@ from support.fixtures import (
     run_json,
     run_chemchi,
     xtb_dock_job,
+    candidates_doc,
+    plan_doc,
+    write_candidates_doc,
 )
 import os
 import signal
@@ -2389,7 +2392,6 @@ def test_refresh_crest_archives_and_derives_again():
 def test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive():
     print("\n#384: after a refresh the plan builds its Aligned ECs from the new "
           "crest/A, never the archived crest/A.1")
-    import json
     import os
     import tempfile
     from pathlib import Path
@@ -2414,7 +2416,7 @@ def test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive():
             (folder / "crest" / "A" / "crest_conformers.xyz").read_text())
         old_frames = _xyz_frames(
             (folder / "crest" / "A.1" / "crest_conformers.xyz").read_text())
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         inputs = [_xyz_frames(
             (folder / "aligned" / entry["name"] / "fit-input.xyz").read_text())[0]
             for entry in plan["aligned"]]
@@ -2432,7 +2434,6 @@ def test_refreshed_search_builds_starts_from_the_new_ensemble_not_the_archive():
 def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
     print("\n#396: a same-size isomer rebuilds conf/ instead of reusing the "
           "old ensemble")
-    import json
     import shutil
     import tempfile
     from pathlib import Path
@@ -2442,8 +2443,8 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
         folder = one_molecule_rigid_folder(root, smiles="C1CC1")
         first, out1, err1 = one_molecule_plan(root, folder)
         before = (folder / "conf" / "1" / "job.xyz").read_text()
-        plan1 = (json.loads((folder / "plan.json").read_text())
-                 if (folder / "plan.json").is_file() else {})
+        plan1 = (plan_doc(folder)
+                 if (plan_doc(folder) is not None) else {})
         # The person remakes the same folder as propene and starts over,
         # keeping the old conf/ and removing everything else.
         shutil.rmtree(folder / "partners")
@@ -2452,8 +2453,8 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
         _one_molecule_proposed_folder(root, "reaction", "C=CC")
         second, out2, err2 = one_molecule_plan(root, folder)
         after = (folder / "conf" / "1" / "job.xyz").read_text()
-        plan2 = (json.loads((folder / "plan.json").read_text())
-                 if (folder / "plan.json").is_file() else {})
+        plan2 = (plan_doc(folder)
+                 if (plan_doc(folder) is not None) else {})
         check("the first plan is a cyclopropane plan",
               first == 0 and plan1.get("pool") == {"source": "conf"}
               and len(plan1.get("grids") or []) > 0,
@@ -2647,7 +2648,6 @@ def test_labelled_docking_argument_grammar():
 
 def test_a_dead_crest_does_not_blame_the_xtb_build():
     print("\n#379: a dead CREST is named, and the xtb build is not blamed")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2659,12 +2659,12 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
             written = new_smiles_job(folder, smiles, name)
             assert written[0] == 0, (name, written)
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
-                                      out="candidates.json")
+                                      out="step.json")
         assert proposed[0] == 0, proposed
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         document["schema"] = 5
         document["solvent"] = "none"
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        write_candidates_doc(folder, document)
         crest = root / "dying-crest"
         crest.write_text("#!/bin/sh\n"
                          'if [ "$1" = "--version" ]; then\n'
@@ -2747,9 +2747,9 @@ def test_derive_refuses_a_bad_constraint():
              "positive number"),
             ("a negative value", ["--constrain", "0", "1", "-1.5"], "positive number"),
             ("zero", ["--constrain", "0", "1", "0"], "positive number"),
-            ("--from-set with a partner set", ["--from-set", str(root / "set.json"),
-                                               "--stage", "aligned"],
-             "resolve it with `pot propose --resolve` first"),
+            ("--from-set with a step whose partners are not this geometry",
+             ["--from-set", str(root / "set.json"), "--stage", "aligned"],
+             "this geometry is not the partners' encounter complex"),
             ("--from-set without --stage", ["--from-set", str(root / "ec.json")],
              "--from-set needs --stage"),
             ("--constrain and --from-set together",

@@ -1,7 +1,6 @@
 """Compact per-folder species and reaction-edge summary (`species.json`).
 
-Built directly from a Reaction folder's existing `candidates.json`, `plan.json`,
-`reference.json`, and verified `scans/*/saddle.json` records with their IRC
+Built directly from a Reaction folder's existing `step.json` and verified `scans/*/saddle.json` records with their IRC
 ends (`rc`, `pc`). Each distinct species is keyed by its canonical connectivity
 graph (under the package's one bond rule) plus `(charge, mult)`, enriched with
 Hill formula, fragment breakdown, and RDKit metadata (canonical SMILES,
@@ -25,7 +24,7 @@ from . import pot_species as exspecies
 from . import pot_status as exstatus
 from . import orca_input, selection
 from .geometry import read_xyz
-from .pot_shared import REFERENCE_LEVEL, StatusRecordError
+from .pot_shared import REFERENCE_LEVEL, STEP_FILE, StatusRecordError
 from .units import EH_TO_KJ_PER_MOL
 
 SPECIES_FILE = "species.json"
@@ -46,7 +45,7 @@ def _finite(value: object) -> float | None:
 def _partner_charge_mult(tree: Path, job: str,
                          label: str) -> tuple[int | None, int | None]:
     """Read one partner's `(charge, mult)` from its `.inp` file, falling back
-    to supplied pool `provenance.json` when available."""
+    to a supplied pool's record when available."""
     folder = tree / job
     inp = folder / "job.inp"
     if not inp.is_file() and folder.is_dir():
@@ -675,8 +674,7 @@ def _summary_is_fresh(tree: Path, path: Path) -> bool:
         summary_mtime = path.stat().st_mtime_ns
     except OSError:
         return False
-    sources = [tree / "candidates.json", tree / "plan.json",
-               tree / "reference.json"]
+    sources = [tree / STEP_FILE]
     sources.extend((tree / "scans").glob("*/saddle.json"))
     for src in sources:
         try:

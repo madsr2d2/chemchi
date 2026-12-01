@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 
 from . import cgr, listing
+from chemchi.core import pot_records
 
 from chemchi.core.chain import (  # noqa: F401 -- re-exported as procedure.<name>
     CHILDREN, Children, Draft, Plan, View,
@@ -218,19 +219,19 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
                 if len(run.get("smiles") or []) < 2 else "partners/A partners/B")
     if given == "set":
         propose = (f"chemchi pot propose {partners} --enumerate --mapped "
-                   f"{shlex.quote(run['mapped'])} --out candidates.json")
+                   f"{shlex.quote(run['mapped'])} --out step.json")
         plan = (f"chemchi pot ts {tree} --plan-only --solvent {solvent} "
                 f"--crest-ok all {flags}")
         ts = f"chemchi pot ts {tree} {flags}"
     elif given == "product":
         propose = (f"chemchi pot propose {partners} --enumerate --product "
-                   f"{shlex.quote(run['product'])} --out candidates.json")
+                   f"{shlex.quote(run['product'])} --out step.json")
         plan = (f"chemchi pot ts {tree} --plan-only --solvent {solvent} "
                 f"--ceiling 1000 --crest-ok all {flags}")
         ts = f"chemchi pot ts {tree} {flags}"
     else:
         propose = (f"chemchi pot propose {partners} --enumerate "
-                   "--out candidates.json")
+                   "--out step.json")
         plan = (f"chemchi pot ts {tree} --plan-only --solvent {solvent} "
                 f"--ceiling 1000 --crest-ok all {flags}")
         ts = f"chemchi pot ts {tree} {flags}"
@@ -283,18 +284,18 @@ def _job_wall_seconds(arm, tree, env) -> float:
 
 
 def _propose_line(given: str, run: dict) -> list:
-    """The `pot propose` argv that writes a run's candidates.json: the mapped
+    """The `pot propose` argv that writes a run's step.json: the mapped
     reaction as one Candidate, the product with the enumeration's bounds, or
     the run's whole enumeration. A one-molecule run names one partner."""
     partners = (["partners/A"] if len(run.get("smiles") or []) < 2
                 else ["partners/A", "partners/B"])
     if given == "set":
         return ["pot", "propose", *partners, "--enumerate", "--mapped",
-                run["mapped"], "--out", "candidates.json"]
+                run["mapped"], "--out", "step.json"]
     if given == "product":
         return ["pot", "propose", *partners, "--enumerate", "--product",
-                run["product"], "--out", "candidates.json"]
-    return ["pot", "propose", *partners, "--enumerate", "--out", "candidates.json"]
+                run["product"], "--out", "step.json"]
+    return ["pot", "propose", *partners, "--enumerate", "--out", "step.json"]
 
 
 def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcomes,  # noqa: C901, PLR0912, PLR0913, PLR0915
@@ -375,7 +376,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
         refused = False
-        if not (tree / "candidates.json").is_file():
+        if not (tree / "step.json").is_file():
             propose = run_command(_propose_line(given, run))
             if propose.returncode != 0:
                 text = (propose.stdout + propose.stderr).strip()[-300:]
@@ -426,7 +427,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                     log(f"# {given} {run['number']}: {argv[2]} failed: "
                         f"{(done.stdout + done.stderr).strip()[-300:]}")
         try:
-            candidates = json.loads((tree / "candidates.json").read_text())
+            candidates = pot_records.read_candidates(tree)
         except (OSError, ValueError):
             candidates = None
         entries = run.get("entries") or run.get("serves") or []

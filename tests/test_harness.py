@@ -33,6 +33,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    set_doc,
     BENCH_ARM_STANDIN,
     BENCH_CREST_LOG,
     BENCH_IRC_OUT,
@@ -60,6 +61,7 @@ from support.fixtures import (
     pool_docker_job,
     propose_product,
     run_json,
+    plan_doc,
 )
 from chemchi.core import (
     pot_folder,
@@ -306,7 +308,7 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
         failed = partner_drafts(four, [("A", "C=C"), ("B", "C=CC")])
         code, out, err = propose_product(four, "CCCC=C")
         path = four / "set.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        document = set_doc(path) if path.is_file() else None
         check("a product with four smallest sets now writes the first Candidate, "
               "not a refusal",
               failed is None and code == 0 and document is not None,
@@ -336,7 +338,7 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
                  if line.strip() and '"entry"' in line]
         check("the given-product line enumerates its Candidates and refuses "
               "nothing",
-              done.returncode == 0 and (tree / "candidates.json").is_file()
+              done.returncode == 0 and (tree / "step.json").is_file()
               and not (tree / "set.refused").is_file(),
               f"{(done.stdout + done.stderr)[-300:]} "
               f"{sorted(p.name for p in tree.glob('*'))}")
@@ -3207,7 +3209,7 @@ def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
           done.returncode == 0 and "# 1 exploration" in done.stdout
           and "# explore 1: CC=O" in done.stdout, text[-500:])
     check("the propose line names one partner",
-          "chemchi pot propose partners/A --enumerate --out candidates.json"
+          "chemchi pot propose partners/A --enumerate --out step.json"
           in done.stdout and "partners/B" not in done.stdout, text[-500:])
     check("the mapped and product lines are not planned",
           "--mapped" not in done.stdout and "--product" not in done.stdout,
@@ -3240,7 +3242,6 @@ def test_the_benchmark_mapped_arms_leave_r33_not_applicable():
 def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
     print("\n#394: the exploration arm's dry plan for an R33 one-molecule "
           "folder prints the pool line and no dock line")
-    import json
     import subprocess
     import sys
     import tempfile
@@ -3252,8 +3253,8 @@ def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
         root = Path(tmp)
         folder = one_molecule_rigid_folder(root, smiles="CC=O")
         code, out, err = one_molecule_plan(root, folder)
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         check("the plan exits 0 with the conf pool line",
               code == 0 and any(line.startswith("pool: conf · ")
                                 for line in out.splitlines()),
@@ -3634,7 +3635,7 @@ def test_the_benchmark_arm_finds_a_reference_through_the_route():
         by_id = {line["entry"]: line for line in lines}
         saddles = list(tree.glob("scans/*/saddle.json"))
         check("the route planned, scanned and wrote its saddle, and no view",
-              (tree / "plan.json").is_file() and saddles
+              (plan_doc(tree) is not None) and saddles
               and not (tree / "reactions.md").exists(),
               f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
         check("the saddle's IRC ends score as the entry's reference",
@@ -4295,7 +4296,7 @@ def test_the_benchmark_agent_arm_scores_each_pair():
 
 
 def test_the_benchmark_agent_arm_records_the_planned_set():
-    print("\n#281: the agent arm reads the folder's set.json and records the set "
+    print("\n#281: the agent arm reads the folder's step.json and records the set "
           "it planned and the entries it matches")
     import json
     import tempfile
@@ -4310,15 +4311,18 @@ def test_the_benchmark_agent_arm_records_the_planned_set():
             {"atoms": list(pair), "state": state} for pair, state in extra_bonds]
         return entry
 
-    def prepared_folder(name, set_document, schema=2):
+    def prepared_folder(name, set_document, schema=1):
         prepared = base / name
         folder = _bench_agent_folder(prepared, with_ts=True)
         if set_document is not None:
-            bench_write_set(folder, "", set_document, resolved=False)
-            path = folder / "set.json"
+            path = bench_write_set(folder, "", set_document, resolved=False)
             document = json.loads(path.read_text())
-            document["schema"] = schema
-            path.write_text(json.dumps(document))
+            path.unlink()
+            (folder / "step.json").write_text(json.dumps({
+                "schema": schema, "partners": document["partners"],
+                "candidates": {"source": document["source"], "ranked": [
+                    {"rank": 1, "changes": document["changes"],
+                     "products": []}]}}))
         return prepared
 
     def run(name, folder):
@@ -4339,7 +4343,7 @@ def test_the_benchmark_agent_arm_records_the_planned_set():
         setfile = _bench_agent_set(base)
         planned = set_entry("A1")
         done, line = run("plan", prepared_folder("plan", planned))
-        check("a set.json planning A1's reaction gives planned_matches A1",
+        check("a step.json planning A1's reaction gives planned_matches A1",
               done.returncode == 0 and line.get("planned_matches") == ["A1"],
               f"{(done.stdout + done.stderr)[-300:]} {line}")
         check("the planned set is element-labelled bonds with their kinds and "
@@ -4352,16 +4356,16 @@ def test_the_benchmark_agent_arm_records_the_planned_set():
               and line.get("planned_reason") is None, f"{line.get('planned')}")
 
         done, line = run("none", prepared_folder("none", None))
-        check("a folder with no set.json gives planned and planned_matches null",
+        check("a folder with no step.json gives planned and planned_matches null",
               done.returncode == 0 and line.get("planned") is None
               and line.get("planned_matches") is None, f"{line}")
 
-        done, line = run("schema", prepared_folder("schema", planned, schema=1))
-        check("a schema-1 set is unreadable: both keys null with the reason in "
+        done, line = run("schema", prepared_folder("schema", planned, schema=0))
+        check("a schema-0 step is unreadable: both keys null with the reason in "
               "the outcome, not a crash",
               done.returncode == 0 and line.get("planned") is None
               and line.get("planned_matches") is None
-              and "schema 1 is unknown" in (line.get("planned_reason") or ""),
+              and "schema 0 is unknown" in (line.get("planned_reason") or ""),
               f"{line}")
 
         done, line = run("other", prepared_folder(
@@ -4762,11 +4766,10 @@ def test_the_benchmark_resumes_by_pair_and_cgr_class():
 def _bench_grid_driving(tree, driven):
     """The folder name of the planned grid whose Drivers read `driven` (as
     `0-5`), or None before the run has planned one."""
-    import json
     from pathlib import Path
 
     try:
-        grids = json.loads((Path(tree) / "plan.json").read_text())["grids"]
+        grids = plan_doc(Path(tree))["grids"]
     except (OSError, ValueError, KeyError):
         return None
     return next((grid["name"] for grid in grids
@@ -5088,10 +5091,9 @@ def _unattended_trees(root, runner, env):
         shutil.copytree(built, tree)
         folder = tree / "ethanol"
         folder.mkdir()
-        (folder / "candidates.json").write_text(run_json.dumps(
-            {"schema": 5, "consent": consent}))
-        if plan:
-            (folder / "plan.json").write_text("{}")
+        (folder / "step.json").write_text(run_json.dumps(
+            {"schema": 1, "consent": consent,
+             "plan": {"grids": []} if plan else None}))
         saddle = folder / "scans" / "p1-0-5" / "saddle.json"
         saddle.parent.mkdir(parents=True)
         saddle.write_text(run_json.dumps({"scan": "p1-0-5",

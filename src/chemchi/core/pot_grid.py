@@ -222,7 +222,7 @@ def axis_pairs(axis: dict) -> list:
 
 
 def axis_record(axis: dict) -> dict:
-    """The axis as `plan.json` and `grid.json` record it."""
+    """The axis as the step's plan and `grid.json` record it."""
     record = {key: axis[key] for key in
               ("atoms", "kind", "begin", "end", "points")}
     if axis.get("donor"):

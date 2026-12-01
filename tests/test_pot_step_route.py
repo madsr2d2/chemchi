@@ -13,6 +13,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    pool_record_doc,
     BENCH_IRC_OUT,
     BENCH_MAPPED_ETHANE_354,
     BENCH_TS_MODE,
@@ -119,6 +120,11 @@ from support.fixtures import (
     screen_env,
     screen_standin,
     xtbopt_frame,
+    candidates_doc,
+    plan_doc,
+    reference_doc,
+    write_candidates_doc,
+    write_plan_doc,
 )
 
 
@@ -3154,7 +3160,6 @@ def test_changes_reports_the_bonds_between_two_geometries():
 def test_the_pruned_count_counts_candidates():
     print("\n#404: the printed refusal count is Candidates, not "
           "symmetry-equivalent change sets")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3164,8 +3169,8 @@ def test_the_pruned_count_counts_candidates():
         code, out, err = _propose_enumerate(
             root, "--atoms", "a0 a1 b0", "--max-form", "1",
             "--max-break", "0", "--max-changes", "1")
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         check("both symmetry images of the refused set make no Candidate",
               failed is None and code == 0 and document is not None
               and document["candidates"] == [],
@@ -3179,7 +3184,6 @@ def test_the_pruned_count_counts_candidates():
 def test_the_route_finds_the_c9_hydration_saddle():
     print("\n#419: the c9 hydration Candidate's Coordinate grid finds its "
           "own saddle")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3200,7 +3204,7 @@ def test_the_route_finds_the_c9_hydration_saddle():
                                       "--cores", "1")
         saddles = exrecords.read_saddles(folder)
         own = [record for record in saddles if record.verified]
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         row = exstatus.read_status(folder, document)["candidates"][0]
         check("the route exits 0 and records a verified grid saddle",
               code == 0 and any(record.kind == "grid"
@@ -3222,7 +3226,6 @@ def test_the_route_finds_the_c9_hydration_saddle():
 def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
     print("\n#331: a flexible one-molecule folder plans from crest/A with no "
           "dock/ or conf/, and its stand-in route reaches hit")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3233,8 +3236,8 @@ def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
         standins = bench_arm_standins(root)
         code, out, err = one_molecule_plan(
             root, folder, "--crest", str(standins["crest"]))
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         check("the plan exits 0, reuses crest/A and writes its pool key",
               code == 0 and "crest/A: reused" in out
               and plan.get("pool") == {"source": "crest/A"},
@@ -3262,7 +3265,6 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
     print("\n#331: a flexible one-molecule plan stops without --crest-ok A, "
           "then runs the search, prints its pool line and writes the one-entry "
           "reference at crest/A's lowest")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3279,15 +3281,15 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
               f"{code} {text[-500:]}")
         check("the refused plan starts and writes nothing",
               not (folder / "crest").exists()
-              and not (folder / "plan.json").exists(),
+              and not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
         _prepare_crest(root, "A", conformers=2)
         crest = _crest_copies_prepared(root)
         with _with_prepared_crest(root, root / "prepared"):
             code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(crest), "--crest-ok", "A")
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         check("with consent the search runs and the plan says what it found",
               code == 0 and "crest/A: ran · 2 conformers" in out
               and plan.get("pool") == {"source": "crest/A"},
@@ -3300,10 +3302,11 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
             energies.append(float(raw[index + 1].split()[0]))
             index += count + 2
         lowest = min(energies)
-        reference = (json.loads((folder / "reference.json").read_text())
-                     if (folder / "reference.json").is_file() else {})
-        check("reference.json holds one entry at crest/A's lowest energy",
-              reference.get("partners") == [{
+        reference = (reference_doc(folder)
+                     if (reference_doc(folder) is not None) else {})
+        check("the reference holds one entry at crest/A's lowest energy",
+              [{key: value for key, value in entry.items() if key != "identity"}
+               for entry in reference.get("partners") or []] == [{
                   "label": "A", "job": "crest/A", "source": "crest",
                   "energy_eh": lowest}]
               and reference.get("energy_eh") == lowest,
@@ -3323,7 +3326,6 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
 def test_a_supplied_pool_names_the_runtype_its_toml_states():
     print("\n#397: a search whose whole identity cannot be read still names "
           "the runtype its job.toml states, and the record says why")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3335,9 +3337,7 @@ def test_a_supplied_pool_names_the_runtype_its_toml_states():
             'input = "job.xyz"', 'input = "start.xyz"')
         (source / "job.toml").write_text(toml)
         code, out, err = one_molecule_plan(root, folder, "--pool", str(source))
-        record = json.loads(
-            (folder / "pool" / "provenance.json").read_text()) if (
-                folder / "pool" / "provenance.json").is_file() else {}
+        record = pool_record_doc(folder, "pool") or {}
         text = out + err
         check("the line still names nci-mtd, from the folder's own job.toml",
               code == 0 and "(nci-mtd, not this plan's search)" in text,
@@ -3482,7 +3482,7 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, standins, xtb = _flexible_route_folder(root, 3, 3)
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         # Three starts give the first Candidate three grids, one guess each.
         names = [exshared.scan_folder_name(scan) for scan in plan["grids"]
                  if scan["answer"] == 1]
@@ -3733,7 +3733,7 @@ def test_explore_reference_refuses_an_unconverged_partner():
               code == 0 and "did not converge" in out + err,
               f"{code} {(out + err)[-300:]}")
         check("an unconverged partner writes no reference.json",
-              not (folder / "reference.json").is_file(),
+              not (reference_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
         converged = _combined_xtb(root, {"C|0|0": {"energy": -25.0}})
         with _combined_env(root):
@@ -3741,7 +3741,7 @@ def test_explore_reference_refuses_an_unconverged_partner():
                 code, out, err = _route_plan_run(root, folder, standins,
                                                  converged)
         check("the next call tries again and makes the reference",
-              code == 0 and (folder / "reference.json").is_file(),
+              code == 0 and (reference_doc(folder) is not None),
               f"{code} {(out + err)[-300:]}")
 
 
@@ -3775,7 +3775,7 @@ def test_explore_reference_not_ready_says_why():
               message is not None and "crest/A" in message,
               f"{message}")
         check("no reference.json is written",
-              not (folder / "reference.json").is_file(),
+              not (reference_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
@@ -4125,7 +4125,7 @@ def test_an_irc_end_far_below_partners_is_not_a_first_step():
         folder, document = _route_table_folder(root)
         # Reference separated partners at -75.05 Eh.
         exrecords.write_reference(folder, exrecords.Reference(
-            schema=1, level="GFN2-xTB", solvent="water",
+            level="GFN2-xTB", solvent="water",
             partners=[{"label": "A", "energy_eh": -37.525},
                       {"label": "B", "energy_eh": -37.525}],
             energy_eh=-75.05))
@@ -4345,7 +4345,7 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, standins, xtb = _flexible_route_folder(root, 4, 4)
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         names = [exshared.scan_folder_name(scan) for scan in plan["grids"]
                  if scan["answer"] == 1]
         modes = {name: "interior" for name in names}
@@ -4435,7 +4435,7 @@ def test_the_funnel_reads_the_route():
         for name in names:
             (folder / "scans" / name / "full").mkdir(parents=True, exist_ok=True)
         (folder / "scans" / names[0] / "pass.json").write_text("{}\n")
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         _route_saddle(folder, names[0], bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
         _route_saddle(folder, names[1], bench_pair_atoms(1.80),
@@ -4462,7 +4462,7 @@ def test_the_route_adds_little_between_jobs():
         # Six Aligned ECs of one Candidate are six grids, each a coordinate
         # grid of several xtb scans, run at --cores 2.
         folder, plan, standins, xtb = _flexible_route_folder(root, 6, 6)
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         plan = {**plan, "grids": [item for item in plan["grids"]
                                   if item["answer"] == 1]}
         exrecords.write_plan(folder, plan)
@@ -4532,7 +4532,7 @@ def test_status_is_quick_on_a_large_route():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        (folder / "plan.json").write_text(json.dumps(_route_plan()))
+        write_plan_doc(folder, _route_plan())
         for index in range(200):
             scan = f"p1-{index}-{index + 1}"
             path = folder / "scans" / scan / "saddle.json"
@@ -4578,7 +4578,7 @@ def test_status_returns_each_of_many_grids_under_its_own_candidate():
             {**json.loads(json.dumps(base)), "rank": rank,
              "changes": [{"kind": "formed", "atoms": [["A", 0], ["B", rank]]}]}
             for rank in range(1, 21)]
-        (folder / "candidates.json").write_text(json.dumps(document))
+        write_candidates_doc(folder, document)
         # Candidate k holds k starts and k grids: 210 in all, so a grid placed
         # under any other Candidate changes that Candidate's count.
         aligned, grids = [], []
@@ -4599,7 +4599,7 @@ def test_status_returns_each_of_many_grids_under_its_own_candidate():
                               "driver": 0}],
                     "atoms": [0, rank], "changes": [], "consequences": [],
                     "set": document["candidates"][rank - 1]["changes"]})
-        plan = {"schema": exshared.PLAN_SCHEMA, "solvent": None,
+        plan = {"candidates": [], "solvent": None,
                 "ceiling": 250.0, "starts": 2, "pool": {}, "poses": [],
                 "aligned": aligned, "grids": grids, "conformers": None,
                 "crest": {}}
@@ -4660,14 +4660,14 @@ def test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate():
         kept = owners[0]
         old_names = {entry["name"] for entry in plan["aligned"]
                      if entry["answer"] != kept}
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         document["candidates"] = [candidate for candidate in
                                   document["candidates"]
                                   if candidate["rank"] == kept]
-        (folder / "candidates.json").write_text(json.dumps(document))
+        write_candidates_doc(folder, document)
         code, out, err = _route_plan_run(root, folder, standins, xtb,
                                          "--starts", "2")
-        narrowed = json.loads((folder / "plan.json").read_text())
+        narrowed = plan_doc(folder)
         check("the narrower plan holds only the kept Candidate's starts and "
               "grids",
               code == 0 and narrowed["aligned"]
@@ -4745,7 +4745,6 @@ def test_status_starts_no_process_with_crest_searches():
 def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
     print("\n#379: a Candidate whose guess merged reads its saddle, not gate "
           "failed")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4764,7 +4763,7 @@ def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         rows = {row["rank"]: row
                 for row in exstatus.read_status(folder, document)["candidates"]}
         check("the Candidate reads the merged saddle",
@@ -4777,7 +4776,6 @@ def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
 
 def test_a_finished_full_optts_with_a_gate_failure_reads_gate_failed():
     print("\na finished full OptTS that failed the gate reads gate failed")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4793,7 +4791,7 @@ def test_a_finished_full_optts_with_a_gate_failure_reads_gate_failed():
         full = folder / "scans" / name / "full"
         full.mkdir(parents=True)
         (full / "job.out").write_text("****ORCA TERMINATED NORMALLY****\n")
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         rows = {row["rank"]: row["stage"]
                 for row in exstatus.read_status(folder, document)["candidates"]}
         check("a finished full OptTS that failed the gate reads gate failed",
@@ -4802,7 +4800,6 @@ def test_a_finished_full_optts_with_a_gate_failure_reads_gate_failed():
 
 def test_a_running_optts_is_not_job_failed():
     print("\n#379: an OptTS whose output is still growing reads running")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4820,7 +4817,7 @@ def test_a_running_optts_is_not_job_failed():
         (active / "job.out").write_text("GEOMETRY OPTIMIZATION CYCLE 3\n")
         from chemchi.core import runner
         runner.write_pidfile(active, "job", os.getpid(), "orca")
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         rows = {row["rank"]: row["stage"]
                 for row in exstatus.read_status(folder, document)["candidates"]}
         check("an OptTS with output still growing reads running, not job "
@@ -4842,7 +4839,7 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
             root, entries, poses=[bench_pair_at(2.0)])
         scan = plan["grids"][0]
         name = exshared.scan_folder_name(scan)
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         recorded_set = document["candidates"][0]["changes"]
         other = json.loads(json.dumps(document["candidates"][0]))
         other["changes"] = [{"bond": [0, 1], "kind": "forming"}]
@@ -4860,7 +4857,7 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
                                bench_pair_atoms(1.40))
         record["kind"] = "grid"
         (tree / "saddle.json").write_text(json.dumps(record, indent=1) + "\n")
-        (folder / "candidates.json").write_text(json.dumps(document))
+        write_candidates_doc(folder, document)
         code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -4909,7 +4906,7 @@ def test_a_killed_optts_reads_job_failed():
                 "GEOMETRY OPTIMIZATION CYCLE   3\n")
             os.utime(folder / "scans" / name / "full" / "job.out",
                      (1, 1))
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         row = exstatus.read_status(folder, document)["candidates"][0]
         check("a killed OptTS, no process, isn't running",
               row["stage"] == "job failed", f"stage {row['stage']}")
@@ -4996,7 +4993,7 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
             (folder / "scans" / name / "full").mkdir(exist_ok=True)
             (folder / "scans" / name / "full" / "job.inp").write_text(
                 "! OptTS\n")
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         exruntime.write_route_pid(folder)
         alive = exstatus.read_status(folder, document)["candidates"][0]
         (folder / "route.pid").unlink()
@@ -5009,14 +5006,13 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
 
 def test_lowering_starts_keeps_a_found_ts():
     print("\n#367: --starts 3 then --starts 1 keeps the third start's saddle")
-    import json
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, standins, xtb = _flexible_route_folder(root, 3, 3)
-        widened = json.loads((folder / "plan.json").read_text())
+        widened = plan_doc(folder)
         thirds = {entry["name"] for entry in widened["aligned"]
                   if entry["conformers"]["B"] == 3}
         third = next(exshared.scan_folder_name(scan) for scan in widened["grids"]
@@ -5045,7 +5041,6 @@ def test_lowering_starts_keeps_a_found_ts():
 
 def test_an_open_exploration_starts_at_two():
     print("\n#369: open exploration stores two starts, as a known reaction does")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -5053,7 +5048,7 @@ def test_an_open_exploration_starts_at_two():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
-        document = (json.loads((root / "candidates.json").read_text())
+        document = (candidates_doc(root)
                     if code == 0 else None)
         check("an open enumeration stores starts 2",
               failed is None and document is not None
@@ -5074,7 +5069,7 @@ def test_a_known_reaction_reports_its_hit():
         folder, document = _route_table_folder(root)
         document["source"] = {"kind": "mapped", "value": "a mapped reaction"}
         document["ceiling"] = None
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        write_candidates_doc(folder, document)
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40), energy=-75.0)
         other = list(bench_pair_atoms(1.40))
@@ -5092,7 +5087,6 @@ def test_a_known_reaction_reports_its_hit():
 def test_a_mapped_reaction_has_no_ceiling_on_the_route():
     print("\n#369: a mapped reaction has no ceiling on --plan and --ts; the "
           "screen alone decides")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -5101,7 +5095,7 @@ def test_a_mapped_reaction_has_no_ceiling_on_the_route():
         document, standins, xtb = _given_reaction_route(
             root, lambda folder: _propose_enumerate(
                 folder, "--mapped", BENCH_MAPPED_ETHANE_354))
-        plan = json.loads((root / "plan.json").read_text())
+        plan = plan_doc(root)
         modes = {"__none__": "last"}
         with _route_env(root, root, root / "prepared", modes):
             code, out, err = pot_step_route(root, root, "--ts",

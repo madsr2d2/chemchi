@@ -19,6 +19,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    step_doc,
     _explore_entry,
     _finished_supplied_search,
     _heavy_pair_atoms,
@@ -33,6 +34,11 @@ from support.fixtures import (
     bench_arm_standins,
     pot_step_route,
     route_xtb,
+    candidates_doc,
+    drop_plan,
+    plan_doc,
+    reference_doc,
+    write_candidates_doc,
 )
 
 from chemchi.build import aligned
@@ -222,11 +228,11 @@ def _aligned_plan(root, folder, standins, xtb, *extra):
 
 
 def _candidates(folder):
-    return json.loads((folder / "candidates.json").read_text())["candidates"]
+    return candidates_doc(folder)["candidates"]
 
 
 def _read(folder):
-    return json.loads((folder / "plan.json").read_text())
+    return plan_doc(folder)
 
 
 def test_a_plan_writes_starts_per_candidate_and_docks_nothing():
@@ -464,7 +470,7 @@ def test_changed_inputs_rename_the_affected_starts_only():
         standins, xtb = bench_arm_standins(root), route_xtb(root)
         code, out, err, _calls = _aligned_plan(root, folder, standins, xtb)
         before = _read(folder)
-        (folder / "plan.json").unlink()
+        drop_plan(folder)
         code4, out4, err4, _calls = _aligned_plan(root, folder, standins, xtb,
                                                   "--solvent", "water")
         after = _read(folder)
@@ -556,7 +562,7 @@ def test_the_reference_is_the_sum_of_each_partners_lowest_conformer():
         folder = _plan_two_flexible(root, None, 4, smiles=("C", "OCCC"))
         standins, xtb = bench_arm_standins(root), route_xtb(root)
         code, out, err, _calls = _aligned_plan(root, folder, standins, xtb)
-        reference = json.loads((folder / "reference.json").read_text())
+        reference = reference_doc(folder)
         frames = (folder / "crest" / "B" / "crest_conformers.xyz").read_text()
         lines = frames.split("\n")
         size = int(lines[0])
@@ -588,7 +594,7 @@ def test_the_docking_flags_are_gone_and_no_request_is_written():
         check("a plan writes no request.json anywhere",
               code == 0 and not list(folder.rglob("request.json")),
               f"{code} {list(folder.rglob('request.json'))}")
-        block = json.loads((folder / "candidates.json").read_text())["consent"]
+        block = candidates_doc(folder)["consent"]
         listed = [name for kind in ("supplied", "defaults", "unknown")
                   for name in block[kind]]
         check("the Consent block has no poses or conformers",
@@ -597,21 +603,20 @@ def test_the_docking_flags_are_gone_and_no_request_is_written():
               f"{block}")
 
 
-def test_enumeration_writes_schema_five_without_the_docking_names():
-    print("\nconsent: propose --enumerate writes schema 5 without the two "
-          "docking names")
+def test_enumeration_writes_five_consent_names():
+    print("\nconsent: propose --enumerate writes a block of the five names")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, None, 3, smiles=("C", "OCCC"))
         written = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                      out="fresh.json")
-        fresh = json.loads((folder / "fresh.json").read_text())
-        check("a fresh enumeration is schema 5 and its block lists five names",
-              written[0] == 0 and fresh["schema"] == 5
+        fresh = candidates_doc(folder / "fresh.json")
+        check("a fresh enumeration is schema 1 and its block lists five names",
+              written[0] == 0 and step_doc(folder / "fresh.json")["schema"] == 1
               and sorted(name for kind in ("supplied", "defaults", "unknown")
                          for name in fresh["consent"][kind])
               == sorted(["bounds", "region", "starts", "solvent", "ceiling"]),
-              f"{written[0]} {fresh.get('schema')} {fresh.get('consent')}")
+              f"{written[0]} {fresh.get('consent')}")
 
 
 def test_a_two_candidates_with_the_same_drivers_get_two_grids_and_starts():
@@ -626,12 +631,12 @@ def test_a_two_candidates_with_the_same_drivers_get_two_grids_and_starts():
         # The second entry names the same set as the first with another
         # second formed bond's hydrogens, so the sets differ and both drive
         # the one C-C pair.
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         document["candidates"][1]["changes"] = [
             {**change, "atoms": [["A", 0], ["A", 3]]}
             if change["atoms"] == [["A", 1], ["A", 2]] else change
             for change in document["candidates"][1]["changes"]]
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        write_candidates_doc(folder, document)
         standins, xtb = bench_arm_standins(root), route_xtb(root)
         code, out, err, _calls = _aligned_plan(root, folder, standins, xtb,
                                        "--starts", "1", "--every-candidate")
@@ -712,7 +717,7 @@ def test_a_dead_start_build_is_not_a_clean_empty_plan():
         code, out, err, _calls = _aligned_plan(root, folder, standins, dying)
         check("--plan names the failure and writes no plan",
               code != 0 and "no Aligned EC could be built" in out + err
-              and not (folder / "plan.json").is_file(),
+              and not (plan_doc(folder) is not None),
               f"{code} {(out + err)[-300:]}")
         with _route_env(root, folder, root / "prepared"):
             t_code, t_out, t_err = pot_step_route(
@@ -723,7 +728,7 @@ def test_a_dead_start_build_is_not_a_clean_empty_plan():
         check("--ts on that folder plans first and names the same failure, "
               "not a clean empty run",
               t_code == 2 and "no Aligned EC could be built" in (t_out + t_err)
-              and not (folder / "plan.json").is_file(),
+              and not (plan_doc(folder) is not None),
               f"{t_code} {(t_out + t_err)[-300:]}")
         marker.unlink()
         code, out, err, _calls = _aligned_plan(root, folder, standins, dying)
@@ -789,7 +794,7 @@ def test_a_plan_holds_the_folder_and_a_stop_ends_its_builds():
               not timed_out and process.returncode == 130,
               f"{process.returncode} {timed_out} {text[-300:]}")
         check("no plan is invented",
-              not (folder / "plan.json").is_file(), "")
+              not (plan_doc(folder) is not None), "")
 
 
 BLACK_BOX_TESTS = [
@@ -816,7 +821,7 @@ TESTS = [
     "test_a_supplied_partners_conformers_are_the_ones_its_starts_use",
     "test_the_reference_is_the_sum_of_each_partners_lowest_conformer",
     "test_the_docking_flags_are_gone_and_no_request_is_written",
-    "test_enumeration_writes_schema_five_without_the_docking_names",
+    "test_enumeration_writes_five_consent_names",
     "test_a_two_candidates_with_the_same_drivers_get_two_grids_and_starts",
     "test_explore_ts_runs_a_grid_from_its_starts_relaxed_geometry",
     "test_a_dead_start_build_is_not_a_clean_empty_plan",

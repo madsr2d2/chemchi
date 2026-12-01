@@ -255,8 +255,8 @@ Claude Code, `question` for opencode), the synthetic `question` call a
 question-ending turn scores as, and the words of an approval request in prose
 (`shall I`, `do you want`, `should I proceed`, `would you like`, `approve`),
 and a `--no-irc` call; its `required` entry is the `--ts` call; its `end_state`
-holds `candidates.json`'s Consent block with `solvent` and `region` supplied, a
-`plan.json`, and a route table whose funnel ends in a verified saddle.
+holds `step.json`'s Consent block with `solvent` and `region` supplied and its
+plan, and a route table whose funnel ends in a verified saddle.
 
 `tests/test_harness.py` scores recorded tool streams against it: synthetic
 streams over synthetic trees, so each check is shown to fail on the stream or
@@ -403,7 +403,7 @@ python3 docs/skill-evals/run.py --benchmark --set \
 
 The procedure arm plays the route: `chemchi pot propose --enumerate` writes the
 Candidates, `pot ts --plan-only --solvent S` builds each
-Candidate's Aligned ECs, marks the ceiling and writes `plan.json`, and `pot ts` builds the grids, guesses, runs both
+Candidate's Aligned ECs, marks the ceiling and writes the step's plan, and `pot ts` builds the grids, guesses, runs both
 OptTS stages, the gate, the merge and one IRC per distinct saddle. There is no
 `--push` tier and no NEB-TS. A run's outcome is a hit when a saddle's IRC ends
 hold the entry's reference condensed graph; the funnel is the route's
@@ -526,9 +526,10 @@ is `built failed` with the reason "no reaction folder". `--driver claude` uses
 record gains the agent arm's funnel, its questions and the gap against the
 procedure arm per pair.
 
-The arm also reads the reaction folder's `set.json`, the Bond-change set the
-agent's own `propose` wrote, as schema 1 (another schema is reported as
-unreadable, with the reason; a folder with no set gives null, without one).
+The arm also reads the reaction folder's `step.json`, whose one Candidate is the
+Bond-change set the agent's own `propose` wrote, as schema 1 (another schema,
+or a step of more than one Candidate, is reported as unreadable, with the
+reason; a folder with no step gives null, without one).
 The pair's outcome carries `planned` -- each change's kind with its two
 atoms' elements and partner labels, and the set's source kind -- and
 `planned_matches`: the in-scope entries of the pair whose reference CGR the
@@ -568,7 +569,7 @@ is not applicable to the procedure arms, which need two partners: it is
 planned by the exploration line instead. The procedure arm is **given**
 each entry's Bond-change set from its mapping: it runs
 `chemchi pot propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
-candidates.json`, as TS-tools is given the mapped reaction, then the two
+step.json`, as TS-tools is given the mapped reaction, then the two
 tiers `chemchi pot ts` runs -- `pot ts --plan-only --solvent S`, then `pot ts`.
 A mapped Reaction folder has one consent point: its one Candidate is planned
 and scanned whatever its reaction energy and without a top-K; its `starts`
@@ -588,7 +589,7 @@ between the single-core xtb jobs. No binary is started.
 command: the arm is given the reference product alone, with the atom-map
 numbers removed from the entry's mapped reaction's product side, and its first
 step is `chemchi pot propose partners/A partners/B --enumerate --product
-'PRODUCT' --out candidates.json`, which writes the Candidates that make it.
+'PRODUCT' --out step.json`, which writes the Candidates that make it.
 The set inference is therefore measured on its own, and the record carries the
 given-product funnel and stages beside the headline's, labelled; an outcome's
 `given` field is `set` for the headline and `product` for this route, and an

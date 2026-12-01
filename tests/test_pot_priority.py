@@ -70,7 +70,7 @@ def test_steric_hinge_ignores_benign_ec_and_penalises_clashing_ec():
     print("\npriority: steric hinge ignores <=25 kJ/mol and penalises >25 kJ/mol or strained")
     doc = _two_partner_doc()
     orders = {"A": {(0, 1): 1.85, (0, 2): 1.0}, "B": {(0, 1): 0.92, (0, 2): 0.95, (2, 3): 1.0}}
-    ref = Reference(schema=1, level="GFN2-xTB", solvent=None, partners=[], energy_eh=-10.0)
+    ref = Reference(level="GFN2-xTB", solvent=None, partners=[], energy_eh=-10.0)
     benign_e = -10.0 + 10.0 / EH_TO_KJ_PER_MOL
     clash_e = -10.0 + 75.0 / EH_TO_KJ_PER_MOL
     base = expriority.priority_scores(
@@ -123,7 +123,7 @@ def test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop()
     grids = [{"name": f"g{i}", "folder": f"g{i}", "answer": i, "start": "s1", "axes": [],
               "atoms": [0, 1], "changes": [], "consequences": []}
              for i in range(1, n_sets + 1)]
-    plan = Plan(schema=1, solvent=None, ceiling=150.0, starts=1, pool={},
+    plan = Plan(candidates=[], solvent=None, ceiling=150.0, starts=1, pool={},
                 poses=[], aligned=[], grids=grids, conformers=None, crest={})
     arm = exruntime.Arm(None, {})
 
@@ -200,7 +200,7 @@ def test_wave_scopes_long_donor_and_sizes_waves_for_cores():
         grids = [{"name": f"g{i}", "folder": f"g{i}", "answer": i, "start": "s1",
                   "axes": [h_axis], "atoms": [0, 1], "changes": [], "consequences": []}
                  for i in range(1, n_sets + 1)]
-        plan = Plan(schema=1, solvent=None, ceiling=150.0, starts=1, pool={},
+        plan = Plan(candidates=[], solvent=None, ceiling=150.0, starts=1, pool={},
                     poses=[], aligned=[], grids=grids, conformers=None, crest={})
         run = exroute._RouteRun(exroute.RouteInputs(
             arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
@@ -279,7 +279,7 @@ def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides
                     "name": name, "folder": name, "answer": r, "start": f"s{s}",
                     "axes": [{"points": 5}], "atoms": [0, 1], "changes": [], "consequences": [],
                 })
-        plan = Plan(schema=8, solvent="water", ceiling=150.0, starts=2, pool={},
+        plan = Plan(candidates=[], solvent="water", ceiling=150.0, starts=2, pool={},
                     poses=[], aligned=[], grids=grids, conformers=None, crest={})
         outcomes = {
             "c1_s1": {"guess": [0, 2], "above_ceiling": False, "failed": False},
@@ -289,7 +289,7 @@ def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides
         }
 
         def make_run(no_early_stop: bool, ceiling: float | None = 150.0) -> exroute._RouteRun:
-            p = Plan(schema=8, solvent="water", ceiling=ceiling, starts=2, pool={},
+            p = Plan(candidates=[], solvent="water", ceiling=ceiling, starts=2, pool={},
                      poses=[], aligned=[], grids=grids, conformers=None, crest={})
             run = exroute._RouteRun(exroute.RouteInputs(
                 arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,

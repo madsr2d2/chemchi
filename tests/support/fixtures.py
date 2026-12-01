@@ -18,6 +18,7 @@ import math
 import re
 from chemchi.core.orca_input import parse_input
 import random
+import shutil
 
 from support.runner import child_environment
 
@@ -1317,7 +1318,6 @@ def one_molecule_rigid_folder(root, smiles="C1CC1"):
     The Candidate comes from the enumeration's given-product seam: a saturated
     ring's opening is a separated charge pair that the #404 rule refuses, and
     these route tests need the ring-opening bond their IRC ends break."""
-    import json
 
     from chemchi.build import enumeration
 
@@ -1333,11 +1333,11 @@ def one_molecule_rigid_folder(root, smiles="C1CC1"):
                          "--no-cache", "pot", "propose", "partners/A", "--enumerate",
                          "--max-form", "0", "--max-break", "1",
                          "--atoms", "a0", "a1",
-                         "--out", str(folder / "candidates.json")])
+                         "--out", str(folder / "step.json")])
     if proposed[0] != 0:
         raise AssertionError(f"the fixture's propose exited {proposed[0]}: "
                              f"{(proposed[1] + proposed[2])[:300]}")
-    document = json.loads((folder / "candidates.json").read_text())
+    document = candidates_doc(folder)
     labels, _side_of, before, _number = enumeration._side(document["partners"])
     after = sorted(before - {(0, 1)})
     chosen = enumeration.enumerate_sets(
@@ -1350,7 +1350,7 @@ def one_molecule_rigid_folder(root, smiles="C1CC1"):
     document["candidates"] = chosen
     document["schema"] = 5
     document["solvent"] = "none"
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1) + "\n")
+    write_candidates_doc(folder, document)
     return folder
 
 
@@ -1714,7 +1714,7 @@ def bench_candidates_document(tree, entry, rank=1, starts=3, source=None):
             "products": [{"smiles": "CC", "charge": 0, "unpaired": 0}],
         }],
     }
-    (tree / "candidates.json").write_text(json.dumps(payload, indent=1) + "\n")
+    write_candidates_doc(tree, payload)
     return payload
 
 
@@ -1736,8 +1736,8 @@ def drivers_alias(relative):
         return relative
     try:
         grids = json.load(open(os.path.join(
-            os.environ["CHEMCHI_TEST_TREE"], "plan.json")))["grids"]
-    except (KeyError, OSError, ValueError):
+            os.environ["CHEMCHI_TEST_TREE"], "step.json")))["plan"]["grids"]
+    except (KeyError, OSError, TypeError, ValueError):
         return relative
     for grid in grids:
         if grid["name"] == parts[1]:
@@ -1906,8 +1906,8 @@ if "--input" in args:
         mode = "last"
         try:
             grids = json.load(open(os.path.join(
-                os.environ["CHEMCHI_TEST_TREE"], "plan.json")))["grids"]
-        except (KeyError, OSError, ValueError):
+                os.environ["CHEMCHI_TEST_TREE"], "step.json")))["plan"]["grids"]
+        except (KeyError, OSError, TypeError, ValueError):
             grids = []
         for grid in grids:
             if grid["name"] == here:
@@ -2104,8 +2104,8 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
     for name, atoms in (("A", halves[:5]), ("B", halves[5:])):
         bench_opt(tree, f"partners/{name}", atoms)
         (tree / "partners" / name / "job.xyz").write_text(bench_xyz(atoms))
-    (tree / "reference.json").write_text(json.dumps({
-        "schema": 1, "energy_eh": -150.0, "partners": []}))
+    write_reference_doc(tree, {
+        "schema": 1, "energy_eh": -150.0, "partners": []})
     # The grid's folder name hashes its start, which is not known before the
     # run plans: its outputs are filed under its Drivers, and the one interior
     # scan is the grid driving the carbons' bond.
@@ -2225,7 +2225,7 @@ import subprocess
 import tempfile
 import textwrap
 from support.runner import HERE
-from chemchi.core import pot_records as exrecords, pot_species as exspecies
+from chemchi.core import pot_species as exspecies
 from chemchi.core import pot_shared as exshared
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
@@ -3264,7 +3264,7 @@ def _rc_geometry(root, name, atoms):
     return None if code == 0 else f"{name}: exit {code} {(out + err).strip()}"
 
 
-def _propose_enumerate(root, *extra, out="candidates.json"):
+def _propose_enumerate(root, *extra, out="step.json"):
     """`chemchi propose partners/A partners/B --enumerate` in `root`, writing
     `root/out`."""
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -3281,7 +3281,7 @@ def _candidate_shapes(document):
             for candidate in document["candidates"]]
 
 
-def _propose_enumerate_one(root, *extra, out="candidates.json"):
+def _propose_enumerate_one(root, *extra, out="step.json"):
     """`chemchi propose partners/A --enumerate` in `root`, writing `root/out`."""
     return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "pot", "propose", "partners/A", "--enumerate",
@@ -3312,7 +3312,6 @@ def _screen_key(product):
 def _screen_folder(root, products):
     """A Reaction folder with one Candidate per product dict, and the partners
     the screen optimises: water A and methane B."""
-    import json
 
     folder = root / "reaction"
     folder.mkdir(parents=True)
@@ -3334,7 +3333,7 @@ def _screen_folder(root, products):
         "solvent": None, "open_shell": None, "ceiling": None, "starts": 1,
         "candidates": candidates,
     }
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
     return folder
 
 
@@ -3352,19 +3351,26 @@ def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,  # no
                  partner_atoms=None):
     """A screened Reaction folder with a finished xtb pool and, by default,
     a reference: the starting point a `--plan` test reads."""
-    import json
 
     folder, written = _explore_folder(root, entries, None,
                                       partner_atoms=partner_atoms)
-    document = json.loads((folder / "candidates.json").read_text())
+    document = candidates_doc(folder)
     document["ceiling"] = ceiling
     document["solvent"] = "none"
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
     if reference:
         # The route stand-in's scan frames are at -20 Eh, so the default
-        # barrier ceiling keeps every guess.
-        (folder / "reference.json").write_text(json.dumps({
-            "schema": 1, "energy_eh": -20.0, "partners": []}))
+        # barrier ceiling keeps every guess. The reference names the rigid
+        # partners' own molecules as the pools it was read from, so a plan
+        # keeps it.
+        write_reference_doc(folder, {
+            "level": "GFN2-xTB", "solvent": None,
+            "partners": [{"label": partner["label"], "job": partner["job"],
+                          "source": "xtb",
+                          "identity": rigid_identity(partner),
+                          "energy_eh": -10.0}
+                         for partner in document["partners"]],
+            "energy_eh": -20.0})
     if poses is not None:
         pair_dock_job(folder / "dock", 1, 1,
                       [(-41.0 + 0.01 * index, atoms)
@@ -3440,7 +3446,6 @@ def _plan_one_flexible(root, keep=True, solvent=None):
     """A screened Reaction folder whose A is flexible (benzyl alcohol) and
     whose B is a rigid methane, with no CREST search yet. With `keep=False`
     the ceiling keeps no Candidate, so --ts has no scan to run."""
-    import json
 
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True)
@@ -3448,13 +3453,13 @@ def _plan_one_flexible(root, keep=True, solvent=None):
         written = new_smiles_job(folder, smiles, name)
         assert written[0] == 0, (name, written)
     proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
-                                  out="candidates.json")
+                                  out="step.json")
     assert proposed[0] == 0, proposed
-    document = json.loads((folder / "candidates.json").read_text())
+    document = candidates_doc(folder)
     document["schema"] = 5
     document["solvent"] = solvent or "none"
     document["ceiling"] = 250.0
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
     return folder
 
 
@@ -3561,7 +3566,6 @@ def _route_folder(root, entries, poses, partner_atoms=None, every_candidate=True
     `plan.json`. It grids every Candidate unless `every_candidate` is false,
     since the route tests give two Candidates the same Drivers to get two
     grids."""
-    import json
 
     folder, _entries = _plan_folder(root, entries, poses=poses,
                                     partner_atoms=partner_atoms)
@@ -3579,7 +3583,7 @@ def _route_folder(root, entries, poses, partner_atoms=None, every_candidate=True
                                   *(["--every-candidate"] if every_candidate else []))
     if code != 0:
         raise AssertionError(f"the route fixture's --plan exited {code}: {out}{err}")
-    return folder, json.loads((folder / "plan.json").read_text()), standins, xtb
+    return folder, plan_doc(folder), standins, xtb
 
 
 def _flexible_route_folder(root, conformers=4, starts=2):
@@ -3588,7 +3592,6 @@ def _flexible_route_folder(root, conformers=4, starts=2):
     up to N Aligned ECs and so N grids. The reference is moved to -20 Eh, where
     the route stand-in's scan frames lie, so no guess is judged above the
     ceiling."""
-    import json
 
     folder = _plan_two_flexible(root, None, conformers, smiles=("C", "OCCC"))
     standins = bench_arm_standins(root)
@@ -3603,9 +3606,9 @@ def _flexible_route_folder(root, conformers=4, starts=2):
             "--starts", str(starts))
     if code != 0:
         raise AssertionError(f"the fixture's --plan exited {code}: {out}{err}")
-    (folder / "reference.json").write_text(json.dumps({
-        "schema": 1, "energy_eh": -20.0, "partners": []}))
-    return folder, json.loads((folder / "plan.json").read_text()), standins, xtb
+    # The pools' identities stay the plan's own, so a replan keeps this zero.
+    write_reference_doc(folder, {**reference_doc(folder), "energy_eh": -20.0})
+    return folder, plan_doc(folder), standins, xtb
 
 
 def _route_prepare(root, folder, plan, modes, full=None):
@@ -3855,7 +3858,6 @@ def _one_molecule_proposed_folder(root, name, smiles):
     the point the screen is tested from. When a free enumeration refuses every
     bond break as charge-separated (#404), the given-product seam supplies the
     first closed-shell one, since these tests need a Candidate to screen."""
-    import json
 
     from chemchi.build import enumeration
 
@@ -3871,11 +3873,11 @@ def _one_molecule_proposed_folder(root, name, smiles):
                          "--no-cache", "pot", "propose", "partners/A", "--enumerate",
                          "--max-form", "0", "--max-break", "1",
                          "--atoms", "a0", "a1", "a2",
-                         "--out", str(folder / "candidates.json")])
+                         "--out", str(folder / "step.json")])
     if proposed[0] != 0:
         raise AssertionError(f"the fixture's propose exited {proposed[0]}: "
                              f"{(proposed[1] + proposed[2])[:300]}")
-    document = json.loads((folder / "candidates.json").read_text())
+    document = candidates_doc(folder)
     # A free run may leave only an open-shell radical break, which --plan
     # skips; these tests need a closed-shell Candidate to screen and scan.
     needs = (not document["candidates"]
@@ -3893,8 +3895,7 @@ def _one_molecule_proposed_folder(root, name, smiles):
                               for candidate in chosen
                               for product in candidate["products"]):
                 document["candidates"] = chosen
-                (folder / "candidates.json").write_text(
-                    json.dumps(document, indent=1) + "\n")
+                write_candidates_doc(folder, document)
                 break
     return folder
 
@@ -3904,7 +3905,7 @@ def _route_table_folder(root, entry=None):
     with the partners and one Candidate's set already written."""
     folder, _entries = _explore_folder(
         root, [{"rank": 1, "entry": entry or _explore_entry(False)}], None)
-    return folder, json.loads((folder / "candidates.json").read_text())
+    return folder, candidates_doc(folder)
 
 
 def _route_end(tree, scan, side, atoms, energy=-20.0):
@@ -4110,13 +4111,13 @@ def _plan_two_flexible(root, a=20, b=3, smiles=("OCc1ccccc1", "OCCC"),
         written = new_smiles_job(folder, smile, name)
         assert written[0] == 0, written
     proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
-                                  out="candidates.json")
+                                  out="step.json")
     assert proposed[0] == 0, proposed
-    document = json.loads((folder / "candidates.json").read_text())
+    document = candidates_doc(folder)
     document["schema"] = 5
     document["solvent"] = "none"
     document["ceiling"] = 250.0
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
     for name, count in (("A", a), ("B", b)):
         if count is None:
             continue
@@ -4181,21 +4182,17 @@ def _status_cost_folder(root, candidates=27, scans=300):
         root, [{"rank": 1, "entry": _explore_entry(False),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
         poses=[bench_pair_at(2.0)])
-    document = json.loads((folder / "candidates.json").read_text())
+    document = candidates_doc(folder)
     base = document["candidates"][0]
-    set_text = (folder / "c1" / "set.json").read_text()
     document["candidates"] = [
         {**json.loads(json.dumps(base)), "rank": number + 1}
         for number in range(candidates)]
-    for number in range(candidates):
-        (folder / f"c{number + 1}").mkdir(exist_ok=True)
-        (folder / f"c{number + 1}" / "set.json").write_text(set_text)
-    (folder / "candidates.json").write_text(json.dumps(document))
+    write_candidates_doc(folder, document)
     grids = [{**plan["grids"][0], "name": f"s{number % 45}-g-{number:08x}",
               "start": f"s{number % 45}", "answer": 1,
               "drivers": [[number, number + 1]]}
              for number in range(scans)]
-    exrecords.write_plan(folder, {**plan, "grids": grids})
+    write_plan_doc(folder, {**plan, "grids": grids})
     return folder, document
 
 
@@ -4280,15 +4277,19 @@ def _explore_folder(root, entries, products, source=None, partner_atoms=None):
         candidates.append({"rank": item["rank"], "changes": document["changes"],
                            "products": [product]})
     first = json.loads((folder / "c1" / "set.json").read_text())
+    # A step keeps its Candidates in its one document: the per-Candidate set
+    # files that built them are not left beside it.
+    for item in entries:
+        shutil.rmtree(folder / f"c{item['rank']}")
     document = {
-        "schema": 5, "partners": first["partners"],
+        "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,
         "source": source or {"kind": "enumerated"},
         "solvent": "none", "ceiling": None, "starts": 2,
         "candidates": candidates,
     }
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
     return folder, entries
 
 
@@ -4315,7 +4316,6 @@ def passive_replan_folder(root, name="replan_dropped", *, high_rank=1,
     `explore --plan` runs against it without a screen tier: one Candidate's
     reaction energy is 0 kJ/mol, the other's is 1000 kJ/mol, and the ceiling
     decides whether the second one is kept."""
-    import json
 
     product = {"smiles": "CC", "charge": 0, "unpaired": 0}
     entries = [
@@ -4327,12 +4327,11 @@ def passive_replan_folder(root, name="replan_dropped", *, high_rank=1,
     folder, _ = _passive_reaction(
         root, name, entries,
         partner_atoms=(_heavy_pair_atoms(2.0)[:5], _heavy_pair_atoms(2.0)[5:]))
-    document = json.loads((folder / "candidates.json").read_text())
-    (folder / "reference.json").write_text(json.dumps(
-        {"schema": 1, "energy_eh": -40.0, "partners": []}))
+    document = candidates_doc(folder)
+    write_reference_doc(folder, {"schema": 1, "energy_eh": -40.0, "partners": []})
     document["ceiling"] = ceiling
     document["solvent"] = "none"
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
     return folder
 
 
@@ -4344,13 +4343,13 @@ def install_recorded_saddle(folder):
 
     folder = Path(folder)
     try:
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
     except (OSError, ValueError) as exc:
         raise RuntimeError(f"plan.json is missing or unreadable: {exc}") from None
     scans = plan.get("grids") if isinstance(plan, dict) else None
     if not isinstance(scans, list):
         raise RuntimeError("plan.json has no grids list")
-    document = json.loads((folder / "candidates.json").read_text())
+    document = candidates_doc(folder)
     scan = next((item for item in scans if item.get("answer") == 2), None)
     if scan is None:
         raise RuntimeError("plan.json holds no grid this fixture records")
@@ -4369,20 +4368,18 @@ def install_recorded_saddle(folder):
 def passive_mapped_folder(root, name):
     """A complete one-Candidate mapped Reaction folder: no ceiling and a
     finished reference."""
-    import json
 
     entries = [{"rank": 1, "entry": _two_heavy_entry(),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}]
     folder, _ = _passive_reaction(
         root, name, entries, source={"kind": "mapped"},
         partner_atoms=(_heavy_pair_atoms(2.0)[:5], _heavy_pair_atoms(2.0)[5:]))
-    document = json.loads((folder / "candidates.json").read_text())
-    (folder / "reference.json").write_text(json.dumps(
-        {"schema": 1, "energy_eh": -40.0, "partners": []}))
+    document = candidates_doc(folder)
+    write_reference_doc(folder, {"schema": 1, "energy_eh": -40.0, "partners": []})
     document["source"] = {"kind": "mapped"}
     document["ceiling"] = None
     document["solvent"] = "none"
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
     return folder
 
 
@@ -4500,7 +4497,6 @@ BENCH_MAPPED_ETHANE_354 = (
 def _given_reaction_route(root, propose):
     """A mapped reaction or a given product, screened, with a three-pose xtb
     pool and a `plan.json` written by `--plan`."""
-    import json
 
     failed = partner_drafts(root, [("A", "C"), ("B", "C")])
     if failed:
@@ -4508,11 +4504,11 @@ def _given_reaction_route(root, propose):
     code, out, err = propose(root)
     if code != 0:
         raise AssertionError(f"propose exited {code}: {(out + err)[:400]}")
-    document = json.loads((root / "candidates.json").read_text())
+    document = candidates_doc(root)
     document["solvent"] = "none"
-    (root / "candidates.json").write_text(json.dumps(document, indent=1))
-    (root / "reference.json").write_text(json.dumps({
-        "schema": 1, "energy_eh": -20.0, "partners": []}))
+    write_candidates_doc(root, document)
+    write_reference_doc(root, {
+        "schema": 1, "energy_eh": -20.0, "partners": []})
     pair_dock_job(root / "dock", 1, 1,
                   [(-75.0 + 0.001 * number, bench_pair_at(2.0 + 0.01 * number))
                    for number in (1, 2, 3)])
@@ -4571,8 +4567,9 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901
                          forming=[[host + 1, offset + guest + 1]])
     bench_write_set(folder, "c1", entry, resolved=False)
     first = json.loads((folder / "c1" / "set.json").read_text())
+    shutil.rmtree(folder / "c1")
     document = {
-        "schema": 5, "partners": first["partners"],
+        "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None, "source": {"kind": "enumerated"},
         "solvent": "none", "ceiling": 60,
@@ -4581,7 +4578,7 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901
             "rank": 1, "changes": first["changes"],
             "products": [{"smiles": "S1SSSSSSS1", "charge": 0, "unpaired": 0}]}],
     }
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    write_candidates_doc(folder, document)
 
     def ec_atoms(distance):
         """The pair's atoms with the guest's forming S at `distance` from the
@@ -5245,22 +5242,22 @@ def bnoh_hpp_tree(root):
                          "elements": [a[0] for a in atoms], "bonds": bonds})
         ref_partners.append({"label": label, "job": "conf", "source": "conf",
                              "energy_eh": -10.0})
-    (folder / "candidates.json").write_text(json.dumps({
+    write_candidates_doc(folder, {
         "schema": 5, "partners": partners,
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
         "region": None, "source": {"kind": "enumerated"},
         "solvent": "water", "ceiling": 250.0, "starts": 1,
         "candidates": [{"rank": 1, "changes": [], "products": []}],
-    }, indent=1) + "\n")
-    (folder / "plan.json").write_text(json.dumps({
+    })
+    write_plan_doc(folder, {
         "schema": 8, "solvent": "water", "ceiling": 250.0, "starts": 1,
         "pool": {}, "poses": [], "aligned": [], "grids": [],
         "conformers": 1, "crest": {},
-    }, indent=1) + "\n")
-    (folder / "reference.json").write_text(json.dumps({
+    })
+    write_reference_doc(folder, {
         "schema": 1, "level": "GFN2-xTB", "solvent": "water",
         "partners": ref_partners, "energy_eh": -20.0,
-    }, indent=1) + "\n")
+    })
     products = {
         "s_ald": (115.0, ("CC(C)(O)OO", "O=Cc1ccccc1", "[H][H]")),
         "s_hyd": (130.0, ("CC(C)(O)O", "OC(O)c1ccccc1")),
@@ -5299,3 +5296,166 @@ def bnoh_hpp_tree(root):
     return folder
 
 
+
+
+# --- The step document, read and written as plain JSON -----------------------
+# A step's `step.json` holds its partners, Candidates, consent, pools, plan,
+# reference and parent. These helpers read and write one section of it as a
+# test builds or inspects a folder, with no package code, so a black-box test
+# may use them. `candidates_doc` gives the Candidates as one mapping: the
+# partners, the `candidates` section's keys with its `ranked` list as
+# `candidates`, and the consent.
+
+STEP_FILE = "step.json"
+
+_CONSENT_NAMES = ("bounds", "region", "starts", "solvent", "ceiling")
+
+_CANDIDATE_KEYS = ("bounds", "region", "source", "solvent", "ceiling",
+                   "starts")
+
+
+def rigid_identity(partner):
+    """The pool identity a rigid partner's reference entry carries: the
+    SHA-256 of its own molecule, as the step's partner entry without its role
+    writes it with sorted keys."""
+    import hashlib
+
+    return hashlib.sha256(json.dumps(
+        {key: value for key, value in partner.items() if key != "role"},
+        sort_keys=True).encode()).hexdigest()
+
+
+def unknown_consent():
+    """A Consent block that records every input as unknown."""
+    return {"supplied": [], "defaults": [], "unknown": list(_CONSENT_NAMES),
+            "crest_ok": []}
+
+
+def _step_file(folder):
+    """A step folder's `step.json`, or a step document's own path."""
+    path = Path(folder)
+    return path if path.suffix == ".json" else path / STEP_FILE
+
+
+def step_doc(folder):
+    """The folder's step document, or an empty one when it holds none."""
+    path = _step_file(folder)
+    if not path.is_file():
+        return {"schema": 1, "partners": [], "candidates": None,
+                "consent": unknown_consent(), "pools": {}, "plan": None,
+                "reference": None, "parent": None}
+    return json.loads(path.read_text())
+
+
+def write_step_doc(folder, document):
+    _step_file(folder).write_text(json.dumps(document, indent=1) + "\n")
+
+
+def set_signature(changes):
+    """A Bond-change set's signature, as the plan records it: its changes as
+    sorted JSON."""
+    return json.dumps(sorted(changes or [], key=lambda change: json.dumps(
+        change, sort_keys=True)), sort_keys=True, separators=(",", ":"))
+
+
+def _signatures(document):
+    section = document.get("candidates") or {}
+    return [set_signature(item.get("changes"))
+            for item in section.get("ranked") or []]
+
+
+def candidates_doc(folder):
+    """The step's Candidates as one mapping, the way `pot propose` builds
+    them."""
+    document = json.loads(_step_file(folder).read_text())
+    section = document.get("candidates") or {}
+    return {"partners": [{key: value for key, value in partner.items()
+                          if key != "role"}
+                         for partner in document.get("partners") or []],
+            **{key: section.get(key) for key in _CANDIDATE_KEYS},
+            "candidates": section.get("ranked") or [],
+            "consent": document.get("consent")}
+
+
+def write_candidates_doc(folder, candidates):
+    """Write a Candidates mapping into the folder's step document: its
+    partners, its `candidates` section and its consent (every input unknown
+    when it carries none). A plan the step holds is kept and names these
+    Candidates, so the folder reads as one consistent step."""
+    document = step_doc(folder)
+    roles = {partner.get("label"): partner.get("role")
+             for partner in document.get("partners") or []}
+    document["partners"] = [{**partner, "role": roles.get(partner.get("label"))
+                             or "substrate"}
+                            for partner in candidates.get("partners") or []]
+    document["candidates"] = {
+        **{key: candidates.get(key) for key in _CANDIDATE_KEYS},
+        "ranked": candidates.get("candidates") or []}
+    if document["candidates"]["source"] is None:
+        document["candidates"]["source"] = {"kind": "enumerated"}
+    document["consent"] = candidates.get("consent") or unknown_consent()
+    if isinstance(document.get("plan"), dict):
+        document["plan"]["candidates"] = _signatures(document)
+    write_step_doc(folder, document)
+
+
+def plan_doc(folder):
+    """The step's plan section, or None."""
+    return step_doc(folder).get("plan")
+
+
+def write_plan_doc(folder, plan):
+    """Write the step's plan section, naming the Candidates the step holds."""
+    document = step_doc(folder)
+    plan = {key: value for key, value in plan.items() if key != "schema"}
+    document["plan"] = {"candidates": _signatures(document),
+                        **{key: value for key, value in plan.items()
+                           if key != "candidates"}}
+    write_step_doc(folder, document)
+
+
+def drop_plan(folder):
+    """Remove the step's plan section, as a re-propose of another set does."""
+    document = step_doc(folder)
+    document["plan"] = None
+    write_step_doc(folder, document)
+
+
+def reference_doc(folder):
+    """The step's reference section, or None."""
+    return step_doc(folder).get("reference")
+
+
+def write_reference_doc(folder, reference):
+    """Write the step's reference section."""
+    document = step_doc(folder)
+    document["reference"] = {key: value for key, value in reference.items()
+                             if key != "schema"}
+    write_step_doc(folder, document)
+
+
+def pool_record_doc(folder, key):
+    """A supplied pool's record in the step's `pools` section, `pool` or
+    `pool/A`, or None."""
+    return (step_doc(folder).get("pools") or {}).get(key)
+
+
+def set_doc(path):
+    """The set a file holds, as a set file's mapping: a set file as it
+    stands, or the one Candidate of a step document `pot propose --mapped` or
+    `--product` wrote, with the step's partners and source."""
+    document = json.loads(Path(path).read_text())
+    if "changes" in document:
+        return document
+    section = document.get("candidates") or {}
+    ranked = section.get("ranked") or []
+    if len(ranked) != 1:
+        raise ValueError(f"{path} holds {len(ranked)} Candidates, not one set")
+    source = section.get("source") or {"kind": "enumerated"}
+    return {"schema": 2,
+            "partners": [{key: value for key, value in partner.items()
+                          if key != "role"}
+                         for partner in document.get("partners") or []],
+            "changes": ranked[0]["changes"],
+            "source": {"kind": source.get("kind"), "value": source.get("value")},
+            "resolved": None}

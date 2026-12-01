@@ -83,12 +83,35 @@ status` is the only reader. The plan document, which `pot ts --plan-only
 --json` prints with `tier` `plan`, carries `driver_sets`: `candidates`,
 `gridded`, `same_drivers`, `images` and `every_candidate`.
 `pot add --json` carries `outside`, the absolute paths of recorded ancestors
-the provenance walk left out for lying outside the pot (`[]` when none). A
-supplied pool's `pool/provenance.json` stores its `source` relative to that
-folder; a record written before, with an absolute `source`, is still read.
-`plan.json` is schema 8, with
-`schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `aligned`, `grids`,
-`conformers` and `crest`. A two-partner plan's `pool` names each partner's own
+the provenance walk left out for lying outside the pot (`[]` when none). 
+A step holds one document, `step.json`, schema 1, with the sections
+`schema`, `partners`, `candidates`, `consent`, `pools`, `plan`, `reference`
+and `parent`, in that order. `partners` is the labelled list, A then B, each
+`label`, `job`, `smiles`, `elements`, `bonds` and `role` (`substrate`, or
+`catalyst` for the partner a catalysed Candidate leaves unchanged).
+`candidates` is `bounds`, `region`, `source`, `solvent`, `ceiling`, `starts`
+and `ranked`, one row per Candidate (`rank`, `changes`, `products`).
+`consent` is the Consent block (`supplied`, `defaults`, `unknown` and
+`crest_ok`: which inputs were supplied, are known defaults or are unknown,
+and which partners' conformer search is accepted). `pools` maps each
+supplied pool's folder relative to the step (`pool` or `pool/A`) to its
+record: `source` (relative to that folder), `given`, `conformers`,
+`lowest_eh`, `sha256`, `renumbered`, `identity`, `identity_reason`,
+`runtype`, `levels`, `quick`, `constraints`, `crest_version`, `note`,
+`charge` and `mult`. `parent` is null, or the step this one starts from
+(`step`, relative to this step) and the species id of the partner taken from
+it (`species`). A derived section names the inputs it was built from: the
+plan's `candidates` lists the set signature of every Candidate it was planned
+from, and a `pot propose` that writes another set drops the plan, so the
+next `pot ts` replans; each `reference` partner carries `identity`, the
+digest of the pool its energy was read from (a supplied pool's or a search's
+conformers file, a `conf` ensemble's members, a rigid partner's own
+molecule), and a plan whose pool no longer has that identity measures the
+reference again. Unchanged inputs keep both sections byte for byte.
+`reference` is `level`, `solvent`, `partners` (`label`, `job`, `source`,
+`identity`, `energy_eh`) and `energy_eh`. The plan section holds
+`candidates`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `aligned`,
+`grids`, `conformers` and `crest`. A two-partner plan's `pool` names each partner's own
 pool, and its `poses` is empty and its `conformers` null: its starts are
 `aligned`, one entry per Aligned EC (`name`, `answer`, `signature`, `conformers`
 as `{"A": N, "B": M}`, `image`, `fit_cost`, `strained`, `forming`, `energy_eh`
@@ -99,15 +122,14 @@ above 2.0, `forming` lists each forming pair's `atoms`, `target` and relaxed
 `distance`, and `pairs` the set's changes as atom pairs in the start's
 numbering. A one-molecule plan holds `poses` (its Start pool, a row `point`,
 `label`, `structure`, `energy_eh`, with `side` and `guest` kept) and no
-starts. Schema 7 replaces `scans` and `nested_bound` with `grids`: a grid
+starts. A grid
 row is `name`, `start`, `answer`, `drivers`, `axes`, `atoms`, `changes`,
 `consequences` and `set`, `start` naming the Aligned EC in `aligned` (or, for one
 molecule, `p<N>` for pool member N) it scans from and `answer` its own Candidate, and each axis is `atoms`, `kind`, `begin`, `end`,
-`points` and `driver`. Schema 8 adds `donor` to a Transferred hydrogen's axis
-(`kind` `hydrogen`), as `atoms`, `begin` and `end`: the donor-H pair the axis
-lengthens while it shortens the H-acceptor `atoms`, from the start's donor-H
-distance to the start's H-acceptor distance, and replaces a grid's `pose` and
-the two-partner `poses` rows with `start` and `aligned`. `grid.json`'s axes carry
+`points` and `driver`, and a Transferred hydrogen's axis (`kind`
+`hydrogen`) also `donor`, as `atoms`, `begin` and `end`: the donor-H pair the
+axis lengthens while it shortens the H-acceptor `atoms`, from the start's
+donor-H distance to the start's H-acceptor distance. `grid.json`'s axes carry
 `donor` too. Each start's folder `aligned/<name>/` holds `start.json` (its
 `schema`, `name`, `signature`, `input_hash`, `conformers`, `image`, `fit_cost`,
 `strained`, `forming`, `energy_eh` and `pairs`), the fit's input and the held
@@ -124,20 +146,17 @@ own. `guesses` lists each guess the grid could make, as
 `point`, `energy`, `barrier` and `above_ceiling`; `guess`, `guess_energy` and
 `above_ceiling` describe guess 1, so a reader that knew only those three is
 unchanged. `failed` is true and `failure` names why when the outer scan
-or a row ended in xtb error or wrote no frame; such a grid gives no guess. `set.json` carries its own
-`schema`, currently 2: schema 2 removed the set's `reacting_pair` and stores
-energies and the ceiling in kJ/mol, with a schema-1 file refused by every
-reader. `candidates.json` carries its own `schema`, currently 5: schema 2 added
-the Candidates' `starts`; schema 3 added `consent` (`supplied`, `defaults`,
-`unknown` and `crest_ok`: which inputs were supplied, are known defaults or are
-unknown, and which partners' conformer search is accepted); schema 4 dropped
-the product screen's record (top-level `open_shell`, each partner's
-`energy_kj`, and each Candidate's `screen`); schema 5 dropped `poses` and
-`conformers` from the consent lists, since an exploration no longer docks.
-Only schema 5 is read: an older file is refused, naming its schema, and the
-message ends `rerun in a fresh folder`. A planning `pot ts` (and `pot ts --plan-only`) prints it as a `consent:`
-line and return it under `consent`, which is `null` for the invocation that
-read a document holding no block. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
+or a row ended in xtb error or wrote no frame; such a grid gives no guess. A set file, which `pot
+propose --resolve` writes for an encounter complex, carries its own `schema`,
+currently 2: schema 2 removed the set's `reacting_pair` and stores energies
+and the ceiling in kJ/mol, with a schema-1 file refused by every reader. A
+step keeps no set file: `changes --against` and `derive --from-set` read a
+Candidate from `step.json` (`--candidate N`), and `pot propose --mapped` and
+`--product` write their one Candidate there. `pot propose --json`'s
+`candidates` carries no `schema` of its own: the step document's versions
+it. A planning `pot ts` (and `pot ts
+--plan-only`) prints the Consent block as a `consent:` line and returns it
+under `consent`. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
 donor's hydrogen sits on, else `null`) and its sorted `region_atoms`, the
 heavy atoms a Search region must mark for that site to react. `pot propose
 --enumerate --atoms` with a region that admits no Candidate returns `widen`,
@@ -148,10 +167,12 @@ else `null`.
 
 `pot ts` and a step's `pot status` refuse a folder an older version
 wrote, before they write or start anything: a scan's `ts-active/` stage, a
-`-nested-` scan folder or `nested.json`, or a `pool.json` or `plan.json` of
-another schema or one that is malformed or unreadable, is named and the
-message ends `rerun in a fresh folder`. An older plan is refused like any
-other record: `pot ts` does not replan it. A pot directory holding only a
+`-nested-` scan folder or `nested.json`, a record a step kept before its one
+document (`candidates.json`, `plan.json`, `reference.json`, a
+`c<rank>/set.json` or a pool's `provenance.json`), or a `step.json` or
+`pool.json` of another schema or one that is malformed or unreadable, is
+named and the message ends `rerun in a fresh folder`. A folder holding no
+`step.json` is refused the same way when it holds an older step record. A pot directory holding only a
 `campaign.toml` is refused by every `pot` action the same way.
 A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in

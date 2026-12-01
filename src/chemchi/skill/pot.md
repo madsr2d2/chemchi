@@ -14,8 +14,9 @@
 `chemchi pot` is the one exploration interface, from one molecule or two
 partners at GFN2-xTB. A **pot** is a folder holding `pot.toml`: the reaction
 `[conditions]`, an optional Target, and its **steps**. A step is a Reaction
-folder: `partners/`, the ranked Candidates (Bond-change sets) in
-`candidates.json`, and the plan, grids and saddles the tiers write. A step's
+folder: `partners/`, one `step.json` holding the ranked Candidates
+(Bond-change sets), the plan and the reference, and the grids and saddles
+the tiers write. A step's
 result is a table of the reactions its IRCs observed, each with its saddles
 and Seed set: fast, steerable starting points for DFT, not reliable barriers
 and not a complete search; a reaction not found is not ruled out.
@@ -79,13 +80,14 @@ that admits nothing still exits 0 and names the atoms that would widen it.
 breaks 3 bonds. A known product narrows the step: `--product
 'PRODUCT_SMILES'` (two partners) keeps only the Candidates that make it;
 `--mapped REACTION` is the one Candidate. A wider region is a new `pot
-propose`, then `pot ts --plan-only` again. `--enumerate` prints the ten best-ranked
+propose`: a different Candidate set drops the plan, so the next `pot ts`
+plans again (show its counts with `pot ts --plan-only` first). `--enumerate` prints the ten best-ranked
 Candidates, one line each (`c1 forms a8(H)-b1(O) · breaks a0(O)-a8(H) -> ...`:
 the bond changes, then each product's heavy-atom SMILES with its charge); read
-that table rather than parsing `candidates.json`.
+that table rather than parsing `step.json`.
 
-`pot ts` plans first when the folder holds no plan, a plan an older chemchi
-wrote, or a planning flag is given: it builds the **Start pool** (one molecule: its conformers; two
+`pot ts` plans first when the folder holds no plan (none yet, or a
+re-propose dropped it) or a planning flag is given: it builds the **Start pool** (one molecule: its conformers; two
 partners: each Candidate's Aligned ECs) and plans each Candidate's
 Coordinate grids, which drive its Drivers, then runs them. `--plan-only`
 stops after the plan, which starts no ORCA job. The planning flags:
@@ -109,7 +111,7 @@ ts`. A pot with one step takes it by default (`chemchi pot ts POT`).
    Coordinate grids, worst-case points and new grids, before `pot ts`. Its
    text also names each pool's conformers and lowest energy and the
    reference energy on the `ceiling:` line; read those lines, not
-   `plan.json`.
+   `step.json`.
 
 ## Unattended
 

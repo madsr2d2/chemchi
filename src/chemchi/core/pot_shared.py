@@ -15,11 +15,11 @@ from typing import Iterator
 
 from .units import EH_TO_KJ_PER_MOL
 
-# A ceiling and every energy a pot step prints and `candidates.json` stores
+# A ceiling and every energy a pot step prints and `step.json` stores
 # are kJ/mol.
 
 # Maximum energy deviation (kJ/mol) between a verified saddle's reactant-matching
-# IRC end and the separated partners' reference energy (`reference.json`) for the
+# IRC end and the separated partners' reference energy (the step's reference) for the
 # saddle to count as a `first step`. Across 33 real GFN2-xTB explorations (1,500+
 # verified reactant-matching IRC ends, both 1- and 2-partner, gas and ALPB water),
 # physical encounter complexes lie within [-27, +17] kJ/mol of the separated
@@ -33,14 +33,14 @@ def end_matches_reference_energy(end_energy_eh: float | None,
                                  ref_energy_eh: float | None) -> bool:
     """Whether an IRC end's energy lies within `FIRST_STEP_RC_TOLERANCE_KJ` of
     the separated partners' reference energy. Returns True when either energy
-    is unavailable so folders without `reference.json` keep their graph check."""
+    is unavailable so folders without a reference keep their graph check."""
     if end_energy_eh is None or ref_energy_eh is None:
         return True
     delta_kj = (end_energy_eh - ref_energy_eh) * EH_TO_KJ_PER_MOL
     return abs(delta_kj) <= FIRST_STEP_RC_TOLERANCE_KJ
 
 # The Energy ceiling's default, in kJ/mol, measured as a TS guess's barrier
-# against `reference.json`. The grid test on the dioxirane insertion measured
+# against the step's reference. The grid test on the dioxirane insertion measured
 # a 74 kJ/mol barrier against the separated partners, so 150 keeps the
 # measured reactions and drops the rest.
 DEFAULT_CEILING = 150
@@ -121,7 +121,11 @@ class TimedOut(Exception):
     """A `wait` that timed out with its job still running. Unlike a stop, an
     unfinished docking is an error and writes no plan."""
 
-PLAN_SCHEMA = 8
+# A step's one document: its partners, Candidates, consent, pools, plan,
+# reference and parent, each a section. Its schema versions every section.
+STEP_FILE = "step.json"
+
+STEP_SCHEMA = 1
 
 # The remedy every refusal of a folder or pot an older chemchi wrote ends with.
 FRESH_FOLDER = "rerun in a fresh folder"
@@ -149,7 +153,7 @@ def scan_folder_name(scan: dict) -> str:
     return scan["name"]
 
 
-# The route's own pid record beside `plan.json`, and the marker a stopped
+# The route's own pid record beside the step's plan, and the marker a stopped
 # run leaves: a job that has not ended reads `running` only while the route
 # that owns it is alive.
 ROUTE_PID = "route.pid"
@@ -227,8 +231,6 @@ ROUTE_FREQUENCY = 5.0   # cm-1, the merge's lowest imaginary mode
 # --------------------------------------------------------------------------
 # The reference every TS is measured against: the separated partners
 # --------------------------------------------------------------------------
-REFERENCE_SCHEMA = 1
-
 REFERENCE_LEVEL = "GFN2-xTB"
 
 

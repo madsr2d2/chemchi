@@ -622,7 +622,7 @@ def _atom_list(values: list) -> list:
 # The flags whose next word is a value, so a partner after a flag is told
 # from the flag's value; `--atoms` takes a list and is read apart.
 _VALUE_FLAGS = frozenset({
-    "--mapped", "--product", "--resolve", "--pick", "--candidates", "--set",
+    "--mapped", "--product", "--resolve", "--candidate", "--set",
     "--out", "--max-form", "--max-break", "--max-changes", "--max-lines",
 })
 _BOUND_FLAGS = ("--max-form", "--max-break", "--max-changes")
@@ -3532,7 +3532,7 @@ def cmd_benchmark_score(args) -> int:  # noqa: C901, PLR0912, PLR0915
         # A kept Reaction folder reads its Candidates' `c<rank>/ec-G`; a
         # benchmark tree's own runs read the chain's root `ec-G` (#350).
         reader_type = (scorer.ReactionReader
-                       if (Path(args.score_tree) / "candidates.json").is_file()
+                       if (Path(args.score_tree) / "step.json").is_file()
                        else scorer.Reader)
         reader = reader_type(arm, args.score_tree)
     results = []
@@ -3672,7 +3672,7 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     if entry["scope"] != benchmark_code().IN_SCOPE:
         raise SystemExit(f"--benchmark: {entry['id']} is out of scope")
     try:
-        reaction = pot_records.read_candidates(tree / "candidates.json")
+        reaction = pot_records.read_candidates(tree)
     except pot_records.candidates.CandidatesFileError as exc:
         raise SystemExit(f"--benchmark: --tree needs a Reaction folder ({exc})")
     if not reaction.candidates:
@@ -3682,7 +3682,7 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     print(f"#   serves {entry['id']}")
     plan = pot_records.read_plan(tree)
     if plan is None:
-        print("# no plan.json: run chemchi pot ts --plan-only first")
+        print("# no plan: run chemchi pot ts --plan-only first")
         return 0
     source = (plan.pool or {}).get("source")
     if source in ("conf", "supplied"):

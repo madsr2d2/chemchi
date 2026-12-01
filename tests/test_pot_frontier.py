@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.fixtures import _route_saddle, bnoh_hpp_tree, run_chemchi, run_json
+from support.fixtures import write_candidates_doc, write_plan_doc, write_reference_doc
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 
@@ -67,18 +68,18 @@ def _fr_explore_folder(folder, partners_spec, *, solvent="water",
         "solvent": solvent, "ceiling": 150.0, "starts": 1,
         "candidates": [{"rank": 1, "changes": [], "products": []}],
     }
-    (folder / "candidates.json").write_text(json.dumps(cand_doc, indent=1) + "\n")
+    write_candidates_doc(folder, cand_doc)
     plan_doc = {
         "schema": 8, "solvent": solvent, "ceiling": 150.0, "starts": 1,
         "pool": {}, "poses": [], "aligned": [], "grids": [],
         "conformers": 1, "crest": {},
     }
-    (folder / "plan.json").write_text(json.dumps(plan_doc, indent=1) + "\n")
+    write_plan_doc(folder, plan_doc)
     ref_doc = {
         "schema": 1, "level": "GFN2-xTB", "solvent": solvent,
         "partners": ref_partners, "energy_eh": ref_energy,
     }
-    (folder / "reference.json").write_text(json.dumps(ref_doc, indent=1) + "\n")
+    write_reference_doc(folder, ref_doc)
     return folder
 
 

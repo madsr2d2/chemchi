@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    step_doc,
     _explore_entry,
     _explore_folder,
     _plan_folder,
@@ -24,6 +25,9 @@ from support.fixtures import (
     bench_pair_atoms,
     bench_xyz,
     route_xtb,
+    candidates_doc,
+    drop_plan,
+    plan_doc,
 )
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -46,55 +50,34 @@ def _records():
 
 
 def test_each_document_record_round_trips_its_base_bytes():
-    print("\nevery document record round-trips, and a base copy of an "
-          "older plan schema is not read")
-    import json
+    print("\nevery document record round-trips: the step document's sections, "
+          "each written back from its reader, give its own bytes")
+    import shutil
     import tempfile
     from pathlib import Path
 
     records = _records()
     base = Path(DATA)
-    cases = (
-        ("set.json", records.read_set, records.write_set),
-        ("candidates.json", records.read_candidates, records.write_candidates),
-    )
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        for name, reader, writer in cases:
-            target = tmp / name
-            writer(target, reader(base / name))
-            check(f"{name} reads and writes back byte for byte",
-                  target.read_bytes() == (base / name).read_bytes(),
-                  f"{target.read_text()[:200]}")
-        # The base plan is of an older schema, which no reader takes; a plan
-        # of the current schema, with the base's own values, writes and
-        # reads back.
-        old_plan = json.loads((base / "plan.json").read_text())
-        current = {"schema": 8, "solvent": old_plan["solvent"],
-                   "ceiling": old_plan["ceiling"], "starts": old_plan["starts"],
-                   "pool": old_plan["pool"], "poses": old_plan["poses"],
-                   "aligned": [], "grids": [],
-                   "conformers": old_plan["conformers"],
-                   "crest": old_plan["crest"]}
-        tree = tmp / "tree"
-        tree.mkdir()
-        check("the base plan of the older schema is not read",
-              records.read_plan(base) is None)
-        records.write_plan(tree, current)
-        check("plan.json writes its fields in the schema's order",
-              (tree / "plan.json").read_text()
-              == json.dumps(current, indent=1) + "\n",
-              f"{(tree / 'plan.json').read_text()[:200]}")
-        records.write_plan(tree, records.read_plan(tree))
-        check("plan.json reads and writes back byte for byte",
-              (tree / "plan.json").read_text()
-              == json.dumps(current, indent=1) + "\n",
-              f"{(tree / 'plan.json').read_text()[:200]}")
-        records.write_reference(tmp, records.read_reference(base))
-        check("reference.json reads and writes back byte for byte",
-              (tmp / "reference.json").read_bytes()
-              == (base / "reference.json").read_bytes(),
-              f"{(tmp / 'reference.json').read_text()[:200]}")
+        records.write_set(tmp / "set.json", records.read_set(base / "set.json"))
+        check("set.json reads and writes back byte for byte",
+              (tmp / "set.json").read_bytes() == (base / "set.json").read_bytes(),
+              f"{(tmp / 'set.json').read_text()[:200]}")
+        step = tmp / "step"
+        step.mkdir()
+        shutil.copyfile(base / "step.json", step / "step.json")
+        (step / "pool").mkdir()
+        records.write_candidates(step, records.read_candidates(step))
+        records.write_plan(step, records.read_plan(step))
+        records.write_reference(step, records.read_reference(step))
+        records.write_provenance(step / "pool",
+                                 records.read_provenance(step / "pool"))
+        check("step.json's partners, Candidates, consent, plan, reference and "
+              "pool record read and write back byte for byte",
+              (step / "step.json").read_bytes()
+              == (base / "step.json").read_bytes(),
+              f"{(step / 'step.json').read_text()[:300]}")
         (tmp / "pool").mkdir()
         from chemchi.core import pool
 
@@ -103,20 +86,12 @@ def test_each_document_record_round_trips_its_base_bytes():
               (tmp / "pool" / "pool.json").read_bytes()
               == (base / "pool.json").read_bytes(),
               f"{(tmp / 'pool' / 'pool.json').read_text()[:200]}")
-        (tmp / "provenance").mkdir()
-        records.write_provenance(tmp / "provenance",
-                                 records.read_provenance(base))
-        check("provenance.json reads and writes back byte for byte",
-              (tmp / "provenance" / "provenance.json").read_bytes()
-              == (base / "provenance.json").read_bytes(),
-              f"{(tmp / 'provenance' / 'provenance.json').read_text()[:200]}")
 
 
 def test_the_plan_rewrites_the_candidates_document_and_the_plan():
     print("\n#466: `explore --plan --starts N` reads a base-branch candidates "
           "document and writes every field back, its pool record now "
           "naming each partner")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -134,19 +109,19 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
         prepared.mkdir(exist_ok=True)
         with _route_env(root, folder, prepared):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
-            (folder / "plan.json").unlink()
+            drop_plan(folder)
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("the plan tier exits 0", code == 0, f"{code} {(out + err)[-400:]}")
-        written_candidates = json.loads((folder / "candidates.json").read_text())
-        base_candidates = json.loads((base / "candidates.json").read_text())
-        check("candidates.json carries the current schema and no screen keys",
-              written_candidates["schema"] == 5
+        written_candidates = candidates_doc(folder)
+        base_candidates = candidates_doc(base)
+        check("the step document is the current schema with no screen keys",
+              step_doc(folder)["schema"] == 1
               and "open_shell" not in written_candidates
               and all("screen" not in candidate
                       and "energy_kj" not in partner
                       for candidate in written_candidates["candidates"]
                       for partner in written_candidates["partners"]),
-              f"{(folder / 'candidates.json').read_text()[:200]}")
+              f"{(folder / 'step.json').read_text()[:200]}")
         check("the plan's own choices replace the base document's",
               written_candidates["ceiling"] == 150
               and written_candidates["solvent"] is None
@@ -158,10 +133,10 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
         check("the plan's block records only what the plan applied",
               written_candidates["consent"] == EXPECTED_CONSENT,
               f"{written_candidates.get('consent')}")
-        written = json.loads((folder / "plan.json").read_text())
-        check("plan.json carries the current schema and a grids list, and no "
+        written = plan_doc(folder)
+        check("the plan names its Candidates and holds a grids list, and no "
               "removed scan keys",
-              written["schema"] == 8
+              len(written["candidates"]) == 1
               and isinstance(written.get("grids"), list)
               and written["grids"]
               and not ({"scans", "nested_bound", "charged_skipped",

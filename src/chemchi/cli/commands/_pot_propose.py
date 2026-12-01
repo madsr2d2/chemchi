@@ -1,13 +1,14 @@
-"""`chemchi pot propose`: write a reaction's Bond-change set.
+"""`chemchi pot propose`: write a step's Candidates into its `step.json`.
 
-The set names every bond a reaction step forms or breaks, between the
-partners or within either, on the partners' own atoms. `--mapped` takes an
-atom-mapped reaction SMILES and translates its bond changes into partner
-numbering: each reactant molecule is matched onto a partner job by graph
-isomorphism, and the product side's mapped atoms give the changes. `--product`
-takes the product the step makes and writes the smallest enumerated set that
-explains it. `--enumerate` writes every Candidate the pair could undergo
-within the bounds, and `--pick` writes one of them.
+A Candidate's Bond-change set names every bond a reaction step forms or
+breaks, between the partners or within either, on the partners' own atoms.
+`--mapped` takes an atom-mapped reaction SMILES and translates its bond
+changes into partner numbering: each reactant molecule is matched onto a
+partner job by graph isomorphism, and the product side's mapped atoms give
+the changes. `--product` takes the product the step makes and writes the
+smallest enumerated set that explains it. `--enumerate` writes every
+Candidate the pair could undergo within the bounds. `--resolve` writes one
+Candidate resolved onto an encounter complex's atoms as a set file.
 
 RDKit is imported only inside the work, as `new --smiles` does, so the
 CLI's startup does not load it.
@@ -22,6 +23,7 @@ from pathlib import Path
 
 from ...core import bondset, candidates, consent, pot_records, geometry, graph, selection
 from ...core.bondset import BondSet
+from ...core.pot_shared import STEP_FILE
 from ...core.reads import provenance_smiles
 from ._shared import Common, UsageError, load_job, read_common
 from ...core.points import Address, requested_point
@@ -50,10 +52,6 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--enumerate", action="store_true",
                    help="enumerate every Bond-change set the pair could undergo within "
                         "the bounds and write them as ranked Candidates")
-    p.add_argument("--pick", type=int, metavar="N",
-                   help="write Candidate N of the Candidates file as a set file")
-    p.add_argument("--candidates", metavar="FILE", default="candidates.json",
-                   help="with --pick: the Candidates file to read (default: %(default)s)")
     # The three bounds default to None so a bound given at its default value
     # can be told from an omitted one; `resolved_bounds` applies
     # the published defaults.
@@ -73,11 +71,16 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--catalyst", metavar="PARTNER",
                    help="with --enumerate on two partners: partner acting as catalyst "
                         "(A, B, or 'none' to disable auto-detection of small protic shuttles)")
-    p.add_argument("--set", metavar="FILE", default="set.json",
-                   help="with --resolve: the partner set to resolve (default: %(default)s)")
+    p.add_argument("--set", metavar="FILE", default="step.json",
+                   help="with --resolve: the step document, or a partner set file, "
+                        "to resolve (default: %(default)s)")
+    p.add_argument("--candidate", type=int, metavar="N",
+                   help="with --resolve: Candidate N of the step document (needed when "
+                        "it holds more than one)")
     p.add_argument("--out", metavar="FILE",
-                   help="where to write the file (default: candidates.json with "
-                        "--enumerate, set.json otherwise, in the reaction folder)")
+                   help="where to write: the step document (default: step.json in "
+                        "the working folder), or with --resolve the set file "
+                        "(default: set.json)")
 
 
 @dataclass(frozen=True)
@@ -90,8 +93,6 @@ class ProposeRequest:
     product: str | None
     resolve: str | None
     enumerate: bool
-    pick: int | None
-    candidates: str
     max_form: int | None
     max_break: int | None
     max_changes: int | None
@@ -100,6 +101,7 @@ class ProposeRequest:
     set: str
     out: str | None
     all_atoms: bool = False
+    candidate: int | None = None
 
     def bounds_supplied(self) -> bool:
         """Whether any bound flag was given, whatever its value."""
@@ -127,11 +129,10 @@ def read_request(args: argparse.Namespace) -> ProposeRequest:
     return ProposeRequest(opts=read_common(args), partners=tuple(args.partners),
                   mapped=args.mapped, product=args.product,
                   resolve=args.resolve, enumerate=args.enumerate,
-                  pick=args.pick, candidates=args.candidates,
                   max_form=args.max_form, max_break=args.max_break,
                   max_changes=args.max_changes, atoms=tuple(args.atoms or ()),
                   catalyst=args.catalyst, set=args.set, out=args.out,
-                  all_atoms=bool(args.all_atoms))
+                  all_atoms=bool(args.all_atoms), candidate=args.candidate)
 
 
 # --- the partners -----------------------------------------------------------
@@ -747,7 +748,6 @@ def _product_candidates(partners: list, flags: ProposeRequest,
         raise UsageError("--product: no Candidate makes the product at the raised "
                          "bounds")
     document = {
-        "schema": candidates.SCHEMA,
         "partners": partners,
         "bounds": bounds,
         "region": [list(atom) for atom in region] if region is not None else None,
@@ -772,7 +772,6 @@ def _mapped_candidates(partners: list, flags: ProposeRequest
     formed = sum(1 for change in changes if change["kind"] == graph.FORMED)
     broken = len(changes) - formed
     document = {
-        "schema": candidates.SCHEMA,
         "partners": partners,
         "bounds": {"max_form": formed, "max_break": broken,
                    "max_changes": len(changes)},
@@ -785,18 +784,6 @@ def _mapped_candidates(partners: list, flags: ProposeRequest
                         "products": enumeration.products_for(partners, changes)}],
     }
     return document, None, 0, 0, []
-
-
-def _product_set(document: dict, flags: ProposeRequest) -> dict:
-    """The smallest enumerated Candidate as an ordinary set file."""
-    candidate = document["candidates"][0]
-    return {
-        "schema": bondset.SCHEMA,
-        "partners": document["partners"],
-        "changes": candidate["changes"],
-        "source": {"kind": "product", "value": flags.product},
-        "resolved": None,
-    }
 
 
 def _product_graph(document: BondSet | dict):
@@ -979,7 +966,6 @@ def _enumerated(partners: list, flags: ProposeRequest,
                                               **extra, **bounds))
     without_region = None
     document = {
-        "schema": candidates.SCHEMA,
         "partners": partners,
         "bounds": bounds,
         "region": [list(atom) for atom in region] if region is not None else None,
@@ -995,16 +981,16 @@ def _enumerated(partners: list, flags: ProposeRequest,
 
 
 def _prior_candidates(out: str) -> candidates.Candidates | None:
-    """The Candidates file a re-enumeration would replace, or None when there
-    is none. A file this chemchi cannot read is refused with nothing written,
-    so a re-enumeration never discards a file whose provenance it cannot
-    carry."""
+    """The Candidates a re-propose would replace, or None when the step holds
+    none. A step document this chemchi cannot read is refused with nothing
+    written, so a re-propose never discards a document whose provenance it
+    cannot carry."""
     if not Path(out).exists():
         return None
     try:
         return pot_records.read_candidates(out)
     except candidates.CandidatesFileError as exc:
-        raise UsageError(f"--enumerate: {exc}") from None
+        raise UsageError(f"pot propose: {exc}") from None
 
 
 def _enumerate_lines(document: dict, pruned: int = 0, unchanged: int = 0,
@@ -1076,35 +1062,13 @@ def candidate_table(document: dict, path: str) -> list[str]:
     return rows
 
 
-def _written(out: str, document: dict) -> bool:
-    """Write the set to `out`, refusing by name a path it cannot write."""
-    try:
-        return pot_records.write_set(out, document)
-    except bondset.SetFileError as exc:
-        raise UsageError(str(exc)) from None
-
-
-def _picked(flags: ProposeRequest) -> dict:
-    """Candidate N of the Candidates file as an ordinary set."""
-    if flags.pick is None:  # `_picked` answers a `--pick` request
-        raise UsageError("--pick needs a Candidate number")
-    try:
-        document = pot_records.read_candidates(flags.candidates)
-    except candidates.CandidatesFileError as exc:
-        raise UsageError(str(exc)) from None
-    try:
-        item = candidates.candidate(document, flags.pick)
-    except candidates.CandidatesFileError as exc:
-        raise UsageError(f"--pick: {exc}") from None
-    return pot_records.candidate_set(document, item).as_dict()
-
-
-def _resolved(opts, set_path: str, argument: str) -> dict:
-    """The partner set resolved onto one encounter complex's atoms."""
+def _resolved(opts, set_path: str, argument: str, rank: int | None) -> dict:
+    """The partner set, or the step's Candidate `rank`, resolved onto one
+    encounter complex's atoms."""
     from ...core import pool
 
     try:
-        document = pot_records.read_set(set_path)
+        document = pot_records.read_named_set(set_path, rank)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
     if document.resolved is not None:
@@ -1205,134 +1169,159 @@ def _reacted(document, bonds: list, atoms: list) -> str | None:
 # --- the command ------------------------------------------------------------
 
 
-def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR0912, PLR0915
-    """The set, or the Candidates, the request asks for, written and printed
-    as the step-1 question shows it."""
-    flags = request
-    opts = request.opts
-    out = flags.out or ("candidates.json" if flags.enumerate else "set.json")
-    _validate_all_atoms(flags)
-    if flags.pick is not None:
-        if flags.partners:
-            raise UsageError("--pick reads the Candidates file, not partner jobs: "
-                             "give it as --pick N --candidates FILE")
-        if any((flags.mapped, flags.product, flags.resolve,
-                flags.enumerate)) or flags.atoms:
-            raise UsageError("--pick takes Candidate N of the Candidates file: "
-                             "give it no source and no --atoms")
-        if Path(out).resolve() == Path(flags.candidates).resolve():
-            raise UsageError(
-                f"--pick: --out and --candidates both name {out}: the picked set "
-                "would overwrite the Candidates file; pass --out")
-        document = _picked(flags)
-        replaced = _written(out, document)
-        lines = bondset.lines(document)
-        lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
-        return ProposeAnswer({"path": out, "replaced": replaced, "set": document},
-                             lines)
-    if flags.resolve is not None:
-        if flags.partners:
-            raise UsageError("--resolve takes the encounter complex, not partner jobs: "
-                             "give it as --resolve EC_JOB")
-        if flags.enumerate:
-            raise UsageError("--enumerate takes the two partners, not an encounter "
-                             "complex")
-        if flags.atoms:
-            raise UsageError("--atoms is for --enumerate (the Search region): "
-                             "--resolve takes the encounter complex")
-        if Path(out).resolve() == Path(flags.set).resolve():
-            raise UsageError(
-                f"--resolve: --out and --set both name {out}: the resolved copy "
-                f"would overwrite the partner set; pass --out (for example "
-                f"{_resolved_out_example(flags.resolve)})")
-        document = _resolved(opts, flags.set, flags.resolve)
-    else:
-        single = len(flags.partners) == 1
-        if len(flags.partners) not in (1, 2):
-            raise UsageError("pot propose needs one partner (with --enumerate) or two "
-                             "partner jobs, A then B")
-        if single and not flags.enumerate:
-            raise UsageError("pot propose takes one partner only with --enumerate: "
-                             "--mapped, --product and --resolve name a reaction of "
-                             "two partners")
-        if single and flags.mapped is not None:
-            raise UsageError("--mapped is a reaction of two partners: give both "
-                             "PARTNER_A PARTNER_B")
-        if single and flags.product is not None:
-            raise UsageError("--product explains a reaction of two partners: give "
-                             "both PARTNER_A PARTNER_B")
-        jobs = [load_job(opts, argument) for argument in flags.partners]
-        warnings: list = []
-        labels = ("A",) if single else ("A", "B")
-        partners = [_partner_document(job, label, opts, warnings, out)
-                    for job, label in zip(jobs, labels)]
-        if flags.enumerate:
-            prior = _prior_candidates(out)
-            catalysed: list = []
+def _parent(out: str, jobs: list) -> dict | None:
+    """The step this one starts from: the first partner derived from a
+    geometry in another step, and that partner's species id."""
+    from ...core.orca_input import read_input, whole_system_charge
+    from ...core.pot_provenance import step_parent
 
-            def progress(text):
-                print(text, file=sys.stderr)
-            if flags.mapped is not None:
-                _validate_catalyst(flags)
-                _validate_all_atoms(flags)
-                if flags.atoms:
-                    raise UsageError("--enumerate --mapped is the one Candidate: it "
-                                     "takes no Search region")
-                document, without_region, pruned, unchanged, widen = (
-                    _mapped_candidates(partners, flags))
-            elif flags.product is not None:
-                _validate_catalyst(flags)
-                _validate_all_atoms(flags)
-                document, without_region, pruned, unchanged, widen = (
-                    _product_candidates(partners, flags, progress))
-            else:
-                charge = None
-                if single:
-                    _validate_catalyst(flags)
-                    charge = _charge_from_input(jobs[0])
-                    if charge is None:
-                        raise UsageError(
-                            f"{flags.partners[0]}: its input states no charge: a "
-                            "one-molecule enumeration needs the molecule's own "
-                            "charge")
-                document, without_region, pruned, unchanged, widen, catalysed = (
-                    _enumerated(partners, flags, progress, charge=charge, jobs=jobs))
-            document["starts"] = 3 if single else 2
-            document["consent"] = consent.enumeration(
-                prior, bounds=flags.mapped is not None or flags.bounds_supplied(),
-                region=bool(flags.atoms))
-            replaced = pot_records.write_candidates(out, document)
-            lines = _enumerate_lines(document, pruned, unchanged, widen,
-                                     catalysed)
-            if (not flags.atoms and not flags.all_atoms
-                    and document.get("region") is not None):
-                total = sum(len(p.get("elements") or [])
-                            for p in document.get("partners") or [])
-                lines.insert(
-                    1,
-                    f"region: reactive sites ({len(document['region'])}/{total} "
-                    "atoms; pass --all-atoms for full space)")
-            lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
-            lines += candidate_table(document, out)
-            return ProposeAnswer({"path": out, "replaced": replaced,
-                                  "candidates": document, "widen": widen}, lines)
-        _validate_catalyst(flags)
-        if flags.mapped is not None:
-            if flags.atoms:
-                raise UsageError("--atoms is the Search region for --enumerate: "
-                                 "it does not apply to --mapped")
-            document = _from_mapped(partners, flags.mapped)
-        elif flags.product is not None:
-            found, _without_region, _pruned, _unchanged, _widen = (
-                _product_candidates(partners, flags))
-            document = _product_set(found, flags)
-        else:
-            raise UsageError("pot propose needs one source for the set: --mapped "
-                             "REACTION, --product SMILES, --resolve EC_JOB or "
-                             "--enumerate")
-    replaced = _written(out, document)
+    partners = []
+    for job in jobs:
+        charge, mult = whole_system_charge(read_input(job.inp_path))
+        partners.append((job.state.path, requested_point(job, Address()).atoms,
+                         charge, mult))
+    return step_parent(Path(out).resolve().parent, partners)
+
+
+def _refuse_resolve(flags: ProposeRequest, out: str) -> None:
+    """Refuse a `--resolve` request given what only a step's Candidates
+    take."""
+    if flags.partners:
+        raise UsageError("--resolve takes the encounter complex, not partner jobs: "
+                         "give it as --resolve EC_JOB")
+    if flags.enumerate:
+        raise UsageError("--enumerate takes the two partners, not an encounter "
+                         "complex")
+    if flags.atoms:
+        raise UsageError("--atoms is for --enumerate (the Search region): "
+                         "--resolve takes the encounter complex")
+    if Path(out).resolve() == Path(flags.set).resolve():
+        raise UsageError(
+            f"--resolve: --out and --set both name {out}: the resolved copy "
+            f"would overwrite the partner set; pass --out (for example "
+            f"{_resolved_out_example(str(flags.resolve))})")
+
+
+def _resolve_answer(flags: ProposeRequest) -> ProposeAnswer:
+    """`--resolve`: one Candidate, or a partner set file, resolved onto an
+    encounter complex and written as a set file."""
+    out = flags.out or "set.json"
+    _refuse_resolve(flags, out)
+    document = _resolved(flags.opts, flags.set, str(flags.resolve),
+                         flags.candidate)
+    try:
+        replaced = pot_records.write_set(out, document)
+    except bondset.SetFileError as exc:
+        raise UsageError(str(exc)) from None
     lines = bondset.lines(document)
-    if flags.resolve is None:
-        lines += [f"warning: {warning}" for warning in warnings]
     lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
-    return ProposeAnswer({"path": out, "replaced": replaced, "set": document}, lines)
+    return ProposeAnswer({"path": out, "replaced": replaced, "set": document},
+                         lines)
+
+
+def _refuse_partners(flags: ProposeRequest) -> None:
+    """Refuse a partner count the request's source does not take."""
+    single = len(flags.partners) == 1
+    if len(flags.partners) not in (1, 2):
+        raise UsageError("pot propose needs one partner (with --enumerate) or two "
+                         "partner jobs, A then B")
+    if single and not flags.enumerate:
+        raise UsageError("pot propose takes one partner only with --enumerate: "
+                         "--mapped, --product and --resolve name a reaction of "
+                         "two partners")
+    if single and flags.mapped is not None:
+        raise UsageError("--mapped is a reaction of two partners: give both "
+                         "PARTNER_A PARTNER_B")
+    if single and flags.product is not None:
+        raise UsageError("--product explains a reaction of two partners: give "
+                         "both PARTNER_A PARTNER_B")
+    if flags.candidate is not None:
+        raise UsageError("--candidate names the Candidate --resolve resolves")
+
+
+def _found(flags: ProposeRequest, partners: list, jobs: list) -> tuple:
+    """The Candidates document the request's source writes, with the counts
+    and lists its lines report."""
+    def progress(text):
+        print(text, file=sys.stderr)
+
+    catalysed: list = []
+    if flags.mapped is not None:
+        _validate_catalyst(flags)
+        if flags.atoms:
+            raise UsageError("--mapped is the one Candidate: it takes no Search "
+                             "region")
+        document, _without, pruned, unchanged, widen = (
+            _mapped_candidates(partners, flags))
+    elif flags.product is not None:
+        _validate_catalyst(flags)
+        document, _without, pruned, unchanged, widen = (
+            _product_candidates(partners, flags,
+                                progress if flags.enumerate else None))
+        if not flags.enumerate:
+            document["candidates"] = [{**document["candidates"][0], "rank": 1}]
+    elif flags.enumerate:
+        charge = None
+        if len(partners) == 1:
+            _validate_catalyst(flags)
+            charge = _charge_from_input(jobs[0])
+            if charge is None:
+                raise UsageError(
+                    f"{flags.partners[0]}: its input states no charge: a "
+                    "one-molecule enumeration needs the molecule's own "
+                    "charge")
+        document, _without, pruned, unchanged, widen, catalysed = (
+            _enumerated(partners, flags, progress, charge=charge, jobs=jobs))
+    else:
+        raise UsageError("pot propose needs one source for the Candidates: "
+                         "--mapped REACTION, --product SMILES, --resolve EC_JOB "
+                         "or --enumerate")
+    return document, pruned, unchanged, widen, catalysed
+
+
+def propose_set(request: ProposeRequest) -> ProposeAnswer:
+    """The step's Candidates, or a resolved set, the request asks for,
+    written and printed as the step-1 question shows it."""
+    flags = request
+    _validate_all_atoms(flags)
+    if flags.resolve is not None:
+        return _resolve_answer(flags)
+    out = flags.out or STEP_FILE
+    _refuse_partners(flags)
+    jobs = [load_job(flags.opts, argument) for argument in flags.partners]
+    warnings: list = []
+    labels = ("A",) if len(jobs) == 1 else ("A", "B")
+    partners = [_partner_document(job, label, flags.opts, warnings, out)
+                for job, label in zip(jobs, labels)]
+    prior = _prior_candidates(out)
+    document, pruned, unchanged, widen, catalysed = _found(flags, partners, jobs)
+    document["starts"] = 3 if len(partners) == 1 else 2
+    document["consent"] = consent.enumeration(
+        prior, bounds=flags.mapped is not None or flags.bounds_supplied(),
+        region=bool(flags.atoms))
+    try:
+        replaced = pot_records.write_candidates(
+            out, document, catalyst=catalysed[0] if catalysed else None,
+            parent=_parent(out, jobs))
+    except candidates.CandidatesFileError as exc:
+        raise UsageError(str(exc)) from None
+    if not flags.enumerate:
+        found = pot_records.candidate_set(document, document["candidates"][0])
+        lines = bondset.lines(found)
+        lines += [f"warning: {warning}" for warning in warnings]
+        lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
+        return ProposeAnswer({"path": out, "replaced": replaced,
+                              "set": found.as_dict()}, lines)
+    lines = _enumerate_lines(document, pruned, unchanged, widen, catalysed)
+    if (not flags.atoms and not flags.all_atoms
+            and document.get("region") is not None):
+        total = sum(len(p.get("elements") or [])
+                    for p in document.get("partners") or [])
+        lines.insert(
+            1,
+            f"region: reactive sites ({len(document['region'])}/{total} "
+            "atoms; pass --all-atoms for full space)")
+    lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
+    lines += candidate_table(document, out)
+    return ProposeAnswer({"path": out, "replaced": replaced,
+                          "candidates": document, "widen": widen}, lines)

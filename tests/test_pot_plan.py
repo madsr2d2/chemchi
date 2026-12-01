@@ -12,6 +12,9 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    pool_record_doc,
+    step_doc,
+    set_doc,
     dock_poses,
     BENCH_CREST_LOG,
     DONE,
@@ -90,6 +93,13 @@ from support.fixtures import (
     run_json,
     run_chemchi,
     pair_dock_job,
+    candidates_doc,
+    drop_plan,
+    plan_doc,
+    reference_doc,
+    write_candidates_doc,
+    write_plan_doc,
+    write_reference_doc,
 )
 import json
 import os
@@ -535,7 +545,6 @@ def test_the_env_file_also_resolves_the_binary():
 
 def test_propose_prints_no_reacting_pair():
     print("\n#349: propose prints no Reacting pair mark, and keeps its order")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -546,7 +555,7 @@ def test_propose_prints_no_reacting_pair():
         failed = partner_drafts(root, [("A", "[CH2]=[CH][O-]"),
                                         ("B", "[H][CH]=O")])
         code, out, err = _propose_mapped(root, reaction)
-        document = (json.loads((root / "set.json").read_text())
+        document = (set_doc(root / "set.json")
                     if failed is None and code == 0 else None)
         check("the printed set carries no Reacting pair mark",
               failed is None and code == 0 and "(Reacting pair)" not in out,
@@ -608,7 +617,6 @@ def test_propose_refuses_what_is_not_a_reaction_of_two_partners():
 def test_propose_enumerate_lists_water_and_formaldehydes_candidates():
     print("\n#304: propose --enumerate lists the sets water + formaldehyde can "
           "undergo at 2 formed / 2 broken")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -616,8 +624,8 @@ def test_propose_enumerate_lists_water_and_formaldehydes_candidates():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         check("exit 0 writes candidates.json", failed is None and code == 0
               and document is not None,
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
@@ -649,7 +657,6 @@ def test_propose_enumerate_lists_water_and_formaldehydes_candidates():
 
 def test_propose_enumerate_counts_each_symmetry_class_once():
     print("\n#304: water's two equivalent hydrogens give one Candidate")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -657,8 +664,8 @@ def test_propose_enumerate_counts_each_symmetry_class_once():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         addition_xh = [("formed", ("O", "C")), ("formed", ("H", "O")),
                        ("broken", ("O", "H"))]
         matching = [candidate for candidate in (document["candidates"] if document else [])
@@ -674,7 +681,6 @@ def test_propose_enumerate_counts_each_symmetry_class_once():
 
 def test_propose_enumerate_counts_h2_and_a_carbene_by_hand():
     print("\n#304: H2 + carbene's Candidate count is worked out by hand")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -692,8 +698,8 @@ def test_propose_enumerate_counts_h2_and_a_carbene_by_hand():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
         code, out, err = _propose_enumerate(root)
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         check("H2 + carbene at 2/2 has exactly one Candidate: the H exchange "
               "gives the partners back",
               failed is None and code == 0 and document is not None
@@ -713,7 +719,6 @@ def test_propose_enumerate_counts_h2_and_a_carbene_by_hand():
 
 def test_propose_enumerate_caps_the_total_changes():
     print("\n#304: --max-changes caps the total number of changes")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -721,8 +726,8 @@ def test_propose_enumerate_caps_the_total_changes():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, "--max-changes", "2")
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         shapes = _candidate_shapes(document) if document else []
         addition_xh = [("formed", ("O", "C")), ("formed", ("H", "O")),
                        ("broken", ("O", "H"))]
@@ -744,7 +749,6 @@ def test_propose_enumerate_caps_the_total_changes():
 
 def test_propose_enumerate_drops_a_set_whose_products_are_the_partners():
     print("\nenumeration: a set whose products are the partners is no reaction")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -761,8 +765,8 @@ def test_propose_enumerate_drops_a_set_whose_products_are_the_partners():
         failed = partner_drafts(root, [("A", "OCc1ccccc1"), ("B", "C1OO1")])
         code, out, err = _propose_enumerate(root, "--atoms",
                                             "a1", "b0", "b1", "b2")
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         check("the region run exits 0 and writes its Candidates",
               failed is None and code == 0 and document is not None,
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
@@ -801,7 +805,6 @@ def test_propose_enumerate_drops_a_set_whose_products_are_the_partners():
 def test_propose_enumerate_drops_a_one_molecule_no_change_set():
     print("\nenumeration: acetone's cross-methyl H exchange is no reaction, "
           "its keto-enol set is kept")
-    import json
     import re
     import tempfile
     from pathlib import Path
@@ -818,8 +821,8 @@ def test_propose_enumerate_drops_a_one_molecule_no_change_set():
         root = Path(tmp)
         code, out, err = _one_partner_draft(root, "CC(=O)C")
         code, out, err = _propose_enumerate_one(root)
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         check("the acetone run exits 0 and writes its Candidates",
               code == 0 and document is not None,
               f"exit {code} {(out + err).strip()[:300]}")
@@ -842,7 +845,6 @@ def test_propose_enumerate_drops_a_one_molecule_no_change_set():
 def test_propose_region_names_the_atoms_that_widen_it():
     print("\npropose: a region that admits no Candidate prints the both-ends "
           "rule and the atoms whose addition admits one")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -854,7 +856,7 @@ def test_propose_region_names_the_atoms_that_widen_it():
                 "--atoms", "a1", "b1", "--out", str(root / "empty.json")]
         code, out, err = run_chemchi(base)
         path = root / "empty.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        document = candidates_doc(path) if path.is_file() else None
         check("the too-small region exits 0 and still writes its file",
               failed is None and code == 0 and document is not None
               and document["candidates"] == [],
@@ -875,7 +877,7 @@ def test_propose_region_names_the_atoms_that_widen_it():
 
         code, out, err = _propose_enumerate(
             root, "--atoms", "a1", "b1", "b0", out="wider.json")
-        wider = (json.loads((root / "wider.json").read_text())
+        wider = (candidates_doc(root / "wider.json")
                  if code == 0 else None)
         check("a region that admits Candidates prints no rule and no widening",
               code == 0 and wider is not None and wider["candidates"]
@@ -893,7 +895,6 @@ def test_propose_region_names_the_atoms_that_widen_it():
 def test_propose_enumerate_takes_a_search_region():
     print("\n#304: --atoms is the Search region, the marked O brings its "
           "hydrogens, and the count is printed with and without it")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -901,11 +902,11 @@ def test_propose_enumerate_takes_a_search_region():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, out="everywhere.json")
-        everywhere = (json.loads((root / "everywhere.json").read_text())
+        everywhere = (candidates_doc(root / "everywhere.json")
                       if code == 0 else None)
         code, out, err = _propose_enumerate(root, "--atoms", "a0", "b0",
                                             out="region.json")
-        region = (json.loads((root / "region.json").read_text())
+        region = (candidates_doc(root / "region.json")
                   if code == 0 else None)
         check("the region run exits 0 and writes its own file",
               failed is None and code == 0 and region is not None,
@@ -936,7 +937,6 @@ def test_propose_enumerate_takes_a_search_region():
 def test_propose_enumerate_prints_a_short_candidate_table():
     print("\npropose --enumerate: one line per Candidate, its bond changes and "
           "heavy-atom product SMILES with their charges, at most ten")
-    import json
     import re
     import tempfile
     from pathlib import Path
@@ -945,8 +945,8 @@ def test_propose_enumerate_prints_a_short_candidate_table():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "OCc1ccccc1"), ("B", "C1OO1")])
         code, out, err = _propose_enumerate(root)
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else {"candidates": []}
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else {"candidates": []}
         rows = [line for line in out.splitlines() if re.match(r"c\d+ ", line)]
         count = len(document["candidates"])
         check("one row per Candidate up to ten, ranked from c1",
@@ -1029,7 +1029,6 @@ def test_shared_charge_selection_preserves_multilayer_fallbacks():
 def test_propose_enumerate_refuses_a_charge_separated_product():
     print("\n#404: a product whose charge separation exceeds the partner's is "
           "not a Candidate, and the refusal is printed and counted")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1045,8 +1044,8 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
         code, out, err = _propose_enumerate_one(
             root, "--atoms", "a0", "a3", "a4",
             "--max-form", "1", "--max-break", "0", "--max-changes", "1")
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         lines = out.splitlines()
         check("both charge-separated additions are refused",
               failed[0] == 0 and code == 0 and document is not None
@@ -1068,7 +1067,7 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
             "--max-form", "1", "--max-break", "1", "--max-changes", "2",
             out="breaking.json")
         path = root / "breaking.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        document = (candidates_doc(path) if path.is_file() else None)
         shapes = ([(change["kind"],
                     tuple(_set_element(document, atom)
                           for atom in change["atoms"]))
@@ -1099,7 +1098,6 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
 def test_propose_enumerates_three_breaking_bonds_by_default():
     print("\n#358: --max-break defaults to 3, so a set that breaks three bonds "
           "is enumerated by default and absent at 2")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1108,11 +1106,11 @@ def test_propose_enumerates_three_breaking_bonds_by_default():
         failed = partner_drafts(root, [("A", "C"),
                                         ("B", "O=S(=O)(O)O")])
         code, out, err = _propose_enumerate(root, out="default.json")
-        default = (json.loads((root / "default.json").read_text())
+        default = (candidates_doc(root / "default.json")
                    if code == 0 else None)
         code2, out2, err2 = _propose_enumerate(root, "--max-break", "2",
                                                out="two.json")
-        two = (json.loads((root / "two.json").read_text())
+        two = (candidates_doc(root / "two.json")
                if code2 == 0 else None)
         broken = lambda document: max(
             [sum(1 for change in candidate["changes"]
@@ -1145,8 +1143,7 @@ def test_propose_region_prints_no_total():
          "bonds": [[0, 1], [0, 2], [0, 3]]},
     ]
     flags = propose.ProposeRequest(opts=None, partners=(), mapped=None, product=None,
-                                   resolve=None, enumerate=True, pick=None,
-                                   candidates="candidates.json", max_form=2,
+                                   resolve=None, enumerate=True, max_form=2,
                                    max_break=3, max_changes=5, atoms=("a0", "b0"),
                                    catalyst=None, set="set.json", out=None)
     calls = []
@@ -1186,7 +1183,6 @@ def test_propose_region_prints_no_total():
 def test_propose_out_records_partner_jobs_relative_to_document_folder():
     print("\n#493: propose --out records partner jobs relative to the document "
           "folder and refuses partners outside it")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1204,10 +1200,10 @@ def test_propose_out_records_partner_jobs_relative_to_document_folder():
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "propose", str(child / "partners" / "A"),
             str(child / "partners" / "B"),
-            "--enumerate", "--out", str(child / "candidates.json"),
+            "--enumerate", "--out", str(child / "step.json"),
         ])
-        doc = (json.loads((child / "candidates.json").read_text())
-               if (child / "candidates.json").is_file() else None)
+        doc = (candidates_doc(child)
+               if (child / "step.json").is_file() else None)
         check("parent --out writes partner jobs relative to rxn/",
               code == 0 and doc is not None
               and [p["job"] for p in doc["partners"]] == ["partners/A", "partners/B"],
@@ -1221,12 +1217,12 @@ def test_propose_out_records_partner_jobs_relative_to_document_folder():
             "--mapped", "[O:1]([H:2])[H:3].[C:4](=[O:5])([H:6])[H:7]>>[H:3][O:1][C:4]([O:5][H:2])([H:6])[H:7]",
             "--out", str(child / "set.json"),
         ])
-        set_doc = (json.loads((child / "set.json").read_text())
+        written = (set_doc(child / "set.json")
                    if (child / "set.json").is_file() else None)
         check("parent --mapped --out writes partner jobs relative to rxn/",
-              code_m == 0 and set_doc is not None
-              and [p["job"] for p in set_doc["partners"]] == ["partners/A", "partners/B"],
-              f"exit {code_m} {set_doc and [p['job'] for p in set_doc['partners']]} {err_m}")
+              code_m == 0 and written is not None
+              and [p["job"] for p in written["partners"]] == ["partners/A", "partners/B"],
+              f"exit {code_m} {written and [p['job'] for p in written['partners']]} {err_m}")
 
         # Partner outside rxn/ is refused naming both paths, writing nothing.
         refused_out = child / "refused.json"
@@ -1244,57 +1240,49 @@ def test_propose_out_records_partner_jobs_relative_to_document_folder():
               f"exit {code_r} exists={refused_out.exists()} {text_r}")
 
 
-def test_propose_pick_writes_candidate_n_as_a_set():
-    print("\n#304: propose --pick N writes Candidate N as a set file the set "
-          "reader accepts")
-    import json
+def test_changes_reads_candidate_n_from_the_step():
+    print("\n#637: changes --against step.json --candidate N reads Candidate N "
+          "of the step, and a rank past them is refused naming the range")
     import tempfile
     from pathlib import Path
-
-    from chemchi.core import bondset
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
         code, out, err = _propose_enumerate(root)
-        document = (json.loads((root / "candidates.json").read_text())
+        document = (candidates_doc(root)
                     if code == 0 else None)
         check("the enumeration wrote its Candidates", failed is None
-              and document is not None, f"{failed or ''} exit {code}")
+              and document is not None and len(document["candidates"]) == 1,
+              f"{failed or ''} exit {code}")
         if document is None:
             return
-        picked = root / "picked.json"
+        step = str(root / "step.json")
         code, out, err = run_chemchi([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "pot", "propose", "--pick", "1", "--candidates", str(root / "candidates.json"),
-            "--out", str(picked)])
-        try:
-            set_document = pot_records.read_set(picked).as_dict()
-        except bondset.SetFileError as exc:
-            set_document = None
-            message = str(exc)
-        else:
-            message = ""
-        check("the picked file is a set the reader accepts, of Candidate 1's "
-              "changes", failed is None and code == 0 and set_document is not None
-              and set_document["schema"] == 2
-              and set_document["changes"] == document["candidates"][0]["changes"]
-              and "reacting_pair" not in set_document,
-              f"{failed or ''} exit {code} {message} {(out + err).strip()[:200]}")
+            "changes", "partners/A", "partners/A", "--against", step,
+            "--candidate", "1"])
+        check("Candidate 1 is read and no change is not its reaction",
+              code == 0 and "mismatch: another reaction" in out,
+              f"exit {code} {(out + err).strip()[:300]}")
         code, out, err = run_chemchi([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "pot", "propose", "--pick", "2", "--candidates", str(root / "candidates.json"),
-            "--out", str(root / "past.json")])
+            "changes", "partners/A", "partners/A", "--against", step])
+        check("a step of one Candidate needs no --candidate",
+              code == 0 and "mismatch: another reaction" in out,
+              f"exit {code} {(out + err).strip()[:300]}")
+        code, out, err = run_chemchi([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "changes", "partners/A", "partners/A", "--against", step,
+            "--candidate", "2"])
         check("a rank past the Candidates is refused, naming the range",
-              code == 2 and "1 Candidate (1-1)" in (out + err)
-              and not (root / "past.json").exists(),
+              code == 2 and "1 Candidate (1-1)" in (out + err),
               f"exit {code} {(out + err).strip()[:300]}")
 
 
 def test_propose_enumerate_restricts_to_a_given_product():
     print("\n#305: --enumerate --product keeps only the Candidates that make "
           "the product")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1302,8 +1290,8 @@ def test_propose_enumerate_restricts_to_a_given_product():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, "--product", "OCO")
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         shapes = _candidate_shapes(document) if document else []
         # Hand-worked: water O0 H1 H2 + formaldehyde C0 O1 H2 H3. The product
         # graph HO-CH2-OH is O0 bonded to C0 and both H's, C0 bonded to O1.
@@ -1324,7 +1312,6 @@ def test_propose_enumerate_restricts_to_a_given_product():
 def test_propose_enumerate_raises_the_bounds_for_a_product():
     print("\n#305: a product needing three formed bonds is reached at the "
           "default --max-form 2")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1339,8 +1326,8 @@ def test_propose_enumerate_raises_the_bounds_for_a_product():
             f"A: exit {first[0]} {(first[1] + first[2]).strip()[:200]}; "
             f"B: exit {second[0]} {(second[1] + second[2]).strip()[:200]}")
         code, out, err = _propose_enumerate(root, "--product", "C=O")
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         candidate = document["candidates"][0] if document else {}
         formed = [change for change in candidate.get("changes", [])
                   if change["kind"] == "formed"]
@@ -1373,13 +1360,12 @@ def test_propose_enumerate_refuses_a_product_past_max_changes():
               failed is None and code == 2
               and "the product needs 6 bond changes: raise --max-changes"
               in (out + err)
-              and not (root / "candidates.json").exists(),
+              and not (root / "step.json").exists(),
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
 
 
 def test_propose_enumerate_given_product_ranks_fewest_changes_first():
     print("\n#305: a given product's Candidates rank fewest changes first")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1391,8 +1377,8 @@ def test_propose_enumerate_given_product_ranks_fewest_changes_first():
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(
             root, "--product", "[H][O-].[H][O+]=C([H])[H]")
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         counts = ([len(candidate["changes"])
                    for candidate in document["candidates"]]
                   if document else [])
@@ -1408,7 +1394,6 @@ def test_propose_enumerate_given_product_ranks_fewest_changes_first():
 def test_propose_enumerate_mapped_gives_one_candidate():
     print("\n#305: --enumerate --mapped gives one Candidate, the mapped "
           "reaction's own set")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1417,14 +1402,14 @@ def test_propose_enumerate_mapped_gives_one_candidate():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, "--mapped", reaction)
-        path = root / "candidates.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        path = root / "step.json"
+        document = candidates_doc(path.parent) if path.is_file() else None
         code2, out2, err2 = run_chemchi(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
              "pot", "propose", "partners/A", "partners/B", "--mapped", reaction,
              "--out", str(root / "set.json")])
         mapped_path = root / "set.json"
-        mapped = json.loads(mapped_path.read_text()) if mapped_path.is_file() else None
+        mapped = set_doc(mapped_path) if mapped_path.is_file() else None
         check("exit 0 writes exactly one Candidate",
               failed is None and code == 0 and document is not None
               and len(document["candidates"]) == 1,
@@ -1447,7 +1432,6 @@ def test_propose_enumerate_mapped_gives_one_candidate():
 def test_plan_starts_no_orca():
     print("\n#358: explore --plan starts no ORCA job, and needs only xtb and "
           "CREST")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1471,9 +1455,9 @@ def test_plan_starts_no_orca():
                 os.environ.pop("CHEMCHI_TEST_CALLS", None)
             else:
                 os.environ["CHEMCHI_TEST_CALLS"] = saved
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         check("the plan exits 0 and writes plan.json", code == 0
-              and plan["schema"] == 8, f"{code} {(out + err)[:300]}")
+              and plan is not None, f"{code} {(out + err)[:300]}")
         check("the ORCA stand-in was never called",
               not calls.exists() or not calls.read_text().strip(),
               calls.read_text() if calls.exists() else "")
@@ -1513,7 +1497,7 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
                 os.environ.pop("ROUTE_XTB_CALLS", None)
             else:
                 os.environ["ROUTE_XTB_CALLS"] = saved
-        planned = json.loads((folder / "plan.json").read_text())["aligned"]
+        planned = plan_doc(folder)["aligned"]
         held = (folder / "aligned" / planned[0]["name"] / "job.xtb"
                 if planned else folder / "none")
         line = held.read_text().splitlines()[-1] if held.is_file() else ""
@@ -1539,7 +1523,6 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
 
 def test_plan_runs_in_order():
     print("\n#358: --plan runs CREST, the reference and then the held relaxations")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1551,11 +1534,11 @@ def test_plan_runs_in_order():
             written = new_smiles_job(folder, smiles, name)
             assert written[0] == 0, (name, written)
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
-                                      out="candidates.json")
+                                      out="step.json")
         assert proposed[0] == 0, proposed
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         document["solvent"] = "none"
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        write_candidates_doc(folder, document)
 
         prepared = root / "prepared"
         crest = prepared / "crest" / "A"
@@ -1605,9 +1588,9 @@ def test_plan_runs_in_order():
                           for line in log),
               f"{code} {log} {(out + err)[-800:]}")
         check("the plan prints the barrier ceiling it applies",
-              "ceiling: 150 kJ/mol against reference.json" in out, out)
-        recorded = (json.loads((folder / "reference.json").read_text())
-                    if (folder / "reference.json").is_file() else {})
+              "ceiling: 150 kJ/mol against the reference" in out, out)
+        recorded = (reference_doc(folder)
+                    if (reference_doc(folder) is not None) else {})
         ceiling = next((line for line in out.splitlines()
                         if line.startswith("ceiling: ")), "")
         check("the ceiling line names the reference energy reference.json holds",
@@ -1640,7 +1623,6 @@ def test_the_plan_names_five_gridless_starts_and_notes_and_counts_the_rest():
 def test_plan_reuses_a_matching_crest_search():
     print("\n#383: a finished search whose own inputs match is reused, with "
           "what it found, and --status prints the same line")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1651,8 +1633,8 @@ def test_plan_reuses_a_matching_crest_search():
                          (folder / "crest" / name / "job.out").stat().st_mtime_ns)
                   for name in ("A", "B")}
         code, out, err = _crest_plan(root, folder)
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         check("the plan reuses both searches, saying what each found",
               code == 0
               and "crest/A: reused · 7 conformers · lowest -12.51000 Eh · "
@@ -1666,9 +1648,8 @@ def test_plan_reuses_a_matching_crest_search():
                   and (folder / "crest" / name / "job.out").stat().st_mtime_ns
                   == before[name][1] for name in ("A", "B")),
               f"{before}")
-        check("plan.json carries crest under the unchanged schema",
-              plan.get("schema") == 8
-              and set(plan.get("crest") or {}) == {"A", "B"}
+        check("the plan carries crest",
+              set(plan.get("crest") or {}) == {"A", "B"}
               and all(list(record) == ["state", "atoms", "levels", "solvent",
                                        "conformers", "lowest_eh",
                                        "spread_kj_mol", "version", "floor"]
@@ -1894,7 +1875,6 @@ def test_plan_reuses_a_hand_derived_or_copied_crest_search():
 
 def test_ts_passes_refresh_crest_and_replans():
     print("\n#384: --ts carries --refresh-crest and replans before the route")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1908,13 +1888,13 @@ def test_ts_passes_refresh_crest_and_replans():
         modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
-        before = json.loads((folder / "plan.json").read_text())
+        before = plan_doc(folder)
         before["sentinel"] = 1
-        (folder / "plan.json").write_text(json.dumps(before))
+        write_plan_doc(folder, before)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb,
                                        "--refresh-crest", "all")
-        after = json.loads((folder / "plan.json").read_text())
+        after = plan_doc(folder)
         check("--refresh-crest forces a replan through --ts",
               code == 0 and "sentinel" not in after,
               f"{code} {'sentinel' in after} {(out + err)[-400:]}")
@@ -1938,7 +1918,7 @@ def test_ts_stops_at_the_conformer_search_it_was_not_given_consent_for():
         text = (out + err).strip()
         check("it exits 2 naming --crest-ok A, with no plan, search or scan",
               code == 2 and "needs consent: pass --crest-ok A" in text
-              and not (folder / "plan.json").is_file()
+              and not (plan_doc(folder) is not None)
               and not (folder / "crest").exists()
               and not (folder / "scans").exists(),
               f"{code} {text[-400:]}")
@@ -1947,14 +1927,13 @@ def test_ts_stops_at_the_conformer_search_it_was_not_given_consent_for():
                                            "--solvent", "none")
             check(f"--plan-only refuses {flag}, a flag of the search",
                   code == 2 and f"{flag} applies to the search" in err
-                  and not (folder / "plan.json").is_file(),
+                  and not (plan_doc(folder) is not None),
                   f"{code} {err[-300:]}")
 
 
 def test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on():
     print("\n#386: a search the plan runs with 7 under a floor of 20 is "
           "marked, recorded, and the plan continues")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1966,7 +1945,7 @@ def test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on():
         with _with_prepared_crest(root, root / "prepared"):
             code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
                                          "--crest-floor", "20", crest=crest)
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         record = (plan.get("crest") or {}).get("A") or {}
         check("the below-floor line names the count and the floor",
               code == 0 and "crest/A: below floor · 7 conformers, floor 20"
@@ -1990,7 +1969,6 @@ def test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on():
 
 def test_ts_passes_crest_floor_and_replans():
     print("\n#386: --ts carries --crest-floor and replans before the route")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2004,13 +1982,13 @@ def test_ts_passes_crest_floor_and_replans():
         modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
-        before = json.loads((folder / "plan.json").read_text())
+        before = plan_doc(folder)
         before["sentinel"] = 1
-        (folder / "plan.json").write_text(json.dumps(before))
+        write_plan_doc(folder, before)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb,
                                        "--crest-floor", "20")
-        after = json.loads((folder / "plan.json").read_text())
+        after = plan_doc(folder)
         check("--crest-floor forces a replan through --ts",
               code == 0 and "sentinel" not in after,
               f"{code} {'sentinel' in after} {(out + err)[-400:]}")
@@ -2111,7 +2089,7 @@ def test_the_plan_prints_its_grids_and_worst_case_points():
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
                                   "--cores", "1")
-        written = json.loads((folder / "plan.json").read_text())
+        written = plan_doc(folder)
         points = sum(math.prod(axis["points"] for axis in grid["axes"])
                      for grid in written["grids"])
         check("the plan prints its grid count and worst-case points",
@@ -2136,7 +2114,6 @@ def test_the_plan_prints_its_grids_and_worst_case_points():
 def test_plan_json_is_schema_eight_with_grids():
     print("\n#552: plan.json is schema 8 and holds grids with their Drivers "
           "and axes, and no scans or nested_bound")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2148,12 +2125,12 @@ def test_plan_json_is_schema_eight_with_grids():
             poses=[_heavy_pair_atoms(2.0)],
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
-        written = json.loads((folder / "plan.json").read_text())
-        check("the plan is schema 8 and holds grids, not scans",
-              written["schema"] == 8 and written.get("grids")
+        written = plan_doc(folder)
+        check("the plan names its Candidates and holds grids, not scans",
+              len(written["candidates"]) == 1 and written.get("grids")
               and "scans" not in written and "nested_bound" not in written
               and "charged_skipped" not in written,
-              f"{written.get('schema')} {sorted(written)}")
+              f"{sorted(written)}")
         grid = written["grids"][0]
         check("a grid row carries its Drivers, axes and set",
               list(grid) == ["name", "start", "answer", "drivers", "axes",
@@ -2174,7 +2151,6 @@ def test_plan_json_is_schema_eight_with_grids():
 def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
     print("\n#331: a rigid one-molecule folder plans from conf/, runs no dock "
           "and needs no CREST, and its stand-in route reaches hit")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2192,8 +2168,8 @@ def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
                 os.environ.pop("PATH", None)
             else:
                 os.environ["PATH"] = saved_path
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         check("the plan exits 0 with no CREST on the path and no --crest-ok",
               code == 0 and plan.get("pool") == {"source": "conf"},
               f"{code} {(out + err)[-500:]}")
@@ -2217,7 +2193,6 @@ def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
 def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
     print("\n#331: plan.json's pool key, the plan and status pool lines, the one "
           "reference entry and --status --json's additive pool key")
-    import json
     import re
     import tempfile
     from pathlib import Path
@@ -2226,8 +2201,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         root = Path(tmp)
         folder = one_molecule_rigid_folder(root)
         code, out, err = one_molecule_plan(root, folder)
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         energies = []
         members = [path for path in (folder / "conf").iterdir()
                    if path.is_dir() and path.name.isdigit()]
@@ -2243,12 +2218,14 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         check("the plan exits 0 and prints the pool line from conf/",
               code == 0 and line in out and plan.get("pool") == {"source": "conf"},
               f"{code} {out!r} {(err or '')[-400:]}")
-        reference = (json.loads((folder / "reference.json").read_text())
-                     if (folder / "reference.json").is_file() else {})
-        check("reference.json holds one entry, label A, at conf/'s lowest",
-              reference.get("partners") == [{
+        reference = (reference_doc(folder)
+                     if (reference_doc(folder) is not None) else {})
+        check("the reference holds one entry, label A, at conf/'s lowest, "
+              "naming the identity of the pool it was read from",
+              _without_identity(reference.get("partners")) == [{
                   "label": "A", "job": "conf", "source": "conf",
                   "energy_eh": lowest}]
+              and len(reference["partners"][0]["identity"]) == 64
               and reference.get("energy_eh") == lowest,
               f"{reference}")
         code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
@@ -2268,7 +2245,6 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
     print("\n#397: a one-molecule plan takes a finished search's conformers as "
           "a supplied pool, runs no CREST, copies them in and says where they "
           "came from")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2279,8 +2255,8 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
         missing = root / "no-such-crest"
         code, out, err = one_molecule_plan(
             root, folder, "--pool", str(source), "--crest", str(missing))
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         text = out + err
         line = ("pool: supplied · 4 conformers · lowest -12.51000 Eh · from "
                 "2_crest_rc (nci-mtd, not this plan's search)")
@@ -2296,7 +2272,7 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
               and copied.read_bytes()
               == (source / "crest_conformers.xyz").read_bytes(),
               f"{sorted(path.name for path in (folder / 'pool').iterdir())}")
-        record = json.loads((folder / "pool" / "provenance.json").read_text())
+        record = pool_record_doc(folder, "pool")
         check("the provenance names the source relative to itself, its recipe "
               "and its digest",
               record.get("source") == os.path.relpath(
@@ -2310,11 +2286,13 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
         check("it runs no search and writes no crest/ folder",
               not (folder / "crest").exists(),
               f"{sorted(path.name for path in folder.iterdir())}")
-        reference = json.loads((folder / "reference.json").read_text())
-        check("the reference is the supplied pool's lowest, named pool",
-              reference.get("partners") == [{
+        reference = reference_doc(folder)
+        check("the reference is the supplied pool's lowest, named pool, its "
+              "identity the pool's digest",
+              _without_identity(reference.get("partners")) == [{
                   "label": "A", "job": "pool", "source": "supplied",
                   "energy_eh": -12.51}]
+              and reference["partners"][0]["identity"] == record["sha256"]
               and reference.get("energy_eh") == -12.51,
               f"{reference}")
         code2, status_text, err2 = pot_step_route(root, folder, "--status")
@@ -2339,8 +2317,8 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
               f"{code4} {(out4 + err4)[-600:]}")
         code5, out5, err5 = one_molecule_plan(
             root, folder, "--crest", str(missing))
-        kept = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
+        kept = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
         check("a second plan without --pool keeps the supplied pool",
               code5 == 0 and kept.get("pool") == {"source": "supplied"}
               and line in out5,
@@ -2351,7 +2329,6 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
     print("\n#489: a two-partner plan copies a finished search in as one "
           "partner's supplied pool, builds its starts from it, and names it "
           "everywhere")
-    import json
     import shutil
     import tempfile
     from pathlib import Path
@@ -2374,7 +2351,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--pool", f"B={source}")
         text = out + err
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         line = ("pool B: supplied · 5 conformers · lowest -30.25000 Eh · "
                 "from 2_crest_rc (nci-mtd, not this plan's search)")
         check("the pair plan exits 0 with one supplied and one derived pool",
@@ -2405,9 +2382,9 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
               plan["aligned"] and not wrong
               and {e["conformers"]["B"] for e in plan["aligned"]} <= set(range(1, 6)),
               f"{wrong}")
-        reference = json.loads((folder / "reference.json").read_text())
+        reference = reference_doc(folder)
         check("B's reference entry is the pool's lowest frame",
-              reference["partners"] == [
+              _without_identity(reference["partners"]) == [
                   {"label": "A", "job": "crest/A", "source": "crest",
                    "energy_eh": -12.51},
                   {"label": "B", "job": "pool/B", "source": "supplied",
@@ -2432,7 +2409,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
         before = copied.stat().st_mtime_ns
         with _route_env(root, folder, root / "prepared"):
             code4, out4, err4 = _route_plan_run(root, folder, standins, xtb)
-        kept = json.loads((folder / "plan.json").read_text())
+        kept = plan_doc(folder)
         check("a second plan without --pool keeps the supplied pool",
               code4 == 0 and line in out4
               and kept["pool"] == plan["pool"]
@@ -2444,9 +2421,8 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
         with _route_env(root, folder, root / "prepared"):
             code5, out5, err5 = _route_plan_run(root, folder, standins, xtb,
                                                 "--pool", f"B={other}")
-        record = json.loads(
-            (folder / "pool" / "B" / "provenance.json").read_text())
-        reference = json.loads((folder / "reference.json").read_text())
+        record = pool_record_doc(folder, "pool/B")
+        reference = reference_doc(folder)
         check("a second plan with --pool re-copies that partner's search",
               code5 == 0 and record["source"] == os.path.relpath(
                   other.resolve(), (folder / "pool" / "B").resolve())
@@ -2454,7 +2430,7 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
               and reference["partners"][1]["energy_eh"] == -31.5,
               f"{code5} {record.get('source')} {reference['partners']} "
               f"{(out5 + err5)[-500:]}")
-        again = json.loads((folder / "plan.json").read_text())["aligned"]
+        again = plan_doc(folder)["aligned"]
         check("it builds its starts again from the new pool, dropping the "
               "old B conformers",
               again and {e["conformers"]["B"] for e in again} <= {1, 2, 3}
@@ -2466,7 +2442,6 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
 def test_a_pair_runs_no_search_for_a_supplied_pool():
     print("\n#489: two supplied partners need no CREST, and one supplied "
           "beside one derived runs exactly that one search")
-    import json
     import shutil
     import tempfile
     from pathlib import Path
@@ -2489,7 +2464,7 @@ def test_a_pair_runs_no_search_for_a_supplied_pool():
             code, out, err = _route_plan_run(
                 root, folder, standins, xtb, "--crest", str(missing),
                 "--pool", f"A={sources['A']}", "--pool", f"B={sources['B']}")
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         text = out + err
         check("two supplied partners plan with no CREST on the path",
               code == 0 and plan["pool"] == {"A": {"source": "supplied"},
@@ -2519,7 +2494,7 @@ def test_a_pair_runs_no_search_for_a_supplied_pool():
                 code, out, err = _route_plan_run(
                     root, folder, standins, xtb, "--crest", str(crest),
                     "--crest-ok", "A", "--pool", f"B={source}")
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         text = out + err
         check("one supplied and one derived partner runs exactly A's search",
               code == 0 and (folder / "crest" / "A" / "job.out").is_file()
@@ -2544,7 +2519,6 @@ def _ts_without_crest(root, folder, standins, xtb, *extra):
 def test_ts_asks_for_crest_only_while_a_search_can_run():
     print("\n#490: --ts resolves CREST from the plan: only a derived partner "
           "with no finished search recorded asks for it")
-    import json
     import shutil
     import tempfile
     from pathlib import Path
@@ -2567,7 +2541,7 @@ def test_ts_asks_for_crest_only_while_a_search_can_run():
                 root, folder, standins, xtb, "--crest", str(root / "no-crest"),
                 "--pool", f"A={sources['A']}", "--pool", f"B={sources['B']}")
         assert code == 0, (out, err)
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         code, text = _ts_without_crest(root, folder, standins, xtb, "--no-irc")
         check("--ts on two supplied partners resolves no CREST",
               "chain needs" not in text and "crest not found" not in text,
@@ -2575,7 +2549,7 @@ def test_ts_asks_for_crest_only_while_a_search_can_run():
         # A plan that still derives A's search, with no finished one
         # recorded, asks for CREST again.
         plan["pool"]["A"] = {"source": "derived"}
-        (folder / "plan.json").write_text(json.dumps(plan, indent=1))
+        write_plan_doc(folder, plan)
         code, text = _ts_without_crest(root, folder, standins, xtb)
         check("--ts with a search still to derive refuses naming CREST",
               code != 0 and "chain needs ORCA, xtb and CREST" in text,
@@ -2584,7 +2558,7 @@ def test_ts_asks_for_crest_only_while_a_search_can_run():
         # records as finished: no search can run, so no CREST is asked for.
         plan["pool"] = {"A": {"source": "derived"}, "B": {"source": "rigid"}}
         plan["crest"] = {"A": {"state": "reused"}}
-        (folder / "plan.json").write_text(json.dumps(plan, indent=1))
+        write_plan_doc(folder, plan)
         code, text = _ts_without_crest(root, folder, standins, xtb, "--no-irc")
         check("--ts on a rigid partner and a finished search resolves no CREST",
               "chain needs" not in text and "crest not found" not in text,
@@ -2594,7 +2568,6 @@ def test_ts_asks_for_crest_only_while_a_search_can_run():
 def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
     print("\n#489: a supplied search the plan cannot identify is taken, "
           "recorded as unreadable, and its line says so")
-    import json
     import shutil
     import tempfile
     from pathlib import Path
@@ -2612,8 +2585,7 @@ def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--pool", f"B={source}")
         text = out + err
-        record = json.loads(
-            (folder / "pool" / "B" / "provenance.json").read_text())
+        record = pool_record_doc(folder, "pool/B")
         check("the unreadable search is accepted and recorded as unreadable",
               code == 0 and record["identity"] == "unreadable"
               and record["identity_reason"] == "job.toml is missing",
@@ -2628,7 +2600,6 @@ def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
 def test_a_one_molecule_plan_keeps_the_starts_it_stored():
     print("\n#396: a later one-molecule --plan uses the --starts candidates.json "
           "stored")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2636,12 +2607,12 @@ def test_a_one_molecule_plan_keeps_the_starts_it_stored():
         root = Path(tmp)
         folder = one_molecule_rigid_folder(root)
         first, out1, err1 = one_molecule_plan(root, folder, "--starts", "1")
-        plan1 = (json.loads((folder / "plan.json").read_text())
-                 if (folder / "plan.json").is_file() else {})
-        document = json.loads((folder / "candidates.json").read_text())
+        plan1 = (plan_doc(folder)
+                 if (plan_doc(folder) is not None) else {})
+        document = candidates_doc(folder)
         second, out2, err2 = one_molecule_plan(root, folder)
-        plan2 = (json.loads((folder / "plan.json").read_text())
-                 if (folder / "plan.json").is_file() else {})
+        plan2 = (plan_doc(folder)
+                 if (plan_doc(folder) is not None) else {})
         check("the first plan stores starts 1",
               first == 0 and plan1.get("starts") == 1
               and document.get("starts") == 1,
@@ -2672,7 +2643,7 @@ def test_a_one_molecule_plan_catches_a_stopped_crest_step():
               code == 0 and "stopped" in out,
               f"{code} {(out + err)[-400:]}")
         check("it writes no plan and leaves no route record",
-              not (folder / "plan.json").is_file()
+              not (plan_doc(folder) is not None)
               and not (folder / "route.pid").is_file(),
               f"{sorted(path.name for path in folder.iterdir())}")
 
@@ -2685,14 +2656,14 @@ def test_stored_starts_reach_the_plan():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, None, 5, smiles=("C", "OCCC"))
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         document["starts"] = 3
-        (folder / "candidates.json").write_text(json.dumps(document))
+        write_candidates_doc(folder, document)
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         counts = {}
         for entry in plan["aligned"]:
             counts[entry["answer"]] = counts.get(entry["answer"], 0) + 1
@@ -2714,8 +2685,8 @@ def test_ts_starts_on_a_planned_folder():
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_ts(root, folder, standins, xtb,
                                        "--starts", "4")
-        after = json.loads((folder / "plan.json").read_text())
-        stored = json.loads((folder / "candidates.json").read_text())["starts"]
+        after = plan_doc(folder)
+        stored = candidates_doc(folder)["starts"]
         check("--ts --starts 4 widens the plan",
               code == 0 and len(after["grids"]) > before and stored == 4,
               f"{code}, grids {before} -> {len(after['grids'])}, "
@@ -2737,11 +2708,11 @@ def test_ts_flags_replan():
               "product": {"smiles": "C[N+](C)(C)C", "charge": 1,
                           "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        before = json.loads((folder / "plan.json").read_text())
+        before = plan_doc(folder)
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_ts(root, folder, standins, xtb,
                                        "--ceiling", "100")
-        ceiling = json.loads((folder / "plan.json").read_text())
+        ceiling = plan_doc(folder)
         check("--ts --ceiling replans at the new ceiling",
               code == 0 and ceiling["ceiling"] == 100.0
               and ceiling["ceiling"] != before["ceiling"],
@@ -2763,7 +2734,7 @@ def test_a_planned_scan_answers_after_renumbering():
                    {"rank": 2, "entry": one,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         first, second = document["candidates"]
         scan = next(item for item in plan["grids"] if item["answer"] == 1)
         other = {**second, "rank": 3}
@@ -2772,7 +2743,7 @@ def test_a_planned_scan_answers_after_renumbering():
                  "changes": [{"kind": "formed",
                               "atoms": first["changes"][0]["atoms"][:1] + [["B", 1]]}]}
         fresh_doc = {**document, "candidates": [fresh, moved, other]}
-        (folder / "candidates.json").write_text(json.dumps(fresh_doc))
+        write_candidates_doc(folder, fresh_doc)
         modes = {exshared.scan_folder_name(item): "last"
                  for item in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -2841,8 +2812,7 @@ def test_status_without_a_plan_prints_only_the_count():
         root = Path(tmp)
         folder = root / "reaction"
         folder.mkdir()
-        (folder / "candidates.json").write_text(
-            json.dumps(_one_molecule_image_document(), indent=1))
+        write_candidates_doc(folder, _one_molecule_image_document())
         code, out, err = pot_step_route(root, folder, "--status")
         check("no quiet Candidate prints a row",
               code == 0 and not any(line.startswith(("c1 ", "c2 ", "c3 "))
@@ -2874,7 +2844,7 @@ def test_status_without_a_plan_prints_only_the_count():
                               for rank in range(1, 121)]
         crowded = root / "many"
         crowded.mkdir()
-        (crowded / "candidates.json").write_text(json.dumps(many, indent=1))
+        write_candidates_doc(crowded, many)
         code, out, err = pot_step_route(root, crowded, "--status")
         check("120 quiet Candidates print a bounded text",
               code == 0 and len(out.splitlines()) <= 6,
@@ -2989,7 +2959,7 @@ def test_a_candidates_poses_come_from_different_conformers():
         root = Path(tmp)
         folder, _entries = _explore_folder(
             root, [{"rank": 1, "entry": _explore_entry(False)}], None)
-        document = pot_records.read_set(folder / "c1" / "set.json")
+        document = pot_records.read_named_set(folder, 1)
         poses = [pool.Pose(1, bench_pair_at(2.0), -41.0, guest=1,
                            structure=1),
                  pool.Pose(2, bench_pair_at(2.01), -41.1, guest=1,
@@ -3080,7 +3050,7 @@ def test_pair_pool_readers_preserve_pins_and_freshness():
         # The shortlist spreads over (a, b), not over a side.
         folder2, _entries2 = _explore_folder(
             root / "two", [{"rank": 1, "entry": _explore_entry(False)}], None)
-        document = pot_records.read_set(folder2 / "c1" / "set.json")
+        document = pot_records.read_named_set(folder2, 1)
         poses = [pool.Pose(1, bench_pair_at(2.0), -41.0, structure=1, a=1, b=1),
                  pool.Pose(2, bench_pair_at(2.01), -41.1, structure=2, a=1, b=1),
                  pool.Pose(3, bench_pair_at(2.2), -41.2, structure=1, a=2, b=1)]
@@ -3113,19 +3083,26 @@ def _tree_digest(folder):
 
 
 _OLD_RECORDS = {
-    "legacy": {"plan.json": '{"schema": 5, "scans": [], "poses": []}',
+    "legacy": {"step.json": '{"schema": 0, "partners": []}',
                "dock/pool.json": '{"schema": 1, "poses": []}'},
-    "wrong": {"plan.json": '{"schema": "six"}',
+    "wrong": {"step.json": '{"schema": "six"}',
               "dock/pool.json": '{"schema": 2.5}'},
-    "future": {"plan.json": '{"schema": 99}',
+    "future": {"step.json": '{"schema": 99}',
                "dock/pool.json": '{"schema": 99}'},
-    "malformed": {"plan.json": "{not json",
+    "malformed": {"step.json": "{not json",
                   "dock/pool.json": ""},
 }
 
 _ROUTES = (("--plan",), ("--plan", "--starts", "3"), ("--plan", "--ceiling", "100"),
            ("--ts",), ("--ts", "--starts", "3"), ("--ts", "--ceiling", "100"),
            ("--status",))
+
+
+def _without_identity(partners):
+    """The reference's partner entries without the pool identity each
+    carries, which a digest makes no literal of."""
+    return [{key: value for key, value in entry.items() if key != "identity"}
+            for entry in partners or []]
 
 
 def _refused_by_name(root, folder, engines, named):
@@ -3154,7 +3131,7 @@ def _refused_by_name(root, folder, engines, named):
 
 
 def _invalid_plan_refusals(root, folder, engines, named):
-    """An older, newer, wrong or malformed `plan.json`: every tier, `--plan`
+    """An older, newer, wrong or malformed `step.json`: every tier, `--plan`
     included, exits 2 ending with the fresh-folder remedy, leaves the tree
     as it was and starts no engine. Returns the failures."""
     standins, xtb = engines
@@ -3199,29 +3176,29 @@ def _check_old_records(fresh, root, engines):
               not failed, f"{failed}")
     for kind, records in _OLD_RECORDS.items():
         copy = fresh()
-        (copy / "plan.json").write_text(records["plan.json"])
-        named = {"legacy": "plan.json is schema 5, not 8",
-                 "wrong": "plan.json names no schema",
-                 "future": "plan.json is schema 99, not 8",
-                 "malformed": "plan.json is malformed"}[kind]
+        (copy / "step.json").write_text(records["step.json"])
+        named = {"legacy": "step.json is schema 0, not 1",
+                 "wrong": "step.json is schema 'six', not 1",
+                 "future": "step.json is schema 99, not 1",
+                 "malformed": "step.json: the step document is not JSON"}[kind]
         failed = _invalid_plan_refusals(root, copy, engines, named)
-        check(f"plan.json of a {kind} schema: every tier refuses it and "
+        check(f"step.json of a {kind} schema: every tier refuses it and "
               "--plan does not replace it", not failed, f"{failed}")
     copy = fresh()
-    path = copy / "plan.json"
+    path = copy / "step.json"
     path.chmod(0o000)
     try:
         failed = _invalid_plan_refusals(root, copy, engines,
-                                        "plan.json cannot be read")
+                                        "step document cannot be read")
     finally:
         path.chmod(0o644)
-    check("an unreadable plan.json (mode 000): every tier refuses it",
+    check("an unreadable step.json (mode 000): every tier refuses it",
           not failed, f"{failed}")
 
 
 def test_a_future_or_malformed_plan_is_refused_on_every_tier():
-    print("\n#556: a schema-99 plan and a malformed one are refused by --plan, "
-          "--ts and --status, with the fresh-folder remedy")
+    print("\n#556: a schema-99 step document and a malformed one are refused by "
+          "--plan, --ts and --status, with the fresh-folder remedy")
     import json
     import tempfile
     from pathlib import Path
@@ -3233,81 +3210,20 @@ def test_a_future_or_malformed_plan_is_refused_on_every_tier():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         engines = (standins, xtb)
-        path = folder / "plan.json"
+        path = folder / "step.json"
         for payload, named in (
-                (json.dumps({**plan, "schema": 99}),
-                 "plan.json is schema 99, not 8"),
-                ("{not json", "plan.json is malformed")):
+                (json.dumps({**step_doc(folder), "schema": 99}),
+                 "step.json is schema 99, not 1"),
+                ("{not json", "step.json: the step document is not JSON")):
             path.write_text(payload)
             failed = _invalid_plan_refusals(root, folder, engines, named)
             check(f"a plan refused as {named}: every tier refuses it",
                   not failed, f"{failed}")
 
 
-def test_a_candidate_set_from_an_earlier_numbering_is_written_again():
-    print("\npot ts --plan-only: a c<rank>/set.json holding another Candidate's changes "
-          "is written again from the Candidates file; one that cannot be "
-          "written is noted and its Candidate left out, never planned from "
-          "the set an earlier plan left")
-    import json
-    import os
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = one_molecule_rigid_folder(root)
-        first = one_molecule_plan(root, folder, "--json")
-        path = folder / "c1" / "set.json"
-        written = json.loads(path.read_text())
-        changes = json.loads((folder / "candidates.json").read_text())[
-            "candidates"][0]["changes"]
-        check("the first plan writes c1/set.json with Candidate 1's changes "
-              "and grids it",
-              first[0] == 0 and written["changes"] == changes
-              and written["resolved"] is None
-              and json.loads(first[1]).get("grids"),
-              f"{first[0]} {written} {first[2][-300:]}")
-
-        # An earlier numbering's set: other changes.
-        stale = {**written, "changes": []}
-        path.write_text(json.dumps(stale))
-        again = one_molecule_plan(root, folder, "--json")
-        check("a replan writes the set again with Candidate 1's changes",
-              again[0] == 0
-              and json.loads(path.read_text())["changes"] == changes
-              and any(grid.get("answer") == 1 for grid in
-                      json.loads((folder / "plan.json").read_text())["grids"]),
-              f"{again[0]} {path.read_text()[:200]} {again[2][-300:]}")
-
-        if os.geteuid() == 0:
-            check("an unwritable folder needs a user other than root", True)
-            return
-        # The same, in a folder the set cannot be written into.
-        path.write_text(json.dumps(stale))
-        os.chmod(folder / "c1", 0o555)
-        try:
-            code, out, err = one_molecule_plan(root, folder, "--json")
-        finally:
-            os.chmod(folder / "c1", 0o755)
-        document = json.loads(out) if code == 0 else {}
-        plan = json.loads((folder / "plan.json").read_text())
-        check("an unwritable set is noted for c1, naming the file",
-              code == 0 and any(
-                  note.startswith("c1: ") and "c1/set.json" in note
-                  and "cannot be written" in note
-                  for note in document.get("notes") or []),
-              f"{code} {document.get('notes')} {err[-300:]}")
-        check("and plans no grid from the stale set",
-              not [grid for grid in plan.get("grids") or []
-                   if grid.get("answer") == 1],
-              f"{plan.get('grids')}")
-
-
 def test_a_record_of_another_schema_is_refused_by_name():
     print("\nevery plan, ts and status entry refuses a record of another "
           "schema by name, before it writes or starts anything")
-    import json
     import shutil
     import tempfile
     from pathlib import Path
@@ -3333,7 +3249,7 @@ def test_a_record_of_another_schema_is_refused_by_name():
             '{"schema": 2, "poses": [{"point": 1, "a": 1, "b": 1, "structure": 1}]}')
         with _route_env(root, current, root / "prepared"):
             code, out, err = pot_step_route(root, current, "--status")
-        check("a tree whose two records are literal schema 8 and 2 is read",
+        check("a tree whose two records are literal schema 1 and 2 is read",
               code == 0, f"{code} {(out + err)[-300:]}")
         _check_old_records(fresh, root, engines)
 
@@ -3342,13 +3258,11 @@ def test_a_record_of_another_schema_is_refused_by_name():
         folder = one_molecule_rigid_folder(root)
         first = one_molecule_plan(root, folder)
         engines = (bench_arm_standins(root), route_xtb(root))
-        plan = json.loads((folder / "plan.json").read_text())
-        plan["schema"] = 5
-        (folder / "plan.json").write_text(json.dumps(plan))
+        (folder / "plan.json").write_text('{"schema": 8, "grids": []}')
         failed = _invalid_plan_refusals(root, folder, engines,
-                                        "plan.json is schema 5, not 8")
-        check("a one-molecule folder with a schema-5 plan is refused the same "
-              "way",
+                                        "plan.json is an older step record")
+        check("a one-molecule folder holding an older plan.json beside its "
+              "step.json is refused the same way",
               first[0] == 0 and not failed, f"{first[0]} {failed}")
 
 
@@ -3475,7 +3389,7 @@ def test_the_second_plan_after_a_sigterm_resumes():
             with _route_env(root, folder, root / "prepared"):
                 code, out, err = _route_plan_run(root, folder, standins, slow)
             check("the second --plan resumes and writes plan.json",
-                  code == 0 and (folder / "plan.json").is_file(),
+                  code == 0 and (plan_doc(folder) is not None),
                   f"{code} {(out + err)[-400:]}")
         finally:
             _kill_under(folder)
@@ -3487,7 +3401,6 @@ def test_the_second_plan_after_a_sigterm_resumes():
 
 def test_lowering_the_ceiling_narrows_the_plan():
     print("\n#379: a lower ceiling before any scan plans fewer scans")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3498,12 +3411,12 @@ def test_lowering_the_ceiling_narrows_the_plan():
         xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
             _route_plan_run(root, folder, standins, xtb, "--starts", "3")
-            big = json.loads((folder / "plan.json").read_text())
+            big = plan_doc(folder)
             _route_plan_run(root, folder, standins, xtb, "--starts", "1")
-            small = json.loads((folder / "plan.json").read_text())
+            small = plan_doc(folder)
             _route_plan_run(root, folder, standins, xtb, "--ceiling", "-500")
-            low = json.loads((folder / "plan.json").read_text())
-            document = json.loads((folder / "candidates.json").read_text())
+            low = plan_doc(folder)
+            document = candidates_doc(folder)
             kept = exrecords.chosen(document)
         check("--starts 1 before any scan plans fewer grids than --starts 3",
               len(small["grids"]) < len(big["grids"]),
@@ -3518,7 +3431,6 @@ def test_lowering_the_ceiling_narrows_the_plan():
 def test_a_scan_out_of_the_plan_takes_no_further_step():
     print("\n#379: a finished scan left out by a lower --ts --starts starts "
     "no OptTS, and its saddle stays in pot status")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3529,9 +3441,9 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
         xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
             _route_plan_run(root, folder, standins, xtb, "--starts", "3")
-        (folder / "reference.json").write_text(json.dumps({
-            "schema": 1, "energy_eh": -20.0, "partners": []}))
-        widened = json.loads((folder / "plan.json").read_text())
+        write_reference_doc(folder, {
+            "schema": 1, "energy_eh": -20.0, "partners": []})
+        widened = plan_doc(folder)
         thirds = {e["name"] for e in widened["aligned"]
                   if e["conformers"]["B"] == 3}
         first = {e["name"] for e in widened["aligned"]
@@ -3571,7 +3483,6 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
 
 def test_plan_json_carries_the_notes():
     print("\n#552: --plan --json carries the plan's notes and its grids")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3590,7 +3501,7 @@ def test_plan_json_carries_the_notes():
                 "pot", "ts", str(folder), "--plan-only", "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1"])
-        written = json.loads((folder / "plan.json").read_text())
+        written = plan_doc(folder)
         check("--plan --json carries notes and the grid plan",
               code == 0
               and {"notes", "grids", "new_grids",
@@ -3602,7 +3513,7 @@ def test_plan_json_carries_the_notes():
               and "nested_bound" not in (doc or {})
               and "crossed_ceiling" not in (doc or {}),
               f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
-        (folder / "plan.json").unlink()
+        drop_plan(folder)
         with _route_env(root, folder, root / "prepared"):
             code, doc, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -3612,7 +3523,7 @@ def test_plan_json_carries_the_notes():
         check("a --ts --json from no plan plans first and carries the "
               "plan's grids and consent",
               doc is not None and doc.get("tier") == "ts"
-              and (folder / "plan.json").is_file()
+              and (plan_doc(folder) is not None)
               and "grids" in doc and "consent" in doc,
               f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
 
@@ -3672,7 +3583,7 @@ def test_the_candidates_checkpoint_survives_a_mid_write_failure():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        path = root / "candidates.json"
+        path = root / "step.json"
         previous = '{"schema": 2, "previous": true}\n'
         path.write_text(previous)
         document = {"schema": 2, "partners": [], "bounds": {}, "region": None,
@@ -3761,7 +3672,7 @@ def test_ts_plans_a_folder_with_no_plan():
             code, out, err = _route_ts(root, folder, standins, xtb)
         text = (out + err).strip()
         check("--ts writes the plan and prints its lines before the route's",
-              (folder / "plan.json").is_file() and "consent:" in text
+              (plan_doc(folder) is not None) and "consent:" in text
               and "pot plan" not in text,
               f"{code} {text[-400:]}")
 
@@ -3783,7 +3694,7 @@ def test_propose_enumerate_prints_progress():
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "pot", "propose", "partners/A",
                                 "partners/B", "--enumerate", "--out",
-                                str(root / "candidates.json")])
+                                str(root / "step.json")])
         candidates = ((doc or {}).get("candidates") or {}).get("candidates") or []
         stages = ((doc or {}).get("candidates") or {}).get("bounds", {}).get(
             "max_form") or 0
@@ -3840,7 +3751,6 @@ def test_explore_arm_resolves_xtbexe_like_run():
 
 def test_propose_resolves_a_set_onto_an_encounter_complex():
     print("\n#274: propose --resolve writes the set in an encounter complex's numbering")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3854,7 +3764,7 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
         failed = failed or _rc_geometry(root, "ec", _RC_EC)
         code, out, err = _resolve(root, "ec")
         path = root / "ec.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        document = set_doc(path) if path.is_file() else None
         atoms = read_xyz(root / "ec" / "job.xyz") if document is not None else []
         check("the resolved set names the nearer water H for both the formed H–O "
               "and the broken O–H",
@@ -3866,8 +3776,8 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
               document is not None
               and list(document) == SET_TOP_KEYS and document["schema"] == 2
               and document["resolved"]["job"] == "ec"
-              and document["partners"] == pot_records.read_set(root / "set.json").partners
-              and document["changes"] == pot_records.read_set(root / "set.json").changes,
+              and document["partners"] == pot_records.read_named_set(root / "set.json", None).partners
+              and document["changes"] == pot_records.read_named_set(root / "set.json", None).changes,
               f"{document and list(document)}")
         check("the printed set shows each change's EC numbers beside the partners'",
               code == 0 and "[EC 2–6]" in out and "[EC 0–3]" in out
@@ -3876,7 +3786,7 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
 
         # The resolved copy plans the same reaction as the partner set: the
         # package's graph module and `changes`'s own comparison both say so.
-        original = pot_records.read_set(root / "set.json")
+        original = pot_records.read_named_set(root / "set.json", None)
         check("the copy's planned CGR is isomorphic to the partner set's",
               document is not None
               and graph.mapping(bondset.planned_graph(original),
@@ -3895,7 +3805,6 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
 def test_propose_resolve_follows_distance_not_list_order():
     print("\n#274: the resolved atoms follow distance and the partners' elements, "
           "not the EC's atom order")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3911,7 +3820,7 @@ def test_propose_resolve_follows_distance_not_list_order():
         for name in ("ec", "swapped", "guest"):
             code, out, err = _resolve(root, name)
             path = root / "ec.json"
-            document = json.loads(path.read_text()) if code == 0 and path.is_file() else None
+            document = set_doc(path) if code == 0 and path.is_file() else None
             atoms = read_xyz(root / name / "job.xyz") if document is not None else []
             shapes[name] = None if document is None else _resolved_shape(document, atoms)
             numbers[name] = None if document is None else document["resolved"]["changes"]
@@ -3934,7 +3843,6 @@ def test_propose_resolve_follows_distance_not_list_order():
 def test_propose_resolve_keeps_each_partner_in_one_molecule():
     print("\n#284: --resolve on two identical partners maps each partner onto one "
           "molecule of the EC, never one atom from each")
-    import json
     import math
     import tempfile
     from pathlib import Path
@@ -3961,7 +3869,7 @@ def test_propose_resolve_keeps_each_partner_in_one_molecule():
         failed = _rc_geometry(root, "ec", atoms)
         code, out, err = _resolve(root, "ec")
         path = root / "ec.json"
-        resolved = (json.loads(path.read_text())["resolved"]["changes"]
+        resolved = (set_doc(path)["resolved"]["changes"]
                     if code == 0 and path.is_file() else None)
 
         def length(pair):
@@ -3978,7 +3886,6 @@ def test_propose_resolve_keeps_each_partner_in_one_molecule():
 
 def test_propose_resolve_counts_a_bond_formed_inside_a_partner():
     print("\n#348: --resolve's mapping scores a bond formed inside a partner too")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4006,7 +3913,7 @@ def test_propose_resolve_counts_a_bond_formed_inside_a_partner():
         failed = _rc_geometry(root, "ec", atoms)
         code, out, err = _resolve(root, "ec")
         path = root / "ec.json"
-        resolved = (json.loads(path.read_text())["resolved"]["changes"]
+        resolved = (set_doc(path)["resolved"]["changes"]
                     if code == 0 and path.is_file() else None)
         check("the mapping chosen puts B's formed H-H on the nearer pair",
               failed is None and resolved is not None
@@ -4134,14 +4041,13 @@ def test_propose_resolve_refuses_an_ec_that_holds_the_product():
 
 def test_derive_constrains_from_a_resolved_set():
     print("\n#275: derive --from-set writes the aligned and target stages' distances")
-    import json
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         failed = _hydride_set(root)
-        document = json.loads((root / "ec.json").read_text()) if failed is None else None
+        document = set_doc(root / "ec.json") if failed is None else None
         if failed is None:
             formed, broken = document["resolved"]["changes"]
             sum_fc = _RADIUS_H + _RADIUS_C
@@ -4167,6 +4073,16 @@ def test_derive_constrains_from_a_resolved_set():
                                           f"{{ B {broken[0]} {broken[1]} "
                                           f"{sum_fc * 1.6:.3f} C }}", "end", "end"],
                   f"exit {code} {lines} {(out + err).strip()[:200]}")
+            code, out, err = _derive(root, "ec", "--from-set", str(root / "set.json"),
+                                     "--candidate", "1", "--stage", "target",
+                                     "--keywords", "! XTB Opt",
+                                     "--draft", str(root / "from_step"), "--no-focus")
+            from_step = (_geom_lines(root / "from_step" / "job.inp")
+                         if code == 0 else [])
+            check("the step document's Candidate, resolved onto the EC itself, "
+                  "constrains as the resolved set file does",
+                  code == 0 and from_step == lines,
+                  f"exit {code} {from_step} {(out + err).strip()[:200]}")
             for stage in ("aligned", "target"):
                 code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
                                            "--no-cache", "check", str(root / stage)])
@@ -4182,7 +4098,6 @@ def test_derive_constrains_from_a_resolved_set():
 
 def test_propose_infers_the_set_from_a_product():
     print("\n#280: propose --product infers the smallest set a product explains")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4226,7 +4141,7 @@ def test_propose_infers_the_set_from_a_product():
             failed = partner_drafts(root, list(zip(("A", "B"), partners)))
             code, out, err = propose_product(root, product)
             path = root / "set.json"
-            document = json.loads(path.read_text()) if path.is_file() else None
+            document = set_doc(path) if path.is_file() else None
             check(f"{what}: exit 0 writes a set of the expected changes",
                   failed is None and code == 0 and document is not None
                   and _set_changes(document) == expected,
@@ -4242,7 +4157,7 @@ def test_propose_infers_the_set_from_a_product():
                 continue
             mapped_path = root / "set.json"
             code, mapped_out, mapped_err = _propose_mapped(root, mapped)
-            given = json.loads(mapped_path.read_text()) if code == 0 else None
+            given = set_doc(mapped_path) if code == 0 else None
             check(f"{what}: the inferred CGR is the mapped reaction's, up to "
                   f"symmetry, with the package's graph module",
                   given is not None and _same_planned_set(document, given),
@@ -4253,7 +4168,6 @@ def test_propose_infers_the_set_from_a_product():
 def test_propose_product_accepts_every_atom_order():
     print("\n#280: the product's atom order changes nothing: both orders give "
           "one set up to symmetry")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4269,10 +4183,10 @@ def test_propose_product_accepts_every_atom_order():
             root.mkdir()
             failed = partner_drafts(root, list(zip(("A", "B"), pair)))
             code, out, err = propose_product(root, first, out="first.json")
-            first_document = (json.loads((root / "first.json").read_text())
+            first_document = (set_doc(root / "first.json")
                               if code == 0 else None)
             code2, out2, err2 = propose_product(root, second, out="second.json")
-            second_document = (json.loads((root / "second.json").read_text())
+            second_document = (set_doc(root / "second.json")
                                if code2 == 0 else None)
             check(f"both orders exit 0 and plan the same set: {first} / {second}",
                   failed is None and code == 0 and code2 == 0
@@ -4285,7 +4199,6 @@ def test_propose_product_accepts_every_atom_order():
 def test_propose_product_writes_the_smallest_enumerated_set():
     print("\n#305: propose --product without --enumerate writes option 1 of the "
           "enumerated list, and --option is gone")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4294,11 +4207,11 @@ def test_propose_product_writes_the_smallest_enumerated_set():
         failed = partner_drafts(root, [("A", "CCO"), ("B", "CO")])
         code, out, err = propose_product(root, "CCOC.O")
         path = root / "set.json"
-        document = json.loads(path.read_text()) if path.is_file() else None
+        document = set_doc(path) if path.is_file() else None
         code2, out2, err2 = _propose_enumerate(root, "--product", "CCOC.O",
-                                               out="candidates.json")
-        candidates_path = root / "candidates.json"
-        candidates = (json.loads(candidates_path.read_text())
+                                               out="step.json")
+        candidates_path = root / "step.json"
+        candidates = (candidates_doc(candidates_path.parent)
                       if candidates_path.is_file() else None)
         check("one set is written, the first Candidate's changes",
               failed is None and code == 0 and document is not None
@@ -4359,8 +4272,7 @@ def test_propose_product_bounds_its_search():
         exact.mkdir()
         failed = partner_drafts(exact, [("A", "CO"), ("B", "C=C")])
         code, out, err = propose_product(exact, "CC(O)C")
-        import json
-        document = (json.loads((exact / "set.json").read_text())
+        document = (set_doc(exact / "set.json")
                     if code == 0 else None)
         check("a product reachable in exactly five changes is accepted",
               failed is None and code == 0 and document is not None
@@ -4395,7 +4307,6 @@ def test_show_resolves_a_renamed_runs_job_file():
 def test_plan_names_the_solvent_once_and_refuses_a_change():
     print("\n#551: the first --plan must name the solvent, records it, and a "
           "later plan refuses a different one")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4405,9 +4316,9 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         document["solvent"] = None
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        write_candidates_doc(folder, document)
         standins = bench_arm_standins(root)
         xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
@@ -4415,9 +4326,9 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
                 root, folder, "--plan", "--solvent", "water",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
-        candidates = json.loads((folder / "candidates.json").read_text())
+        plan = (plan_doc(folder)
+                if (plan_doc(folder) is not None) else {})
+        candidates = candidates_doc(folder)
         check("the first plan runs and records water",
               code == 0 and plan.get("solvent") == "water"
               and candidates.get("solvent") == "water",
@@ -4446,7 +4357,6 @@ def test_plan_names_the_solvent_once_and_refuses_a_change():
 
 def test_the_candidates_file_holds_no_screen_record():
     print("\ncandidates.json has no screen record")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -4456,13 +4366,13 @@ def test_the_candidates_file_holds_no_screen_record():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        document = json.loads((folder / "candidates.json").read_text())
-        check("the current document is schema 5 with no screen keys",
-              document["schema"] == 5 and "open_shell" not in document
+        document = candidates_doc(folder)
+        check("the current document is schema 1 with no screen keys",
+              step_doc(folder)["schema"] == 1 and "open_shell" not in document
               and "screen" not in document["candidates"][0]
               and all("energy_kj" not in partner
                       for partner in document["partners"]),
-              f"{document['schema']} {sorted(document)}")
+              f"{sorted(document)}")
 
 
 def test_the_default_ceiling_is_a_barrier_the_plan_prints():
@@ -4486,7 +4396,7 @@ def test_the_default_ceiling_is_a_barrier_the_plan_prints():
         check("DEFAULT_CEILING is 150",
               exshared.DEFAULT_CEILING == 150, f"{exshared.DEFAULT_CEILING}")
         check("the plan says the ceiling is a barrier against reference.json",
-              code == 0 and "ceiling: 150 kJ/mol against reference.json" in out
+              code == 0 and "ceiling: 150 kJ/mol against the reference" in out
               and "a TS guess's barrier" in out,
               f"{code} {out[-400:]}")
 
@@ -4648,7 +4558,7 @@ TESTS = [
     "test_propose_enumerates_three_breaking_bonds_by_default",
     "test_propose_region_prints_no_total",
     "test_propose_prints_no_reacting_pair",
-    "test_propose_pick_writes_candidate_n_as_a_set",
+    "test_changes_reads_candidate_n_from_the_step",
     "test_propose_resolves_a_set_onto_an_encounter_complex",
     "test_propose_resolve_follows_distance_not_list_order",
     "test_propose_resolve_keeps_each_partner_in_one_molecule",
@@ -4704,7 +4614,6 @@ TESTS = [
     "test_a_rerun_with_more_conformers_keeps_existing_poses",
     "test_a_candidates_poses_come_from_different_conformers",
     "test_a_record_of_another_schema_is_refused_by_name",
-    "test_a_candidate_set_from_an_earlier_numbering_is_written_again",
     "test_a_future_or_malformed_plan_is_refused_on_every_tier",
     "test_standalone_docking_ignores_the_exploration_refusal",
     "test_pair_pool_readers_preserve_pins_and_freshness",

@@ -15,6 +15,8 @@ from ...core import pot_frontier as pfrontier
 from ...core import pot_manifest as pmanifest
 from ...core import pot_prep as pprep
 from ...core import pot_provenance as pprov
+from ...core import pot_records
+from ...core.pot_shared import STEP_FILE
 from ...core import pot_route as proute
 from ...core import pot_target as ptarget
 from ...core.pot_graph import PotGraph
@@ -85,7 +87,7 @@ def _add_explore_common_flags(p: argparse.ArgumentParser) -> None:
                    help="how many starts each Candidate gets: Aligned ECs from that "
                         "many conformer pairs of two partners, pool members of one "
                         "molecule (default: 2, or 3 for one molecule), stored in "
-                        "candidates.json")
+                        "step.json")
     p.add_argument("--crest-ok", action="append", metavar="A|B|all",
                    help="consent to run this conformer search (repeatable)")
     p.add_argument("--crest-floor", type=int, metavar="N",
@@ -522,7 +524,7 @@ def _named_step(pot_dir: Path, root: Path, raw_step: str | None,
     if len(explore_members) == 1:
         return _Step(pot_dir / explore_members[0].path, pot_dir, manifest.conditions)
     if not explore_members:
-        if (pot_dir / "candidates.json").is_file():
+        if (pot_dir / STEP_FILE).is_file():
             return _Step(pot_dir, pot_dir, manifest.conditions)
         raise UsageError(
             f"pot {action}: no step registered in {pot_dir}; pass STEP_DIR")
@@ -542,9 +544,12 @@ def _resolve_step(folder: Path, root: Path, raw_step: str | None,
         raise UsageError(
             f"pot {action}: {folder} holds no pot.toml, so it takes no STEP_DIR: "
             "pass the pot directory and the step, or the Reaction folder alone")
-    if not (folder / "candidates.json").is_file():
+    if not (folder / STEP_FILE).is_file():
+        older = pot_records.older_step_record(folder)
+        if older is not None:
+            raise UsageError(f"pot {action}: {older}")
         raise UsageError(
-            f"pot {action}: {folder} holds neither pot.toml nor candidates.json: "
+            f"pot {action}: {folder} holds neither pot.toml nor {STEP_FILE}: "
             "write the step's Candidates with `chemchi pot propose`")
     pot = _enclosing_pot(folder.parent)
     conditions = pmanifest.read_manifest(pot).conditions if pot is not None else None
@@ -607,7 +612,7 @@ def _do_step(req: PotRequest) -> PotAnswer:
                          getattr(req.args, "step", None), req.action)
     solvent = getattr(req.args, "solvent", None)
     if (req.action == "ts" and solvent is None
-            and not (step.folder / "plan.json").is_file()
+            and pot_records.read_plan(step.folder) is None
             and step.conditions is not None
             and step.conditions.solvent is not None):
         solvent = step.conditions.solvent

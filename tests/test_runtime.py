@@ -85,6 +85,9 @@ from support.fixtures import (
     run_json,
     run_chemchi,
     pair_dock_job,
+    candidates_doc,
+    plan_doc,
+    write_candidates_doc,
 )
 
 
@@ -274,7 +277,7 @@ def _route_stopped_folder(root):
     if code != 0:
         raise AssertionError(f"the stop fixture's widened --plan exited {code}: "
                              f"{out}{err}")
-    widened = json.loads((folder / "plan.json").read_text())
+    widened = plan_doc(folder)
     names = [exshared.scan_folder_name(scan) for scan in widened["grids"]]
     fresh = [name for name in names if name not in modes]
     hang = fresh[-1]
@@ -1878,7 +1881,6 @@ def test_squeue_lines_parse():
 
 def test_liveness_names_the_job_not_only_the_directory():
     print("\nliveness names the job, not only the directory, and chemchi is not ORCA")
-    import json
     import shutil
     import tempfile
     from pathlib import Path
@@ -2117,7 +2119,6 @@ def test_new_makes_a_job_from_a_structure_file():
 def test_a_one_molecule_run_enumerates_acetaldehydes_keto_enol_shift():
     print("\n#331: one molecule enumerates its own reactions, and acetaldehyde's "
           "keto-enol shift is among them")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2128,8 +2129,8 @@ def test_a_one_molecule_run_enumerates_acetaldehydes_keto_enol_shift():
         root = Path(tmp)
         failed = _one_partner_draft(root, "CC=O")
         code, out, err = _propose_enumerate_one(root)
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         check("the one-partner run exits 0 and writes candidates.json",
               failed[0] == 0 and code == 0 and document is not None,
               f"{failed} exit {code} {(out + err).strip()[:300]}")
@@ -2170,14 +2171,14 @@ def test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound():
               failed[0] == 0 and code == 2 and "4095 non-bonds" in (out + err)
               and "--atoms" in (out + err),
               f"{failed} exit {code} {(out + err).strip()[:300]}")
-        check("it writes no Candidates file", not (root / "candidates.json").exists(),
+        check("it writes no Candidates file", not (root / "step.json").exists(),
               "candidates.json was written")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         failed = _one_partner_draft(root, "CCO")
         code, out, err = _propose_enumerate_one(root)
-        path = root / "candidates.json"
+        path = root / "step.json"
         check("a molecule below the bound enumerates",
               failed[0] == 0 and code == 0 and path.is_file(),
               f"{failed} exit {code} {(out + err).strip()[:300]}")
@@ -2206,7 +2207,6 @@ def test_a_one_molecule_run_refuses_a_job_that_states_no_charge():
 
 def test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge():
     print("\n#331: a multilayer job's charge is its total layer's")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2220,8 +2220,8 @@ def test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge():
         inp.write_text("%qmmm\n  Charge_Total -1\n  Mult_Total 1\nend\n"
                        + text.replace("* xyz -1 1", "* xyz 0 1"))
         code, out, err = _propose_enumerate_one(root, "--atoms", "a0", "a1", "a2")
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         charges = ({sum(product["charge"] for product in candidate["products"])
                     for candidate in (document or {}).get("candidates", [])})
         check("the run enumerates at the total layer's charge",
@@ -2285,7 +2285,7 @@ def test_a_crest_search_outliving_a_chunk_is_waited_on_again():
               f"{progress}")
         check("the plan goes on once the search finishes",
               code == 0 and "crest/A: ran · 2 conformers" in out
-              and (folder / "plan.json").is_file(),
+              and (plan_doc(folder) is not None),
               f"{code} {text[-600:]}")
 
 
@@ -2319,7 +2319,7 @@ def test_a_crest_search_that_dies_in_a_chunk_ends_the_wait():
               progress == [] and elapsed < 30,
               f"{elapsed:.1f}s {progress} {text[-600:]}")
         check("no plan is invented for the dead search",
-              not (folder / "plan.json").is_file(),
+              not (plan_doc(folder) is not None),
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
@@ -2396,12 +2396,12 @@ def test_the_run_cores_reach_the_starts_and_crest():
             written = new_smiles_job(folder, smiles, name)
             assert written[0] == 0, (name, written)
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
-                                      out="candidates.json")
+                                      out="step.json")
         assert proposed[0] == 0, proposed
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         document["schema"] = 5
         document["solvent"] = "none"
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        write_candidates_doc(folder, document)
         prepared = root / "prepared"
         crest = prepared / "crest" / "A"
         crest.mkdir(parents=True)
@@ -2676,7 +2676,7 @@ def test_ctrl_c_stops_the_queue():
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, _xtb,
                                              "--starts", "4")
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         log = root / "scans.log"
         xtb = _sleepy_xtb(root, log)
         with _route_env(root, folder, root / "prepared"):
@@ -2800,7 +2800,7 @@ def test_a_stopped_job_does_not_read_running():
                 time.sleep(3)
                 left = [item for item in _procs_under(folder)
                         if "orca" in item[2]]
-            document = json.loads((folder / "candidates.json").read_text())
+            document = candidates_doc(folder)
             row = exstatus.read_status(folder, document)["candidates"][0]
             check("after a stop, nothing is running and --status reads "
                   "stopped (gate 52)", not left and row["stage"] == "stopped",

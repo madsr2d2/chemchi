@@ -2,7 +2,6 @@
 and frontier scoring run on graphs built from parts, with no folder on disk;
 one test pins that a real pot's queries read each Reaction folder once.
 """
-import json
 import os
 import sys
 import tempfile
@@ -10,7 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.fixtures import run_chemchi
+from support.fixtures import (run_chemchi, write_candidates_doc, write_plan_doc,
+                              write_reference_doc)
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 _PG_A = "sp_000000000000000a"
@@ -241,26 +241,23 @@ def _pg_explore(folder, atoms, energy):
     _pg_write_xyz(folder / "partners" / "A" / "job.xyz", atoms, energy)
     (folder / "partners" / "A" / "job.inp").write_text(
         "! XTB Opt\n* xyzfile 0 1 job.xyz\n")
-    documents = {
-        "candidates.json": {
-            "schema": 5,
-            "partners": [{"label": "A", "job": "partners/A",
-                          "elements": [a[0] for a in atoms],
-                          "bonds": [list(p) for p in bonds(atoms)]}],
-            "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
-            "region": None, "source": {"kind": "enumerated"},
-            "solvent": "water", "ceiling": 150.0, "starts": 1,
-            "candidates": [{"rank": 1, "changes": [], "products": []}]},
-        "plan.json": {"schema": 8, "solvent": "water", "ceiling": 150.0,
-                      "starts": 1, "pool": {}, "poses": [], "aligned": [],
-                      "grids": [], "conformers": 1, "crest": {}},
-        "reference.json": {"schema": 1, "level": "GFN2-xTB", "solvent": "water",
-                           "partners": [{"label": "A", "job": "conf",
-                                         "source": "conf", "energy_eh": energy}],
-                           "energy_eh": energy},
-    }
-    for name, doc in documents.items():
-        (folder / name).write_text(json.dumps(doc, indent=1) + "\n")
+    write_candidates_doc(folder, {
+        "partners": [{"label": "A", "job": "partners/A",
+                      "elements": [a[0] for a in atoms],
+                      "bonds": [list(p) for p in bonds(atoms)]}],
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+        "region": None, "source": {"kind": "enumerated"},
+        "solvent": "water", "ceiling": 150.0, "starts": 1,
+        "candidates": [{"rank": 1, "changes": [], "products": []}]})
+    write_plan_doc(folder, {"solvent": "water", "ceiling": 150.0,
+                            "starts": 1, "pool": {}, "poses": [],
+                            "aligned": [], "grids": [], "conformers": 1,
+                            "crest": {}})
+    write_reference_doc(folder, {"level": "GFN2-xTB", "solvent": "water",
+                                 "partners": [{"label": "A", "job": "conf",
+                                               "source": "conf",
+                                               "energy_eh": energy}],
+                                 "energy_eh": energy})
 
 
 def test_each_pot_query_reads_each_reaction_folder_once():

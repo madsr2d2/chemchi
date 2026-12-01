@@ -1,6 +1,6 @@
 """Pot provenance walking, member registration and the pot-level status.
 
-Walks `provenance.json` and leading `# chemchi ...` comment headers to pull
+Walks a step's supplied pools and leading `# chemchi ...` comment headers to pull
 ancestor folders and infer typed preparation edges automatically, adds them to
 the manifest, and reads a loaded `PotGraph` into `pot status`'s document.
 Members are only ever read.
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import pot_records as exrecords
+from .pot_shared import STEP_FILE
 from . import legacy
 from . import pot_manifest as pmanifest
 from .pot_graph import (
@@ -96,7 +97,7 @@ def _enclosing_member_dir(path: Path) -> Path | None:
     a job folder itself) to find its owning explore folder or job folder."""
     cur = path.parent if path.is_file() else path
     for ancestor in (cur, *cur.parents):
-        if (ancestor / "candidates.json").is_file():
+        if (ancestor / STEP_FILE).is_file():
             return ancestor
     if cur.is_dir():
         try:
@@ -109,7 +110,7 @@ def _enclosing_member_dir(path: Path) -> Path | None:
 
 def _partner_atom_count(explore_dir: Path) -> int | None:
     try:
-        doc = exrecords.read_candidates(explore_dir / "candidates.json")
+        doc = exrecords.read_candidates(explore_dir)
     except Exception:
         return None
     return sum(len(p.get("elements") or []) for p in doc.partners)
@@ -118,7 +119,7 @@ def _partner_atom_count(explore_dir: Path) -> int | None:
 def _explore_raw_refs(member_dir: Path) -> list[tuple[str, int | None]]:
     refs: list[tuple[str, int | None]] = []
     try:
-        doc = exrecords.read_candidates(member_dir / "candidates.json")
+        doc = exrecords.read_candidates(member_dir)
         jobs = exrecords.partner_jobs(doc)
     except Exception:
         return refs
@@ -162,6 +163,28 @@ def _member_provenance_sources(member_dir: Path, kind: str,
     return found
 
 
+def step_parent(step: Path, partners: list) -> dict | None:
+    """The step a new step starts from, as its `parent` section records it:
+    the first partner whose provenance names a geometry inside another step,
+    as that step's path relative to this one and the partner's species id.
+    `partners` holds `(job folder, atoms, charge, mult)` for each partner;
+    None when no partner came from another step."""
+    from .pot_species import species_id_of_atoms
+
+    step = Path(step)
+    for job_dir, atoms, charge, mult in partners:
+        for target, _point in _member_provenance_sources(
+                Path(job_dir), "supplied", [step]):
+            target = target.resolve()
+            owner = next((ancestor for ancestor in (target, *target.parents)
+                          if (ancestor / STEP_FILE).is_file()), None)
+            if owner is None or owner.resolve() == step.resolve():
+                continue
+            return {"step": pmanifest.relative_path(step, owner),
+                    "species": species_id_of_atoms(atoms, charge, mult)}
+    return None
+
+
 def _infer_prep_edge(pot_dir: Path, child: tuple[Path, str],
                      parent: tuple[Path, Path, str],
                      point: int | None) -> PrepEdge | None:
@@ -186,7 +209,7 @@ def _infer_prep_edge(pot_dir: Path, child: tuple[Path, str],
             job=pmanifest.relative_path(pot_dir, parent_dir),
         )
     if parent_kind == "explore":
-        doc = exrecords.read_candidates(child_dir / "candidates.json")
+        doc = exrecords.read_candidates(child_dir)
         if len(doc.partners) > 1:
             return PrepEdge(kind="add_partner", parent=parent_rel,
                             child=child_rel)
@@ -239,7 +262,7 @@ def _inside(path: Path, pot: Path) -> bool:
 
 def walk_provenance(pot_dir: Path | str, root: Path | str,
                     member_path: Path | str) -> Walk:
-    """Walk recorded provenance (`provenance.json` and `# chemchi ...` headers)
+    """Walk recorded provenance (supplied pools and `# chemchi ...` headers)
     starting from `member_path`, returning ancestors + `member_path` in
     oldest-first order together with any inferred preparation edges. An
     ancestor outside the pot directory is neither visited nor joined by an

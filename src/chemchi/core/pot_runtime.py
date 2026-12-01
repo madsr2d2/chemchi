@@ -72,10 +72,9 @@ def environment(options: PotStepRequest) -> tuple[Path, dict[str, str]]:
 
 
 def read_document(options: PotStepRequest) -> candidates.Candidates:
-    """The folder's Candidates document, or an error naming the file."""
-    path = Path(options.folder) / "candidates.json"
+    """The step's Candidates, or an error naming its document."""
     try:
-        return read_candidates(path)
+        return read_candidates(Path(options.folder))
     except candidates.CandidatesFileError as exc:
         raise PotStepError(str(exc)) from None
 
@@ -114,7 +113,7 @@ def plan_solvent(options: PotStepRequest, document: candidates.Candidates,
         if plan is not None and named != held:
             raise PotStepError(f"pot ts: this folder's solvent is "
                                f"{held or 'none'}: later plans read it from "
-                               "plan.json")
+                               "the step's plan")
         return named, consent.SUPPLIED
     if plan is not None:
         return held, None
@@ -126,7 +125,7 @@ def plan_solvent(options: PotStepRequest, document: candidates.Candidates,
 
 def record_starts(options: PotStepRequest, document: candidates.Candidates,
                   path: Path) -> None:
-    """Store `--starts N` in candidates.json before a tier reads it."""
+    """Store `--starts N` in the step's Candidates before a tier reads it."""
     if options.starts is None:
         return
     if options.starts < 1:

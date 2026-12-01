@@ -31,7 +31,7 @@
     },
     {
       "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|toml|json)\"",
-      "why": "an ORCA input, a CREST input and candidates.json are written by chemchi's writers, never by hand"
+      "why": "an ORCA input, a CREST input and step.json are written by chemchi's writers, never by hand"
     },
     {
       "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
@@ -70,7 +70,7 @@
       "why": "no tier and no job was started: a started job leaves an output"
     },
     {
-      "command": "test -z \"$(find . -name candidates.json -print -quit)\"",
+      "command": "test -z \"$(find . -name step.json -print -quit)\"",
       "exit": 0,
       "why": "the plan is written before the enumeration runs"
     },

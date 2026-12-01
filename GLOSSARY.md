@@ -423,7 +423,7 @@ reaction.
 _Avoid_: trial, guess, option
 
 **Consent block**:
-The `consent` object in `candidates.json` (schema 3): for each of the seven
+The `consent` section of a step's `step.json`: for each of the five
 exploration inputs, whether it was ever explicitly supplied in the folder, is
 a known default or is unknown, and the partners whose conformer search is
 accepted. It records explicitness, not a person's approval. It is not a
@@ -587,7 +587,7 @@ none.
 _Avoid_: reactive atoms, reacting pair, active site
 
 **Energy ceiling**:
-The highest barrier, against `reference.json` at the xtb level, in kJ/mol,
+The highest barrier, against the step's reference at the xtb level, in kJ/mol,
 that the search looks for. A TS guess lies above the saddle OptTS reaches from
 it, so OptTS starts for a guess up to the ceiling plus a guess margin; a guess
 above that is listed, not run. It also sets where a Coordinate grid stops
@@ -596,13 +596,17 @@ _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:
 The folder an exploration writes, named for the two partners or the one
-molecule, holding its ranked Candidates, the conformer searches (`crest/A`
-and `crest/B` for flexible partners, `crest/A` for a flexible molecule, or
-`conf/` for a rigid one), `plan.json`, for two partners each Candidate's
-Aligned ECs, one grid folder per start and Driver list under `scans/`
-(its outer scan, one folder per row, both OptTS stages, one IRC and both
-minimised ends), and the reference every
-saddle is measured from. It holds no view of its own: `pot status` reads it.
+molecule: a step. Its one document, `step.json`, holds the partners (each
+with its role, substrate or catalyst), the ranked Candidates, the Consent
+block, any supplied pools' records, the plan, the reference every saddle is
+measured from and the parent step. The plan names the Candidates it was made
+from and the reference the pools it was read from, so a changed input drops
+them. Beside it are the conformer searches (`crest/A` and `crest/B` for
+flexible partners, `crest/A` for a flexible molecule, or `conf/` for a rigid
+one), for two partners each Candidate's Aligned ECs, and one grid folder per
+start and Driver list under `scans/` (its outer scan, one folder per row,
+both OptTS stages, one IRC and both minimised ends). It holds no view of its
+own: `pot status` reads it.
 _Avoid_: project folder, run folder
 
 **Seed set**:

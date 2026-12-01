@@ -37,6 +37,10 @@ from support.fixtures import (
     one_molecule_rigid_folder,
     route_xtb,
     run_json,
+    candidates_doc,
+    plan_doc,
+    write_candidates_doc,
+    write_plan_doc,
 )
 
 from chemchi.core import pot_grid
@@ -743,7 +747,7 @@ def _two_door_route(root, unchanged_irc, first="still", solvent=None):
         poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
     if solvent is not None:
         plan["solvent"] = solvent
-        (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
+        write_plan_doc(folder, plan)
     name, energies = _two_door_energies(plan["grids"][0])
     modes = {name: "interior"}
     prepared = _route_prepare(root, folder, plan, modes)
@@ -1280,10 +1284,9 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
             )
         # The fixture plans at 150; lower the plan's ceiling to 40 so a row
         # above E_stop = 90 stops the grid.
-        path = folder / "plan.json"
-        document = json.loads(path.read_text())
+        document = plan_doc(folder)
         document["ceiling"] = 40.0
-        path.write_text(json.dumps(document, indent=1) + "\n")
+        write_plan_doc(folder, document)
         grid = plan["grids"][0]
         name = exshared.scan_folder_name(grid)
         modes = {name: "last", f"{name}/row-0": "last",
@@ -1941,7 +1944,6 @@ def test_the_stopping_row_is_the_third_row():
 def test_story_six_an_unfinished_second_grid_reads_waiting():
     print("\nstory 6: two grids, one finished and one unfinished, read waiting "
           "(and start 0 no-peak skips start 1 under a ceiling)")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -1986,7 +1988,7 @@ def test_story_six_an_unfinished_second_grid_reads_waiting():
               f"{code} {stage} {second_fact} {(err or '')[-200:]}")
         # Without a ceiling (--mapped), start 1 is never skipped and waits.
         plan["ceiling"] = None
-        (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
+        write_plan_doc(folder, plan)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -2009,7 +2011,7 @@ def test_a_candidate_reads_only_the_grids_of_its_own_starts():
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=None)
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         rows = {row["rank"]: row
                 for row in exstatus.read_status(folder, document)["candidates"]}
         check("each Candidate reads exactly its own grid and is planned",
@@ -2038,7 +2040,7 @@ def test_a_failed_grid_reads_job_failed_while_the_route_lives():
                           "--xtb", str(failing), "--crest", str(standins["crest"]),
                           "--cores", "1")
         record = json.loads((folder / "scans" / name / "grid.json").read_text())
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         gone = exstatus.read_status(folder, document)["candidates"][0]["stage"]
         # This process stands in for a live route: the died grid's stage
         # must not wait on the route's owner.
@@ -2277,7 +2279,7 @@ def test_a_one_molecule_grid_writes_the_same_concerted_axis():
         root = Path(tmp)
         folder = _one_molecule_h_shift_folder(root)
         code, out, err = one_molecule_plan(root, folder)
-        plan = json.loads((folder / "plan.json").read_text())
+        plan = plan_doc(folder)
         grid = plan["grids"][0] if plan.get("grids") else {}
         check("the plan holds a grid with one hydrogen axis",
               code == 0 and len(grid.get("axes", [])) == 1
@@ -2314,7 +2316,7 @@ def _one_molecule_h_shift_folder(root):
     from chemchi.build import enumeration
 
     folder = one_molecule_rigid_folder(root, smiles="CC=O")
-    document = json.loads((folder / "candidates.json").read_text())
+    document = candidates_doc(folder)
     labels, _side_of, before, _number = enumeration._side(document["partners"])
     after = sorted((before - {(0, 3)}) | {(2, 3)})
     chosen = enumeration.enumerate_sets(
@@ -2323,7 +2325,7 @@ def _one_molecule_h_shift_folder(root):
     if not chosen:
         raise AssertionError("the fixture found no hydrogen shift for CC=O")
     document["candidates"] = chosen
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1) + "\n")
+    write_candidates_doc(folder, document)
     return folder
 
 

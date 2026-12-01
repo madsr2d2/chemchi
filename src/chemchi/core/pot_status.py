@@ -42,7 +42,7 @@ def route_marks(tree: Path | str, document: Candidates | dict, record: dict | Do
                 reference: Reference | None = None) -> dict:
     """What a saddle's ends say: whether the partners are at one end (a first
     step, matching both bond graph and energy within `FIRST_STEP_RC_TOLERANCE_KJ`
-    of `reference.json`), whether its two ends are one bond graph (a same-graph
+    of the step's reference), whether its two ends are one bond graph (a same-graph
     reaction), whether an end lost a lone H, and whether it is the set's own
     reaction (a hit).
 
@@ -326,7 +326,7 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
     document = as_candidates(document)
     stored = as_plan(plan)
     if stored is None:  # a route's funnel is read from its written plan
-        raise StatusRecordError("plan.json could not be read")
+        raise StatusRecordError("step.json: the plan could not be read")
     plan = stored
     grids = plan.grids or []
     facts = grid_facts(tree, grids)
@@ -462,7 +462,7 @@ def _crest_facts(tree, name: str, strict: bool = False):
 def crest_record(name: str, identity: dict,  # noqa: PLR0913
                  reader: chain.Reader | None, tree: Path | str, state: str,
                  floor: int | None, strict: bool = False) -> dict:
-    """One `plan.json` `crest` entry: what the search is and what it found.
+    """One the step's plan `crest` entry: what the search is and what it found.
 
     The identity is the one the plan compared; the conformer count and lowest
     energy come from the search's own `job.out` when no reader is given
@@ -533,7 +533,7 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
                   marks: dict | None = None,
                   plan: Plan | dict | None = None) -> None:
     """The route's plan, scans, saddles, funnel and reactions on a status
-    document. A folder with no `plan.json` has had no scan tier planned and
+    document. A folder with no plan has had no scan tier planned and
     gains nothing. `plan` is the reader's one read."""
     document = as_candidates(document)
     plan = as_plan(plan)
@@ -675,7 +675,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
     document = as_candidates(document)
     stored = as_plan(plan)
     if stored is None:  # a route's row is read from its written plan
-        raise StatusRecordError("plan.json could not be read")
+        raise StatusRecordError("step.json: the plan could not be read")
     plan = stored
     rank = candidate["rank"]
     all_scans = plan.grids or []

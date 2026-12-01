@@ -12,6 +12,9 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    write_step_doc,
+    step_doc,
+    drop_plan,
     dock_poses,
     ACETATE_XYZ,
     CREST_DONE_LOG,
@@ -102,6 +105,9 @@ from support.fixtures import (
     xtb_dock_job,
     xtbopt_frame,
     liveness_file,
+    candidates_doc,
+    plan_doc,
+    write_candidates_doc,
 )
 import json
 import os
@@ -120,11 +126,10 @@ _ITERATION_LIMIT_BOX = (
 def _status_record_cases(folder):
     """Each record #314 makes --status read strictly, with a scan name."""
 
-    plan = json.loads((folder / "plan.json").read_text())
+    plan = plan_doc(folder)
     name = exshared.scan_folder_name(plan["grids"][0])
     scan = folder / "scans" / name
-    return (("plan.json", folder / "plan.json"),
-            ("reference.json", folder / "reference.json"),
+    return (("step.json", folder / "step.json"),
             ("scans/" + name + "/saddle.json", scan / "saddle.json"),
             ("scans/" + name + "/answer.json", scan / "answer.json"),
             ("scans/" + name + "/pass.json", scan / "pass.json"))
@@ -2112,7 +2117,8 @@ def test_conv_and_files_speak_for_crest_and_xtb():
 
 
 def test_every_reader_refuses_a_schema_1_file():
-    print("\n#349: every reader refuses a schema-1 file, naming the schema")
+    print("\n#349: every reader refuses a set file or step document of another "
+          "schema, naming the schema")
     import json
     import tempfile
     from pathlib import Path
@@ -2128,10 +2134,9 @@ def test_every_reader_refuses_a_schema_1_file():
             "source": {"kind": "given"}, "resolved": None}))
         folder = root / "reaction"
         folder.mkdir()
-        (folder / "candidates.json").write_text(json.dumps({
-            "schema": 1, "partners": [], "bounds": {}, "region": None,
-            "source": {"kind": "enumerated"}, "solvent": None,
-            "open_shell": None, "ceiling": None, "candidates": []}))
+        # A step document of a schema this chemchi does not read.
+        (folder / "step.json").write_text(json.dumps({
+            "schema": 0, "partners": [], "candidates": None}))
 
         calls = [
             ("explore --plan", ["pot", "ts", str(folder), "--plan-only", "--solvent", "none"]),
@@ -2144,22 +2149,19 @@ def test_every_reader_refuses_a_schema_1_file():
                                    "--draft", str(root / "refused_draft")]),
             ("propose --resolve", ["pot", "propose", "--resolve", "ec", "--set",
                                    str(bad_set), "--out", str(root / "out.json")]),
-            ("propose --pick", ["pot", "propose", "--pick", "1", "--candidates",
-                                str(folder / "candidates.json"), "--out",
-                                str(root / "picked.json")]),
         ]
         for name, argv in calls:
             code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *argv])
-            check(f"{name}: exits non-zero, naming schema 1",
-                  failed is None and code != 0 and "schema 1" in (out + err),
+            named = "schema 0" if name.startswith("explore") else "schema 1"
+            check(f"{name}: exits non-zero, naming {named}",
+                  failed is None and code != 0 and named in (out + err),
                   f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
 
 
 def test_a_one_molecule_image_count_is_reported():
     print("\n#399: a one-molecule run's text prints the symmetry image count; "
           "the two-partner text is unchanged")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2180,8 +2182,8 @@ def test_a_one_molecule_image_count_is_reported():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         lines = out.splitlines()
         check("the two-partner text carries no image count",
               failed is None and code == 0 and document is not None
@@ -2354,7 +2356,7 @@ def test_status_cost_on_a_large_document():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             None)
-        document = json.loads((folder / "candidates.json").read_text())
+        document = candidates_doc(folder)
         base = document["candidates"][0]
         document["candidates"] = [
             {**json.loads(json.dumps(base)), "rank": number + 1,
@@ -2371,7 +2373,7 @@ def test_status_cost_on_a_large_document():
             "atoms": [number, number + 1], "changes": [], "consequences": [],
             "set": document["candidates"][number]["changes"]}
             for number in range(800)]
-        plan = {"schema": exshared.PLAN_SCHEMA, "solvent": None,
+        plan = {"candidates": [], "solvent": None,
                 "ceiling": 250.0, "starts": 2,
                 "poses": [{"point": 1}], "grids": grids}
         exrecords.write_plan(folder, plan)
@@ -2389,7 +2391,7 @@ def test_status_cost_on_a_large_document():
             (path / "answer.json").write_text(json.dumps(
                 {"answer": grid["answer"], "atoms": [], "changes": [],
                  "set": grid["set"]}))
-        (folder / "candidates.json").write_text(json.dumps(document))
+        write_candidates_doc(folder, document)
         reads = {}
         real = Path.read_text
 
@@ -2514,7 +2516,6 @@ def test_no_peak_is_never_barrierless():
 def test_status_marks_a_symmetry_image():
     print("\n#399: --status marks a one-molecule Candidate that is a symmetry "
           "image of an earlier one")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2523,7 +2524,7 @@ def test_status_marks_a_symmetry_image():
         folder = root / "reaction"
         folder.mkdir()
         document = _one_molecule_image_document()
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        write_candidates_doc(folder, document)
         code, out, err = pot_step_route(root, folder, "--status", "--all")
         rows = {line.split()[0]: line for line in out.splitlines()
                 if line.startswith(("c1", "c2", "c3"))}
@@ -2548,7 +2549,6 @@ def test_status_marks_a_symmetry_image():
 def test_status_filters_the_rows_read_status_built():
     print("\n#409: the filter reads the stages the settled decision names and "
           "selects from read_status's rows, once")
-    import json
     import tempfile
     from pathlib import Path
     from unittest import mock
@@ -2569,8 +2569,7 @@ def test_status_filters_the_rows_read_status_built():
         root = Path(tmp)
         folder = root / "reaction"
         folder.mkdir()
-        (folder / "candidates.json").write_text(
-            json.dumps(_one_molecule_image_document(), indent=1))
+        write_candidates_doc(folder, _one_molecule_image_document())
         with mock.patch.object(exstatus, "read_status", return_value=counts) as read:
             code, out, err = pot_step_route(root, folder, "--status")
         printed = {int(line.split()[0][1:]) for line in out.splitlines()
@@ -2620,18 +2619,13 @@ def test_status_fails_on_an_unreadable_record():
         cases = _status_record_cases(folder)
         for name, path in cases:
             malformed(name, path, "with a plan")
-        # A folder whose plan.json is gone still reads its scan records
+        # A folder whose plan is gone still reads its scan records
         # strictly; the plan's absence must not hide a broken answer.json
         # (#314, review).
-        plan = folder / "plan.json"
-        saved_plan = plan.read_text()
-        plan.unlink()
-        try:
-            for name, path in cases:
-                if name != "plan.json":
-                    malformed(name, path, "with no plan")
-        finally:
-            plan.write_text(saved_plan)
+        drop_plan(folder)
+        for name, path in cases:
+            if name != "step.json":
+                malformed(name, path, "with no plan")
 
 
 def test_status_reads_a_missing_record_as_absent():
@@ -2646,10 +2640,14 @@ def test_status_reads_a_missing_record_as_absent():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        document = json.loads((folder / "candidates.json").read_text())
-        for _name, path in _status_record_cases(folder):
-            if path.is_file():
+        document = candidates_doc(folder)
+        for name, path in _status_record_cases(folder):
+            if path.is_file() and name != "step.json":
                 path.unlink()
+        drop_plan(folder)
+        held = step_doc(folder)
+        held["reference"] = None
+        write_step_doc(folder, held)
         code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "pot", "status", str(folder)])
@@ -2672,10 +2670,10 @@ def test_status_reads_a_record_that_is_not_utf8():
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        records = [("plan.json", tree / "plan.json",
+        records = [("step.json", tree / "step.json",
                     lambda: exrecords.read_plan(tree, strict=True),
                     lambda: exrecords.read_plan(tree)),
-                   ("reference.json", tree / "reference.json",
+                   ("step.json", tree / "step.json",
                     lambda: exrecords.read_reference(tree, strict=True),
                     lambda: exrecords.read_reference(tree))]
         scan = tree / "scans" / "p1-0-5"
@@ -2793,14 +2791,14 @@ def test_the_plan_json_counts_starts_strained_and_grids():
               "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
         standins = bench_arm_standins(root / "planned")
         with _route_env(root / "planned", planned, root / "planned" / "prepared"):
-            code, plan_doc, err = run_json([
+            code, printed, err = run_json([
                 "--root", str(root / "planned"), "--liveness", "mtime",
                 "--no-cache", "pot", "ts", str(planned), "--plan-only", "--json",
                 "--orca", str(standins["orca"]), "--xtb",
                 str(route_xtb(root / "planned")), "--crest",
                 str(standins["crest"]), "--cores", "1"])
-        plan = json.loads((planned / "plan.json").read_text())
-        document = plan_doc or {}
+        plan = plan_doc(planned)
+        document = printed or {}
         check("--plan --json counts the plan's starts, strained starts and grids",
               code == 0 and document.get("aligned") == len(plan["aligned"])
               and document.get("aligned", 0) >= 1

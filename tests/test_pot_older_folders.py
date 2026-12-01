@@ -11,6 +11,8 @@ from support.fixtures import (
     _route_table_folder,
     pot_step_route,
     run_chemchi,
+    step_doc,
+    write_step_doc,
 )
 
 FRESH = "rerun in a fresh folder"
@@ -66,32 +68,52 @@ def test_a_folder_holding_nested_attempts_is_refused():
         _refused(root, folder, "scans/p1-nested-ef4925b6", "--status")
 
 
-def test_an_older_candidates_schema_is_refused():
-    print("\nolder folder: a schema-3 candidates.json is refused, naming it")
+def test_a_folder_of_separate_step_records_is_refused():
+    print("\nolder folder: candidates.json, plan.json and reference.json "
+          "without step.json are refused, naming the first")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        document["schema"] = 3
-        (folder / "candidates.json").write_text(json.dumps(document) + "\n")
-        _refused(root, folder, "candidates.json is schema 3, not 5",
+        (folder / "step.json").unlink()
+        (folder / "candidates.json").write_text(json.dumps(
+            {"schema": 5, **document}, indent=1) + "\n")
+        (folder / "plan.json").write_text('{"schema": 8, "grids": []}\n')
+        _refused(root, folder, "candidates.json is an older step record",
                  "--status", "--ts")
 
 
-def test_an_older_plan_is_refused_by_every_tier():
-    print("\nolder folder: a schema-6 plan.json is refused by status and ts, "
-          "never replanned")
+def test_an_older_record_beside_step_json_is_refused():
+    print("\nolder folder: a c<rank>/set.json, a pool's provenance.json or a "
+          "plan.json beside step.json is refused, naming it")
+    import tempfile
+    from pathlib import Path
+
+    for name in ("c1/set.json", "pool/A/provenance.json", "plan.json"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder, _document = _route_table_folder(root)
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text('{"schema": 1}\n')
+            _refused(root, folder, f"{name} is an older step record",
+                     "--status", "--ts")
+
+
+def test_a_step_document_of_another_schema_is_refused():
+    print("\nolder folder: a step.json of another schema is refused by status "
+          "and ts, never replanned")
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, _document = _route_table_folder(root)
-        (folder / "plan.json").write_text(json.dumps(
-            {"schema": 6, "solvent": "none", "scans": []}) + "\n")
-        _refused(root, folder, "plan.json is schema 6, not 8",
+        document = step_doc(folder)
+        document["schema"] = 0
+        write_step_doc(folder, document)
+        _refused(root, folder, "step.json is schema 0, not 1",
                  "--status", "--ts")
 
 
@@ -124,8 +146,9 @@ def test_a_pot_holding_a_campaign_toml_is_refused():
 BLACK_BOX_TESTS = [
     'test_a_folder_holding_a_ts_active_stage_is_refused',
     'test_a_folder_holding_nested_attempts_is_refused',
-    'test_an_older_candidates_schema_is_refused',
-    'test_an_older_plan_is_refused_by_every_tier',
+    'test_a_folder_of_separate_step_records_is_refused',
+    'test_an_older_record_beside_step_json_is_refused',
+    'test_a_step_document_of_another_schema_is_refused',
     'test_a_pot_holding_a_campaign_toml_is_refused',
 ]
 

@@ -183,21 +183,25 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   a report key bumps `REPORT_SCHEMA`, as the schema history in
   `docs/json-contract.md` says.
 - **A record derived from a plan answers to the Candidate whose signature it
-  carries.** `plan.json` is the consent: its `grids` are the work a `pot ts`
-  may start, and `pot ts --plan-only` prints that consent. A start and its
-  grid belong to one Candidate, named by its Bond-change set's signature: a
-  start's folder and its `plan.json` entry carry that set, never geometry
-  alone, and a grid names its start, so two Candidates with the same changed
-  heavy bonds and different H bonds never share a folder or an answer. A grid
-  is identified by its start and its ordered Drivers, and nothing a grid
-  holds is shared between Candidates. A record answers to the Candidate in
-  the document whose signature it carries. A record whose signature the
-  document no longer names, such as a grid an earlier, wider plan left under
-  `scans/`, is still read and shown, answering to no Candidate, because an
-  orphaned saddle is real work. A plan built from the document holds no
-  grid for it, so a replan starts no new work for it; a `plan.json` written
-  before the document changed still lists its grids until `pot ts` replans.
-  A new record kind or a new reader is checked against this rule.
+  carries.** A step's `step.json` holds its partners, Candidates, consent,
+  pools, plan, reference and parent. Its `plan` section is the consent: its
+  `grids` are the work a `pot ts` may start, and `pot ts --plan-only` prints
+  that consent. The plan names the set signatures of the Candidates it was
+  made from, so a `pot propose` that writes another set drops it and the next
+  `pot ts` replans; the reference names each pool's identity, so a changed
+  pool measures it again. A start and its grid belong to one Candidate, named
+  by its Bond-change set's signature: a start's folder and its plan entry
+  carry that set, never geometry alone, and a grid names its start, so two
+  Candidates with the same changed heavy bonds and different H bonds never
+  share a folder or an answer. A grid is identified by its start and its
+  ordered Drivers, and nothing a grid holds is shared between Candidates. A
+  record answers to the Candidate in the document whose signature it
+  carries. A record whose signature the document no longer names, such as a
+  grid an earlier, wider plan left under `scans/`, is still read and shown,
+  answering to no Candidate, because an orphaned saddle is real work. A plan
+  built from the document holds no grid for it, so a replan starts no new
+  work for it. A new record kind or a new reader is checked against this
+  rule.
 - **A ticket states what it removes or replaces.** Every ticket says what
   code, tests, skill text or README text it deletes or replaces; "nothing" is a
   permitted answer and is stated. A removal considered and declined is part of

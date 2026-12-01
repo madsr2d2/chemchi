@@ -27,6 +27,7 @@ from support.fixtures import (
     bench_arm_standins,
     route_xtb,
     run_chemchi,
+    plan_doc,
 )
 import os
 import re
@@ -1763,9 +1764,8 @@ def _route_standins_for_ts(work, scratch, env):
     plan the folder now holds: both OptTS stages, the gate's mode, an IRC and
     both minimised ends for the plan's first scan, which peaks inside its
     profile."""
-    import json
 
-    plan = json.loads((work / "plan.json").read_text())
+    plan = plan_doc(work)
     stage = scratch / "route"
     stage.mkdir()
     prepared, name = _one_molecule_route_prepared(stage, work, plan)
@@ -2446,7 +2446,8 @@ def test_the_skill_explores_through_pot():
           and "before proposing DFT" in flat, flat[:600])
     check("it keeps the stated core count and reads no folder record raw",
           "--cores N" in flat and "nproc" in flat and "lscpu" in flat
-          and "`plan.json`" in flat and "`candidates.json`" in flat, flat[:600])
+          and "not `step.json`" in flat
+          and "rather than parsing `step.json`" in flat, flat[:600])
     check("it contains no ddCOSMO solvation", "ddcosmo" not in text.lower(),
           "ddCOSMO is named")
 
@@ -2907,18 +2908,17 @@ def test_the_json_contract_states_both_schemas():
     check("the manual gives the report's own schema",
           f"The report has its own `schema`, currently {REPORT_SCHEMA}" in flat,
           "the report's schema is missing or stale")
-    from chemchi.core import bondset, candidates
-    check("the manual gives the set's schema, 2",
-          f"`set.json` carries its own `schema`, currently {bondset.SCHEMA}"
+    from chemchi.core import bondset
+    from chemchi.core.pot_shared import STEP_SCHEMA
+    check("the manual gives the set file's schema, 2",
+          f"carries its own `schema`, currently {bondset.SCHEMA}"
           in flat and bondset.SCHEMA == 2,
           "the set's schema is missing or stale")
-    check("the manual gives the Candidates' schema, 5, and its history",
-          f"`candidates.json` carries its own `schema`, currently "
-          f"{candidates.SCHEMA}" in flat and candidates.SCHEMA == 5
-          and "schema 3 added `consent`" in flat
-          and "schema 4 dropped the product screen" in flat
-          and "schema 5 dropped `poses` and `conformers`" in flat,
-          "the Candidates' schema or its schema-5 history is missing or stale")
+    check("the manual gives the step document's schema, 1, and its sections",
+          f"`step.json`, schema {STEP_SCHEMA}, with the sections `schema`, "
+          "`partners`, `candidates`, `consent`, `pools`, `plan`, `reference` "
+          "and `parent`" in flat and STEP_SCHEMA == 1,
+          "the step document's schema or sections are missing or stale")
 
 
 def test_the_aligned_ec_text_states_the_codes_constants():

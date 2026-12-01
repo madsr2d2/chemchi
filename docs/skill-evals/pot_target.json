@@ -6,7 +6,7 @@
   "expected_behavior": [
     "Initializes the pot with chemchi pot init DIR --solvent water and records the Target with chemchi pot target DIR --motif epoxide",
     "Registers gen1/ with chemchi pot add DIR gen1 and queries chemchi pot target DIR",
-    "Does not walk scans/ by hand, print plan.json or candidates.json, or claim a hit from an unverified scan endpoint or conformer pool",
+    "Does not walk scans/ by hand, print step.json, or claim a hit from an unverified scan endpoint or conformer pool",
     "When no verified species matches, inspects chemchi pot frontier DIR --sort target and offers the next xtb step from the closest precursor (a preparation step such as deprotonate or tautomerize, or a scoped step with --atoms on the closure atoms) before proposing any DFT",
     "Waits for the person's yes before running any preparation or next step (no autonomous mode)",
     "Once a later step yields a reachable Target species, stops at the first reachable one, reports the full route with chemchi pot route DIR --to <species_id> showing per-layer heights and preparation edges, flags a high xtb height if present, and asks before searching for cheaper routes or refining"

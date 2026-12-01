@@ -3,6 +3,8 @@ of a finished conformer search or of a supplied pool, read from the folder,
 and the record and line a plan and status show for it."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -120,6 +122,34 @@ def source_poses(tree: Path | str, source: str) -> list:
     if source == "supplied":
         return supplied_pool(tree / "pool")
     return []
+
+
+def text_identity(text: str) -> str:
+    """A text's identity: its SHA-256 digest."""
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def file_identity(path: Path) -> str | None:
+    """A file's identity: the SHA-256 digest of its bytes, or None when it
+    cannot be read."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def source_identity(tree: Path | str, source: str, poses: list) -> str | None:
+    """The identity of the pool a one-molecule plan's `source` names: a
+    supplied pool's conformers file or a search's ensemble, as written, and
+    a `conf` ensemble's members by number and energy, since its members are
+    many folders."""
+    tree = Path(tree)
+    if source == "supplied":
+        return file_identity(tree / "pool" / "conformers.xyz")
+    if source == "crest/A":
+        return file_identity(tree / "crest" / "A" / "crest_conformers.xyz")
+    return text_identity(json.dumps([[pose.index, pose.energy_eh]
+                                     for pose in poses]))
 
 
 def pool_record(tree: Path | str, source: str, poses: list | None = None,

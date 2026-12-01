@@ -18,7 +18,7 @@ from ._shared import Kind, Command, Result, UsageError, load_job, output, read_c
 
 NAME = "changes"
 HELP = "the bonds between two jobs' geometries, against a planned set"
-EXAMPLE = "chemchi changes ts/irc/RC ts/irc/PC --against set.json"
+EXAMPLE = "chemchi changes ts/irc/RC ts/irc/PC --against step.json --candidate 1"
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -27,8 +27,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("b", metavar="B",
                    help="the job or structure file it ends at: the same system as A")
     p.add_argument("--against", metavar="SET",
-                   help="a set file `pot propose` wrote (a partner set or an EC's copy): "
-                        "whether the change is the reaction it plans")
+                   help="a step's step.json, or a set file `pot propose --resolve` "
+                        "wrote: whether the change is the reaction it plans")
+    p.add_argument("--candidate", type=int, metavar="N",
+                   help="with --against step.json: Candidate N (needed when the step "
+                        "holds more than one)")
     output(p)
 
 
@@ -49,7 +52,10 @@ def _atoms(opts, argument: str) -> list:
 
 def _read(args) -> ChangesRequest:
     opts = read_common(args)
+    if args.candidate is not None and args.against is None:
+        raise UsageError("--candidate names a Candidate of --against's step")
     return ChangesRequest(a=args.a, b=args.b, against=args.against,
+                          candidate=args.candidate,
                           a_atoms=_atoms(opts, args.a),
                           b_atoms=_atoms(opts, args.b))
 

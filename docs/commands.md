@@ -583,7 +583,7 @@ usage: chemchi derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--scan-from VALUE] [--neb-ts PRODUCT] [--neb-images N]
                       [--neb-ts-guess FILE] [--irc] [--irc-steps N] [--irc-step-size X]
                       [--irc-tol-maxg X] [--irc-tol-rmsg X] [--single-point]
-                      [--constrain I J VALUE] [--from-set SET]
+                      [--constrain I J VALUE] [--from-set SET] [--candidate N]
                       [--stage {aligned,target}] [--push K/N] [--push-hold I J]
                       [--push-start JOB]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
@@ -681,10 +681,13 @@ options:
   --constrain I J VALUE
                         constrain the distance I-J to VALUE angstrom, written as a %geom
                         Constraints line; repeatable
-  --from-set SET        constrain from an encounter complex's resolved Bond-change set:
-                        --stage aligned holds each forming bond between the partners at
-                        its covalent sum + 1.2 A, --stage target each formed bond at its
-                        sum and each broken bond at 1.6 x it
+  --from-set SET        constrain from a Bond-change set: a step's step.json (its
+                        Candidate resolved onto this geometry) or an encounter complex's
+                        resolved set file. --stage aligned holds each forming bond
+                        between the partners at its covalent sum + 1.2 A, --stage target
+                        each formed bond at its sum and each broken bond at 1.6 x it
+  --candidate N         with --from-set step.json: Candidate N (needed when the step
+                        holds more than one)
   --stage {aligned,target}
                         with --from-set: which stage of the chain to constrain for
   --push K/N            with --stage: write step K of N toward the stage, every bond it
@@ -1066,13 +1069,13 @@ options:
 
 ```
 usage: chemchi changes [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] [--against SET] [--json]
-                       [--max-lines N]
+                       [--quiet-after S] [--no-cache] [--against SET] [--candidate N]
+                       [--json] [--max-lines N]
                        A B
 
 the bonds between two jobs' geometries, against a planned set
 
-example: chemchi changes ts/irc/RC ts/irc/PC --against set.json
+example: chemchi changes ts/irc/RC ts/irc/PC --against step.json --candidate 1
 
 positional arguments:
   A                     the job or structure file the change starts from
@@ -1087,8 +1090,10 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --against SET         a set file `pot propose` wrote (a partner set or an EC's copy):
+  --against SET         a step's step.json, or a set file `pot propose --resolve` wrote:
                         whether the change is the reaction it plans
+  --candidate N         with --against step.json: Candidate N (needed when the step
+                        holds more than one)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```

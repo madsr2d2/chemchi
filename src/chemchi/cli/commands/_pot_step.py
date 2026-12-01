@@ -1,12 +1,12 @@
 """One step of a pot: the tier `chemchi pot ts` (or `pot ts --plan-only`),
 `pot species` or `pot status DIR STEP` runs on a Reaction folder.
 
-A Reaction folder is the folder `chemchi pot propose --enumerate` wrote its
-`candidates.json` into. One call runs one tier and never a tier it was not
+A Reaction folder is the folder `chemchi pot propose` wrote its `step.json`
+into. One call runs one tier and never a tier it was not
 asked for; the tiers' own jobs are its state, so a call resumes what a cut
 one left.
 
-The plan chooses the solvent, builds the Start pool, makes `reference.json`
+The plan chooses the solvent, builds the Start pool, makes the step's reference
 and plans the route; the TS search runs the planned work; the status prints
 the folder's counts, one row per Candidate.
 
@@ -27,6 +27,7 @@ from ...core import pot_plan as explantier
 from ...core import pot_step_route as exroute
 from ...core import pot_runtime as exruntime
 from ...core import pot_shared as exshared
+from ...core.pot_shared import STEP_FILE
 from ...core.candidates import Candidates, as_candidates
 from ...core.pot_drivers import SAME_DRIVERS
 from ...core.pot_folder import ReactionFolder, StatusReport, check_ready
@@ -258,7 +259,7 @@ def run_step(flags: PotStepRequest) -> PotStepAnswer:
         document = exruntime.read_document(flags)
         if flags.crest_floor is not None and flags.crest_floor < 1:
             raise UsageError("--crest-floor takes at least 1")
-        path = Path(flags.folder) / "candidates.json"
+        path = Path(flags.folder) / STEP_FILE
         tier = ("ts" if flags.ts or flags.plan_only
                 else "species" if flags.species else "status")
         check_ready(flags.folder, tier)
@@ -268,7 +269,7 @@ def run_step(flags: PotStepRequest) -> PotStepAnswer:
             return _status_answer(Path(flags.folder), document, flags.all_rows)
         _refuse_search_flags(flags)
         # The lock covers the `--starts` write too, so a second tier never
-        # rewrites candidates.json under a running one; the route takes the
+        # rewrites the step document under a running one; the route takes the
         # record over from this plan-kind hold when it starts.
         with exruntime.folder_lock(path.parent, "plan"):
             if flags.starts is not None:

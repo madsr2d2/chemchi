@@ -5,7 +5,7 @@ the Candidate's set forms between them sits at its covalent sum +
 `ALIGNED_EXTRA` with no other contact closer than its clash limit (the fit,
 `build/aligned.py`), then relaxed once in xtb with those distances held. The
 start is a per-Candidate record: its folder `aligned/<name>/` and its
-`plan.json` entry carry the set's signature, and its name carries that
+the step's plan entry carry the set's signature, and its name carries that
 signature, its conformer pair and a hash of its inputs, so a changed input
 builds a new start and never reuses an old one.
 
@@ -391,7 +391,7 @@ class Start:
     pairs: list = field(default_factory=list)
 
     def entry(self) -> dict:
-        """The start as `plan.json` lists it."""
+        """The start as the step's plan lists it."""
         return {"name": self.name, "answer": self.answer,
                 "signature": self.signature,
                 "conformers": {"A": self.a, "B": self.b},

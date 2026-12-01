@@ -28,7 +28,7 @@ from . import pot_species as exspecies
 from . import geometry, orca_input, selection
 from . import pot_manifest as pmanifest
 from .pot_folder import ReactionFolder
-from .pot_shared import REFERENCE_LEVEL, StatusRecordError
+from .pot_shared import REFERENCE_LEVEL, STEP_FILE, StatusRecordError
 from .pot_manifest import STATE_JOB_KINDS, Member, PotError, PotManifest, PrepEdge
 
 _ENERGY_RE = re.compile(r"(?:energy:\s*|^\s*)(-?\d+\.\d+)", re.IGNORECASE)
@@ -146,7 +146,7 @@ def classify_member(member_dir: Path | str) -> str:
         raise PotError(f"{member_dir}: member does not exist")
     if not path.is_dir():
         raise PotError(f"{member_dir}: member must be a directory")
-    if (path / "candidates.json").is_file():
+    if (path / STEP_FILE).is_file():
         return "explore"
     toml_path = path / "job.toml"
     if toml_path.is_file():
@@ -166,7 +166,7 @@ def read_species_summary(folder: Path, label: str) -> dict:
     """A Reaction folder's species summary, read strictly; a record that does
     not parse is a `PotError` naming `label`."""
     try:
-        document = exrecords.read_candidates(folder / "candidates.json")
+        document = exrecords.read_candidates(folder)
         return ReactionFolder.open(folder, document, strict=True).species()
     except (OSError, ValueError, StatusRecordError) as exc:
         raise PotError(f"{label}: {exc}") from None
@@ -292,12 +292,12 @@ def _enclosing_context(target: Path,
     """`(charge, mult)` from the enclosing explore folder or job folder of a
     `.xyz` file."""
     for ancestor in (target.parent, *target.parents):
-        if (ancestor / "candidates.json").is_file():
+        if (ancestor / STEP_FILE).is_file():
             known = _known_summary(ancestor, summaries)
             if known is not None:
                 return known["layer"]["charge"], known["layer"]["mult"]
             try:
-                doc = exrecords.read_candidates(ancestor / "candidates.json")
+                doc = exrecords.read_candidates(ancestor)
                 layer = exnetwork.folder_layer(ancestor, doc)
                 return layer["charge"], layer["mult"]
             except Exception:
@@ -325,11 +325,11 @@ def _enclosing_explore_energy(target: Path, species_id: str | None,
     if not species_id:
         return None
     for ancestor in (target.parent, *target.parents):
-        if (ancestor / "candidates.json").is_file():
+        if (ancestor / STEP_FILE).is_file():
             summary = _known_summary(ancestor, summaries)
             if summary is None:
                 try:
-                    doc = exrecords.read_candidates(ancestor / "candidates.json")
+                    doc = exrecords.read_candidates(ancestor)
                     summary = ReactionFolder.open(ancestor, doc).species()
                 except Exception:
                     return None
@@ -398,7 +398,7 @@ def _dir_endpoint(ref: str, resolved: Path, point: int | None,
             raise PotError(f"{ref}: an explore folder has no frame :POINT")
         summary = _known_summary(resolved, summaries)
         if summary is None:
-            doc = exrecords.read_candidates(resolved / "candidates.json")
+            doc = exrecords.read_candidates(resolved)
             summary = ReactionFolder.open(resolved, doc, strict=True).species()
         return _summary_endpoint(ref, summary)
     ensemble_name = STATE_ENSEMBLE_FILE.get(kind)

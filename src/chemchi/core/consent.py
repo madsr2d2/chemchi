@@ -1,5 +1,5 @@
-"""The Consent block: what `candidates.json` records of how each exploration
-input got its value.
+"""The Consent block: what a step's `step.json` records of how each
+exploration input got its value.
 
 The block is `{"supplied", "defaults", "unknown", "crest_ok"}`. The first
 three partition `NAMES`, each list in that fixed order. `supplied` means the
@@ -7,8 +7,7 @@ input was explicitly supplied at some point in this folder -- it records
 explicitness, not a person's approval, and not necessarily where today's
 value came from -- and it stays once set. `defaults` is a known default
 choice this implementation made. `unknown` is an input with no default that
-was never supplied, or whose history a document without a block never
-recorded. `crest_ok` names the
+was never supplied. `crest_ok` names the
 partners whose conformer search has a recorded acceptance; the plan owns it.
 """
 from __future__ import annotations
@@ -38,27 +37,12 @@ def block(supplied: Iterable[str] = (), defaults: Iterable[str] = (),
         list(crest_ok)), strict=True))
 
 
-def recorded(document: candidates.Candidates) -> bool:
-    """Whether the document carries a Consent block."""
-    return isinstance(document.consent, dict)
-
-
 def current(document: candidates.Candidates) -> dict:
-    """The document's Consent block; a document that has none is migrated
-    first."""
-    migrate(document)
-    found = document.consent
-    return found if isinstance(found, dict) else block()
-
-
-def migrate(document: candidates.Candidates) -> None:
-    """Give a document with no Consent block the current schema and a block
-    that records every name as unknown: what its choices were was never
-    written down."""
-    if recorded(document):
-        return
-    document.schema = candidates.SCHEMA
-    document.consent = block()
+    """The document's Consent block; an in-memory document built without one
+    is given a block of unknowns."""
+    if not isinstance(document.consent, dict):
+        document.consent = block()
+    return document.consent
 
 
 def note(document: candidates.Candidates, name: str, how: str) -> None:
@@ -86,19 +70,13 @@ def accept(document: candidates.Candidates, partners: Iterable[str]) -> None:
     document.consent = {**held, "crest_ok": list(partners)}
 
 
-def report(document: candidates.Candidates) -> dict | None:
-    """The block a command reports for this invocation: the document's block,
-    or None when the document it read had none, even though its own write
-    has migrated it since."""
-    if document.entered_unrecorded or not isinstance(document.consent, dict):
-        return None
-    return document.consent
+def report(document: candidates.Candidates) -> dict:
+    """The block a command reports for this invocation: the document's."""
+    return current(document)
 
 
-def line(block_: dict | None) -> str:
+def line(block_: dict) -> str:
     """The plan's one consent line for `report`'s answer."""
-    if block_ is None:
-        return "consent: not recorded"
 
     def names(items: list) -> str:
         return ", ".join(items) if items else "none"

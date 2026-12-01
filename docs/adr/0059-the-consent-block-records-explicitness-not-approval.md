@@ -1,5 +1,7 @@
 # The Consent block records how each exploration input got its value
 
+_Amended by ADR 0080: the block is the `consent` section of a step's `step.json`; every document carries one, and the migration of a document without one is gone._
+
 _Amended by ADR 0065: `poses` and `conformers` left the names, since an exploration no longer docks; `candidates.json` is schema 5 and the block partitions five names. A schema-4 file's two names are ignored on reading._
 
 `candidates.json` is schema 3. It carries a top-level `consent` object, last,

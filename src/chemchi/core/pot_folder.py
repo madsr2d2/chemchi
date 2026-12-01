@@ -4,7 +4,7 @@ passes, and the projections a tier or a reader takes from them -- the status
 read, which a tier writes as `species.json` when it ends.
 
 Before a tier runs, `check_ready` refuses a folder it cannot read, as one
-`PotStepError`: a set file or a record of another schema.
+`PotStepError`: an entry an older layout wrote or a record of another schema.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from . import bondset, candidates
+from . import candidates
 from . import pot_network as exnetwork
 from . import pot_ranked as exranked
 from . import pot_records as exrecords
@@ -23,13 +23,8 @@ from .pot_pools import pool_line
 from .pot_shared import PotStepError
 
 def check_ready(folder: Path | str, tier: str) -> None:
-    """Refuse a Reaction folder `tier` cannot read: a `set.json` of a schema
-    this chemchi does not read, an entry or a record an older chemchi wrote.
-    Each refusal names the file and the remedy."""
-    try:
-        exrecords.refuse_unknown_sets(folder)
-    except bondset.SetFileError as exc:
-        raise PotStepError(str(exc)) from None
+    """Refuse a Reaction folder `tier` cannot read: an entry or a record an
+    older chemchi wrote. Each refusal names the file and the remedy."""
     problem = exrecords.unsupported_tree(folder)
     if problem is not None:
         raise PotStepError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")

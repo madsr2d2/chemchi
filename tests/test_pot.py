@@ -2,7 +2,6 @@
 the step actions (`propose`, `plan`, `ts`, `species`, a step's
 `status`) with auto-registration, and the exploration commands `pot` replaced.
 """
-import json
 import os
 import sys
 import tempfile
@@ -16,6 +15,9 @@ from support.fixtures import (
     route_xtb,
     run_chemchi,
     run_json,
+    write_candidates_doc,
+    write_plan_doc,
+    write_reference_doc,
 )
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
@@ -76,18 +78,18 @@ def _pot_explore_folder(folder, partners_spec, *, solvent="water",
         "starts": 1,
         "candidates": [{"rank": 1, "changes": [], "products": []}],
     }
-    (folder / "candidates.json").write_text(json.dumps(cand_doc, indent=1) + "\n")
+    write_candidates_doc(folder, cand_doc)
     plan_doc = {
         "schema": 8, "solvent": solvent, "ceiling": 150.0, "starts": 1,
         "pool": {}, "poses": [], "aligned": [], "grids": [],
         "conformers": 1, "crest": {},
     }
-    (folder / "plan.json").write_text(json.dumps(plan_doc, indent=1) + "\n")
+    write_plan_doc(folder, plan_doc)
     ref_doc = {
         "schema": 1, "level": "GFN2-xTB", "solvent": solvent,
         "partners": ref_partners, "energy_eh": ref_energy,
     }
-    (folder / "reference.json").write_text(json.dumps(ref_doc, indent=1) + "\n")
+    write_reference_doc(folder, ref_doc)
     return folder
 
 
@@ -299,7 +301,7 @@ def _pot_partner(step, smiles):
 def _pot_propose(step):
     return run_chemchi(["--root", str(step), "--no-cache", "pot", "propose",
                         "partners/A", "--enumerate", "--max-form", "0",
-                        "--max-break", "1", "--out", str(step / "candidates.json")])
+                        "--max-break", "1", "--out", str(step / "step.json")])
 
 
 def test_pot_propose_registers_its_step_in_the_enclosing_pot():
@@ -315,7 +317,7 @@ def test_pot_propose_registers_its_step_in_the_enclosing_pot():
         code_st, st_doc, err_st = run_json(
             ["--root", str(root), "pot", "status", str(pot_dir)])
         check("pot propose --enumerate inside a pot registers the step",
-              code == 0 and (step / "candidates.json").is_file()
+              code == 0 and (step / "step.json").is_file()
               and "registered" in out and "pot.toml" in out
               and code_st == 0
               and [m["path"] for m in st_doc["members"]] == ["step1"],
@@ -325,7 +327,7 @@ def test_pot_propose_registers_its_step_in_the_enclosing_pot():
         _pot_partner(lone, "C1CO1")
         code_l, out_l, err_l = _pot_propose(lone)
         check("pot propose outside a pot registers nothing",
-              code_l == 0 and (lone / "candidates.json").is_file()
+              code_l == 0 and (lone / "step.json").is_file()
               and "registered" not in out_l,
               f"{code_l} {out_l!r} {err_l!r}")
 

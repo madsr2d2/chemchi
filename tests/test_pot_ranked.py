@@ -22,6 +22,9 @@ from support.fixtures import (
     one_molecule_rigid_folder,
     run_chemchi,
     run_json,
+    drop_plan,
+    reference_doc,
+    write_plan_doc,
 )
 import hashlib
 import json
@@ -84,7 +87,7 @@ def _ranked_folder(root):
     _route_saddle(folder, "p6-0-5", pair(2.10), pair(2.10), energy=-75.0006)
     _route_saddle(folder, "p7-0-5", pair(2.10), _bridged_h_atoms(),
                   energy=-75.0007, height=None)
-    (folder / "plan.json").write_text(json.dumps(_route_plan()))
+    write_plan_doc(folder, _route_plan())
     return folder, document
 
 
@@ -217,7 +220,7 @@ def test_ranked_classes_take_the_first_that_applies():
             "energy_eh": -75.0, "imaginary": -460.0,
             "imaginary_modes": [-460.0], "pairs": [],
             "merged_into": "p1-0-5"}))
-        (folder / "plan.json").write_text(json.dumps(_route_plan()))
+        write_plan_doc(folder, _route_plan())
         code, status, err = _status(root, folder)
         index = {"ranked": status["ranked"], **status["unranked"]}
         where = {name: [row["scan"] for row in index[name]] for name in index}
@@ -339,7 +342,7 @@ def test_rank_ties_break_by_barrier_then_energy_then_name():
             record = json.loads(path.read_text())
             record["rc_energy_eh"], record["pc_energy_eh"] = rc, pc
             path.write_text(json.dumps(record))
-        (folder / "plan.json").write_text(json.dumps(_route_plan()))
+        write_plan_doc(folder, _route_plan())
         code, index, err = _status(root, folder)
         reverse = (-75.0 - -75.02) * 2625.4996394799
         check("a saddle whose partners are at its PC end is ranked by the "
@@ -379,7 +382,7 @@ def test_status_of_a_folder_with_no_saddle_ranks_nothing():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        (folder / "plan.json").write_text(json.dumps(_route_plan()))
+        write_plan_doc(folder, _route_plan())
         empty = {name: [] for name in ("later_step", "not_connected",
                                        "unverified", "h_atom_lost",
                                        "no_change", "no_height")}
@@ -389,7 +392,7 @@ def test_status_of_a_folder_with_no_saddle_ranks_nothing():
               code == 0 and status["ranked"] == []
               and status["unranked"] == empty,
               f"{code} {status and status.get('ranked')} {err[-200:]}")
-        (folder / "plan.json").unlink()
+        drop_plan(folder)
         code, status, err = _status(root, folder)
         check("an unplanned folder has ranked: [] and every unranked array "
               "empty",
@@ -407,7 +410,7 @@ def test_one_molecule_ranks_from_the_pool_lowest_conformer():
         root = Path(tmp)
         folder = one_molecule_rigid_folder(root)
         code, out, err = one_molecule_plan(root, folder)
-        reference = json.loads((folder / "reference.json").read_text())
+        reference = reference_doc(folder)
         energies = [float(re.search(r"TOTAL ENERGY\s+(-?\d+\.\d+)",
                                     path.read_text()).group(1))
                     for path in sorted((folder / "conf").glob("*/job.out"))]

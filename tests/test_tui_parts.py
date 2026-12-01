@@ -13,6 +13,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    candidates_doc,
     CREST_CONFORMERS_XYZ,
     CREST_DONE_LOG,
     CREST_RUNNING_LOG,
@@ -3844,7 +3845,6 @@ def test_derive_irc_refuses_without_irc_keywords_or_hessian():
 
 def test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening():
     print("\n#331: cyclobutene's ring opening is enumerated with --max-form 0")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -3854,8 +3854,8 @@ def test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening():
         root = Path(tmp)
         failed = _one_partner_draft(root, "C1=CCC1")
         code, out, err = _propose_enumerate_one(root, "--max-form", "0")
-        path = root / "candidates.json"
-        document = (json.loads(path.read_text()) if path.is_file() else None)
+        path = root / "step.json"
+        document = (candidates_doc(path.parent) if path.is_file() else None)
         opened = []
         for candidate in document["candidates"] if document else []:
             shapes = _one_atom_shape(document, candidate)

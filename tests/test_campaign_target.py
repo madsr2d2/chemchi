@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.fixtures import bnoh_hpp_tree, run_chemchi, run_json
+from support.fixtures import write_candidates_doc, write_plan_doc, write_reference_doc
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 _CT_EH_TO_KJ = 2625.4996394798254
@@ -89,19 +90,19 @@ def _ct_explore(folder: Path, partners: list[tuple[str, list, list[list[int]]]],
         "solvent": solvent, "ceiling": 150.0, "starts": 1,
         "candidates": [{"rank": 1, "changes": [], "products": []}],
     }
-    (folder / "candidates.json").write_text(json.dumps(cand, indent=1) + "\n")
+    write_candidates_doc(folder, cand)
     plan = {
         "schema": 8, "solvent": solvent, "ceiling": 150.0, "starts": 1,
         "pool": {}, "poses": [], "aligned": [], "grids": [],
         "conformers": 1, "crest": {},
     }
-    (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
+    write_plan_doc(folder, plan)
     ref = {
         "schema": 1, "level": "GFN2-xTB", "solvent": solvent,
         "partners": ref_partners,
         "energy_eh": ref_energy,
     }
-    (folder / "reference.json").write_text(json.dumps(ref, indent=1) + "\n")
+    write_reference_doc(folder, ref)
     return folder
 
 

@@ -374,7 +374,7 @@ class Plan:
         self.view = view
         self.cores = cores
         # Each partner's job: the benchmark arm's own drafts by default, and
-        # the jobs `candidates.json` names for an exploration.
+        # the jobs the step document names for an exploration.
         self.jobs = {"A": "partners/A", "B": "partners/B"}
         if jobs:
             self.jobs.update(jobs)
@@ -393,7 +393,7 @@ class Plan:
 
     def job(self, name: str) -> str:
         """The job the partner was built as: `partners/A` and `partners/B` for
-        the benchmark arm, the jobs `candidates.json` names for an
+        the benchmark arm, the jobs the step document names for an
         exploration."""
         return self.jobs[name]
 

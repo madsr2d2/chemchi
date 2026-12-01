@@ -133,10 +133,14 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="constrain the distance I-J to VALUE angstrom, written as a "
                         "%%geom Constraints line; repeatable")
     p.add_argument("--from-set", metavar="SET",
-                   help="constrain from an encounter complex's resolved Bond-change set: "
-                        "--stage aligned holds each forming bond between the partners at "
-                        "its covalent sum + 1.2 A, --stage target each formed bond at its "
-                        "sum and each broken bond at 1.6 x it")
+                   help="constrain from a Bond-change set: a step's step.json (its "
+                        "Candidate resolved onto this geometry) or an encounter complex's "
+                        "resolved set file. --stage aligned holds each forming bond "
+                        "between the partners at its covalent sum + 1.2 A, --stage target "
+                        "each formed bond at its sum and each broken bond at 1.6 x it")
+    p.add_argument("--candidate", type=int, metavar="N",
+                   help="with --from-set step.json: Candidate N (needed when the step "
+                        "holds more than one)")
     p.add_argument("--stage", choices=("aligned", "target"),
                    help="with --from-set: which stage of the chain to constrain for")
     p.add_argument("--push", metavar="K/N",
@@ -622,6 +626,8 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list | None:  # 
     push = _check_push_flags(args)
     if args.stage is not None and args.from_set is None:
         raise UsageError("--stage works with --from-set")
+    if args.candidate is not None and args.from_set is None:
+        raise UsageError("--candidate names a Candidate of --from-set's step")
     if args.constrain is None and args.from_set is None:
         return None
     if args.constrain is not None and args.from_set is not None:
@@ -659,18 +665,46 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list | None:  # 
     if args.stage is None:
         raise UsageError("--from-set needs --stage: aligned or target")
     try:
-        document = pot_records.read_set(args.from_set)
+        document = pot_records.read_named_set(args.from_set, args.candidate)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
-    if document.resolved is None:
+    if _names_a_step(args.from_set):
+        document = _resolved_here(args, document, atoms)
+    elif document.resolved is None:
         raise UsageError(f"{args.from_set} is a partner set: resolve it with "
                          "`pot propose --resolve` first")
-    _resolved_is_the_source(opts, document, atoms)
+    else:
+        _resolved_is_the_source(opts, document, atoms)
     elements = [atom[0] for atom in atoms]
     target = bondset.constraints(document, args.stage, elements)
     if push is None:
         return target
     return _push_constraints(args, opts, atoms, document, target, *push)
+
+
+def _names_a_step(argument: str) -> bool:
+    """Whether a `--from-set` argument names a step: its folder or its
+    document, whose Candidates are on the partners' own atoms."""
+    path = Path(argument)
+    return path.is_dir() or pot_records.is_step_document(path)
+
+
+def _resolved_here(args, document: bondset.BondSet, atoms: list) -> bondset.BondSet:
+    """A step's Candidate resolved onto the geometry `derive` writes, by the
+    symmetry choice `pot propose --resolve` makes: that geometry is the
+    encounter complex."""
+    from ...core import pool
+    from ...core.geometry import bonds
+
+    found = pool.resolve(document, atoms, bonds(atoms))
+    if found is None:
+        raise UsageError(f"{args.job}: this geometry is not the partners' encounter "
+                         f"complex, so {args.from_set}'s Candidate cannot be resolved "
+                         "onto it")
+    copy = document.as_dict()
+    copy["resolved"] = {"job": args.job,
+                        "changes": [list(pair) for pair in found.changes]}
+    return bondset.as_set(copy)
 
 
 def _resolved_is_the_source(opts: Common, document: bondset.BondSet, atoms: list) -> None:
