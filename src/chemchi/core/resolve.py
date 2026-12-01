@@ -1,7 +1,7 @@
 """A JOB argument on the command line -> the job it names.
 
 Tried in order: an existing path (a job directory, or a job's input or log
-file), then the job's label under the root -- exactly, then as a
+file, or a path a pruned step renamed), then the job's label under the root -- exactly, then as a
 case-sensitive substring. Anything ambiguous is refused with the candidates rather than
 guessed at: an agent that asked about `ts` and was answered about `ts5`
 would report the wrong job's numbers with confidence."""
@@ -13,6 +13,7 @@ from .commandjob import JOB_FILE_SUFFIXES
 from .discovery import JobRef, discover, label_for, probe_log, refs_in, stems_in
 from .parser import Program
 from .paths import pool_folder
+from .pot_records import pruned_path
 
 MAX_CANDIDATES = 20
 
@@ -40,6 +41,10 @@ def resolve(arg: str, root: Path, exclude: tuple=(), cwd: Path | None = None) ->
     path_error = None
     for base in (Path.cwd() if cwd is None else cwd, root):
         path = (base / arg) if not Path(arg).is_absolute() else Path(arg)
+        # A path inside a pruned step, named before the prune, resolves
+        # through the step's rename map.
+        if not path.exists():
+            path = pruned_path(path) or path
         if path.exists():
             try:
                 return _from_path(path, root)

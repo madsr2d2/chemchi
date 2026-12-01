@@ -24,6 +24,7 @@ from pathlib import Path
 
 from ...core import chain
 from ...core import pot_plan as explantier
+from ...core import pot_prune as exprune
 from ...core import pot_step_route as exroute
 from ...core import pot_runtime as exruntime
 from ...core import pot_shared as exshared
@@ -46,8 +47,10 @@ from ._shared import Answer, UsageError
 # `scans` (the plan's and the funnel's `grids` hold that count), numbers
 # `ranked` from 0 and gives each ranked saddle its quality `flags`; 12 names
 # `pool` by partner for one molecule as for two, each its `source`
-# (`supplied`, `crest`, `etkdg`, or `rigid` for a pair's rigid partner).
-STATUS_SCHEMA = 12
+# (`supplied`, `crest`, `etkdg`, or `rigid` for a pair's rigid partner); 13
+# adds `prune`: `ready` with the saddles a prune keeps and the bytes it frees
+# on a finished step, `pruned` on a pruned one, null while work is left.
+STATUS_SCHEMA = 13
 
 
 def _ts_text(row: dict) -> str:
@@ -92,8 +95,29 @@ def _grid_status_line(grid: dict) -> str:
             f"{above}{attempts}")
 
 
+def size_text(count: int) -> str:
+    """A byte count as a person reads it: `512 B`, `12.3 kB`, `1.7 GB`."""
+    value = float(count)
+    for unit in ("B", "kB", "MB"):
+        if value < 1000:
+            return f"{count} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1000
+    return f"{value:.1f} GB"
+
+
+def _prune_line(folder: str, prune: dict | None) -> list:
+    """The status line a finished step's prune takes: the command and what
+    it frees, or that a pruned step is final."""
+    if not prune:
+        return []
+    if prune["state"] == "pruned":
+        return ["pruned: final; a wider search is a new step folder"]
+    return [f"prune: `chemchi pot prune {folder}` keeps {prune['saddles']} "
+            f"saddles as ts-NN and frees {size_text(prune['frees_bytes'])}"]
+
+
 def _status_lines(document: Candidates | dict, report: StatusReport,
-                  show_all: bool = False) -> list:
+                  show_all: bool = False, folder: str = "STEP") -> list:
     document = as_candidates(document)
     counts = report.counts
     lines = [f"candidates: {len(counts['candidates'])}"]
@@ -147,6 +171,7 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
         lines += report.saddle_lines()
         for note in counts.get("notes") or []:
             lines.append(f"note: {note}")
+        lines += _prune_line(folder, counts.get("prune"))
         append_rows()
         return lines
     lines.append("plan: not run: run `chemchi pot ts --plan-only --solvent "
@@ -240,8 +265,23 @@ def _status_answer(folder: Path, document: Candidates,
                                    "folder": str(folder), "tier": "status",
                                    "ceiling": _ceiling_kj(document),
                                    **report.counts},
-                         lines=_status_lines(document, report, show_all),
+                         lines=_status_lines(document, report, show_all,
+                                             str(folder)),
                          uncapped=False)
+
+
+def _prune_answer(folder: Path, document: Candidates) -> PotStepAnswer:
+    """Prune the finished step and write its species summary from the
+    records the prune folded, so the pot reads it without a rebuild."""
+    result = exprune.prune(folder, document)
+    ReactionFolder.open(folder, document).write_species()
+    lines = [f"pruned {folder}: kept {len(result['saddles'])} saddles, "
+             f"freed {size_text(result['freed_bytes'])}"]
+    for saddle in result["saddles"]:
+        flags = "".join(f"  ! {flag}" for flag in saddle["flags"])
+        lines.append(f"{saddle['ts']}  {saddle['grid']}{flags}")
+    return PotStepAnswer(document={"folder": str(folder), "tier": "prune",
+                                   **result}, lines=lines)
 
 
 def _refuse_search_flags(flags: PotStepRequest) -> None:
@@ -266,8 +306,13 @@ def run_step(flags: PotStepRequest) -> PotStepAnswer:
             raise UsageError("--crest-floor takes at least 1")
         path = Path(flags.folder) / STEP_FILE
         tier = ("ts" if flags.ts or flags.plan_only
-                else "species" if flags.species else "status")
+                else "species" if flags.species
+                else "prune" if flags.prune else "status")
         check_ready(flags.folder, tier)
+        if tier == "ts":
+            exprune.refuse_pruned(flags.folder, tier)
+        if flags.prune:
+            return _prune_answer(Path(flags.folder), document)
         if flags.species:
             return _species_answer(Path(flags.folder), document)
         if flags.status:

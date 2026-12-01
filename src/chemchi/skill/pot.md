@@ -16,9 +16,8 @@ partners at GFN2-xTB. A **pot** is a folder holding `pot.json`: the reaction
 conditions, an optional Target, state jobs and edges; its **steps** are the
 folders under it holding a `step.json`. A step is a Reaction
 folder: `partners/`, one `step.json` holding the ranked Candidates
-(Bond-change sets), the plan and the reference, `pools/` and `grids/`. A step's
-result is a table of the reactions its IRCs observed, each with its saddles
-and Seed set: fast, steerable starting points for DFT, not reliable barriers
+(Bond-change sets), the plan and the reference, `pools/` and `grids/`. Its
+saddles are fast, steerable starting points for DFT, not reliable barriers
 and not a complete search; a reaction not found is not ruled out.
 
 ## Rules
@@ -29,9 +28,8 @@ and not a complete search; a reaction not found is not ruled out.
   unapproved (`## Unattended` aside).
 - Use the core count the person states with `--cores N`; never replace it
   with `nproc` or `lscpu`.
-- Read a step with `chemchi pot status FOLDER` (`--json` for the document:
-  its ranked saddles, their heights, IRC ends and flags) and `chemchi pot
-  species FOLDER`, never by printing the folder's files. The flags below are the ones a step needs; do not walk
+- Read a step with `chemchi pot status FOLDER` (`--json` for every key)
+  and `chemchi pot species FOLDER`, never by printing the folder's files. The flags below are the ones a step needs; do not walk
   `--help` for them.
 - `pot ts`, with or without `--plan-only`, takes minutes to hours: run it in
   the background, where the shell wakes you when it exits, and report then.
@@ -81,7 +79,7 @@ breaks 3 bonds. A known product narrows the step: `--product
 'PRODUCT_SMILES'` (two partners) keeps only the Candidates that make it;
 `--mapped REACTION` is the one Candidate. A wider region is a new `pot
 propose`: a different Candidate set drops the plan, so the next `pot ts`
-plans again (show its counts with `pot ts --plan-only` first). `--enumerate` prints the ten best-ranked
+plans again. `--enumerate` prints the ten best-ranked
 Candidates, one line each (`c1 forms a8(H)-b1(O) · breaks a0(O)-a8(H) -> ...`:
 the bond changes, then each product's heavy-atom SMILES with its charge); read
 that table rather than parsing `step.json`.
@@ -148,6 +146,9 @@ each way, and one that barely leaves the TS runs once more with tight
 thresholds before the verdict. A `first step` starts from the partners, a
 `later step` from another step's product. A `!` line flags a TS to read
 before building on it: `irc_not_converged`, `irc_short` or `ts_relaxed`.
+A `prune:` line means the step is finished: on the person's yes, `chemchi
+pot prune FOLDER` keeps each saddle in `ts-NN/` and deletes the grids (old
+paths still resolve). A pruned step is final: widen in a new step folder.
 
 ## The outer loop
 
@@ -185,4 +186,4 @@ branch waits for the person's yes; there is no autonomous loop.
 frontier`, with `--from SRC`) gives the minimax route. Reaction edges stay
 inside one formula, charge, multiplicity, method and solvent; a preparation
 edge carries no barrier, only its `ΔG_prep(pH)` when a pH is set. The pot
-owns only `pot.json` and `refs/`, never a step's files.
+owns only `pot.json` and `refs/`.

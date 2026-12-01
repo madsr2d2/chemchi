@@ -1,5 +1,5 @@
 {
- "schema": 2,
+ "schema": 3,
  "partners": [
   {
    "label": "A",
@@ -248,5 +248,6 @@
   ],
   "energy_eh": -40.0
  },
- "parent": null
+ "parent": null,
+ "pruned": null
 }

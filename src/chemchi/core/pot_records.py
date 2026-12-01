@@ -84,7 +84,7 @@ def _write(path, record) -> bool:
 # The step document: step.json
 # --------------------------------------------------------------------------
 SECTIONS = ("schema", "partners", "candidates", "consent", "pools", "plan",
-            "reference", "parent")
+            "reference", "parent", "pruned")
 
 # The roles a partner takes in a step.
 SUBSTRATE = "substrate"
@@ -185,7 +185,8 @@ def update_step(tree: Path | str, **sections: object) -> bool:
     held = _load_step(tree)
     document = {"schema": STEP_SCHEMA, "partners": [], "candidates": None,
                 "consent": consent.block(), "pools": {}, "plan": None,
-                "reference": None, "parent": None, **(held or {}),
+                "reference": None, "parent": None, "pruned": None,
+                **(held or {}),
                 **{name: to_json(value) for name, value in sections.items()}}
     try:
         _write(path, {name: document[name] for name in SECTIONS})
@@ -423,6 +424,50 @@ def read_parent(tree: Path | str) -> tuple[str, str] | None:
     if not isinstance(step, str) or not isinstance(species, str):
         return None
     return step, species
+
+
+# --------------------------------------------------------------------------
+# A pruned step: the `pruned` section
+# --------------------------------------------------------------------------
+def read_pruned(tree: Path | str) -> dict | None:
+    """The step's `pruned` section, or None for a step not pruned: the
+    rename map (`renames`, each old `grids/<name>/{full,irc}` to its
+    `ts-NN/...`), the kept saddles (`saddles`) and every grid's record as the
+    prune folded it (`grids`), which readers take in place of the deleted
+    `grids/` folder."""
+    document = _section(tree, "pruned", False)
+    return document if isinstance(document, dict) else None
+
+
+def renamed(renames: dict, path: str) -> str | None:
+    """`path`, relative to its step, through the rename map: the new path of
+    the longest old prefix it starts with, or None when none matches."""
+    for old in sorted(renames, key=len, reverse=True):
+        if path == old or path.startswith(old + "/"):
+            return renames[old] + path[len(old):]
+    return None
+
+
+def pruned_path(path: Path | str) -> Path | None:
+    """Where a path inside a pruned step lies now, or None: the step is the
+    nearest folder above it holding a step document, and the path resolves
+    through that document's rename map, so a provenance header or a command
+    argument written before the prune still finds its source."""
+    path = Path(path).absolute()
+    for ancestor in path.parents:
+        if not (ancestor / STEP_FILE).is_file():
+            continue
+        try:
+            document = json.loads((ancestor / STEP_FILE).read_text())
+        except (OSError, ValueError):
+            return None
+        pruned = document.get("pruned") if isinstance(document, dict) else None
+        renames = pruned.get("renames") if isinstance(pruned, dict) else None
+        if not isinstance(renames, dict):
+            return None
+        moved = renamed(renames, path.relative_to(ancestor).as_posix())
+        return None if moved is None else ancestor / moved
+    return None
 
 
 def write_plan(tree: Path | str, plan: Plan | dict) -> None:
@@ -734,8 +779,15 @@ def read_grid(folder: Path | str, *, tree: Path | str | None = None,
     if snapshot is not None and Path(folder).parent == snapshot[0] / GRIDS:
         return snapshot[1].get(Path(folder).name)
     path = Path(folder) / GRID_FILE
-    document = _read_record(tree if tree is not None else Path(folder).parent.parent,
-                            path, strict)
+    step = Path(folder).parent.parent
+    # A pruned step has no `grids/` folder: its records live in its step
+    # document, which only then is read for them.
+    if Path(folder).parent.name == GRIDS and not Path(folder).parent.is_dir():
+        pruned = read_pruned(step)
+        if pruned is not None:
+            document = (pruned.get("grids") or {}).get(Path(folder).name)
+            return document if isinstance(document, dict) else None
+    document = _read_record(tree if tree is not None else step, path, strict)
     return document if isinstance(document, dict) else None
 
 
@@ -793,6 +845,11 @@ def _grid_records(tree: Path | str, strict: bool) -> list:
     snapshot = _SNAPSHOT.get()
     if snapshot is not None and Path(tree) == snapshot[0]:
         return sorted(snapshot[1].items())
+    pruned = None if (Path(tree) / GRIDS).is_dir() else read_pruned(tree)
+    if pruned is not None:
+        return sorted((name, record) for name, record
+                      in (pruned.get("grids") or {}).items()
+                      if isinstance(record, dict))
     found = []
     for path in sorted(Path(tree).glob(f"{GRIDS}/*/{GRID_FILE}")):
         document = _read_record(tree, path, strict)
@@ -1238,8 +1295,20 @@ def has_standard_attempt(folder: Path | str) -> bool:
             or any((folder / part).is_dir() for part in ATTEMPT_PARTS))
 
 
+def grid_files(folder: Path | str) -> dict | None:
+    """What a pruned grid's deleted files said, as the prune folded them into
+    its record (`attempts`, `states`, `searched`, `scan_input` and, for a
+    kept saddle, `quality`), or None for a grid whose files still stand."""
+    files = (read_grid(folder) or {}).get("files")
+    return files if isinstance(files, dict) else None
+
+
 def attempt_count(folder: Path | str) -> int:
     """How many attempts a grid has run: the moved ones plus the one whose
-    folders still stand in the standard places."""
+    folders still stand in the standard places, or the count a pruned grid
+    folded into its record."""
+    files = grid_files(folder)
+    if files is not None:
+        return int(files.get("attempts") or 0)
     moved = attempt_indices(folder)
     return (moved[-1] if moved else 0) + (1 if has_standard_attempt(folder) else 0)

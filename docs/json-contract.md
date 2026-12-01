@@ -56,7 +56,7 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except a step's `pot status`: its document carries its own `schema`,
-currently 12. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 13. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy a step reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
@@ -89,7 +89,13 @@ ranked row `flags`, the quality codes of its saddle (`irc_not_converged`,
 intrinsic barrier: the TS energy above the IRC end the partners are at.
 Schema 12 names `pool` by partner label for one molecule as for two, each
 its `source` and, for an `etkdg` or `supplied` pool, `members` and
-`lowest_eh` (a supplied pool also `from`, `runtype` and `verified`). The
+`lowest_eh` (a supplied pool also `from`, `runtype` and `verified`).
+Schema 13 adds `prune`: `{"state": "ready", "saddles", "frees_bytes"}` on a
+finished step (the saddles a `pot prune` keeps as `ts-NN/` and the bytes it
+deletes), `{"state": "pruned"}` on a pruned step, and null while the search
+has work left. `pot prune --json` prints `tier` `prune`, `saddles` (each
+`ts`, `grid` and `flags`), `renames` (old path to new, relative to the step)
+and `freed_bytes`. The
 species summary (`species.json` and `pot species --json`) carries its own
 `schema`, currently 2: schema 2 numbers each edge's `ts` from 0, the same
 number as `ranked`, where schema 1 numbered it from 1. A step writes no
@@ -111,9 +117,19 @@ derives an `add_partner` or `drop_fragment` edge in `pot status`'s
 `prep_edges` from the parent's species to the step's start; a state job named
 as an edge's child without a point stands for each of its frames a step
 starts from (`JOB:POINT`). 
-A step holds one document, `step.json`, schema 2, with the sections
-`schema`, `partners`, `candidates`, `consent`, `pools`, `plan`, `reference`
-and `parent`, in that order. `partners` is the labelled list, A then B, each
+A step holds one document, `step.json`, schema 3, with the sections
+`schema`, `partners`, `candidates`, `consent`, `pools`, `plan`, `reference`,
+`parent` and `pruned`, in that order; schema 3 added `pruned`. `pruned` is
+null until `pot prune` finishes the step, then `renames` (each old
+`grids/<name>/full` or `irc` to its `ts-NN/full` or `irc`; a pass the merge
+folded into a kept saddle maps its `full` to that saddle's), `saddles` (each
+kept saddle's `ts`, `grid` and quality `flags`, in number order) and `grids`
+(every grid's record, keyed by name, with its saddle's paths renamed and
+`files`: `attempts`, each attempt's end in `states`, `searched`,
+`scan_input` and, for a kept saddle, `quality`, the flags its deleted files
+gave). A path inside a pruned step that a provenance header or a JOB
+argument names resolves through `renames`; `pot ts` and `pot propose`
+refuse a pruned step with `pruned: a wider search is a new step folder`. `partners` is the labelled list, A then B, each
 `label`, `job`, `smiles`, `elements`, `bonds` and `role` (`substrate`, or
 `catalyst` for the partner a catalysed Candidate leaves unchanged).
 `candidates` is `bounds`, `region`, `source`, `solvent`, `ceiling`, `starts`

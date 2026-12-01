@@ -5403,9 +5403,9 @@ def step_doc(folder):
     """The folder's step document, or an empty one when it holds none."""
     path = _step_file(folder)
     if not path.is_file():
-        return {"schema": 2, "partners": [], "candidates": None,
+        return {"schema": 3, "partners": [], "candidates": None,
                 "consent": unknown_consent(), "pools": {}, "plan": None,
-                "reference": None, "parent": None}
+                "reference": None, "parent": None, "pruned": None}
     return json.loads(path.read_text())
 
 

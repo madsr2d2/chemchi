@@ -23,6 +23,7 @@ from pathlib import Path
 
 from ...core import bondset, candidates, consent, pot_records, geometry, graph, selection
 from ...core.bondset import BondSet
+from ...core.pot_prune import FINAL
 from ...core.pot_shared import STEP_FILE
 from ...core.reads import provenance_smiles
 from ._shared import Common, UsageError, load_job, read_common
@@ -1282,6 +1283,8 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:
     if flags.resolve is not None:
         return _resolve_answer(flags)
     out = flags.out or STEP_FILE
+    if pot_records.read_pruned(out) is not None:
+        raise UsageError(f"pot propose: {out} is {FINAL}")
     _refuse_partners(flags)
     jobs = [load_job(flags.opts, argument) for argument in flags.partners]
     warnings: list = []

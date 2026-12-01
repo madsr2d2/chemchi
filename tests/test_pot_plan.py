@@ -1056,8 +1056,12 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
         check("the text prints candidates: 0 and pruned: 2 charge-separated",
               len(lines) >= 2 and lines[0].startswith("candidates: 0")
               and lines[1] == "pruned: 2 charge-separated", f"{lines}")
-        check("the refusal count is not written to candidates.json",
-              document is not None and "pruned" not in path.read_text(),
+        held = step_doc(path.parent)
+        check("the refusal count is not written to the step document",
+              document is not None and held.get("pruned") is None
+              and "pruned" not in json.dumps({key: value for key, value
+                                              in held.items()
+                                              if key != "pruned"}),
               f"{document and list(document)}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2236,8 +2240,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_etkdg_pool():
         code3, text, err3 = pot_step_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
-        check("--status --json names the pool by partner, under STATUS_SCHEMA 12",
-              code2 == 0 and status is not None and status["schema"] == 12
+        check("--status --json names the pool by partner, under STATUS_SCHEMA 13",
+              code2 == 0 and status is not None and status["schema"] == 13
               and status["pool"] == {"A": {"source": "etkdg",
                                            "members": len(members),
                                            "lowest_eh": lowest}},
@@ -2833,8 +2837,8 @@ def test_status_without_a_plan_prints_only_the_count():
               code == 0 and len(rows) == 3, f"{code} {rows}")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
-        check("--json without --all keeps every row under STATUS_SCHEMA 12",
-              code == 0 and status.get("schema") == 12
+        check("--json without --all keeps every row under STATUS_SCHEMA 13",
+              code == 0 and status.get("schema") == 13
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -2888,8 +2892,8 @@ def test_explore_status_names_the_plan_and_saddles():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the status is schema 12",
-              code == 0 and status.get("schema") == 12,
+        check("the status is schema 13",
+              code == 0 and status.get("schema") == 13,
               f"{code} {status and status.get('schema')} {err[-200:]}")
         check("it names the plan's grids, their facts and the saddle",
               status.get("plan", {}).get("grids") == 1
@@ -3183,9 +3187,9 @@ def _check_old_records(fresh, root, engines):
     for kind, records in _OLD_RECORDS.items():
         copy = fresh()
         (copy / "step.json").write_text(records["step.json"])
-        named = {"legacy": "step.json is schema 0, not 2",
-                 "wrong": "step.json is schema 'six', not 2",
-                 "future": "step.json is schema 99, not 2",
+        named = {"legacy": "step.json is schema 0, not 3",
+                 "wrong": "step.json is schema 'six', not 3",
+                 "future": "step.json is schema 99, not 3",
                  "malformed": "step.json: the step document is not JSON"}[kind]
         failed = _invalid_plan_refusals(root, copy, engines, named)
         check(f"step.json of a {kind} schema: every tier refuses it and "
@@ -3219,7 +3223,7 @@ def test_a_future_or_malformed_plan_is_refused_on_every_tier():
         path = folder / "step.json"
         for payload, named in (
                 (json.dumps({**step_doc(folder), "schema": 99}),
-                 "step.json is schema 99, not 2"),
+                 "step.json is schema 99, not 3"),
                 ("{not json", "step.json: the step document is not JSON")):
             path.write_text(payload)
             failed = _invalid_plan_refusals(root, folder, engines, named)
@@ -4373,8 +4377,8 @@ def test_the_candidates_file_holds_no_screen_record():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         document = candidates_doc(folder)
-        check("the current document is schema 2 with no screen keys",
-              step_doc(folder)["schema"] == 2 and "open_shell" not in document
+        check("the current document is schema 3 with no screen keys",
+              step_doc(folder)["schema"] == 3 and "open_shell" not in document
               and "screen" not in document["candidates"][0]
               and all("energy_kj" not in partner
                       for partner in document["partners"]),

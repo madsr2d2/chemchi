@@ -15,6 +15,7 @@ from pathlib import Path
 from .pot_shared import STEP_FILE
 from . import legacy
 from . import pot_manifest as pmanifest
+from . import pot_records as exrecords
 from .pot_graph import (
     LayerKey,
     PotGraph,
@@ -75,20 +76,30 @@ def _parse_header_refs(comments: list[str]) -> list[tuple[str, int | None]]:
     return refs
 
 
+def _existing(path: Path) -> Path | None:
+    """`path`, or its `.xyz` file, where it lies: in place, or where a pruned
+    step's rename map moved it."""
+    def found(here: Path) -> Path | None:
+        if here.exists():
+            return here
+        xyz = Path(f"{here}.xyz")
+        return xyz if xyz.is_file() else None
+
+    held = found(path)
+    if held is not None:
+        return held
+    moved = exrecords.pruned_path(path)
+    return None if moved is None else found(moved)
+
+
 def _resolve_candidate_path(raw: str, bases: list[Path]) -> Path | None:
     candidate = Path(raw)
     if candidate.is_absolute():
-        if candidate.exists():
-            return candidate
-        xyz = Path(f"{candidate}.xyz")
-        return xyz if xyz.is_file() else None
+        return _existing(candidate)
     for base in bases:
-        joined = base / candidate
-        if joined.exists():
-            return joined
-        xyz = Path(f"{joined}.xyz")
-        if xyz.is_file():
-            return xyz
+        found = _existing(base / candidate)
+        if found is not None:
+            return found
     return None
 
 

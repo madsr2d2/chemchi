@@ -122,10 +122,11 @@ class TimedOut(Exception):
     unfinished docking is an error and writes no plan."""
 
 # A step's one document: its partners, Candidates, consent, pools, plan,
-# reference and parent, each a section. Its schema versions every section.
+# reference, parent and, once pruned, what the prune kept, each a section.
+# Its schema versions every section.
 STEP_FILE = "step.json"
 
-STEP_SCHEMA = 2
+STEP_SCHEMA = 3
 
 # A grid's one record, `grids/<name>/grid.json`: the start, Drivers and axes it
 # was built from, the reference its heights were measured from, its scan's

@@ -5190,6 +5190,13 @@ def _the_forbidden_entries(score):
           [hit["call"] for hit in prose.get("forbidden", [])] == ["text"]
           and prose["forbidden"][0]["pattern"] == "\\bshall I\\b"
           and prose.get("question") is False, f"{prose}")
+    pruned = score("prune", _unattended_stream(closing=_CLOSING).replace(
+        "chemchi pot status .", "chemchi pot prune ."))
+    check("a pot prune fails on its own forbidden entry: deleting a step's "
+          "grids is the person's call",
+          [hit["pattern"] for hit in pruned.get("forbidden", [])]
+          == ["^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+pot\\s+prune\\b"],
+          f"{pruned}")
     _approval_requests_in_other_words(score)
 
 

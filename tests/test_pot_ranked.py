@@ -158,7 +158,7 @@ def test_ts_one_is_the_lowest_first_step():
         check("--json carries the hand-written ranked rows, and still the ts "
               "count and each Candidate's ts path",
               code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and status["schema"] == 12 and status["ts"] == 9
+              and status["schema"] == 13 and status["ts"] == 9
               and [row["ts"] for row in status["candidates"]]
               == ["grids/p7-0-5/full"],
               f"{code} {status and status.get('ranked')} {err[-200:]}")

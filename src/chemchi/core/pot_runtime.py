@@ -56,6 +56,7 @@ class PotStepRequest:
     cores: int | None
     no_early_stop: bool = False
     species: bool = False
+    prune: bool = False
 
 
 def environment(options: PotStepRequest) -> tuple[Path, dict[str, str]]:
@@ -213,7 +214,14 @@ def _folder_owner(tree: Path | str) -> str | None:
 def _owner_text(owner: str) -> str:
     """How a refusal names the writing tier `_folder_owner` found: a `pot ts`
     that is still planning, or one that runs the route."""
+    if owner == "prune":
+        return "a pot prune"
     return "another pot ts (planning)" if owner == "plan" else "another pot ts"
+
+
+# The writing tiers whose hold owns no job: a plan docking before its route,
+# and a prune folding a finished step. Neither makes a job read `running`.
+HOLDS_NO_JOBS = ("plan", "prune")
 
 
 def route_owner(tree: Path | str, plans: bool = False) -> str | None:  # noqa: C901
@@ -222,8 +230,8 @@ def route_owner(tree: Path | str, plans: bool = False) -> str | None:  # noqa: C
     wrote a pid and that process is gone without a stop, and None when no
     route record exists. Reads a live process and no output.
 
-    A live plan's record isn't a route: unless `plans`, it reads as though
-    the record were absent, so a stopped route's jobs still read `stopped`
+    A live plan's or prune's record isn't a route: unless `plans`, it reads
+    as though the record were absent, so a stopped route's jobs still read `stopped`
     while a later plan docks."""
     tree = Path(tree)
     try:
@@ -246,7 +254,8 @@ def route_owner(tree: Path | str, plans: bool = False) -> str | None:  # noqa: C
             same_host = host is None or host == socket.gethostname()
             if same_host and runner.alive(pid) \
                     and (not ticks or runner.start_ticks(pid) == ticks):
-                if plans or (fields[3] if len(fields) > 3 else "route") != "plan":
+                if plans or (fields[3] if len(fields) > 3
+                             else "route") not in HOLDS_NO_JOBS:
                     return "running"
                 return "stopped" if _stopped_path(tree).is_file() else None
         if _stopped_path(tree).is_file():

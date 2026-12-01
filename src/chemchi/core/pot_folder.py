@@ -16,10 +16,12 @@ from pathlib import Path
 
 from . import candidates
 from . import pot_network as exnetwork
+from . import pot_prune as exprune
 from . import pot_ranked as exranked
 from . import pot_records as exrecords
 from . import pot_status as exstatus
 from .pot_pools import pool_line
+from .pot_ranked import ts_name
 from .pot_shared import PotStepError
 
 def check_ready(folder: Path | str, tier: str) -> None:
@@ -35,11 +37,6 @@ def check_ready(folder: Path | str, tier: str) -> None:
 UNRANKED_WORDS = {"later_step": "Later step", "not_connected": "Not connected",
                   "unverified": "unverified", "h_atom_lost": "H atom lost",
                   "no_change": "no change of bonds", "no_height": "no height"}
-
-
-def ts_name(number: int) -> str:
-    """A ranked saddle's name from its 0-based number: `ts-00`, `ts-01`."""
-    return f"ts-{number:02d}"
 
 
 def _kj(label: str, value: float | None) -> str | None:
@@ -140,11 +137,14 @@ class ReactionFolder:
         return exrecords.read_folder_records(self.tree, strict=self.strict)
 
     def status(self) -> StatusReport:
-        """The totals, each Candidate's row and every saddle's rank or why it
-        has none, from the one read of the records."""
-        return StatusReport(counts=exstatus.read_status(
-            self.tree, self.document, strict=self.strict,
-            records=self.records))
+        """The totals, each Candidate's row, every saddle's rank or why it
+        has none, and the prune a finished step offers, from the one read of
+        the records."""
+        counts = exstatus.read_status(self.tree, self.document,
+                                      strict=self.strict, records=self.records)
+        with exrecords.reading(self.records):
+            counts["prune"] = exprune.offer(self.tree, counts, self.records)
+        return StatusReport(counts=counts)
 
     def species(self) -> dict:
         """The folder's species and reaction-edge summary: `species.json`

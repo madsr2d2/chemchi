@@ -483,6 +483,8 @@ def inspect_endpoint(pot_dir: Path | str, ref: str,
     path_part, point = pmanifest.split_ref(ref)
     resolved = Path(pot_dir) / path_part
     if not resolved.exists():
+        resolved = exrecords.pruned_path(resolved) or resolved
+    if not resolved.exists():
         raise PotError(f"{ref}: endpoint does not exist")
     if resolved.is_file():
         return _xyz_endpoint(ref, resolved, point, summaries)

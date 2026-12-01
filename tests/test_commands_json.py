@@ -536,6 +536,7 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
                                                     'merged',
                                                     'neb',
                                                     'notes',
+                                                    'prune',
                                                     'pushed',
                                                     'ranked',
                                                     'reached',

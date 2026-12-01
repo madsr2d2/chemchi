@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .pot_records import grid_files, grid_folder
 from .units import EH_TO_KJ_PER_MOL
 
 # Flag codes, in the order they are reported; part of the JSON contract.
@@ -101,7 +102,13 @@ def _optts_flags(out: Path) -> list[dict]:
 
 def saddle_quality(tree: Path | str, record: dict) -> list[dict]:
     """The quality flags of one saddle record, read from its full OptTS
-    (`job`) and the IRC beside it; [] when neither output is there."""
+    (`job`) and the IRC beside it; [] when neither output is there. A pruned
+    step deleted the IRC's tight retry, so its saddles' flags are the ones
+    the prune read and folded into the grid's record."""
+    scan = record.get("scan")
+    files = grid_files(grid_folder(tree, scan)) if scan else None
+    if files is not None and isinstance(files.get("quality"), list):
+        return list(files["quality"])
     job = record.get("job")
     if not job:
         return []

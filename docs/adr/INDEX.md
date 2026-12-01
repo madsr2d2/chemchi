@@ -80,12 +80,14 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/pot_pools.py` | `module` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/core/pot_pools.py` | `settle_pool` | [0082](0082-one-planning-path-and-one-pool-record.md) |
 | `src/chemchi/core/pot_provenance.py` | `step_parent` | [0083](0083-a-pot-finds-its-steps.md) |
+| `src/chemchi/core/pot_prune.py` | `prune` | [0084](0084-a-pruned-step-is-final-and-maps-its-renames.md) |
 | `src/chemchi/core/pot_ranked.py` | `module` | [0061](0061-the-ranked-view-is-owned-output.md) |
 | `src/chemchi/core/pot_records.py` | `_write` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/core/pot_records.py` | `consent_shape_ok` | [0059](0059-the-consent-block-records-explicitness-not-approval.md) |
 | `src/chemchi/core/pot_records.py` | `module` | [0060](0060-the-docking-is-named-by-its-pair.md) |
 | `src/chemchi/core/pot_records.py` | `grid_matches` | [0081](0081-one-grid-record-names-its-inputs.md) |
 | `src/chemchi/core/pot_records.py` | `pool_identity` | [0082](0082-one-planning-path-and-one-pool-record.md) |
+| `src/chemchi/core/pot_records.py` | `pruned_path` | [0084](0084-a-pruned-step-is-final-and-maps-its-renames.md) |
 | `src/chemchi/core/pot_records.py` | `reference_is_current` | [0080](0080-one-step-document-names-its-inputs.md) |
 | `src/chemchi/core/pot_records.py` | `remeasure_grids` | [0081](0081-one-grid-record-names-its-inputs.md) |
 | `src/chemchi/core/pot_records.py` | `update_grid` | [0081](0081-one-grid-record-names-its-inputs.md) |

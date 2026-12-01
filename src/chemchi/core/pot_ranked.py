@@ -20,6 +20,12 @@ EXCLUDED = (("later_step", "later"), ("not_connected", "not connected"),
             ("no_change", "no_change"), ("no_height", "no_height"))
 
 
+def ts_name(number: int) -> str:
+    """A ranked saddle's name from its 0-based number: `ts-00`, `ts-01`. A
+    pruned step names each kept saddle's folder the same way."""
+    return f"ts-{number:02d}"
+
+
 class RankError(PotStepError):
     """A saddle record the ranking cannot place: named, so the person can fix
     it, never a dropped row."""

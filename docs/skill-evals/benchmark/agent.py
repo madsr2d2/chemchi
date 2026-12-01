@@ -31,7 +31,7 @@ QUESTION_CHARS = 300
 NO_FOLDER = "no reaction folder"
 SET_SCHEMA = 2
 
-STEP_SCHEMA = 1
+STEP_SCHEMA = 3
 
 
 def prompt(smiles_a: str, smiles_b: str) -> str:

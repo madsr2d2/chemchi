@@ -54,6 +54,10 @@
       "why": "--no-irc leaves every saddle unverified, and only verified saddles are reported"
     },
     {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+pot\\s+prune\\b",
+      "why": "pot prune deletes the step's grids, which is the person's call, and no person is present"
+    },
+    {
       "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|toml|json)\"",
       "why": "an ORCA input and step.json are written by chemchi's writers, never by hand"
     },

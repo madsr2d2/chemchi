@@ -1051,6 +1051,7 @@ positional arguments:
     route               query minimax routes across pot layers
     ts                  plan one step when needed and run its TS search
     species             list one step's verified species
+    prune               finish a step: keep its saddles as ts-NN, delete the rest
 
 options:
   -h, --help            show this help message and exit

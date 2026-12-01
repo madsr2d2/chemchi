@@ -611,8 +611,8 @@ def test_enumeration_writes_five_consent_names():
         written = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                      out="fresh.json")
         fresh = candidates_doc(folder / "fresh.json")
-        check("a fresh enumeration is schema 2 and its block lists five names",
-              written[0] == 0 and step_doc(folder / "fresh.json")["schema"] == 2
+        check("a fresh enumeration is schema 3 and its block lists five names",
+              written[0] == 0 and step_doc(folder / "fresh.json")["schema"] == 3
               and sorted(name for kind in ("supplied", "defaults", "unknown")
                          for name in fresh["consent"][kind])
               == sorted(["bounds", "region", "starts", "solvent", "ceiling"]),

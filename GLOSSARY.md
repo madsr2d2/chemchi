@@ -653,9 +653,21 @@ A verified First step with a finite height above the step's reference,
 numbered from 0 by that height (ties by its IRC-local barrier, then the TS
 energy, then the grid name). The number is its `ts`: `ts-00` is the lowest,
 in the `ranked` list of a step's `pot status`, with any quality flag beside
-it; the number is provisional until the step is pruned. Later steps, Not connected, unverified, H-atom-lost and
+it; the number is provisional until the step is pruned, when it names the
+saddle's `ts-NN/` folder. Later steps, Not connected, unverified, H-atom-lost and
 no-change saddles are listed under `unranked`, by why, but take no number.
 _Avoid_: rank (a Candidate's), global saddle order
+
+**Pruned step**:
+A finished step that `pot prune` cut down to what it found: its step
+document, partners and pools, and every saddle the gate passed (verified,
+flagged or not) in its own `ts-NN/` folder holding its `full/` and `irc/`,
+numbered as the Ranked saddles are and the other kept saddles after them.
+Its grids, starts and scratch files are gone; every grid's record lives on
+in the step document, so `pot status` and `pot species` read it as before,
+and a rename map takes each old `grids/<name>/...` path to its `ts-NN/`.
+A pruned step is final: a wider search is a new step folder.
+_Avoid_: archived step, cleaned step
 
 **Reactant complex (RC)**:
 The minimum an IRC reaches in one direction from a transition state: the

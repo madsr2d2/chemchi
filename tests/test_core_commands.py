@@ -160,7 +160,7 @@ SET_CHANGE_KEYS = ["atoms", "classes", "kind"]
 
 
 STEP_TOP_KEYS = ["schema", "partners", "candidates", "consent", "pools",
-                 "plan", "reference", "parent"]
+                 "plan", "reference", "parent", "pruned"]
 
 
 STEP_CANDIDATES_KEYS = ["bounds", "region", "source", "solvent", "ceiling",
@@ -2350,11 +2350,12 @@ def test_the_candidates_file_keys_are_stable():
         path = root / "step.json"
         document = candidates_doc(path.parent) if path.is_file() else None
         raw = step_doc(root) if document is not None else {}
-        check("the step document's sections are exactly these, schema 2, with "
-              "no pool, plan, reference or parent before a plan",
-              list(raw) == STEP_TOP_KEYS and raw["schema"] == 2
+        check("the step document's sections are exactly these, schema 3, with "
+              "no pool, plan, reference, parent or prune before a plan",
+              list(raw) == STEP_TOP_KEYS and raw["schema"] == 3
               and raw["pools"] == {} and raw["plan"] is None
-              and raw["reference"] is None and raw["parent"] is None,
+              and raw["reference"] is None and raw["parent"] is None
+              and raw["pruned"] is None,
               f"{list(raw)}")
         check("the candidates section's and each partner's keys are exactly "
               "these, each partner a substrate",

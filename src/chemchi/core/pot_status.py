@@ -25,9 +25,9 @@ from .pot_records import (FolderRecords, Plan, Reference, as_plan,
                               record_name, same_saddle, answer_ranks,
                               read_folder_records, read_passes, read_plan,
                               read_reference, read_saddles, saddle_members)
-from .pot_records import (attempt_count, attempt_indices, grid_folder,
-                              has_standard_attempt, read_grid, reading,
-                              scan_ended)
+from .pot_records import (attempt_count, attempt_indices, grid_files,
+                              grid_folder, has_standard_attempt, read_grid,
+                              reading, scan_ended)
 from .pot_runtime import route_owner
 from .pot_shared import comment_energy
 from .pot_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, reactant_species, same_species
@@ -284,7 +284,7 @@ def skipped_extra_grids(tree: Path | str, grids: list,
         for extra in group[1:]:
             extra_name = scan_folder_name(extra)
             if (not _scan_ended(tree, extra_name)
-                    and not (grid_folder(tree, extra_name) / "scan.inp").is_file()):
+                    and not _scan_input(tree, extra_name)):
                 skipped.add(extra_name)
     return skipped
 
@@ -549,7 +549,35 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["ts"] = len(saddles)
     counts["searched"] = len({
         grid["answer"] for grid in planned
-        if (grid_folder(tree, scan_folder_name(grid)) / "full").is_dir()})
+        if _searched(tree, scan_folder_name(grid))})
+
+
+def _scan_input(tree, name: str) -> bool:
+    """Whether the grid wrote its scan input, as its folder or, once pruned,
+    its folded record says."""
+    files = grid_files(grid_folder(tree, name))
+    if files is not None:
+        return bool(files.get("scan_input"))
+    return (grid_folder(tree, name) / "scan.inp").is_file()
+
+
+def _searched(tree, name: str) -> bool:
+    """Whether the grid's full OptTS started, as its folder or, once pruned,
+    its folded record says."""
+    files = grid_files(grid_folder(tree, name))
+    if files is not None:
+        return bool(files.get("searched"))
+    return (grid_folder(tree, name) / "full").is_dir()
+
+
+def grid_file_facts(tree: Path | str, name: str) -> dict:
+    """What a grid's files say that its record does not: its attempts, each
+    attempt's end, whether its full OptTS started and whether it wrote its
+    scan input. A prune folds these into the record before the files go."""
+    return {"attempts": attempt_count(grid_folder(tree, name)),
+            "states": _attempt_states(tree, name),
+            "searched": _searched(tree, name),
+            "scan_input": _scan_input(tree, name)}
 
 def _scan_ended(tree, name: str) -> bool:
     return grid_record(tree, name) is not None
@@ -632,6 +660,9 @@ def _attempt_states(tree, name: str) -> list[str]:
     """Every attempt's own end: the ones that stepped aside, then the latest
     attempt if its folders still stand in the standard places."""
     folder = grid_folder(tree, name)
+    files = grid_files(folder)
+    if files is not None:
+        return list(files.get("states") or [])
     states = [_guess_state(tree, name, folder / f"attempt-{index}")
               for index in attempt_indices(folder)]
     if has_standard_attempt(folder):
@@ -669,8 +700,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
     active_scans = [scan for scan in scans
                     if scan_folder_name(scan) not in skipped]
     guesses = [scan for scan in scans
-               if (has_standard_attempt(grid_folder(tree, scan_folder_name(scan)))
-                   or attempt_indices(grid_folder(tree, scan_folder_name(scan))))]
+               if attempt_count(grid_folder(tree, scan_folder_name(scan)))]
     mine = [record for record in saddles
             if rank in (members.get(record.scan) or set())]
     if not scans:

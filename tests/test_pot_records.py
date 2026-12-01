@@ -114,7 +114,7 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
         written_candidates = candidates_doc(folder)
         base_candidates = candidates_doc(base)
         check("the step document is the current schema with no screen keys",
-              step_doc(folder)["schema"] == 2
+              step_doc(folder)["schema"] == 3
               and "open_shell" not in written_candidates
               and all("screen" not in candidate
                       and "energy_kj" not in partner

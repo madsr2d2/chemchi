@@ -2,9 +2,10 @@
 multi-step mechanism search (`pot.json`).
 
 `pot propose` writes a step's Candidates, `pot ts` plans and searches a
-step and `pot species` lists its species, and `pot status DIR STEP` prints the
-step's Candidates; the other actions manage the pot's document. A pot's
-steps are the folders under it holding a step document, found where they lie.
+step, `pot species` lists its species, `pot status DIR STEP` prints the
+step's Candidates and `pot prune` finishes a step; the other actions manage
+the pot's document. A pot's steps are the folders under it holding a step
+document, found where they lie.
 """
 from __future__ import annotations
 
@@ -220,6 +221,13 @@ def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
                       help="the pot directory, or a Reaction folder")
     p_sp.add_argument("step", nargs="?", metavar="STEP_DIR",
                       help="the step's Reaction folder (default: the pot's only step)")
+
+    p_prune = _add_sub(sub, "prune",
+                       "finish a step: keep its saddles as ts-NN, delete the rest")
+    p_prune.add_argument("folder", metavar="POT_DIR",
+                         help="the pot directory, or a Reaction folder")
+    p_prune.add_argument("step", nargs="?", metavar="STEP_DIR",
+                         help="the step's Reaction folder (default: the pot's only step)")
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -572,6 +580,7 @@ def _explore_request(req: PotRequest, folder: Path, solvent: str | None,
         plan_only=bool(getattr(args, "plan_only", False)),
         ts=req.action == "ts",
         species=req.action == "species",
+        prune=req.action == "prune",
         no_irc=bool(getattr(args, "no_irc", False)),
         no_early_stop=bool(getattr(args, "no_early_stop", False)),
         solvent=solvent,
@@ -633,7 +642,7 @@ def _do_propose(req: PotRequest) -> PotAnswer:
 
 def _run_pot(req: PotRequest) -> PotAnswer:
     try:
-        if req.action in ("ts", "species"):
+        if req.action in ("ts", "species", "prune"):
             return _do_step(req)
         dispatch = {
             "init": _do_init,

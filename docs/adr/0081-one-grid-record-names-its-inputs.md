@@ -6,7 +6,8 @@ Accepted. Amends ADR 0080: the reference names its pools as before, and a
 changed reference no longer rewrites each saddle's height in place; each grid
 record names the reference it was measured from. Amends ADR 0061: the ranked
 saddles are numbered from 0 (`ts-00`). Amends ADR 0027: a molecule's pool
-lives in `pools/A/`, whatever its source.
+lives in `pools/A/`, whatever its source. Amended by ADR 0084: a pruned step holds every grid's record
+in its step document.
 
 ## Context
 
