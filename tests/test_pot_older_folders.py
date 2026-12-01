@@ -154,14 +154,7 @@ def test_a_step_document_of_another_schema_is_refused():
         document = step_doc(folder)
         document["schema"] = 0
         write_step_doc(folder, document)
-        _refused(root, folder, "step.json is schema 0, not 3",
-                 "--status", "--ts")
-        # Schema 1 kept a supplied pool's record keyed by its folder and no
-        # record of any other pool.
-        document["schema"] = 1
-        document["pools"] = {"pools/A": {"source": "../old", "conformers": 4}}
-        write_step_doc(folder, document)
-        _refused(root, folder, "step.json is schema 1, not 3",
+        _refused(root, folder, "step.json is schema 0, not 1",
                  "--status", "--ts")
 
 

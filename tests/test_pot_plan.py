@@ -2240,8 +2240,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_etkdg_pool():
         code3, text, err3 = pot_step_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
-        check("--status --json names the pool by partner, under STATUS_SCHEMA 13",
-              code2 == 0 and status is not None and status["schema"] == 13
+        check("--status --json names the pool by partner, under STATUS_SCHEMA 10",
+              code2 == 0 and status is not None and status["schema"] == 10
               and status["pool"] == {"A": {"source": "etkdg",
                                            "members": len(members),
                                            "lowest_eh": lowest}},
@@ -2837,8 +2837,8 @@ def test_status_without_a_plan_prints_only_the_count():
               code == 0 and len(rows) == 3, f"{code} {rows}")
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
-        check("--json without --all keeps every row under STATUS_SCHEMA 13",
-              code == 0 and status.get("schema") == 13
+        check("--json without --all keeps every row under STATUS_SCHEMA 10",
+              code == 0 and status.get("schema") == 10
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -2892,8 +2892,8 @@ def test_explore_status_names_the_plan_and_saddles():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the status is schema 13",
-              code == 0 and status.get("schema") == 13,
+        check("the status is schema 10",
+              code == 0 and status.get("schema") == 10,
               f"{code} {status and status.get('schema')} {err[-200:]}")
         check("it names the plan's grids, their facts and the saddle",
               status.get("plan", {}).get("grids") == 1
@@ -3187,9 +3187,9 @@ def _check_old_records(fresh, root, engines):
     for kind, records in _OLD_RECORDS.items():
         copy = fresh()
         (copy / "step.json").write_text(records["step.json"])
-        named = {"legacy": "step.json is schema 0, not 3",
-                 "wrong": "step.json is schema 'six', not 3",
-                 "future": "step.json is schema 99, not 3",
+        named = {"legacy": "step.json is schema 0, not 1",
+                 "wrong": "step.json is schema 'six', not 1",
+                 "future": "step.json is schema 99, not 1",
                  "malformed": "step.json: the step document is not JSON"}[kind]
         failed = _invalid_plan_refusals(root, copy, engines, named)
         check(f"step.json of a {kind} schema: every tier refuses it and "
@@ -3223,7 +3223,7 @@ def test_a_future_or_malformed_plan_is_refused_on_every_tier():
         path = folder / "step.json"
         for payload, named in (
                 (json.dumps({**step_doc(folder), "schema": 99}),
-                 "step.json is schema 99, not 3"),
+                 "step.json is schema 99, not 1"),
                 ("{not json", "step.json: the step document is not JSON")):
             path.write_text(payload)
             failed = _invalid_plan_refusals(root, folder, engines, named)
@@ -3603,7 +3603,7 @@ def test_the_candidates_checkpoint_survives_a_mid_write_failure():
         real = Path.write_text
 
         def half_then_fail(self, text, *args, **kwargs):
-            if Path(self).name.startswith("candidates.json"):
+            if Path(self).name.startswith("step.json"):
                 real(self, text[: len(text) // 2], *args, **kwargs)
                 raise OSError("the disk filled")
             return real(self, text, *args, **kwargs)
@@ -4022,6 +4022,44 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
               f"exit {code} {(out + err).strip()[:200]}")
 
 
+def test_propose_resolve_writes_no_set_file_inside_a_step():
+    print("\npot propose --resolve refuses an --out inside a step folder, "
+          "which holds no set file, and leaves the step readable")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _water_formaldehyde_set(root)
+        failed = failed or _rc_geometry(root, "ec", _RC_EC)
+        step = root / "step"
+        step.mkdir()
+        (step / "step.json").write_bytes((root / "set.json").read_bytes())
+        for out in (step / "set.json", step / "c1" / "set.json",
+                    step / "starts" / "ec" / "set.json"):
+            code, text, err = run_chemchi([
+                "--root", str(root), "--liveness", "mtime", "--no-cache",
+                "pot", "propose", "--resolve", "ec", "--set",
+                str(step / "step.json"), "--out", str(out)])
+            check(f"--out {out.relative_to(root)} is refused, naming the step "
+                  "and a file outside it",
+                  failed is None and code == 2
+                  and f"is inside the step {step}" in err
+                  and f"{root / 'step-set.json'}" in err
+                  and not out.exists(),
+                  f"{failed or ''} exit {code} {(text + err).strip()[:300]}")
+        code, text, err = run_chemchi(["--root", str(root), "pot", "status",
+                                       str(step)])
+        check("the step still reads", code == 0, f"{code} {(text + err)[:300]}")
+        code, text, err = run_chemchi([
+            "--root", str(root), "--liveness", "mtime", "--no-cache", "pot",
+            "propose", "--resolve", "ec", "--set", str(step / "step.json"),
+            "--out", str(root / "step-set.json")])
+        check("an --out beside the step writes the resolved copy",
+              code == 0 and (root / "step-set.json").is_file(),
+              f"exit {code} {(text + err).strip()[:300]}")
+
+
 def test_propose_resolve_refuses_an_ec_that_holds_the_product():
     print("\n#283: an EC whose own optimisation formed the set's product is refused "
           "with its own reason")
@@ -4377,8 +4415,8 @@ def test_the_candidates_file_holds_no_screen_record():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         document = candidates_doc(folder)
-        check("the current document is schema 3 with no screen keys",
-              step_doc(folder)["schema"] == 3 and "open_shell" not in document
+        check("the current document is schema 1 with no screen keys",
+              step_doc(folder)["schema"] == 1 and "open_shell" not in document
               and "screen" not in document["candidates"][0]
               and all("energy_kj" not in partner
                       for partner in document["partners"]),
@@ -4537,6 +4575,7 @@ BLACK_BOX_TESTS = [
     'test_propose_product_bounds_its_search',
     'test_show_resolves_a_renamed_runs_job_file',
     'test_propose_resolve_refuses_to_overwrite_the_partner_set',
+    'test_propose_resolve_writes_no_set_file_inside_a_step',
     'test_propose_resolve_refuses_an_ec_that_holds_the_product',
 ]
 
@@ -4639,6 +4678,7 @@ TESTS = [
     "test_propose_product_bounds_its_search",
     "test_show_resolves_a_renamed_runs_job_file",
     "test_propose_resolve_refuses_to_overwrite_the_partner_set",
+    "test_propose_resolve_writes_no_set_file_inside_a_step",
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
     "test_propose_out_records_partner_jobs_relative_to_document_folder",
 ]

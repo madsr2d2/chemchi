@@ -37,13 +37,15 @@ def _write(path, text):
     path.write_text(text)
 
 
-def _prune_step(root):
+def _prune_step(root, unverified_low=False):
     """A finished synthetic step of four grids: p1-0-5 ends in a saddle 40
     kJ/mol up after a failed first attempt, p1-1-6 in a flagged saddle 20
     kJ/mol up, p1-2-7's pass merged into p1-0-5, and p1-3-8 found no peak.
-    Every grid holds its scan files, and the step its starts and timings."""
+    With `unverified_low`, a fifth grid p1-4-9 ends in an unverified saddle
+    10 kJ/mol up, lower than every ranked one. Every grid holds its scan
+    files, and the step its starts and timings."""
     folder, _document = _route_table_folder(root)
-    plan = _route_plan(scans=4)
+    plan = _route_plan(scans=5 if unverified_low else 4)
     write_plan_doc(folder, plan)
     react, product = bench_pair_atoms(2.10), bench_pair_atoms(1.40)
     for grid in plan["grids"]:
@@ -59,6 +61,9 @@ def _prune_step(root):
     _route_saddle(folder, "p1-0-5", react, product, energy=-75.0, height=40.0)
     _route_saddle(folder, "p1-1-6", react, product, energy=-75.01, height=20.0)
     _write(folder / "grids" / "p1-1-6" / "irc" / "job.out", _SHORT_IRC)
+    if unverified_low:
+        _route_saddle(folder, "p1-4-9", react, product, energy=-75.02,
+                      height=10.0, verified=False)
     _write(folder / "grids" / "p1-1-6" / "irc-short" / "job.out", _DONE)
     _write(folder / "grids" / "p1-0-5" / "attempt-1" / "full" / "job.out",
            "ORCA finished by error termination\n")
@@ -158,6 +163,48 @@ def test_a_finished_step_prunes_to_its_numbered_saddles():
         check("a pruned step says it is final",
               any(line.startswith("pruned: ") for line in after.splitlines()),
               after)
+
+
+def test_status_numbers_every_saddle_as_the_prune_names_its_folders():
+    print("\npot prune: pot status gives every saddle the prune keeps its "
+          "provisional ts-NN in one height order, an unranked one too, and "
+          "the prune's folders are those numbers")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _prune_step(root, unverified_low=True)
+        code, before, err = _step_status(root, folder)
+        shown = dict(re.findall(r"^(ts-\d\d)  (\S+)", before, re.M))
+        check("status numbers the unverified saddle below the ranked ones, "
+              "its reason beside its number",
+              code == 0 and shown == {"ts-00": "p1-4-9", "ts-01": "p1-1-6",
+                                      "ts-02": "p1-0-5"}
+              and any(line.startswith("ts-00  p1-4-9  unverified  height "
+                                      "+10.00")
+                      for line in before.splitlines()),
+              f"{code} {shown}\n{before}\n{err[-300:]}")
+        code, doc, err = run_json(["--root", str(root), "pot", "status",
+                                   str(folder)])
+        unverified = ((doc or {}).get("unranked") or {}).get("unverified") or []
+        check("the JSON gives the unranked saddle its provisional number",
+              code == 0 and [(row.get("scan"), row.get("ts"))
+                             for row in unverified] == [("p1-4-9", 0)],
+              f"{code} {unverified} {err[-300:]}")
+        code, out, err = run_chemchi(["--root", str(root), "pot", "prune",
+                                      str(folder)])
+        check("pot prune runs", code == 0, f"{code} {out[-600:]} {err[-600:]}")
+        moved = {item["ts"]: item["grid"]
+                 for item in (step_doc(folder).get("pruned") or {}).get(
+                     "saddles") or []}
+        check("the prune's ts-NN folders are the numbers status showed",
+              moved == shown
+              and sorted(path.name for path in folder.glob("ts-*"))
+              == sorted(shown)
+              and (folder / "ts-00" / "full" / "job.out").is_file(),
+              f"{moved} {shown}")
 
 
 def _paths_under(folder):
@@ -280,6 +327,7 @@ SLOW_TESTS = []
 # and bond helpers, so every test here is internal.
 TESTS = [
     "test_a_finished_step_prunes_to_its_numbered_saddles",
+    "test_status_numbers_every_saddle_as_the_prune_names_its_folders",
     "test_a_pruned_step_is_final_and_still_read",
     "test_a_path_named_before_the_prune_resolves_through_the_rename_map",
     "test_prune_refuses_a_running_route_and_an_unfinished_search",

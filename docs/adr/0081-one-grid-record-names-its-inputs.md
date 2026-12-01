@@ -44,10 +44,10 @@ guess. The step's other folders were named for how each pool came about
   `pools/consent.json`, the Aligned ECs `starts/`, and the grids `grids/`. A
   folder holding `scans/`, `pool/`, `crest/`, `conf/` or `aligned/`, or a grid
   record of another schema, is refused with `rerun in a fresh folder`.
-- **The status names the saddles by height.** `pot status` numbers the
-  ranked first steps from 0 as provisional `ts-NN` numbers, in height order,
-  with their quality flags, and each saddle's intrinsic barrier beside its
-  height (`STATUS_SCHEMA` 11).
+- **The status names the saddles by height.** `pot status` numbers every
+  saddle from 0 as provisional `ts-NN` numbers, in one height order, with
+  their quality flags, and each saddle's intrinsic barrier beside its
+  height (`STATUS_SCHEMA` 10).
 
 ## Consequences
 

@@ -1,6 +1,6 @@
 """A Reaction folder read once: its plan, reference, answers, saddles and
 passes, and the projections a tier or a reader takes from them -- the status
-`pot status` prints, and the species summary `pot species` and a campaign
+`pot status` prints, and the species summary `pot species` and the pot
 read, which a tier writes as `species.json` when it ends.
 
 Before a tier runs, `check_ready` refuses a folder it cannot read, as one
@@ -32,8 +32,8 @@ def check_ready(folder: Path | str, tier: str) -> None:
         raise PotStepError(f"pot {tier}: {problem}: {exrecords.FRESH_FOLDER}")
 
 
-# Why an unranked saddle takes no `ts` number, as a step's status prints it,
-# by the `unranked` array it is in.
+# Why an unranked saddle takes no rank, as a step's status prints it beside
+# its provisional number, by the `unranked` array it is in.
 UNRANKED_WORDS = {"later_step": "Later step", "not_connected": "Not connected",
                   "unverified": "unverified", "h_atom_lost": "H atom lost",
                   "no_change": "no change of bonds", "no_height": "no height"}
@@ -79,10 +79,9 @@ class StatusReport:
                 for name, record in (self.counts.get("crest") or {}).items()]
 
     def saddle_lines(self) -> list[str]:
-        """One line per ranked saddle, its provisional `ts-NN` number in
-        height order with any quality flag beside it, then one per
-        unranked saddle, flagged with why it takes no number, each followed
-        by the passes merged into it. A Later step and a Not connected saddle
+        """One line per saddle in its provisional `ts-NN` number order, an
+        unranked one with why it has no rank beside its number, then any
+        quality flag, each followed by the passes merged into it. A Later step and a Not connected saddle
         print no height: their start is not the partners, so their IRC
         barrier is their only barrier."""
         saddles = {saddle.get("scan"): saddle
@@ -101,13 +100,16 @@ class StatusReport:
                 lines.append(f"  {item['job']} merged into {row['job']} "
                              f"\u00b7 imaginary {modes or 'none'} cm-1")
 
-        for row in self.counts.get("ranked") or []:
+        rows = [(row, None) for row in self.counts.get("ranked") or []]
+        rows += [(row, name) for name, items
+                 in (self.counts.get("unranked") or {}).items()
+                 for row in items]
+        rows.sort(key=lambda pair: pair[0]["ts"])
+        for row, name in rows:
+            why = "" if name is None else f"  {UNRANKED_WORDS[name]}"
             flags = "".join(f"  ! {flag}" for flag in row.get("flags") or ())
-            add(f"{ts_name(row['ts'])}  {row['scan']}{flags}", row, True)
-        for name, rows in (self.counts.get("unranked") or {}).items():
-            for row in rows:
-                add(f"{row['scan']}: {UNRANKED_WORDS[name]}", row,
-                    name not in ("later_step", "not_connected"))
+            add(f"{ts_name(row['ts'])}  {row['scan']}{why}{flags}", row,
+                name not in ("later_step", "not_connected"))
         return lines
 
 
@@ -143,7 +145,7 @@ class ReactionFolder:
         counts = exstatus.read_status(self.tree, self.document,
                                       strict=self.strict, records=self.records)
         with exrecords.reading(self.records):
-            counts["prune"] = exprune.offer(self.tree, counts, self.records)
+            counts["prune"] = exprune.offer(self.tree, counts)
         return StatusReport(counts=counts)
 
     def species(self) -> dict:

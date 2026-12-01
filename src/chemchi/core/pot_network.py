@@ -7,7 +7,7 @@ Hill formula, fragment breakdown, and RDKit metadata (canonical SMILES,
 fixed-H InChIKey, CIP stereocentres) when bond-order perception succeeds.
 
 Serves both the outer-loop human/agent workflow (`chemchi pot species
-FOLDER`) and cross-folder campaign composition without re-reading `grids/`.
+FOLDER`) and the pot's composition across steps without re-reading `grids/`.
 """
 from __future__ import annotations
 
@@ -674,6 +674,8 @@ def _summary_is_fresh(tree: Path, path: Path) -> bool:
         return False
     sources = [tree / STEP_FILE]
     sources.extend((tree / "grids").glob("*/grid.json"))
+    # A pool's frames measure the reference the heights are read from.
+    sources.extend((tree / "pools").glob("*/*conformers.xyz"))
     for src in sources:
         try:
             if src.stat().st_mtime_ns > summary_mtime:

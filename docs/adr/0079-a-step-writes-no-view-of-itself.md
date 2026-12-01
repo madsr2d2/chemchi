@@ -23,10 +23,11 @@ same ranked projection from the records, never from the view.
   rewrites `species.json`, which is a cache `pot species` and the pot-level
   queries read, not a view.
 - **`pot status` is the only reader.** A step's `pot status` prints every
-  ranked saddle, `ts N` by height, with its height, IRC-local barrier,
-  Candidate, TS job with every imaginary mode, and IRC ends; then every
-  unranked saddle flagged with why (Later step, Not connected, unverified,
-  H atom lost, no change of bonds, no height); and under each saddle the
+  saddle by its provisional `ts-NN`, in one order by height, with its
+  height, IRC-local barrier, Candidate, TS job with every imaginary mode, and
+  IRC ends, an unranked one with why beside its number (Later step, Not
+  connected, unverified, H atom lost, no change of bonds, no height); and
+  under each saddle the
   passes the merge folded into it, with their modes. Its `--json` carries the
   same as `ranked`, `unranked` and `merged` (status schema 10).
 - **The projection is unchanged.** Classes, the rank order and the named

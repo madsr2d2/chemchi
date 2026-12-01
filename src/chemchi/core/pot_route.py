@@ -51,12 +51,12 @@ def _resolve_target_ref(graph: PotGraph, root: Path | str,
                                           node.charge, node.mult,
                                           node.energy_eh), key
         raise PotError(
-            f"{stripped}: species id not found in any explore layer of this campaign")
+            f"{stripped}: species id not found in any step layer of this pot")
     norm_to = pmanifest.relative_ref(graph.pot_dir, to_ref, base=root)
     tgt_info, tgt_layer = graph.resolve_endpoint(norm_to)
     if tgt_layer is None or not tgt_info.species_id:
         raise PotError(
-            f"{to_ref}: target does not match any explore layer in this campaign")
+            f"{to_ref}: target does not match any step layer in this pot")
     return norm_to, tgt_info, tgt_layer
 
 
@@ -386,7 +386,7 @@ def _explicit_start(graph: PotGraph, root: Path | str,
     src_info, src_layer = graph.resolve_endpoint(norm_from)
     if src_layer is None or not src_info.species_id:
         raise PotError(
-            f"{from_ref}: start does not match any explore layer in this campaign")
+            f"{from_ref}: start does not match any step layer in this pot")
     src_e = (src_info.energy_eh if src_info.energy_eh is not None
              else graph.layers[src_layer].start_energy_eh)
     summary = {**_endpoint_summary(src_info, src_layer), "ref": norm_from,
@@ -415,7 +415,7 @@ def find_pot_routes(graph: PotGraph, root: Path | str, to_ref: str,
     strictly read-only."""
     graph.require_one_level_per_composition()
     if not graph.layers:
-        raise PotError("campaign holds no explore folders to route over")
+        raise PotError("the pot holds no step to route over")
     norm_to, tgt_info, tgt_layer = _resolve_target_ref(graph, root, to_ref)
     assert tgt_info.species_id is not None
     if from_ref is not None:

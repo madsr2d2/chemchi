@@ -2917,7 +2917,7 @@ def test_the_json_contract_states_both_schemas():
     check("the manual gives the step document's schema, 3, and its sections",
           f"`step.json`, schema {STEP_SCHEMA}, with the sections `schema`, "
           "`partners`, `candidates`, `consent`, `pools`, `plan`, `reference`, "
-          "`parent` and `pruned`" in flat and STEP_SCHEMA == 3,
+          "`parent` and `pruned`" in flat and STEP_SCHEMA == 1,
           "the step document's schema or sections are missing or stale")
 
 

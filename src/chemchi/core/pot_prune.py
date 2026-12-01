@@ -2,8 +2,8 @@
 partners, the pools and every saddle the gate passed, and deletes the rest.
 
 Each kept saddle's `full/` and `irc/` move to `ts-NN/`, numbered as `pot
-status` numbers the ranked first steps (the rest of the kept saddles after
-them, by energy); one folder holds a saddle however many grids reached it.
+status` numbers every saddle, in one order by height above the step's
+reference; one folder holds a saddle however many grids reached it.
 Every grid's record goes into the step document's `pruned` section with what
 its deleted files said, so `pot status`, `pot species` and the pot-level
 queries read the step as before. The section's rename map takes each old
@@ -78,18 +78,17 @@ def unfinished(tree: Path | str, counts: dict, route: bool = True) -> str | None
     return None
 
 
-def layout(tree: Path | str, counts: dict,
-           records: exrecords.FolderRecords) -> Layout:
-    """The kept saddles' numbers and the rename map: the ranked first steps
-    in their `pot status` order, then every other saddle by energy, each
-    with its `full/` and `irc/`; a pass the merge folded into a kept saddle
-    maps its `full/` to that saddle's."""
-    order = [row["scan"] for row in counts.get("ranked") or []]
-    order += [record.scan for record in records.saddles
-              if record.scan not in order]
+def layout(tree: Path | str, counts: dict) -> Layout:
+    """The kept saddles' numbers and the rename map: every saddle at the
+    provisional `ts-NN` number `pot status` shows it with, each with its
+    `full/` and `irc/`; a pass the merge folded into a kept saddle maps its
+    `full/` to that saddle's."""
+    rows = [*(counts.get("ranked") or []),
+            *(row for rows in (counts.get("unranked") or {}).values()
+              for row in rows)]
     saddles, renames = [], {}
-    for number, scan in enumerate(order):
-        name = ts_name(number)
+    for row in sorted(rows, key=lambda row: row["ts"]):
+        name, scan = ts_name(row["ts"]), row["scan"]
         saddles.append((name, scan))
         for part in KEPT_PARTS:
             if (exrecords.grid_folder(tree, scan) / part).is_dir():
@@ -129,8 +128,7 @@ def frees_bytes(tree: Path | str, plan: Layout) -> int:
     return deleted - kept
 
 
-def offer(tree: Path | str, counts: dict,
-          records: exrecords.FolderRecords) -> dict | None:
+def offer(tree: Path | str, counts: dict) -> dict | None:
     """The prune `pot status` shows: `pruned` for a pruned step, `ready` with
     the saddles it keeps and the bytes it frees for a finished one, None
     while the search has work left."""
@@ -138,7 +136,7 @@ def offer(tree: Path | str, counts: dict,
         return {"state": "pruned"}
     if unfinished(tree, counts) is not None:
         return None
-    plan = layout(tree, counts, records)
+    plan = layout(tree, counts)
     return {"state": "ready", "saddles": len(plan.saddles),
             "frees_bytes": frees_bytes(tree, plan)}
 
@@ -198,7 +196,7 @@ def prune(tree: Path | str, document: Candidates) -> dict:
         why = unfinished(tree, counts, route=False)
         if why is not None:
             raise PotStepError(f"pot prune: {tree} is not finished: {why}")
-        plan = layout(tree, counts, records)
+        plan = layout(tree, counts)
         _check_targets(tree, plan)
         with exrecords.reading(records):
             grids = {name: _folded(tree, name, record, plan)

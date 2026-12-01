@@ -64,7 +64,7 @@ def status_lines(doc: dict) -> list[str]:
         mult = "?" if layer["mult"] is None else str(layer["mult"])
         solvent = layer["solvent"] or "gas"
         detail = (f"{member['species_count']} species, {member['edge_count']} edges"
-                  if member["kind"] == "explore"
+                  if member["kind"] == "step"
                   else f"{member['species_count']} frames")
         lines.append(
             f"  {member['kind']:<11s}  {member['path']}  "
@@ -241,5 +241,5 @@ def target_lines(doc: dict) -> list[str]:
     m_plural = "" if members == 1 else "s"
     lines.append(
         f"searched {doc['searched']} species ({doc['not_searched']} not searched) "
-        f"across {members} explore member{m_plural}")
+        f"across {members} step{m_plural}")
     return lines

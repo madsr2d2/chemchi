@@ -649,13 +649,17 @@ network does not link, so its route is not one the partners can take:
 _Avoid_: unrelated reaction, side reaction
 
 **Ranked saddle**:
-A verified First step with a finite height above the step's reference,
-numbered from 0 by that height (ties by its IRC-local barrier, then the TS
-energy, then the grid name). The number is its `ts`: `ts-00` is the lowest,
-in the `ranked` list of a step's `pot status`, with any quality flag beside
-it; the number is provisional until the step is pruned, when it names the
-saddle's `ts-NN/` folder. Later steps, Not connected, unverified, H-atom-lost and
-no-change saddles are listed under `unranked`, by why, but take no number.
+A verified First step with a finite height above the step's reference, in
+the `ranked` list of a step's `pot status`. Every saddle of a step, ranked
+or not, is numbered from 0 in one order by its height above the step's
+reference (ties by its IRC-local barrier, then the TS energy, then the grid
+name); a saddle with no such height -- a Later step, a Not connected saddle,
+a null height -- comes after every one with a height, in the same tie order.
+The number is its `ts`: `ts-00` is the lowest, with any quality flag beside
+it, and for a Later step, Not connected, unverified, H-atom-lost or
+no-change saddle, listed under `unranked`, why it has no rank. The number is
+provisional until the step is pruned, when it names the saddle's `ts-NN/`
+folder.
 _Avoid_: rank (a Candidate's), global saddle order
 
 **Pruned step**:

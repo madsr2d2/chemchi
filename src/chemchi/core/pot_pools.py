@@ -13,14 +13,11 @@ import re
 from pathlib import Path
 
 from . import pool
-from .geometry import read_xyz, read_xyz_frames
-from .pot_records import (PoolRecord, pool_identity, pool_origin, read_pool_record,
+from .geometry import read_xyz
+from .pot_records import (PoolRecord, frames_digest, frames_file, pool_frames,
+                          pool_identity, pool_origin, read_pool_record,
                           write_pool_record)
 from .pot_shared import pool_job
-
-# The file a supplied or ETKDG pool holds its frames in.
-CONFORMERS = "conformers.xyz"
-
 
 def text_energy(text: str) -> float | None:
     """The last `TOTAL ENERGY ... Eh` line's Hartree value, or None."""
@@ -38,15 +35,6 @@ def text_energy(text: str) -> float | None:
 def text_identity(text: str) -> str:
     """A text's identity: its SHA-256 digest."""
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def file_identity(path: Path) -> str | None:
-    """A file's identity: the SHA-256 digest of its bytes, or None when it
-    cannot be read."""
-    try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    except OSError:
-        return None
 
 
 def etkdg_members(directory: Path) -> list:
@@ -89,27 +77,6 @@ def etkdg_members(directory: Path) -> list:
     return found
 
 
-def frames_file(directory: Path | str, source: str) -> Path:
-    """The file a pool of `source` holds its frames in: a CREST search's own
-    ensemble, and `conformers.xyz` for the others."""
-    name = "crest_conformers.xyz" if source == "crest" else CONFORMERS
-    return Path(directory) / name
-
-
-def _frames(path: Path) -> list:
-    """Each frame of a pool's file that states an energy first in its
-    comment: its number, from 1 in the file's order, its atoms and that
-    energy."""
-    found = []
-    for number, (comment, atoms) in enumerate(read_xyz_frames(path), 1):
-        try:
-            energy = float(str(comment).split()[0])
-        except (ValueError, IndexError):
-            continue
-        found.append((number, tuple(atoms), energy))
-    return found
-
-
 def settle_pool(tree: Path | str, label: str, source: str, inputs: dict,  # noqa: PLR0913
                 charge: int | None = None, mult: int | None = None) -> PoolRecord:
     """Record partner `label`'s pool as its folder holds it now: the source,
@@ -118,10 +85,10 @@ def settle_pool(tree: Path | str, label: str, source: str, inputs: dict,  # noqa
     identity, so a pool whose source, inputs or conformers changed is
     measured again."""
     path = frames_file(Path(tree) / pool_job(label), source)
-    frames = _frames(path)
+    frames = pool_frames(path)
     record = PoolRecord(
         source=source, inputs=inputs,
-        identity=pool_identity(source, inputs, file_identity(path)),
+        identity=pool_identity(source, inputs, frames_digest(path)),
         frames=[{"frame": number, "energy_eh": energy}
                 for number, _atoms, energy in frames],
         lowest_eh=min((energy for _n, _a, energy in frames), default=None),
@@ -140,7 +107,7 @@ def pool_poses(tree: Path | str, label: str) -> list:
     path = frames_file(Path(tree) / pool_job(label), record.source)
     return [pool.Pose(number, atoms, energy, structure=number,
                       side=record.source)
-            for number, atoms, energy in _frames(path)]
+            for number, atoms, energy in pool_frames(path)]
 
 
 def pool_summary(tree: Path | str, label: str, source: str) -> dict:

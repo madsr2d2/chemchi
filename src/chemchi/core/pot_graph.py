@@ -142,7 +142,7 @@ def geometry_summary(atoms: list, charge: int | None,
 
 
 def classify_member(member_dir: Path | str) -> str:
-    """Classify an existing member directory as `explore`, a CREST state job
+    """Classify an existing member directory as a `step`, a CREST state job
     (`protonate`, `deprotonate`, `tautomerize`), or `supplied`."""
     path = Path(member_dir)
     if not path.exists():
@@ -150,7 +150,7 @@ def classify_member(member_dir: Path | str) -> str:
     if not path.is_dir():
         raise PotError(f"{member_dir}: member must be a directory")
     if (path / STEP_FILE).is_file():
-        return "explore"
+        return "step"
     toml_path = path / "job.toml"
     if toml_path.is_file():
         doc = cresttoml.read(toml_path)
@@ -162,7 +162,7 @@ def classify_member(member_dir: Path | str) -> str:
     if any(path.glob("*.inp")) or any(path.glob("*.xyz")):
         return "supplied"
     raise PotError(
-        f"{member_dir}: not a recognized explore folder or job directory")
+        f"{member_dir}: not a recognized step or job directory")
 
 
 def read_species_summary(folder: Path, label: str) -> dict:
@@ -200,7 +200,7 @@ def _lowest_frame(frames: list[tuple[list, float | None]]) -> tuple[list | None,
     return frames[0]
 
 
-def _explore_member_row(member: Member, summary: dict) -> dict:
+def _step_member_row(member: Member, summary: dict) -> dict:
     species_rows = summary["species"]
     return {
         "path": member.path,
@@ -268,9 +268,9 @@ def _member_folder(pot_dir: Path, member: Member) -> Path:
 
 def _checked_kind(member: Member, resolved: Path) -> str:
     detected = classify_member(resolved)
-    if member.kind == "explore" and detected != "explore":
+    if member.kind == "step" and detected != "step":
         raise PotError(
-            f"{member.path}: declared as explore, but folder is {detected}")
+            f"{member.path}: declared as a step, but folder is {detected}")
     return detected
 
 
@@ -339,9 +339,9 @@ def inspect_member(pot_dir: Path | str, member: Member) -> dict:
     missing, moved, or unreadable."""
     resolved = _member_folder(Path(pot_dir), member)
     _checked_kind(member, resolved)
-    if member.kind == "explore":
+    if member.kind == "step":
         _checked_step(member, resolved)
-        return _explore_member_row(member, read_species_summary(resolved, member.path))
+        return _step_member_row(member, read_species_summary(resolved, member.path))
     return _job_member_row(member, resolved)
 
 
@@ -353,7 +353,7 @@ def _known_summary(folder: Path, summaries: Summaries | None) -> dict | None:
 
 def _enclosing_context(target: Path,
                        summaries: Summaries | None) -> tuple[int | None, int | None]:
-    """`(charge, mult)` from the enclosing explore folder or job folder of a
+    """`(charge, mult)` from the enclosing step or job folder of a
     `.xyz` file."""
     for ancestor in (target.parent, *target.parents):
         if (ancestor / STEP_FILE).is_file():
@@ -382,9 +382,9 @@ def _enclosing_context(target: Path,
     return None, None
 
 
-def _enclosing_explore_energy(target: Path, species_id: str | None,
-                              summaries: Summaries | None) -> float | None:
-    """`species_id`'s lowest known energy in an enclosing explore folder's
+def _enclosing_step_energy(target: Path, species_id: str | None,
+                           summaries: Summaries | None) -> float | None:
+    """`species_id`'s lowest known energy in an enclosing step's
     species summary, for a geometry file whose own comment holds none."""
     if not species_id:
         return None
@@ -444,7 +444,7 @@ def _xyz_endpoint(ref: str, resolved: Path, point: int | None,
     formula_str, sp_id = geometry_summary(atoms, charge, mult)
     energy = comment_energy(comment)
     if energy is None:
-        energy = _enclosing_explore_energy(resolved, sp_id, summaries)
+        energy = _enclosing_step_energy(resolved, sp_id, summaries)
     return Endpoint(ref, sp_id, formula_str, charge, mult, energy)
 
 
@@ -457,9 +457,9 @@ def _summary_endpoint(ref: str, summary: dict) -> Endpoint:
 def _dir_endpoint(ref: str, resolved: Path, point: int | None,
                   summaries: Summaries | None) -> Endpoint:
     kind = classify_member(resolved)
-    if kind == "explore":
+    if kind == "step":
         if point is not None:
-            raise PotError(f"{ref}: an explore folder has no frame :POINT")
+            raise PotError(f"{ref}: a step has no frame :POINT")
         summary = _known_summary(resolved, summaries)
         if summary is None:
             doc = exrecords.read_candidates(resolved)
@@ -642,7 +642,7 @@ class PotLayer:
 @dataclass(frozen=True)
 class PrepTransition:
     """One declared preparation edge with both endpoints read and placed in
-    their layers (None for an endpoint no explore layer holds)."""
+    their layers (None for an endpoint no step layer holds)."""
 
     edge: PrepEdge
     parent: Endpoint
@@ -780,10 +780,10 @@ class PotGraph:
         graph = cls(Path(pot_dir), manifest)
         layer_map = {layer.key: layer for layer in layers}
         graph.__dict__.update(
-            members=[*(Member(path=folder, kind="explore")
+            members=[*(Member(path=folder, kind="step")
                        for layer in layer_map.values() for folder in layer.folders),
                      *manifest.jobs],
-            explore_summaries={}, layers=layer_map,
+            step_summaries={}, layers=layer_map,
             folder_to_layer={folder: layer.key for layer in layer_map.values()
                              for folder in layer.folders},
             transitions=tuple(transitions))
@@ -801,11 +801,11 @@ class PotGraph:
         order."""
         steps = _steps_parents_first(
             self.pot_dir, pmanifest.discover_steps(self.pot_dir))
-        return [*(Member(path=path, kind="explore") for path in steps),
+        return [*(Member(path=path, kind="step") for path in steps),
                 *self.manifest.jobs]
 
     @cached_property
-    def explore_summaries(self) -> dict[str, dict]:
+    def step_summaries(self) -> dict[str, dict]:
         """Each step's species summary by its path, every member folder
         checked present and recognised and every step in this version's
         format."""
@@ -813,7 +813,7 @@ class PotGraph:
         for member in self.members:
             resolved = _member_folder(self.pot_dir, member)
             _checked_kind(member, resolved)
-            if member.kind == "explore":
+            if member.kind == "step":
                 _checked_step(member, resolved)
                 found[member.path] = read_species_summary(resolved, member.path)
         return found
@@ -821,41 +821,41 @@ class PotGraph:
     @cached_property
     def _summaries_by_folder(self) -> dict[Path, dict]:
         return {(self.pot_dir / path).resolve(): summary
-                for path, summary in self.explore_summaries.items()}
+                for path, summary in self.step_summaries.items()}
 
     @cached_property
     def member_rows(self) -> list[dict]:
         """`pot status`'s row for every member, steps first."""
-        summaries = self.explore_summaries
+        summaries = self.step_summaries
         return [
-            _explore_member_row(member, summaries[member.path])
-            if member.kind == "explore"
+            _step_member_row(member, summaries[member.path])
+            if member.kind == "step"
             else _job_member_row(member, self.pot_dir / member.path)
             for member in self.members
         ]
 
     @cached_property
     def layers(self) -> dict[LayerKey, PotLayer]:
-        return build_layers(self.explore_summaries.items())
+        return build_layers(self.step_summaries.items())
 
     @cached_property
     def folder_to_layer(self) -> dict[str, LayerKey]:
         return {path: LayerKey.of(summary["layer"])
-                for path, summary in self.explore_summaries.items()}
+                for path, summary in self.step_summaries.items()}
 
-    def explore_mismatches(self) -> list[LevelMismatch]:
-        """The compositions the explore members read at more than one level."""
+    def step_mismatches(self) -> list[LevelMismatch]:
+        """The compositions the steps read at more than one level."""
         return level_mismatches(self.folder_to_layer.items())
 
     def require_one_level_per_composition(self) -> None:
-        """Refuse a pot whose explore members put one composition at two
+        """Refuse a pot whose steps put one composition at two
         levels: no query mixes energy scales."""
-        mismatches = self.explore_mismatches()
+        mismatches = self.step_mismatches()
         if mismatches:
             raise PotError(mismatches[0].refusal())
 
     def resolve_endpoint(self, ref: str) -> tuple[Endpoint, LayerKey | None]:
-        """Read `ref` and place it in a layer: the layer of the explore member
+        """Read `ref` and place it in a layer: the layer of the step
         it is or lies inside, else the layer holding its species, else one of
         its composition."""
         path_part, point = pmanifest.split_ref(ref)
@@ -864,7 +864,7 @@ class PotGraph:
         for folder, key in self.folder_to_layer.items():
             f_resolved = (self.pot_dir / folder).resolve()
             if point is None and resolved == f_resolved:
-                return _summary_endpoint(ref, self.explore_summaries[folder]), key
+                return _summary_endpoint(ref, self.step_summaries[folder]), key
             if enclosing is None and (resolved == f_resolved
                                       or f_resolved in resolved.parents):
                 enclosing = key
@@ -926,7 +926,7 @@ class PotGraph:
         """The edge from each step's parent to it: from the parent's species
         the `parent` section names, by its id, to the step's start. A parent
         no longer under the pot gives no edge."""
-        summaries = self.explore_summaries
+        summaries = self.step_summaries
         found = []
         for path, summary in summaries.items():
             step = self.pot_dir / path

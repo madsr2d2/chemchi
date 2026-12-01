@@ -231,7 +231,7 @@ def _compiled_target(target: Target) -> dict:
 
 def query_pot_target(graph: PotGraph) -> dict:
     """Evaluate the pot's stored Target across every verified species of its
-    explore members."""
+    steps."""
     target = graph.manifest.target
     if target is None:
         raise PotError(
@@ -248,7 +248,7 @@ def query_pot_target(graph: PotGraph) -> dict:
         "searched": searched,
         "not_searched": len(not_searched),
         "not_searched_species": not_searched,
-        "member_count": sum(1 for m in graph.members if m.kind == "explore"),
+        "member_count": sum(1 for m in graph.members if m.kind == "step"),
     }
 
 

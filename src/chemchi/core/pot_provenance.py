@@ -105,7 +105,7 @@ def _resolve_candidate_path(raw: str, bases: list[Path]) -> Path | None:
 
 def _enclosing_member_dir(path: Path) -> Path | None:
     """Walk upward from `path` (which may be a file inside `grids/.../irc/` or
-    a job folder itself) to find its owning explore folder or job folder."""
+    a job folder itself) to find its owning step or job folder."""
     cur = path.parent if path.is_file() else path
     for ancestor in (cur, *cur.parents):
         if (ancestor / STEP_FILE).is_file():
@@ -224,7 +224,7 @@ def walk_provenance(pot_dir: Path | str, root: Path | str,
             return
         visited.add(real)
         kind = classify_member(real)
-        if kind == "explore":
+        if kind == "step":
             walk.members.append(
                 Member(path=pmanifest.relative_path(pot, real), kind=kind))
             return
@@ -326,13 +326,13 @@ def add_to_pot(pot_dir: Path | str, root: Path | str,
         resolved = pmanifest.resolve_user_path(raw, root_path, pot)
         resolved_args.append(resolved)
         kind = classify_member(resolved)
-        if kind == "explore":
+        if kind == "step":
             raise PotError(
                 f"{raw}: a step is not registered: the pot finds every folder "
                 f"under it holding {STEP_FILE}")
         if walk:
             found = walk_provenance(pot, root_path, resolved)
-            new_members.extend(m for m in found.members if m.kind != "explore")
+            new_members.extend(m for m in found.members if m.kind != "step")
             new_edges.extend(found.edges)
             outside.extend(path for path in found.outside if path not in outside)
         else:

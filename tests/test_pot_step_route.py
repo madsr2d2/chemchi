@@ -4101,9 +4101,9 @@ def test_only_a_first_step_prints_a_partners_height():
               shown("ts-00  p1-0-5  height +40.00 kJ/mol  barrier +30.00 kJ/mol"),
               f"{code} {out[-800:]} {err[-200:]}")
         check("the Later step prints its mark and barrier, no height",
-              shown("p2-0-5: Later step  barrier +30.00 kJ/mol  c1"), out[-800:])
+              shown("ts-02  p2-0-5  Later step  barrier +30.00 kJ/mol  c1"), out[-800:])
         check("the Not connected saddle prints its mark and barrier, no height",
-              shown("p3-0-5: Not connected  barrier +30.00 kJ/mol  c1"),
+              shown("ts-01  p3-0-5  Not connected  barrier +30.00 kJ/mol  c1"),
               out[-800:])
 
 
@@ -4154,7 +4154,7 @@ def test_an_irc_end_far_below_partners_is_not_a_first_step():
               "end's barrier with no height",
               any(line.startswith("ts-00  p1-0-5  height +39.40 kJ/mol")
                   for line in lines)
-              and any(line.startswith("p2-0-5: Not connected  barrier "
+              and any(line.startswith("ts-01  p2-0-5  Not connected  barrier "
                                       "+446.30 kJ/mol") for line in lines),
               f"{code} {out[-800:]} {err[-200:]}")
         index = exstatus.ranked_index(

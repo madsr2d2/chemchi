@@ -18,17 +18,18 @@ header.
 ## Decision
 
 - **`pot prune` is explicit.** `pot status` offers it on a finished step
-  with the bytes it frees (`STATUS_SCHEMA` 13); nothing prunes on its own,
+  with the bytes it frees (`STATUS_SCHEMA` 10); nothing prunes on its own,
   because deleting data is the person's call. It refuses a step whose route
   is running and one whose search has work left, and changes nothing then.
 - **What stays.** `step.json`, `partners/`, `pools/`, and every saddle the
   gate passed, verified or not, flagged or not: its `full/` and `irc/` move
-  to `ts-NN/`. The ranked first steps take the numbers `pot status` showed;
-  the other kept saddles follow by energy. A pass the merge folded into a
+  to `ts-NN/`, the provisional number `pot status` showed beside it: one
+  order by height above the step's reference, ranked or not, with the
+  saddles that have no such height last. A pass the merge folded into a
   saddle has no folder of its own. `grids/`, `starts/`, failed attempts,
   `full-unconverged/`, `irc-short/` and the scratch files go.
 - **The records stay readable.** Every grid's record moves into the step
-  document's `pruned` section (`STEP_SCHEMA` 3), with what its deleted files
+  document's `pruned` section (`STEP_SCHEMA` 1), with what its deleted files
   said folded in: its attempts and each one's end, whether its OptTS started
   and its scan input was written, and a kept saddle's quality flags. Readers
   take these when the step has no `grids/` folder, so `pot status`, `pot

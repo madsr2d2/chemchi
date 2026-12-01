@@ -193,7 +193,7 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
         check("text output shows route height, fragment, 1-based atoms, no connected route, and footer",
               "+90.0 kJ/mol" in txt_m and "no connected route" in txt_m
               and "fragment: NC=O" in txt_m and "searched 5 species (0 not searched)" in txt_m
-              and "1 explore member" in txt_m,
+              and "across 1 step" in txt_m,
               f"{txt_m!r}")
 
         # 3. Stored Target re-queried with no flags returns the exact same result.
@@ -232,7 +232,7 @@ def test_campaign_target_motif_smiles_stored_nomatch_and_errors():
               and doc_nm["searched"] == 5 and doc_nm["not_searched"] == 0
               and doc_nm["member_count"] == 1
               and "no verified species matches" in txt_nm
-              and "searched 5 species (0 not searched) across 1 explore member" in txt_nm,
+              and "searched 5 species (0 not searched) across 1 step" in txt_nm,
               f"{code_nm} {doc_nm} {txt_nm!r} {err_nm!r}")
 
         # 6. Invalid motif and invalid SMILES exit 2 without overwriting stored Target.

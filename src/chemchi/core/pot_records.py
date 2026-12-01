@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import overload
 from pathlib import Path
 
+from .geometry import read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates, consent
@@ -555,9 +556,10 @@ class Reference(Document):
     energy_eh: float | None
 
 
-def read_reference(tree: Path | str, *, strict: bool = False) -> Reference | None:
-    """The step's reference, or None when it holds none. `pot status` reads
-    it strictly."""
+def stored_reference(tree: Path | str, *,
+                     strict: bool = False) -> Reference | None:
+    """The reference section as the step document holds it, or None when it
+    holds none, whatever the pools now hold."""
     data = _section(tree, "reference", strict)
     if not isinstance(data, dict) \
             or not isinstance(data.get("energy_eh"), (int, float)) \
@@ -565,6 +567,55 @@ def read_reference(tree: Path | str, *, strict: bool = False) -> Reference | Non
         return None
     return Reference(level=data.get("level"), solvent=data.get("solvent"),
                      partners=data["partners"], energy_eh=data["energy_eh"])
+
+
+def read_reference(tree: Path | str, *, strict: bool = False) -> Reference | None:
+    """The step's reference as its pools stand now, or None when it holds
+    none. A pool whose identity is no longer the one the stored reference
+    names is not that reference's pool, so its partner is measured again in
+    memory from the pool's lowest frame, and the step is not written: the
+    next plan writes the reference again. `pot status` reads it strictly."""
+    reference = stored_reference(tree, strict=strict)
+    if reference is None:
+        return None
+    partners: list = []
+    for entry in reference.partners:
+        current = (_current_partner(tree, entry) if isinstance(entry, dict)
+                   else entry)
+        if current is None:
+            return None
+        partners.append(current)
+    if all(new is old for new, old in zip(partners, reference.partners)):
+        return reference
+    return Reference(level=reference.level, solvent=reference.solvent,
+                     partners=partners,
+                     energy_eh=sum(float(entry["energy_eh"])
+                                   for entry in partners))
+
+
+def _current_partner(tree: Path | str, entry: dict) -> dict | None:
+    """A reference partner as its pool stands now: the entry itself while its
+    pool's identity is the one it names, or while the step records no pool
+    for it to compare; else the pool's lowest
+    frame under its current identity, or None when the pool states no
+    energy."""
+    job = entry.get("job")
+    if entry.get("source") not in POOL_SOURCES or not isinstance(job, str) \
+            or not job.startswith(f"{POOLS}/"):
+        return entry
+    record = read_pool_record(tree, job.split("/", 1)[1])
+    if record is None:
+        return entry
+    path = frames_file(Path(tree) / job, record.source)
+    identity = pool_identity(record.source, record.inputs, frames_digest(path))
+    if identity == entry.get("identity"):
+        return entry
+    lowest = min((energy for _n, _a, energy in pool_frames(path)),
+                 default=None)
+    if lowest is None:
+        return None
+    return {**entry, "source": record.source, "identity": identity,
+            "energy_eh": lowest}
 
 
 def reference_record(document: candidates.Candidates | dict,
@@ -619,6 +670,42 @@ class PoolRecord(Document):
     lowest_eh: float | None
     charge: int | None = None
     mult: int | None = None
+
+
+# The file a supplied or ETKDG pool holds its frames in.
+CONFORMERS = "conformers.xyz"
+
+
+def frames_file(directory: Path | str, source: str) -> Path:
+    """The file a pool of `source` holds its frames in: a CREST search's own
+    ensemble, and `conformers.xyz` for the others."""
+    name = "crest_conformers.xyz" if source == "crest" else CONFORMERS
+    return Path(directory) / name
+
+
+def pool_frames(path: Path) -> list:
+    """Each frame of a pool's file that states an energy first in its
+    comment: its number, from 1 in the file's order, its atoms and that
+    energy."""
+    found = []
+    for number, (comment, atoms) in enumerate(read_xyz_frames(path), 1):
+        try:
+            energy = float(str(comment).split()[0])
+        except (ValueError, IndexError):
+            continue
+        found.append((number, tuple(atoms), energy))
+    return found
+
+
+def frames_digest(path: Path) -> str | None:
+    """A frames file's digest: the SHA-256 of its bytes, or None when it
+    cannot be read."""
+    import hashlib
+
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def pool_identity(source: str, inputs: dict, conformers: str | None) -> str:

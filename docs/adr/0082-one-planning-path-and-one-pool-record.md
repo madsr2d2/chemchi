@@ -50,8 +50,8 @@ ETKDG members in one `pools/<label>/`.
 
 ## Consequences
 
-`step.json` is schema 2 and `pot status`'s `pool` is named by partner for one
-molecule as for two (`STATUS_SCHEMA` 12); a folder of schema 1 is refused with
+`pot status`'s `pool` is named by partner for one molecule as for two
+(`STATUS_SCHEMA` 10); a folder holding an older pool record is refused with
 `rerun in a fresh folder`. A pair's CREST pool now feeds the reference from its
 ensemble's lowest frame rather than the log's `E lowest`; the two are the same
 energy for a finished search. A refreshed search with the same inputs is

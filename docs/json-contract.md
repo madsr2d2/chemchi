@@ -56,7 +56,7 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except a step's `pot status`: its document carries its own `schema`,
-currently 13. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 10. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy a step reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
@@ -64,33 +64,35 @@ and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
 held frame was no longer the pose's species and started from the pose; schema 6
 adds `ranked`, the First-step saddles numbered `ts` from 1 by their stored
 height (`scan`, `height_kj`, `barrier_kj`, `candidate`, `verified`, `job`, `ts`),
-`[]` for a folder with no ranked saddle (schema 11 numbers them from 0). Schema 7 dropped the screen's counts
+`[]` for a folder with no ranked saddle. Schema 7 dropped the screen's counts
 and the top-level `stable`, `unstable`, `open_shell` and `screened`. Schema 8
 reports the route as `Candidates → coordinates → grids → guesses under the
 ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `computed`,
-`not_computed`, `guess`, `above_ceiling` and `attempts` under `grids`; the
-`scans` row key still names the grid folders. Schema 9 renames the plan's and the funnel's `poses` to `aligned`, the number of
+`not_computed`, `guess`, `above_ceiling` and `attempts` under `grids`.
+Schema 9 renames the plan's and the funnel's `poses` to `aligned`, the number of
 Aligned ECs the plan holds (0 for one molecule, whose starts are its
 conformers), and adds the plan's `strained`. A Candidate row's `stage` reads
 `same Drivers as c<N>` when the plan gridded c<N> for its Driver set instead of it
-(ADR 0071). Schema 10 adds `unranked`, every saddle that takes no `ts`
-number, in the array that names why: `later_step`, `not_connected`,
-`unverified`, `h_atom_lost`, `no_change` and `no_height`, always present, each
-row keyed as a `ranked` row without `ts`; and `merged`, each pass the merge
-folded into a kept saddle (`scan`, `into`, `job`, `imaginary_modes`), so a
-merge hides no TS job and no mode. Schema 11 renames a Candidate row's
-`scans` to `grids` (the grids that answer to it), drops the top-level and the
-funnel's `scans` (the plan's and the funnel's `grids` count the same grids),
-numbers `ranked` from 0 in height order -- `ts` 0 is the provisional
-`ts-00`, the lowest height above the step's reference -- and gives each
-ranked row `flags`, the quality codes of its saddle (`irc_not_converged`,
-`irc_short`, `ts_relaxed`; `[]` for none). Every saddle row carries
-`height_kj`, its TS energy above the step's reference, and `barrier_kj`, its
-intrinsic barrier: the TS energy above the IRC end the partners are at.
-Schema 12 names `pool` by partner label for one molecule as for two, each
-its `source` and, for an `etkdg` or `supplied` pool, `members` and
-`lowest_eh` (a supplied pool also `from`, `runtype` and `verified`).
-Schema 13 adds `prune`: `{"state": "ready", "saddles", "frees_bytes"}` on a
+(ADR 0071). Schema 10 renames a Candidate row's `scans` to `grids` (the
+grids that answer to it) and drops the top-level and the funnel's `scans`
+(the plan's and the funnel's `grids` count the same grids). It adds
+`unranked`, every saddle that takes no rank, in the array that names why:
+`later_step`, `not_connected`, `unverified`, `h_atom_lost`, `no_change` and
+`no_height`, always present, each row keyed as a `ranked` row; and `merged`,
+each pass the merge folded into a kept saddle (`scan`, `into`, `job`,
+`imaginary_modes`), so a merge hides no TS job and no mode. Every saddle,
+ranked or not, carries `ts`, its provisional number from 0 in one order by
+height above the step's reference (`ts` 0 is `ts-00`, the folder a `pot
+prune` moves it to); a saddle with no such height (a Later step, a Not
+connected saddle, a null height) comes after every one with a height, by its
+IRC barrier, then its TS energy, then its grid name. Each row carries
+`flags`, the quality codes of its saddle (`irc_not_converged`, `irc_short`,
+`ts_relaxed`; `[]` for none), `height_kj`, its TS energy above the step's
+reference, and `barrier_kj`, its intrinsic barrier: the TS energy above the
+IRC end the partners are at. `pool` is named by partner label for one
+molecule as for two, each its `source` and, for an `etkdg` or `supplied`
+pool, `members` and `lowest_eh` (a supplied pool also `from`, `runtype` and
+`verified`). `prune` is `{"state": "ready", "saddles", "frees_bytes"}` on a
 finished step (the saddles a `pot prune` keeps as `ts-NN/` and the bytes it
 deletes), `{"state": "pruned"}` on a pruned step, and null while the search
 has work left. `pot prune --json` prints `tier` `prune`, `saddles` (each
@@ -112,14 +114,16 @@ and `note`), in that order. It lists no step: a step is any folder under the
 pot, not inside another step or a hidden folder, that holds a `step.json`.
 `pot init`, `pot conditions`, `pot add`, `pot status POT`, `pot route`, `pot
 frontier`, `pot target` and `pot check-prep` carry that schema, 2, where
-schema 1 was the `pot.toml` manifest that listed its steps. A step's `parent`
+schema 1 was the `pot.toml` manifest that listed its steps. `pot status
+POT`'s `members` row `kind` is `step` for a step found under the pot, where
+schema 1 said `explore`, or the registered job's kind. A step's `parent`
 derives an `add_partner` or `drop_fragment` edge in `pot status`'s
 `prep_edges` from the parent's species to the step's start; a state job named
 as an edge's child without a point stands for each of its frames a step
 starts from (`JOB:POINT`). 
-A step holds one document, `step.json`, schema 3, with the sections
+A step holds one document, `step.json`, schema 1, with the sections
 `schema`, `partners`, `candidates`, `consent`, `pools`, `plan`, `reference`,
-`parent` and `pruned`, in that order; schema 3 added `pruned`. `pruned` is
+`parent` and `pruned`, in that order. `pruned` is
 null until `pot prune` finishes the step, then `renames` (each old
 `grids/<name>/full` or `irc` to its `ts-NN/full` or `irc`; a pass the merge
 folded into a kept saddle maps its `full` to that saddle's), `saddles` (each
@@ -146,16 +150,18 @@ folder), `renumbered`, `identity` (`read` or `unreadable`),
 `crest_version`; a CREST pool's are `search`, the digest of the identity the
 search was derived for; an ETKDG pool's are `atoms`, `elements`, `bonds`,
 `charge`, `mult`, `solvent` and `count`. The record's `identity` is the
-SHA-256 of its source, its inputs and its frames file. Schema 2 replaced
-schema 1's supplied-only record keyed by folder. `parent` is null, or the step this one starts from
+SHA-256 of its source, its inputs and its frames file. `parent` is null, or the step this one starts from
 (`step`, relative to this step) and the species id of the geometry in it a
 partner was taken from (`species`, in that step's charge and multiplicity). A derived section names the inputs it was built from: the
 plan's `candidates` lists the set signature of every Candidate it was planned
 from, and a `pot propose` that writes another set drops the plan, so the
 next `pot ts` replans; each `reference` partner carries `identity`, its
 pool record's identity (or, for a rigid partner of a pair, which holds no
-pool, the digest of its own molecule), and a plan whose pool no longer has
-that identity measures the reference again. Unchanged inputs keep both sections byte for byte.
+pool, the digest of its own molecule). A pool whose identity, read from
+its record and its frames file as they stand, is no longer the one a
+`reference` partner names is not that reference's pool: every reader, `pot
+status` among them, measures that partner again in memory from the pool's
+lowest frame, and the next plan writes the reference again. Unchanged inputs keep both sections byte for byte.
 `reference` is `level`, `solvent`, `partners` (`label`, `job`, `source`,
 `identity`, `energy_eh`) and `energy_eh`. The plan section holds
 `candidates`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `aligned`,

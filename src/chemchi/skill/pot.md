@@ -139,7 +139,7 @@ failed`, `running`, `stopped`), its saddles and TS with every imaginary mode;
 `--all` prints every row, `--json` every key. `chemchi pot species FOLDER`
 lists the distinct verified species and reaction edges, with each species'
 height. Heights are E(TS) − E(separated partners), one scale per step,
-with the intrinsic barrier beside them; first steps are numbered `ts-00`
+with the intrinsic barrier beside them; every saddle is numbered `ts-00`
 up by height. A verified saddle has one imaginary
 mode and both IRC ends minimised and identified; the IRC stops after 10 steps
 each way, and one that barely leaves the TS runs once more with tight

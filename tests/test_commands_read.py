@@ -2473,8 +2473,8 @@ def test_no_irc_reads_unverified():
         check("the saddle is unverified",
               record["verified"] is False and record["no_irc"] is True,
               f"{record}")
-        check("--status --json marks it unverified and uses schema 13",
-              code_status == 0 and status.get("schema") == 13
+        check("--status --json marks it unverified and uses schema 10",
+              code_status == 0 and status.get("schema") == 10
               and status["candidates"][0]["stage"] == "unverified"
               and [row["scan"] for row in status["unranked"]["unverified"]]
               == [name],
@@ -2539,8 +2539,8 @@ def test_status_marks_a_symmetry_image():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "pot", "status", str(folder)])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
-        check("the status row key set is unchanged, and STATUS_SCHEMA is 13",
-              code == 0 and status.get("schema") == 13
+        check("the status row key set is unchanged, and STATUS_SCHEMA is 10",
+              code == 0 and status.get("schema") == 10
               and list(row) == ["rank", "stage", "grids", "guesses", "saddles",
                                 "ts", "imaginary_modes"],
               f"{code} {status and status.get('schema')} {row}")

@@ -14,8 +14,10 @@ every in-scope entry of the pair: the outcome says which reference reactions
 were reached, and how many. A tree with no reaction folder in `explore.md`'s
 layout is `built failed`, with the reason "no reaction folder".
 
-Standard library only, like the rest of the runner. Nothing here starts a
-real ORCA, xtb or CREST: the binaries are the ones the person named, and the
+The step document's schema is the package's own (`chemchi.core.pot_shared`,
+reached through this checkout's `src` as the arm's chain is), so the arm reads
+the step document this checkout writes. Nothing here starts a real ORCA, xtb
+or CREST: the binaries are the ones the person named, and the
 driver is whatever the person's PATH provides.
 """
 from __future__ import annotations
@@ -24,14 +26,14 @@ import json
 import time
 from pathlib import Path
 
+from chemchi.core.pot_shared import STEP_SCHEMA
+
 from . import cgr, listing, scorer, store
 
 MAX_QUESTIONS = 40
 QUESTION_CHARS = 300
 NO_FOLDER = "no reaction folder"
 SET_SCHEMA = 2
-
-STEP_SCHEMA = 3
 
 
 def prompt(smiles_a: str, smiles_b: str) -> str:

@@ -50,7 +50,7 @@ from ._shared import Answer, UsageError
 # (`supplied`, `crest`, `etkdg`, or `rigid` for a pair's rigid partner); 13
 # adds `prune`: `ready` with the saddles a prune keeps and the bytes it frees
 # on a finished step, `pruned` on a pruned one, null while work is left.
-STATUS_SCHEMA = 13
+STATUS_SCHEMA = 10
 
 
 def _ts_text(row: dict) -> str:

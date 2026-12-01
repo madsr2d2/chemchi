@@ -2350,9 +2350,9 @@ def test_the_candidates_file_keys_are_stable():
         path = root / "step.json"
         document = candidates_doc(path.parent) if path.is_file() else None
         raw = step_doc(root) if document is not None else {}
-        check("the step document's sections are exactly these, schema 3, with "
+        check("the step document's sections are exactly these, schema 1, with "
               "no pool, plan, reference, parent or prune before a plan",
-              list(raw) == STEP_TOP_KEYS and raw["schema"] == 3
+              list(raw) == STEP_TOP_KEYS and raw["schema"] == 1
               and raw["pools"] == {} and raw["plan"] is None
               and raw["reference"] is None and raw["parent"] is None
               and raw["pruned"] is None,

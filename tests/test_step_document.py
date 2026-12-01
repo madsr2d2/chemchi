@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 from support.fixtures import (
     _crest_copies_prepared,
+    _finished_supplied_search,
     _one_molecule_flexible_folder,
     _prepare_crest,
     _propose_enumerate_one,
@@ -200,6 +201,78 @@ def test_a_refreshed_search_measures_the_heights_from_its_new_lowest():
               f"{code} {rows} {err[-300:]}")
 
 
+def _lower_first_frame(path, energy):
+    """Rewrite the first frame's stated energy in a pool's frames file, as a
+    search refreshed outside `pot ts` would leave it."""
+    lines = path.read_text().splitlines(keepends=True)
+    lines[1] = f"{energy:.6f}\n"
+    path.write_text("".join(lines))
+
+
+def _saddle_height(root, folder, scan):
+    code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
+                                  "--no-cache", "pot", "status", str(folder)])
+    rows = [row for row in (status or {}).get("ranked") or []
+            if row["scan"] == scan]
+    rows += [row for group in ((status or {}).get("unranked") or {}).values()
+             for row in group if row["scan"] == scan]
+    return code, (rows[0]["height_kj"] if len(rows) == 1 else rows), err
+
+
+def test_a_pool_changed_since_the_plan_is_no_reference_for_its_heights():
+    print("\na pool whose frames changed since the plan measured the reference "
+          "is not that reference's pool: pot status measures the heights from "
+          "the pool as it stands, for a CREST pool and a supplied one, and "
+          "writes nothing")
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core.geometry import read_xyz
+
+    def crest(root, folder):
+        _prepare_crest(root, "A", lowest=-12.51, conformers=2)
+        with _with_prepared_crest(root, root / "prepared"):
+            planned = one_molecule_plan(root, folder, "--crest",
+                                        str(_crest_copies_prepared(root)),
+                                        "--crest-ok", "A")
+        return planned, folder / "pools" / "A" / "crest_conformers.xyz"
+
+    def supplied(root, folder):
+        source = _finished_supplied_search(root, folder, conformers=3,
+                                           lowest=-12.51)
+        planned = one_molecule_plan(root, folder, "--pool", str(source))
+        return planned, folder / "pools" / "A" / "conformers.xyz"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, build in (("CREST", crest), ("supplied", supplied)):
+            root = Path(tmp) / name
+            folder = _one_molecule_flexible_folder(root)
+            (code, out, err), frames = build(root, folder)
+            check(f"the {name} pool's plan measures the reference at -12.51",
+                  code == 0
+                  and (reference_doc(folder) or {}).get("energy_eh") == -12.51,
+                  f"{code} {reference_doc(folder)} {(out + err)[-300:]}")
+            atoms = read_xyz(folder / "partners" / "A" / "job.xyz")
+            # The height the route stores, 0.06 Eh above the reference.
+            _route_saddle(folder, "p1-0-1", atoms, atoms, energy=-12.45,
+                          height=157.5303)
+            code, height, err = _saddle_height(root, folder, "p1-0-1")
+            # Literal: (-12.45 - -12.51) Eh is 0.06 Eh, 157.53 kJ/mol.
+            check(f"before the change the {name} pool's height is 157.53",
+                  code == 0 and isinstance(height, float)
+                  and abs(height - 157.53) < 0.01, f"{code} {height} {err}")
+            held = step_doc(folder)
+            _lower_first_frame(frames, -12.60)
+            code, height, err = _saddle_height(root, folder, "p1-0-1")
+            # Literal: (-12.45 - -12.60) Eh is 0.15 Eh, 393.83 kJ/mol.
+            check(f"after the {name} pool's frames change, the height is "
+                  "measured from its new lowest, 393.83",
+                  code == 0 and isinstance(height, float)
+                  and abs(height - 393.83) < 0.01, f"{code} {height} {err}")
+            check(f"pot status writes nothing to the {name} step document",
+                  step_doc(folder) == held)
+
+
 BLACK_BOX_TESTS = [
     "test_a_re_propose_of_another_set_replans_from_it",
     "test_a_step_drafted_from_another_steps_geometry_names_its_parent",
@@ -212,6 +285,7 @@ SLOW_TESTS = []
 TESTS = [
     *BLACK_BOX_TESTS,
     "test_a_refreshed_search_measures_the_heights_from_its_new_lowest",
+    "test_a_pool_changed_since_the_plan_is_no_reference_for_its_heights",
 ]
 
 

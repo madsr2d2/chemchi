@@ -1198,11 +1198,32 @@ def _refuse_resolve(flags: ProposeRequest, out: str) -> None:
             f"{_resolved_out_example(str(flags.resolve))})")
 
 
+def _enclosing_step(path: Path) -> Path | None:
+    """The step folder a file at `path` would lie in: its own folder or the
+    nearest folder above it holding a step document, or None."""
+    for folder in path.resolve().parents:
+        if (folder / STEP_FILE).is_file():
+            return folder
+    return None
+
+
+def _refuse_inside_a_step(out: str) -> None:
+    """Refuse a resolved copy written inside a step: a step holds no set
+    file, and one there makes the step read as an older record."""
+    step = _enclosing_step(Path(out))
+    if step is not None:
+        raise UsageError(
+            f"--resolve: --out {out} is inside the step {step}: a step holds "
+            f"no set file; write it outside the step (for example "
+            f"{step.parent / (step.name + '-set.json')})")
+
+
 def _resolve_answer(flags: ProposeRequest) -> ProposeAnswer:
     """`--resolve`: one Candidate, or a partner set file, resolved onto an
     encounter complex and written as a set file."""
     out = flags.out or "set.json"
     _refuse_resolve(flags, out)
+    _refuse_inside_a_step(out)
     document = _resolved(flags.opts, flags.set, str(flags.resolve),
                          flags.candidate)
     try:

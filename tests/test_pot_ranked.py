@@ -93,27 +93,29 @@ def _ranked_folder(root):
     return folder, document
 
 
-def _row(scan, height, barrier, verified=True, ts=None):
-    row = {"scan": scan, "height_kj": height, "barrier_kj": barrier,
-           "candidate": 1, "verified": verified, "job": f"grids/{scan}/full"}
-    if ts is not None:
-        row["ts"] = ts
-        row["flags"] = []
-    return row
+def _row(scan, height, barrier, ts, verified=True):
+    return {"scan": scan, "height_kj": height, "barrier_kj": barrier,
+            "candidate": 1, "verified": verified, "job": f"grids/{scan}/full",
+            "ts": ts, "flags": []}
 
 
-# Written out by hand from the spec, never read back from the code: the
-# ranked saddles by stored height, the others in the array that names why.
+# Written out by hand from the spec, never read back from the code: every
+# saddle numbered in one order by its height above the reference, ties by
+# barrier, then TS energy (p6 -75.0006, p5 -75.0005, p4 -75.0 at 40 kJ/mol);
+# the saddles with no height from the reference -- the Later step, the Not
+# connected one and the null height -- after them, by barrier and then
+# energy (p7 -75.0007, p3 -75.0004, p2 -75.0003). The ranked saddles are in
+# `ranked`, the others in the array that names why.
 _EXPECTED_INDEX = {
-    "ranked": [_row("p1-0-6", 12.25, 20.0, ts=0),
-               _row("p1-0-7", 30.0, 25.0, ts=1),
-               _row("p1-0-5", 55.5, 30.0, ts=2)],
-    "later_step": [_row("p2-0-5", 5.0, 30.0)],
-    "not_connected": [_row("p3-0-5", 40.0, 30.0)],
-    "unverified": [_row("p4-0-5", 40.0, 30.0, verified=False)],
-    "h_atom_lost": [_row("p5-0-5", 40.0, 30.0)],
-    "no_change": [_row("p6-0-5", 40.0, 30.0)],
-    "no_height": [_row("p7-0-5", None, 30.0)],
+    "ranked": [_row("p1-0-6", 12.25, 20.0, 0),
+               _row("p1-0-7", 30.0, 25.0, 1),
+               _row("p1-0-5", 55.5, 30.0, 5)],
+    "later_step": [_row("p2-0-5", 5.0, 30.0, 8)],
+    "not_connected": [_row("p3-0-5", 40.0, 30.0, 7)],
+    "unverified": [_row("p4-0-5", 40.0, 30.0, 4, verified=False)],
+    "h_atom_lost": [_row("p5-0-5", 40.0, 30.0, 3)],
+    "no_change": [_row("p6-0-5", 40.0, 30.0, 2)],
+    "no_height": [_row("p7-0-5", None, 30.0, 6)],
 }
 
 
@@ -158,7 +160,7 @@ def test_ts_one_is_the_lowest_first_step():
         check("--json carries the hand-written ranked rows, and still the ts "
               "count and each Candidate's ts path",
               code == 0 and status["ranked"] == _EXPECTED_INDEX["ranked"]
-              and status["schema"] == 13 and status["ts"] == 9
+              and status["schema"] == 10 and status["ts"] == 9
               and [row["ts"] for row in status["candidates"]]
               == ["grids/p7-0-5/full"],
               f"{code} {status and status.get('ranked')} {err[-200:]}")
@@ -171,23 +173,26 @@ def test_ts_one_is_the_lowest_first_step():
               f"{status and status.get('unranked')}")
         code, out, err = _status_text(root, folder)
         lines = out.splitlines()
-        ranked = [line for line in lines if line.startswith("ts-")]
-        check("the text lists the ranked saddles in order, each with its "
+        numbered = [line for line in lines if line.startswith("ts-")]
+        check("the text lists every saddle in number order, each with its "
               "height, barrier, TS job with its imaginary mode, and IRC ends",
-              code == 0 and len(ranked) == 3
-              and ranked[0] == ("ts-00  p1-0-6  height +12.25 kJ/mol  "
-                                "barrier +20.00 kJ/mol  c1  "
-                                "grids/p1-0-6/full (-460.00 cm-1)  ends "
-                                "grids/p1-0-6/irc/minF.xtbopt, "
-                                "grids/p1-0-6/irc/minB.xtbopt")
-              and ranked[1].startswith("ts-01  p1-0-7  height +30.00 kJ/mol")
-              and ranked[2].startswith("ts-02  p1-0-5  height +55.50 kJ/mol"),
-              f"{code} {ranked} {err[-200:]}")
-        flags = {line.split(":")[0]: line.split(":", 1)[1].split("  ")[0].strip()
-                 for line in lines if line.split(":")[0] in (
+              code == 0
+              and [line.split("  ")[:2] for line in numbered] == [
+                  ["ts-00", "p1-0-6"], ["ts-01", "p1-0-7"], ["ts-02", "p6-0-5"],
+                  ["ts-03", "p5-0-5"], ["ts-04", "p4-0-5"], ["ts-05", "p1-0-5"],
+                  ["ts-06", "p7-0-5"], ["ts-07", "p3-0-5"], ["ts-08", "p2-0-5"]]
+              and numbered[0] == ("ts-00  p1-0-6  height +12.25 kJ/mol  "
+                                  "barrier +20.00 kJ/mol  c1  "
+                                  "grids/p1-0-6/full (-460.00 cm-1)  ends "
+                                  "grids/p1-0-6/irc/minF.xtbopt, "
+                                  "grids/p1-0-6/irc/minB.xtbopt")
+              and numbered[5].startswith("ts-05  p1-0-5  height +55.50 kJ/mol"),
+              f"{code} {numbered} {err[-200:]}")
+        flags = {line.split("  ")[1]: line.split("  ")[2]
+                 for line in numbered if line.split("  ")[1] in (
                      "p2-0-5", "p3-0-5", "p4-0-5", "p5-0-5", "p6-0-5",
                      "p7-0-5")}
-        check("the text flags each unranked saddle by why",
+        check("the text gives each unranked saddle why beside its number",
               flags == {"p2-0-5": "Later step", "p3-0-5": "Not connected",
                         "p4-0-5": "unverified", "p5-0-5": "H atom lost",
                         "p6-0-5": "no change of bonds",

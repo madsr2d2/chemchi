@@ -546,11 +546,11 @@ def _build_etkdg_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: P
         if (held is not None and held.source == "etkdg"
                 and held.inputs == inputs
                 and len(members) == ensemble.CONFORMERS
-                and (directory / expools.CONFORMERS).is_file()):
+                and (directory / exrecords.CONFORMERS).is_file()):
             return
         for member in members:
             shutil.rmtree(member)
-        (directory / expools.CONFORMERS).unlink(missing_ok=True)
+        (directory / exrecords.CONFORMERS).unlink(missing_ok=True)
     directory.mkdir(parents=True, exist_ok=True)
     frames = ensemble.conformers(draft.atoms, draft.bonds,
                                  charge=int(draft.charge),
@@ -566,7 +566,7 @@ def _build_etkdg_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: P
             started.add(str(member.relative_to(folder)))
         _optimise_member(binaries["xtb"], member, int(draft.charge),
                          int(draft.mult), solvent, run_env)
-    (directory / expools.CONFORMERS).write_text("".join(
+    (directory / exrecords.CONFORMERS).write_text("".join(
         exshared.scan_xyz(atoms, f"{energy!r} member {number}")
         for number, atoms, energy in expools.etkdg_members(directory)))
     expools.settle_pool(folder, name, "etkdg", inputs,
@@ -610,7 +610,7 @@ def _kept_supplied(folder: Path, names) -> set:
     for name in names:
         record = exrecords.read_pool_record(folder, name)
         if (record is not None and record.source == "supplied"
-                and (folder / pool_job(name) / expools.CONFORMERS).is_file()):
+                and (folder / pool_job(name) / exrecords.CONFORMERS).is_file()):
             found.add(name)
     return found
 
@@ -639,7 +639,7 @@ def _held_source(directory: Path, record) -> str | None:
         return "crest"
     if any(path.is_dir() and path.name.isdigit() for path in directory.iterdir()):
         return "etkdg"
-    if (directory / expools.CONFORMERS).is_file():
+    if (directory / exrecords.CONFORMERS).is_file():
         return "supplied"
     return None
 
@@ -874,7 +874,7 @@ def _copy_supplied_pool(folder: Path, name: str,
     multiplicity, which a pool has no job input to read."""
     directory = folder / pool_job(name)
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / expools.CONFORMERS).write_text(search.text)
+    (directory / exrecords.CONFORMERS).write_text(search.text)
     identity = search.identity or {}
     document = search.document
     expools.settle_pool(folder, name, "supplied", {
@@ -1045,7 +1045,7 @@ def _settle_reference(folder: Path, document: Candidates, state: _PlanState,
     is a note, and every grid record is measured from the reference that
     stands."""
     _arm, env, _job_env, _view = _opened(state)
-    reference = exrecords.read_reference(folder)
+    reference = exrecords.stored_reference(folder)
     if not exrecords.reference_is_current(
             reference, _partner_identities(folder, document, sources)):
         # A pool that is not the one the reference was read from is a
