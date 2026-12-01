@@ -3142,13 +3142,10 @@ def test_the_docs_name_the_polish():
 
 
 def test_the_docs_name_g():
-    print("\nthe manual names the QM layer key, the derive line and the ANSI themes")
+    print("\nthe manual names the ANSI themes")
 
     manual = _doc("docs/tui.md")
-    terms = ["`G`", "as derive", "ANSI"]
-    check("the manual names `G`, the view's `as derive` line and the ANSI themes",
-          all(term in manual for term in terms),
-          "missing: " + ", ".join(term for term in terms if term not in manual))
+    check("the manual names the ANSI themes", "ANSI" in manual)
 
 
 def test_the_docs_describe_the_barrier():

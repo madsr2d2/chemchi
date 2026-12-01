@@ -454,50 +454,6 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
           and off["selection_atoms"][1] == {"atom": 9, "element": None}, f"{off}")
 
 
-def test_pending_edits_and_a_qm_change_are_published_for_a_single_job_only():
-    print("\nthe pending edits, the QM change and the pair view in the document")
-    from chemchi.tui import viewdoc
-    from chemchi.tui.editsession import PairState
-
-    single = viewdoc.build(_values(
-        job_label="w", job_file="/w", atoms=RIGHT_ANGLE,
-        actions=("set distance 0-1", "set angle 1-0-2"),
-        qm_change=({0, 1}, {0, 1, 2})))
-    check("every pending edit is listed oldest first, the newest as the action",
-          single["draft"] == {"action": "set angle 1-0-2",
-                              "actions": ["set distance 0-1", "set angle 1-0-2"]},
-          f"{single['draft']}")
-    check("a QM change names both sides and the command that writes it",
-          single["qm_change"] == {"before": [0, 1], "after": [0, 1, 2]}
-          and single["as_derive"] == "chemchi derive /w --qm-atoms 0:2 --draft DIR",
-          f"{single['qm_change']} {single['as_derive']!r}")
-
-    pair = PairState(labels=("a", "b"), atoms=RIGHT_ANGLE + [("H", 5.0, 5.0, 5.0)],
-                     owners=(("a", 0), ("a", 1), ("a", 2), ("b", 0)), first_count=3,
-                     files=("/a", "/b"))
-    both = viewdoc.build(_values(
-        job_label="a", job_file="/a", atoms=RIGHT_ANGLE, pair=pair,
-        picks=(0, 1, 2, 3), actions=("x",), qm_change=({0}, {1}),
-        pick_problem=lambda *_: None))
-    check("the pair view names the second job and every pick with its own job",
-          both["beside"] == {"label": "b", "file": "/b", "atoms_shown": 1}
-          and both["atoms_shown"] == 3
-          and both["picks"] == [{"job": "a", "atom": 0, "element": "O"},
-                                {"job": "a", "atom": 1, "element": "H"},
-                                {"job": "a", "atom": 2, "element": "H"},
-                                {"job": "b", "atom": 0, "element": "H"}],
-          f"{both['beside']} {both['picks']}")
-    check("its selection and measurement are the first job's: the angle at atom "
-          "1 between the right-angle's O and second H is 45 degrees",
-          both["selection"] == [0, 1, 2]
-          and both["measurement"] == {"kind": "angle", "value": 45.0, "unit": "degree"},
-          f"{both['measurement']}")
-    check("the pair view is read-only: no command, no edit, no QM change",
-          all(both[key] is None for key in ("as_xyz", "as_measure", "as_edit",
-                                            "as_build", "as_select", "as_derive",
-                                            "draft", "qm_change")), f"{both}")
-
-
 def test_a_provisional_geometry_has_no_command_standing_for_it():
     print("\na provisional geometry: told what is shown, handed no command")
     from chemchi.tui import viewdoc
@@ -547,7 +503,6 @@ TESTS = [
     "test_a_request_is_answered_unless_it_is_the_tuis_own_draft",
     "test_pending_focus_has_one_absolute_deadline",
     "test_the_view_document_holds_every_key_and_names_what_is_shown",
-    "test_pending_edits_and_a_qm_change_are_published_for_a_single_job_only",
     "test_a_provisional_geometry_has_no_command_standing_for_it",
     "test_two_documents_differing_only_in_their_timestamp_are_unchanged",
 ]

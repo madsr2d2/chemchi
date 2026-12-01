@@ -72,66 +72,6 @@ class AtomPrompt(OverlayScreen):
         self.dismiss(None)
 
 
-class ValuePrompt(OverlayScreen):
-    """`e`, `t` and `w`: one value typed into a box, dismissed with the text
-    on enter and None on escape. `title` names the box in the shared
-    frame."""
-
-    def __init__(self, label: str, value: str, title: str = "value") -> None:
-        super().__init__()
-        self._label = label
-        self._value = value
-        self._title = title
-
-    def compose(self) -> ComposeResult:
-        with popup(self._title, "⏎ ok · esc cancel"):
-            yield Static(self._label)
-            yield Input(value=self._value, id="value")
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        self.dismiss(event.value)
-
-    def key_escape(self, event: Key) -> None:
-        # Stop the key, or it bubbles on to the geometry's `escape` binding:
-        # `back_out` would discard the pending edits this prompt is deciding
-        # about.
-        event.stop()
-        self.dismiss(None)
-
-
-class PendingEditsPanel(OverlayScreen):
-    """`E`: the pending edits, oldest first, in a read-only list.
-
-    Each row is the edit's own action line -- the same text the draft's note
-    carries -- so the list cannot describe an edit differently from the note
-    that writes it, plus how many atoms a value edit moved (a group move's line
-    names its count already). It holds no control that could change an
-    edit."""
-
-    DEFAULT_CSS = """
-    PendingEditsPanel ScrollableContainer {
-        width: 1fr;
-        height: 1fr;
-    }
-    """
-
-    def __init__(self, actions: list[str]) -> None:
-        super().__init__()
-        self._actions = actions
-
-    def compose(self) -> ComposeResult:
-        with popup("pending edits", "esc close"):
-            with ScrollableContainer():
-                for number, action in enumerate(self._actions, 1):
-                    yield Static(f"{number}. {action}")
-
-    def key_escape(self, event: Key) -> None:
-        # Stop the key, or it bubbles on to the geometry's `escape` binding
-        # and backs an edit out.
-        event.stop()
-        self.dismiss(None)
-
-
 class DeletePrompt(OverlayScreen):
     """`d`: confirm removing one row's target -- a file, or a folder with
     everything under it (delete).
@@ -198,7 +138,7 @@ KEY_PANEL = {
     "geometry · view": (
         ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
         ("⇧←→↑↓", ("pan_left", "pan_right", "pan_up", "pan_down"), "pan"),
-        ("+ = -", ("more", "less"), "zoom; preview: step"),
+        ("+ = -", ("zoom_in", "zoom_out"), "zoom"),
         ("0", ("reset_view",), "reset view"),
         ("p", ("next_axis",), "principal axes"),
         ("o", ("toggle_rock",), "rock"),
@@ -212,11 +152,6 @@ KEY_PANEL = {
         ("s", ("select_atoms",), "pick atoms"),
         ("[ ]", ("shrink_group", "grow_group"), "group − / +"),
         ("M g", ("group_molecule", "group_picks"), "group mol / picks"),
-        ("t", ("move_group",), "move group"),
-        ("e", ("edit_value",), "set value"),
-        ("E", ("list_edits",), "list edits"),
-        ("G", ("cycle_layer",), "QM ⇄ environment"),
-        ("w", ("write_draft",), "write draft"),
         ("esc", ("back_out",), "back out"),
     ),
 }

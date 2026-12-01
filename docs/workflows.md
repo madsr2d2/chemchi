@@ -54,7 +54,7 @@ needs are in `docking.md`; read it with `chemchi skill --file docking.md`.
 geometry, and `chemchi displace` pushes a geometry along one of its normal
 modes.
 
-The workflow, the refusals and the TUI's pending edits are in `editing.md`;
+The workflow and the refusals are in `editing.md`;
 read it with `chemchi skill --file editing.md`. The flags are in
 [the command reference](commands.md) and `chemchi edit --help`.
 

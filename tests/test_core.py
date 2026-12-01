@@ -914,7 +914,7 @@ def test_finishing_a_written_draft():  # noqa: PLR0915
     import tempfile
     from chemchi.core import steer
     from chemchi.core.draft import (
-        FocusIntent, finish_draft, load_written, write_draft, write_replace,
+        FocusIntent, finish_draft, write_draft, write_replace,
     )
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
@@ -934,7 +934,10 @@ def test_finishing_a_written_draft():  # noqa: PLR0915
             pid = os.getpid()
 
             def loader(path):
-                return load_written(path, root)
+                p = Path(path)
+                loaded = Job(p.parent, p.stem, root)
+                loaded.refresh(Liveness(None, "mtime"))
+                return loaded
 
             def tui(watching):
                 steer.write_json(steer.view_path(pid),
@@ -2430,7 +2433,7 @@ def test_a_draft_is_a_new_job_beside_the_old():
     print("\na draft is a new job directory beside the source, and never in it")
     import tempfile
 
-    from chemchi.core.draft import (Draft, DraftError, default_draft_dir, write_draft,
+    from chemchi.core.draft import (Draft, DraftError, write_draft,
                                     xyz_text)
     from chemchi.core.edit import set_angle
     from chemchi.core.geometry import read_xyz
@@ -2521,15 +2524,6 @@ def test_a_draft_is_a_new_job_beside_the_old():
                  "a draft needs the whole system's geometry"
               and not (root / "f_two").exists(),
               f"{root / 'f_two'}")
-
-        (root / "a" / "ts").mkdir(parents=True)
-        first = default_draft_dir(root / "a" / "ts", root)
-        (root / "a" / "ts_edit1").mkdir()
-        second = default_draft_dir(root / "a" / "ts", root)
-        check("the default draft directory is the first free _editN beside the job",
-              first == root / "a" / "ts_edit1" and second == root / "a" / "ts_edit2"
-              and default_draft_dir(root, root) == root / "edit1",
-              f"{first} {second}")
 
         check("the source directory and its input are untouched",
               sorted(os.listdir(root / "f")) == ["job.inp"]
@@ -4433,56 +4427,35 @@ def test_the_pair_session_keeps_one_map_from_drawn_atom_to_job():
 
 
 def test_the_pair_session_refuses_every_write_with_one_notice():
-    print("\nthe pair view refuses every edit, group action, QM-region change and "
-          "w with the one picks-only outcome (#243)")
-    from chemchi.core import edit as geometry_edit
-    from chemchi.tui.editsession import EditSession, PendingEdit
+    print("\nthe pair view refuses every group action with the one picks-only outcome (#243)")
+    from chemchi.tui.editsession import EditSession
 
     expected = "picks only: the pair view is read-only apart from the picks"
     first = _session_job(atoms=[("C", 0.0, 0.0, 0.0), ("C", 3.0, 0.0, 0.0)],
                          cycles=1)
     second = _session_job(stem="other", cycles=1)
     base = first.state.points[-1].atoms
-    picks = (0, 1)
-    result = geometry_edit.set_value(base, picks, 2.5)
-    edit = PendingEdit(job=first, base=base, picked=picks, target=2.5,
-                       result=result, action=geometry_edit.set_text(picks, result),
-                       where="latest")
 
     session = EditSession()
     session.show_pair(first, None, "first", base, second, "second",
                       [("C", 0.0, 0.0, 0.0)], first_picks=(0,), second_picks=())
-    session.edits.append(edit)
-    session.qm_change = (frozenset(), frozenset({0}))
 
     calls = [
         ("set_group", lambda: session.set_group({0})),
-        ("set_qm_change", lambda: session.set_qm_change((frozenset(), frozenset({0, 1})))),
-        ("set_preview", lambda: session.set_preview(None)),
-        ("value_prompt", session.value_prompt),
-        ("move_prompt", session.move_prompt),
-        ("preview_value", lambda: session.preview_value(1.0)),
-        ("preview_move", lambda: session.preview_move(1.0)),
-        ("step", lambda: session.step(1.0)),
         ("grow", lambda: session.grow([])),
         ("molecule", lambda: session.molecule([])),
         ("shrink", lambda: session.shrink([])),
         ("move_picks", session.move_picks),
-        ("cycle_qm", session.cycle_qm),
-        ("write_target", session.write_target),
-        ("written", session.written),
     ]
     outcomes = [(name, call()) for name, call in calls]
-    check("every write returns the same refusal, and changes nothing",
+    check("every group action returns the same refusal, and changes nothing",
           all(outcome.refusal == expected and not outcome.changed
-              and outcome.edits_dropped == 0 and outcome.info is None
               for _name, outcome in outcomes),
           f"{[(name, outcome.refusal) for name, outcome in outcomes if outcome.refusal != expected]}")
     check("and the session still holds exactly the state it was given",
           session.pair is not None and session.picks == (0,)
-          and session.group == frozenset() and len(session.edits) == 1
-          and session.qm_change == (frozenset(), frozenset({0})),
-          f"{session.picks} {session.group} {len(session.edits)} {session.qm_change}")
+          and session.group == frozenset(),
+          f"{session.picks} {session.group}")
 
     check("the picks themselves are not a refusal: set_picks still works",
           session.set_picks((1,)).changed and session.picks == (1,),
@@ -4490,9 +4463,9 @@ def test_the_pair_session_refuses_every_write_with_one_notice():
     check("escape clears the picks first and keeps the pair",
           session.back_out().backed_out == "picks" and session.picks == ()
           and session.pair is not None, f"{session.pair} {session.picks}")
-    check("an escape with no picks leaves the pair, keeping the pending edits",
-          session.back_out().backed_out == "pair" and session.pair is None
-          and len(session.edits) == 1, f"{session.pair} {len(session.edits)}")
+    check("an escape with no picks leaves the pair",
+          session.back_out().backed_out == "pair" and session.pair is None,
+          f"{session.pair}")
 
 BLACK_BOX_TESTS = []
 

@@ -752,81 +752,6 @@ def test_the_side_column_resizes():
         asyncio.run(drive(root))
 
 
-def test_a_step_computes_the_bonds_once():  # noqa: PLR0915
-    print("\na + on an edit computes the bonds of the geometry it moves exactly once")
-    import asyncio, tempfile, time as _time
-    from pathlib import Path
-
-    from chemchi.core import edit
-    from chemchi.tui.app import MonitorApp
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)) \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            # The opening is the newest-file Job now, so name the Job this
-            # test edits; what the test asserts is unchanged.
-            app._select_label("water")
-            deadline = _time.monotonic() + 5
-            while not (geometry.session.job is not None
-                       and geometry.session.job.label == "water") \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-
-            geometry.focus()
-            await pilot.press("s")
-            for _ in range(5):
-                await pilot.press("backspace")
-            await pilot.press(*"1 0 2")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-
-            await pilot.press("e")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-
-            # The first + warms the caches the second one reuses.
-            await pilot.press("plus")
-            await pilot.pause(0.3)
-
-            calls = []
-            real_bonds = edit.bonds
-            saved_cache = edit._PAIRS
-
-            def counted(atoms):
-                calls.append(atoms)
-                return real_bonds(atoms)
-
-            edit.bonds = counted
-            try:
-                await pilot.press("plus")
-                await pilot.pause(0.3)
-            finally:
-                edit.bonds = real_bonds
-                edit._PAIRS = saved_cache
-
-            check("a second + computes the bonds of the geometry it moves once",
-                  len(calls) == 1, f"{len(calls)} calls")
-
-    saved = os.environ.get("XDG_STATE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["XDG_STATE_HOME"] = tmp
-        try:
-            root = Path(tmp) / "tree"
-            root.mkdir()
-            _water_job(root, "water")
-            asyncio.run(drive(root))
-        finally:
-            if saved is None:
-                os.environ.pop("XDG_STATE_HOME", None)
-            else:
-                os.environ["XDG_STATE_HOME"] = saved
-
-
 def _g_draft_tree(root):
     """The qmx multilayer input and the water job beside it, for the G tests."""
     qmx = root / "qmx"
@@ -1041,103 +966,6 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
                 timer.join()
                 if not timer.released.is_set():
                     draft.lock.release()
-
-
-def test_g_moves_atoms_between_the_layers():
-    print("\nG toggles the group or the picks between the QM region and the environment")
-    import asyncio
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _g_draft_tree(root)
-        asyncio.run(_drive_g_draft(root))
-
-
-def test_g_refuses_after_a_slow_draft_read():
-    print("\nthe draft's opening is waited for by name, not given up on (G refusal)")
-    import asyncio
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _g_draft_tree(root)
-        asyncio.run(_drive_g_draft(root, hold_read_s=8))
-
-
-def test_escape_backs_out_one_step():
-    print("\nescape backs out one step: the newest edit first, then the picks")
-    import asyncio, tempfile, time as _time
-    from pathlib import Path
-
-    from chemchi.tui.app import MonitorApp
-    from chemchi.tui.geometry_pane import GEOMETRY_BINDINGS
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)) \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            # The opening is the newest-file Job now, so name the Job this
-            # test edits; what the test asserts is unchanged.
-            app._select_label("water")
-            deadline = _time.monotonic() + 5
-            while not (geometry.session.job is not None
-                       and geometry.session.job.label == "water") \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            title = lambda: geometry.border_title
-            geometry.focus()
-
-            await pilot.press("d")
-            await pilot.pause(0.2)
-            check("d is no longer a geometry key, and pressing it shows no distances",
-                  not any(key == "d" or action == "toggle_distances"
-                          for key, action, _ in GEOMETRY_BINDINGS)
-                  and geometry.show_distances is False,
-                  f"{GEOMETRY_BINDINGS} {geometry.show_distances}")
-
-            async def pick(numbers):
-                geometry.focus()
-                await pilot.press("s")
-                for _ in range(5):
-                    await pilot.press("backspace")
-                await pilot.press(*numbers)
-                await pilot.press("enter")
-                await pilot.pause(0.2)
-
-            await pick("1 0 2")
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-            check("with no edit escape clears the picks and the title",
-                  geometry.session.picks == () and "angle" not in title(),
-                  f"{geometry.session.picks} {title()!r}")
-
-            await pick("1 0 2")
-            await pilot.press("e")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            await pilot.press("plus")
-            await pilot.pause(0.2)
-            edited = bool(geometry.session.edits)
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-            kept = not geometry.session.edits and geometry.session.picks == (1, 0, 2)
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-            check("escape removes the live edit and keeps the picks, then clears them",
-                  edited and kept and geometry.session.picks == (),
-                  f"{edited} {kept} {geometry.session.picks} {title()!r}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        asyncio.run(drive(root))
 
 
 def test_draft_writers_take_a_note():
@@ -4120,10 +3948,6 @@ TESTS = [
     "test_v_cycles_the_three_representations",
     "test_the_cell_size_comes_from_the_winsize",
     "test_the_side_column_resizes",
-    "test_a_step_computes_the_bonds_once",
-    "test_g_moves_atoms_between_the_layers",
-    "test_g_refuses_after_a_slow_draft_read",
-    "test_escape_backs_out_one_step",
     "test_draft_writers_take_a_note",
     "test_note_refusals",
     "test_single_point_leaves_no_dangling_block",

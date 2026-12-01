@@ -139,33 +139,12 @@ a job restarted some other way, where liveness cannot see it, can read
   environment atoms and hidden hydrogens included); ctrl+click adds or removes
   one atom in the group; `[`/`]` shrink and grow the group by a bond (`[`
   undoes the last `]` or `M`, then the outer layer), `M` makes it the whole
-  molecule(s), and `g` moves the picks into it, or out, and clears them; `G`
-  moves the group, or the picks when there is no group, between a multilayer
-  job's QM region and its environment, previewed in the pane (`w` writes it,
-  `escape` drops it); `t` adds a group move away from the picks, by a
-  distance you type, to the pending edits; `e` asks for the picked distance,
-  angle or dihedral with the current value filled in and adds what you type,
-  so Enter at once adds an edit at the current value. The pane keeps the
-  pending edits in the order they were made, each applied on top of the ones
-  before it and drawing their composite; only the newest is live -- while the
-  picks (and for a group move, the group) are the ones it was made with --
-  and `+`/`-` step it by 0.05 Å, 1° or 5° (dihedral), or 0.25 Å for a group
-  move, or zoom the camera when nothing is live. `E` lists the pending edits,
-  oldest first, without changing any of them. `e` and `t` on the live edit
-  retarget it from the geometry before it; on anything else they add another
-  edit. `w` asks for the directory and then the keywords, pre-filled with the
-  source job's, and writes every pending edit (and a pending QM change) as
-  one new job beside the old one
-  (the keywords replace the source's `!` lines, its
-  geometry line points at the new XYZ, nothing is written into an existing
-  directory; the draft drops a `%neb` or `%irc` block its keywords no
-  longer run, and says so) and shows it, with `b` to go back. A TUI on a remote root does
-  not edit. A click anywhere on an atom picks it — the one in front where
+  molecule(s), and `g` moves the picks into it, or out, and clears them.
+  A click anywhere on an atom picks it — the one in front where
   atoms overlap, and on a bond the atom that half belongs to — and a second
   click drops it (a fifth drops the oldest); `escape` backs out one layer at a
-  time: the newest pending edit first, then a pending QM change, then a
-  running animation (a mode or the rocking molecule), then the picks, then
-  the group.
+  time: a running animation (a mode or the rocking molecule), then the picks,
+  then the group.
   `h` toggles hydrogens, `p` steps through face-on principal-axis views,
   and `0` resets the camera. `o` rocks the molecule gently (+/-15 degrees
   over 6 s) to show it in the round; it is off by default, because a steady
@@ -221,9 +200,7 @@ only when what is on screen changes. `chemchi view` reads the view file of
 the newest live TUI on this machine and prints it as text or `--json`; a TUI
 that exits removes its own file. The view carries the geometry's atom count,
 the picked atoms' elements and ready `chemchi measure` and `chemchi geom`
-commands, the person's group with a ready `chemchi select` line, and a
-pending change to a multilayer job's QM region — made with `G` but not
-written — with an `as derive` line that writes it. **Nothing written there
+commands, and the person's group with a ready `chemchi select` line. **Nothing written there
 touches a job**: these files are messages between the TUI and the agent,
 never input to ORCA.
 

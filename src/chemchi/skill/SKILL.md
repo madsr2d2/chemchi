@@ -145,18 +145,7 @@ is not multilayer, that group is the region they mean, and `selection none`
 beside it is normal. When the picked atoms can be edited, `view` also gives
 an `as edit` line; when they
 cannot (an angle whose middle atom is not bonded to both others, two atoms of
-one fragment that are not bonded), a `note` says why. The person can make the
-same edit themselves in the TUI (`e` adds an edit, `+`/`-` step the newest
-one, `w` writes the pending edits as one draft job and sets its keywords as
-they write it): edits they have not written show in `view` as a
-`draft` line naming every pending edit, oldest first
-(`3 edits: <a> · <b> · <c>`), and a written one is simply the job their TUI
-shows. While any are pending,
-`as measure`, `as edit` and the selection `note` are on the job's own geometry,
-not the drafted one. The person can also move atoms between the QM
-region and the environment of a multilayer job with `G` in the TUI; a change
-they have not written shows in `view` as `QM region`, with an `as derive`
-line that writes it (fill in a DIR, as `as edit`); `escape` drops it. Their
+one fragment that are not bonded), a `note` says why. Their
 job list is a tree whose rows name the file each job is read from (`job.out`,
 `job.inp`, `job.toml`) and whose closed folders still count what needs a look,
 and `?` shows them every key; neither changes what `chemchi view` reports.

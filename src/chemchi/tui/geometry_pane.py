@@ -8,7 +8,6 @@ import struct
 import sys
 import time
 from dataclasses import replace
-from pathlib import Path
 
 from rich.color import ColorType
 from rich.style import Style
@@ -18,9 +17,6 @@ from textual.geometry import Region
 from textual.widget import Widget
 
 from ..core import bondorders, vibrations
-from ..core.draft import (
-    DraftError, default_draft_dir, finish_draft, keyword_line, load_written, write_draft,
-)
 from ..core.geometry import (
     REPRESENTATIONS, View, bonds, camera_basis,
     parse_atom_list, pick_atom, principal_axes,
@@ -30,7 +26,7 @@ from ..core.job import Job
 from ..core.report import describe_point, geometry_shown
 from ..shared import geometry_text
 from .editsession import PAIR_REFUSAL, EditSession, Outcome
-from .modals import AtomPrompt, PendingEditsPanel, ValuePrompt
+from .modals import AtomPrompt
 
 ROTATE_STEP_DEG = 5.0
 
@@ -107,23 +103,18 @@ GEOMETRY_BINDINGS = [
     ("p", "next_axis", "Principal"),
     ("o", "toggle_rock", "Rock"),
     ("0", "reset_view", "Reset"),
-    ("plus", "more", "Zoom + / step +"),
-    ("equals_sign", "more", "Zoom +"),
-    ("minus", "less", "Zoom - / step -"),
+    ("plus", "zoom_in", "Zoom +"),
+    ("equals_sign", "zoom_in", "Zoom +"),
+    ("minus", "zoom_out", "Zoom -"),
     ("shift+left", "pan_left", "Pan -"),
     ("shift+right", "pan_right", "Pan +"),
     ("shift+up", "pan_up", "Pan up"),
     ("shift+down", "pan_down", "Pan down"),
-    ("e", "edit_value", "Set value"),
-    ("E", "list_edits", "List edits"),
     ("escape", "back_out", "Back out / clear"),
-    ("w", "write_draft", "Write draft"),
     ("right_square_bracket", "grow_group", "Group +"),
     ("left_square_bracket", "shrink_group", "Group -"),
     ("M", "group_molecule", "Group molecule"),
     ("g", "group_picks", "Group picks"),
-    ("G", "cycle_layer", "QM layer"),
-    ("t", "move_group", "Move group"),
 ]
 ZOOM_STEP = 1.2
 ZOOM_MIN = 0.2
@@ -131,29 +122,6 @@ ZOOM_MAX = 5.0
 PAN_STEP = 0.6  # angstrom, per keypress -- about half a bond length
 ROCK_AMPLITUDE_DEG = 15.0
 ROCK_PERIOD_S = 6.0
-
-
-def edits_dropped_notice(count: int) -> str:
-    """The one notice a change of geometry -- or a mode animation -- gives
-    when it discards pending edits: today's wording for one, the count for
-    several."""
-    if count == 1:
-        return ("draft discarded: the pane no longer shows the geometry it was "
-                "made on")
-    return (f"{count} edits discarded: the pane no longer shows the geometry "
-            "they were made on")
-
-
-def edit_removed_notice(remaining: int, newest_live: bool) -> str:
-    """What escape says when it removes the newest pending edit: today's
-    wording when the last one goes; otherwise how many remain, and, while the
-    edit now newest is not live, how to make it steppable again."""
-    if not remaining:
-        return "draft discarded"
-    notice = "1 edit remains" if remaining == 1 else f"{remaining} edits remain"
-    if not newest_live:
-        notice += ", re-pick to step the newest"
-    return notice
 
 
 def is_multilayer(job: Job | None) -> bool:
@@ -463,7 +431,7 @@ class TextGeometry(Widget):
         the identity of `bond_orders` (None, then the dict) is what says the
         cache is stale. The first printed geometry's block can arrive later
         the same way."""
-        if job is None or self.mode_index is not None or self.session.edits:
+        if job is None or self.mode_index is not None:
             return None, None
         # The pane's point is one of the snapshot's, so the point it borrows
         # a geometry from is looked up in the snapshot too.
@@ -589,9 +557,6 @@ class TextGeometry(Widget):
         if self.session.pair is not None:
             self.notify(PAIR_REFUSAL, severity="error")
             return
-        if self.session.edits:
-            self.notify("w writes them, esc removes them", severity="error")
-            return
         modes = vibrations.imaginary_modes(self.session.job.state) if self.session.job is not None else []
         if not modes:
             if self.session.job is not None and self.session.job.state.frequencies is None:
@@ -610,9 +575,6 @@ class TextGeometry(Widget):
         (or printed them mid-optimization) has none to show and says so."""
         if self.session.pair is not None:
             self.notify(PAIR_REFUSAL, severity="error")
-            return
-        if self.session.edits:
-            self.notify("w writes them, esc removes them", severity="error")
             return
         modes = vibrations.real_modes(self.session.job.state) if self.session.job is not None else []
         if not modes:
@@ -641,16 +603,7 @@ class TextGeometry(Widget):
     def _start_mode_at(self, modes: list, kind: str, position: int) -> None:
         """Start the mode at `position` in `modes`: the animation and the
         title label naming its place in the cycle. The structure it is drawn
-        on is the resolver's answer, made on the first frame. Shared by the
-        `i`/`n` cycle and `show_mode`, so a mode the agent names is labelled
-        exactly as one reached by hand. A mode animation drops the pending
-        edits with the notice a change of geometry gives, because it would
-        draw over them; `i`/`n` refuse instead, so their cycle never
-        reaches this with edits pending."""
-        dropped = len(self.session.edits)
-        if dropped:
-            self.session.set_preview(None)
-            self.notify(edits_dropped_notice(dropped), severity="warning")
+        on is the resolver's answer, made on the first frame."""
         indices = [mode.index for mode in modes]
         self.mode_index = indices[position]
         self._start_modes()
@@ -842,244 +795,17 @@ class TextGeometry(Widget):
         is already in it; either way the picks clear."""
         self._after_session(self.session.move_picks())
 
-    def action_cycle_layer(self) -> None:
-        """`G`: toggle the group -- or the picks when there is no group --
-        between the QM region and the environment of an ORCA multilayer job,
-        as a pending layer change the pane draws and `w` writes."""
-        self._after_session(self.session.cycle_qm())
-
-    def _after_preview(self, outcome: Outcome) -> None:
-        """The pane's side of an edit operation: a refusal or a
-        warning becomes today's notification, and an edit that was made
-        stops a running mode's animation -- which would otherwise draw over it
-        -- then redraws and updates the detail pane."""
-        if outcome.refusal is not None:
-            self.notify(outcome.refusal, severity="error")
-            return
-        if outcome.warning is not None:
-            self.notify(outcome.warning, severity="warning")
-        if not outcome.changed:
-            return
-        self._stop_modes()
-        self._input.request()
-        self.app.update_detail()
-
-    def action_edit_value(self) -> None:
-        """`e`: type the value the picked distance, angle or dihedral should
-        have; enter previews it."""
-        outcome = self.session.value_prompt()
-        if outcome.refusal is not None:
-            self.notify(outcome.refusal, severity="error")
-            return
-        facts = outcome.info
-        distance = facts.kind == "distance"
-        unit = "Å" if distance else "degrees"
-        now_text = f"{facts.now:.3f} Å" if distance else f"{facts.now:.1f}°"
-        start_text = f"{facts.start:.3f}" if distance else f"{facts.start:.1f}"
-        label = (f"set {facts.kind} "
-                 f"{'-'.join(str(i) for i in self.session.picks)} "
-                 f"(now {now_text}) to, in {unit}; enter previews it, escape cancels")
-        self.app.push_screen(
-            ValuePrompt(label, start_text, title="set value"), self._value_entered)
-
-    def _value_entered(self, value: str | None) -> None:
-        if value is None:
-            return
-        try:
-            target = float(value)
-        except ValueError:
-            self.notify(f"not a number: {value!r}", severity="error")
-            return
-        # The prompt is answered later, so the scan may have printed a new
-        # cycle while it was open: the session previews on the geometry the
-        # pane shows now, and refuses a pick that can no longer be
-        # edited, saying why.
-        self._after_preview(self.session.preview_value(target))
-
-    def action_move_group(self) -> None:
-        """`t`: type a distance and preview moving the whole group away from
-        the picks."""
-        outcome = self.session.move_prompt()
-        if outcome.refusal is not None:
-            self.notify(outcome.refusal, severity="error")
-            return
-        label = (f"move the group of {len(self.session.group)} atoms away from "
-                 f"the picked atoms by, in Å (negative moves it closer); enter "
-                 f"previews it, escape cancels")
-        self.app.push_screen(
-            ValuePrompt(label, f"{outcome.info.start:.2f}", title="move group"),
-            self._move_entered)
-
-    def _move_entered(self, value: str | None) -> None:
-        if value is None:
-            return
-        try:
-            distance = float(value)
-        except ValueError:
-            self.notify(f"not a number: {value!r}", severity="error")
-            return
-        self._after_preview(self.session.preview_move(distance))
-
-    def action_step_up(self) -> None:
-        """`+`: open the live edit by one step."""
-        self._step(1.0)
-
-    def action_step_down(self) -> None:
-        """`-`: close the live edit by one step."""
-        self._step(-1.0)
-
-    def action_more(self) -> None:
-        """`+`/`=`: step the live edit, or zoom the camera in when the newest
-        edit is not live."""
-        if self.session.has_live_edit:
-            self._step(1.0)
-        else:
-            self.action_zoom_in()
-
-    def action_less(self) -> None:
-        """`-`: step the live edit, or zoom the camera out when the newest
-        edit is not live."""
-        if self.session.has_live_edit:
-            self._step(-1.0)
-        else:
-            self.action_zoom_out()
-
-    def _step(self, sign: float) -> None:
-        self._after_preview(self.session.step(sign))
-
-    def action_list_edits(self) -> None:
-        """`E`: list the pending edits, oldest first, in a read-only pop-up;
-        with none pending, say so and open nothing."""
-        edits = tuple(self.session.edits)
-        if not edits:
-            self.notify("no pending edits: e or t makes a change first")
-            return
-        rows = []
-        for edit in edits:
-            moved = len(edit.result.moved)
-            rows.append(edit.action if edit.group is not None else
-                        f"{edit.action} · {moved} atom{'s' if moved != 1 else ''} moved")
-        self.app.push_screen(PendingEditsPanel(rows))
-
     def action_back_out(self) -> None:
-        """`escape`: back out one step, the way the person clicked in.
-
-        The session owns the order between its own steps and says which one
-        it took; the widget stops what animates at its place in that order.
-        The newest pending edit goes first, one per press, and the picks stay:
-        they were there before the edits and `escape` is undo, not clear. The
-        session reports how many edits remain; the notice wording is ours.
-        The pending QM-region change goes next, keeping the picks for
-        the same reason. With no edit and no change, a mode animation or a
-        rocking molecule stops -- both together, as `o` stops the rock -- and
-        the picks still stay. With nothing animating either, the picks clear,
-        then the group; with none of those, there is nothing to do."""
+        """`escape`: back out one step -- stop rocking/modes, then clear picks,
+        then clear the group (or in pair view, clear picks then leave pair)."""
         outcome = self.session.back_out()
-        if outcome.backed_out == "edit":
-            facts = outcome.info
-            self.notify(edit_removed_notice(facts.remaining, facts.newest_live))
-        elif outcome.backed_out is None:
+        if outcome.backed_out is None:
             if self.mode_index is not None or self._rock_timer is not None:
                 self._stop_rock()
                 self.clear_mode()
                 return
             outcome = self.session.back_out(past_animation=True)
         self._after_session(outcome)
-
-    def action_write_draft(self) -> None:
-        """`w`: write the pending edits, or the pending QM-region change, as
-        a new job directory.
-
-        The prompt is pre-filled with the first free `<job>_edit<N>` beside
-        the job; a path outside the TUI's root is refused, because the TUI
-        could not show a draft it does not watch."""
-        plan = self.session.write_target()
-        if plan.refusal is not None:
-            self.notify(plan.refusal, severity="error")
-            return
-        if plan.info is None:
-            self.notify("nothing to write: e, t or G makes a change first")
-            return
-        start = str(default_draft_dir(plan.info.job.state.path, self.app.root))
-        self.app.push_screen(
-            ValuePrompt("write the draft as a new job in this directory "
-                        "(it must not exist); enter writes, escape cancels", start,
-                        title="draft directory"),
-            self._draft_path_entered)
-
-    def _draft_path_entered(self, value: str | None) -> None:
-        """The directory answer: refuse it here when it exists or lies
-        outside the root, so the keywords are not asked for a draft that
-        cannot be written."""
-        if value is None:
-            return
-        plan = self.session.write_target()
-        if plan.info is None:
-            # The change was dropped while the prompt was open: nothing to
-            # write.
-            return
-        job = plan.info.job
-        path = Path(value.strip()).expanduser()
-        if not path.is_absolute():
-            path = self.app.root / path
-        if not path.resolve().is_relative_to(Path(self.app.root).resolve()):
-            self.notify(f"{path} is outside the TUI's root {self.app.root}: "
-                        "write the draft inside it", severity="error")
-            return
-        if path.exists():
-            # Refused at once; `write_draft` would refuse it again after
-            # the keywords.
-            self.notify(f"{path} exists: a draft never goes into an existing directory",
-                        severity="error")
-            return
-        try:
-            source = job.inp_path.read_text(errors="replace")
-        except OSError:
-            source = ""
-        self.app.push_screen(
-            ValuePrompt("keywords for the draft (the source's are filled in); "
-                        "enter writes, escape cancels", keyword_line(source),
-                        title="draft keywords"),
-            lambda answer: self._draft_keywords_entered(path, answer))
-
-    def _draft_keywords_entered(self, path: Path, value: str | None) -> None:
-        """The keywords answer: None writes nothing and keeps the
-        edits; an empty line is refused by `write_draft`; the draft lands
-        in `path`, the directory the first prompt accepted. What is written
-        -- the job, the atoms, the note and the QM atoms -- is the session's
-        (`write_target`)."""
-        if value is None:
-            return
-        plan = self.session.write_target()
-        if plan.info is None:
-            # The change was dropped while the prompt was open: nothing to
-            # write.
-            return
-        facts = plan.info
-        try:
-            written = write_draft(facts.job, facts.atoms, path, facts.note,
-                                  keywords=value, qm_atoms=facts.qm_atoms)
-        except DraftError as error:
-            # The edits are kept: a refused line or a bad input changes
-            # nothing, and the person can answer `w` again.
-            self.notify(str(error), severity="error")
-            return
-        # The same operation the commands use, with the plain loader and no
-        # focus intent: the TUI shows the draft itself, so it never
-        # writes a focus request.
-        outcome = finish_draft(written,
-                               lambda path: load_written(path, self.app.root), None)
-        found = outcome.findings
-        # One line for the result: the per-warning notices are
-        # dropped because `chemchi check` lists them; the first error is
-        # named, since it is what made the draft unusable.
-        notice = (f"draft written: {outcome.job.label} · {len(found.errors)} error(s), "
-                  f"{len(found.warnings)} warning(s)")
-        if found.errors:
-            notice += f" · {found.errors[0].message}"
-        self.notify(notice, severity="error" if found.errors else "information")
-        self._after_session(self.session.written())
-        self.app.show_draft(written.input, facts.picked, group=facts.group)
 
     def _pick_frame(self, width, height):
         """The dot frame a click is picked in: a cell is 2 dots across and 4

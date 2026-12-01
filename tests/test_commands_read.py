@@ -1536,78 +1536,6 @@ def test_a_markup_like_source_name_draws_as_written_on_the_geometry_title():
         asyncio.run(drive(root))
 
 
-def test_a_typed_value_lands_on_the_geometry_shown():
-    print("\na value typed into e previews the geometry the pane shows at enter")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.tui.app import MonitorApp
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)) \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            # The opening is the newest-file Job now, so name the Job this
-            # test edits; what the test asserts is unchanged.
-            app._select_label("water")
-            deadline = _time.monotonic() + 5
-            while not (geometry.session.job is not None
-                       and geometry.session.job.label == "water") \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-
-            geometry.focus()
-            await pilot.press("s")
-            for _ in range(5):
-                await pilot.press("backspace")
-            await pilot.press(*"1 0 2")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-
-            await pilot.press("e")
-            await pilot.pause(0.2)
-            # The prompt is answered later, and the pane can move meanwhile
-            # (a running job printing a new cycle, here the chart scrubbing
-            # to cycle 1): the value belongs on the geometry shown at enter,
-            # not the one the prompt was opened on.
-            chart = app.query_one("#chart")
-            chart.select_point(cycle=1)
-            app.update_detail()
-            await pilot.pause(0.2)
-
-            for _ in range(5):
-                await pilot.press("backspace")
-            await pilot.press(*"110")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-
-            check("the typed value previews on the geometry shown at enter",
-                  geometry.session.edits
-                  and geometry.session.edits[-1].where == "cycle 1"
-                  and "DRAFT set angle 1-0-2 to 110.0°" in geometry.border_title,
-                  f"{geometry.session.edits} {geometry.border_title!r}")
-
-    saved = os.environ.get("XDG_STATE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["XDG_STATE_HOME"] = tmp
-        try:
-            root = Path(tmp) / "tree"
-            root.mkdir()
-            _water_job(root, "water")
-            asyncio.run(drive(root))
-        finally:
-            if saved is None:
-                os.environ.pop("XDG_STATE_HOME", None)
-            else:
-                os.environ["XDG_STATE_HOME"] = saved
-
-
 def test_check_reads_the_neb_end_file():
     print("\ncheck: the NEB end file a %neb block names (#113)")
     import tempfile
@@ -4232,7 +4160,6 @@ TESTS = [
     "test_the_order_cache_notices_a_late_block",
     "test_summary_rows_wrap_under_their_value",
     "test_a_markup_like_source_name_draws_as_written_on_the_geometry_title",
-    "test_a_typed_value_lands_on_the_geometry_shown",
     "test_check_reads_the_neb_end_file",
     "test_irc_leaves_no_empty_geom",
     "test_check_finds_what_would_fail",

@@ -20,7 +20,7 @@ from textual.events import (Click, Key, MouseDown, MouseScrollDown, MouseScrollL
 from textual.widgets import DataTable, Input, Static
 from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotExist
 
-from ..core import cache, cheap, paths, steer, vibrations
+from ..core import cache, cheap, edit as geometry_edit, paths, steer, vibrations
 from ..core.discovery import Listing
 from ..core.geometry import REPRESENTATION_NAMES, describe_measurement
 from ..core.job import Job
@@ -33,7 +33,7 @@ from ..core.status import Status, may_still_run
 from ..shared import skillcheck
 from . import focus, jobtree, notify, pairview, scan, settings, viewdoc
 from .chart import ConvergencePlot, energy_segment, geometry_energy
-from .geometry_pane import Coalescer, TextGeometry, edits_dropped_notice
+from .geometry_pane import Coalescer, TextGeometry
 from .jobslist import JobsList
 from .modals import DeletePrompt, InputPanel, KeysPanel, OverlayScreen, ThemePicker
 from .theme import pickable_themes, summary_renderable, theme_palette, themed, themed_markup
@@ -947,26 +947,6 @@ class MonitorApp(App):
         self._pending_back = None
         self._back = None
         self._apply_back(selection, mode, group)
-
-    def show_draft(self, inp_path, atoms, group=None) -> None:
-        """Show a draft this TUI itself wrote, through the focus path and with
-        the same atoms picked; a move draft also carries the group that
-        moved, so it is highlighted like the edit was. An agent's
-        waiting request is answered first, and the draft stays written: a
-        person's `w` must never consume the answer an agent's `chemchi focus`
-        waits for."""
-        if self._pending_focus is not None:
-            self.notify("draft written but not shown: an agent's focus request is waiting")
-            return
-        now = self._clock()
-        request = {
-            "id": None, "file": str(inp_path), "atoms": list(atoms),
-            "_since": now, "_own": True,
-        }
-        if group is not None:
-            request["group"] = sorted(group)
-        self._pending_focus = request
-        self._check_focus()
 
     def focus_search(self) -> None:
         """`/`: put the cursor in the jobs pane's search box (search)."""
@@ -2078,9 +2058,6 @@ class MonitorApp(App):
 
         chart.show_job(job, snapshot)
         point = chart.selected_point()
-        dropped = geometry.session.drop_stale_preview(job, point, snapshot).edits_dropped
-        if dropped:
-            self.notify(edits_dropped_notice(dropped), severity="warning")
         geometry.show_job(job, point, snapshot)
         # The second job of a pair stays opened while the pair lasts;
         # pending-focus holds live in `_pending_focus_holds` separately.
@@ -2129,7 +2106,6 @@ class MonitorApp(App):
         common = {
             "pid": os.getpid(), "host": steer.host_name(), "root": str(self.root),
             "focus": self._last_focus, "pair": session.pair,
-            "actions": tuple(edit.action for edit in session.edits),
             "scanning": not self._first_pass_done,
         }
         if job is None:
@@ -2145,7 +2121,7 @@ class MonitorApp(App):
                 job_label=data.label, job_file=str(data.file), atoms=atoms,
                 shown=shown, following=chart.following, energy=energy, de=de,
                 de_from=words, picks=tuple(session.picks), group=session.group,
-                qm_change=session.qm_change, pick_problem=session.pick_problem,
+                pick_problem=geometry_edit.selection_problem,
                 mode=None if found is None else {"index": found.index, "cm1": found.cm1},
                 **common)
         doc = viewdoc.build(values)
@@ -2231,23 +2207,6 @@ class MonitorApp(App):
             title += f" · {picked}"
         if geometry.session.group:
             title += f" · group {len(geometry.session.group)}"
-        edits = geometry.session.edits
-        if edits:
-            if len(edits) == 1:
-                title += f" · DRAFT {edits[-1].action}"
-            else:
-                title += (f" · DRAFT {len(edits)} edits · "
-                          f"newest {edits[-1].action}")
-            new = len(geometry.session.new_bonds())
-            if new:
-                title += f" · {new} NEW BOND{'S' if new != 1 else ''}"
-            title += (" · +/- step, w write, esc removes newest"
-                      if geometry.session.has_live_edit
-                      else " · w write, esc removes newest")
-        change = geometry.session.qm_change
-        if change is not None:
-            title += (f" · QM {len(change[0])} → {len(change[1])} · "
-                      "w writes · esc drops")
         if data is not None and paths.live_path(data) is not None:
             # What the pane draws for a running CREST search is not
             # a result, and the border always says so -- at the end, so no

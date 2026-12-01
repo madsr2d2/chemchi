@@ -11,11 +11,9 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
-    skill_body,
     DONE,
     MODE_FREQS,
     MODE_VECTORS,
-    SELECT_ATOMS,
     _CONVERGED,
     _CYCLE,
     _OPT_FREQ,
@@ -661,113 +659,6 @@ def test_view_prints_an_older_documents_draft_as_before():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_view_shows_a_pending_qm_change():  # noqa: PLR0915
-    print("\nview shows the pending QM change and the derive command that writes it")
-    import asyncio
-    import shlex
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-
-    from chemchi.core import steer
-    from chemchi.tui.app import MonitorApp
-
-    file = "/r/w/job.inp"
-    atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.status_known for j in app.jobs))
-                   and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            qmx_job = next(j for j in app.jobs if j.label == "qmx")
-            app._select_label(qmx_job.label)
-            deadline = _time.monotonic() + 3
-            while pane.session.job is not qmx_job and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            pane.set_group(frozenset({7, 8, 9}))
-            pane.focus()
-            await pilot.press("G")
-            await pilot.pause(0.2)
-            doc = steer.read_json(steer.view_path()) or {}
-            check("the TUI publishes the pending QM change and the derive command",
-                  doc.get("qm_change") == {"before": [0, 1, 2, 3],
-                                           "after": [0, 1, 2, 3, 7, 8, 9]}
-                  and doc.get("as_derive")
-                  == shlex.join(["chemchi", "derive",
-                                 str((root / "qmx" / "job.inp").resolve()),
-                                 "--qm-atoms", "0:3,7:9", "--draft", "DIR"]),
-                  f"{doc}")
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-            doc = steer.read_json(steer.view_path()) or {}
-            check("escape drops the pending change from the published view",
-                  doc.get("qm_change") is None and doc.get("as_derive") is None,
-                  f"{doc}")
-
-    saved = os.environ.get("XDG_STATE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["XDG_STATE_HOME"] = tmp
-        try:
-            base = {
-                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
-                "root": "/r", "updated_unix_s": _time.time(),
-                "job": {"label": "w", "file": file},
-                "geometry": {"shown": "cycle 2", "following": True, "args": []},
-                "atoms_shown": 10, "mode": None,
-                "selection": [], "selection_atoms": [], "measurement": None,
-                "as_xyz": f"chemchi geom {file}",
-                "qm_change": {"before": [0, 1, 2, 3],
-                              "after": [0, 1, 2, 3, 7, 8, 9]},
-                "as_derive": f"chemchi derive {file} --qm-atoms 0:3,7:9 --draft DIR",
-                "focus": None,
-            }
-
-            def view():
-                code, out, err = run_chemchi(["view"])
-                return code, out.strip().split("\n"), err
-
-            steer.write_json(steer.view_path(), base)
-            code, lines, err = view()
-            check("view prints the pending QM region and the derive command "
-                  "that writes it, above as XYZ",
-                  code == 0 and lines[-4:] == [
-                      "QM region  4 -> 7 atoms {0:3 7:9}, in the TUI, not written",
-                      f"as derive  chemchi derive {file} --qm-atoms 0:3,7:9 --draft DIR",
-                      "as region: none",
-                      f"as XYZ     chemchi geom {file}",
-                  ],
-                  f"{code} {lines} {err!r}")
-
-            older = {k: v for k, v in base.items()
-                     if k not in ("qm_change", "as_derive")}
-            steer.write_json(steer.view_path(), older)
-            code, lines, err = view()
-            check("a document without the two keys prints neither row",
-                  code == 0
-                  and not any(line.startswith(("QM region", "as derive"))
-                              for line in lines),
-                  f"{code} {lines} {err!r}")
-
-            root = Path(tmp) / "tree"
-            root.mkdir()
-            qmx = root / "qmx"
-            qmx.mkdir(parents=True)
-            (qmx / "job.inp").write_text(
-                "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
-                "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
-            asyncio.run(drive(root))
-        finally:
-            if saved is None:
-                os.environ.pop("XDG_STATE_HOME", None)
-            else:
-                os.environ["XDG_STATE_HOME"] = saved
-
-
 def test_focus_waits_for_the_tui_to_take_it():  # noqa: PLR0915
     print("\nfocus sends a checked request and waits for the TUI to take it")
     import tempfile
@@ -969,128 +860,6 @@ def test_the_tui_takes_the_agents_focus():  # noqa: PLR0915
                 _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
                 + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
             asyncio.run(drive(root))
-        finally:
-            if saved is None:
-                os.environ.pop("XDG_STATE_HOME", None)
-            else:
-                os.environ["XDG_STATE_HOME"] = saved
-
-
-def test_the_view_document_lists_every_pending_edit():  # noqa: PLR0915
-    print("\nthe view document lists every pending edit oldest first, view prints "
-          "them all, and the skill says what stays on the job's geometry (#124)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.core import steer
-    from chemchi.core.geometry import measure
-    from chemchi.core.report import geometry_shown
-    from chemchi.tui.app import MonitorApp
-
-    actions = (
-        "set angle 1-0-2 to 120.0° (was 104.5°)",
-        "set distance 0-1 to 1.100 Å (was 0.960 Å)",
-        "set distance 0-2 to 1.500 Å (was 0.960 Å)",
-    )
-    published = {}
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and pane.session.job is not None
-                       and pane.session.job.label == "water") and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-
-            async def pick(numbers):
-                pane.focus()
-                await pilot.press("s")
-                for _ in range(5):
-                    await pilot.press("backspace")
-                await pilot.press(*numbers)
-                await pilot.press("enter")
-                await pilot.pause(0.2)
-
-            async def type_value(text):
-                await pilot.press("e")
-                for _ in range(5):
-                    await pilot.press("backspace")
-                await pilot.press(*text)
-                await pilot.press("enter")
-                await pilot.pause(0.2)
-
-            await pick("1 0 2")
-            await type_value("120")
-            await pick("0 1")
-            await type_value("1.1")
-            await pick("0 2")
-            await type_value("1.5")
-            await pilot.pause(0.2)
-
-            doc = steer.read_json(steer.view_path()) or {}
-            draft = doc.get("draft") or {}
-            check("three edits publish every action oldest first, the newest as "
-                  "action, and no count",
-                  draft.get("actions") == list(actions)
-                  and len(draft.get("actions") or []) == 3
-                  and draft.get("action") == actions[-1]
-                  and "count" not in draft,
-                  f"{draft}")
-            job_atoms = geometry_shown(pane.session.job, pane.session.point)[0]
-            picked = tuple(doc.get("selection") or ())
-            measurement = doc.get("measurement") or {}
-            check("the document's measurement is on the job's own geometry, not "
-                  "the composite",
-                  len(picked) == 2
-                  and abs(measure(job_atoms, picked)[1]
-                          - measurement.get("value", -1)) < 1e-3
-                  and abs(measure(pane.session.atoms, picked)[1] - 1.5) < 1e-9,
-                  f"{picked} {measurement} {measure(job_atoms, picked)} "
-                  f"{measure(pane.session.atoms, picked)}")
-            published["doc"] = doc
-
-    saved = os.environ.get("XDG_STATE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["XDG_STATE_HOME"] = tmp
-        try:
-            root = Path(tmp) / "tree"
-            root.mkdir()
-            _water_job(root, "water")
-            asyncio.run(drive(root))
-
-            doc = published["doc"]
-            steer.write_json(steer.view_path(), doc)
-            code, out, err = run_chemchi(["view"])
-            lines = out.strip().split("\n")
-            check("view prints the three edits oldest first, with the draft note's "
-                  "` · ` separator",
-                  code == 0
-                  and f"draft      {len(actions)} edits: " + " · ".join(actions)
-                      + ", in the TUI, not written" in lines,
-                  f"{code} {lines} {err!r}")
-
-            one = {**doc, "draft": {"action": actions[0], "actions": [actions[0]]}}
-            steer.write_json(steer.view_path(), one)
-            code, out, err = run_chemchi(["view"])
-            check("one edit prints exactly as it did before",
-                  code == 0
-                  and f"draft      {actions[0]}, in the TUI, not written"
-                  in out.strip().split("\n"),
-                  f"{code} {out!r} {err!r}")
-
-            body = skill_body()
-            check("the skill says view's draft names every pending edit",
-                  "`draft` line naming every pending edit, oldest first" in body,
-                  "the draft sentence is missing")
-            check("the skill says measure, edit and the note are on the job's own "
-                  "geometry while a draft is pending",
-                  "`as measure`, `as edit` and the selection `note` are on the "
-                  "job's own geometry" in body,
-                  "the job-geometry sentence is missing")
         finally:
             if saved is None:
                 os.environ.pop("XDG_STATE_HOME", None)
@@ -1918,8 +1687,7 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():  # noqa: PLR0915
             before = _pair_tree_snapshot(root)
 
             geometry.focus()
-            for key, label in (("w", "w"), ("e", "e"), ("right_square_bracket", "]"),
-                               ("G", "G")):
+            for key, label in (("right_square_bracket", "]"), ("g", "g"), ("M", "M")):
                 await pilot.press(key)
                 await pilot.pause(0.2)
                 notice = (app._status_message or ("", ""))[0]
@@ -2055,131 +1823,11 @@ def test_the_pair_view_leaves_on_every_way_it_should():  # noqa: PLR0915
                   f"{None if geometry.session.pair is None else geometry.session.pair.labels}")
 
             geometry.focus()
-            await pilot.press("w")
+            await pilot.press("g")
             await pilot.pause(0.3)
-            check("back in the pair, edits are refused again",
+            check("back in the pair, group actions are refused again",
                   (app._status_message or ("", ""))[0].startswith("picks only"),
                   f"{app._status_message}")
-
-    saved = os.environ.get("XDG_STATE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["XDG_STATE_HOME"] = tmp
-        try:
-            root = Path(tmp) / "tree"
-            root.mkdir()
-            _pair_partners(root, Path(tmp) / "partner_b.xyz")
-            asyncio.run(drive(root))
-        finally:
-            if saved is None:
-                os.environ.pop("XDG_STATE_HOME", None)
-            else:
-                os.environ["XDG_STATE_HOME"] = saved
-
-
-def test_the_pair_view_keeps_pending_work_and_the_snapshot():  # noqa: PLR0915
-    print("\n#243: the pair view keeps A's pending edits without drawing them, "
-          "draws A's own geometry, and holds its snapshot, and B stays read")
-    import asyncio
-    import math
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.core.report import geometry_shown
-    from chemchi.tui.app import MonitorApp
-
-    async def drive(root):  # noqa: PLR0915
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
-                                       "--no-cache", *a])
-
-            async def until(cond, seconds):
-                deadline = _time.monotonic() + seconds
-                while not cond() and _time.monotonic() < deadline:
-                    await pilot.pause(0.1)
-                return cond()
-
-            async def scan():
-                deadline = _time.monotonic() + 5
-                while app._scan_lock.locked() and _time.monotonic() < deadline:
-                    await pilot.pause(0.05)
-                app.refresh_all()
-                await pilot.pause(0.3)
-                deadline = _time.monotonic() + 5
-                while app._scan_lock.locked() and _time.monotonic() < deadline:
-                    await pilot.pause(0.05)
-                await pilot.pause(0.3)
-
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(job.status_known for job in app.jobs)) \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-
-            cli("focus", "water", "--atoms", "0,1", "--timeout", "0")
-            await until(lambda: geometry.session.picks == (0, 1), 5)
-            geometry.focus()
-            await pilot.press("e")
-            await pilot.press(*(["backspace"] * 12))
-            await pilot.press(*"1.200")
-            await pilot.press("enter")
-            await pilot.pause(0.3)
-            edits = [edit.action for edit in geometry.session.edits]
-            check("a pending edit is made on A before the pair",
-                  len(edits) == 1, f"{edits}")
-
-            code, out, err = cli("focus", "water", "--beside", "partner_b",
-                                 "--atoms", "0,1", "--beside-atoms", "2",
-                                 "--timeout", "0")
-            shown = await until(lambda: geometry.session.pair is not None, 5)
-            pair = geometry.session.pair
-            own = geometry_shown(next(j for j in app.jobs if j.label == "water"),
-                                 None)[0]
-
-            def shape(atoms):
-                return sorted(math.dist(a[1:], b[1:])
-                              for index, a in enumerate(atoms)
-                              for b in atoms[index + 1:])
-
-            check("the pair keeps A's pending edit list, undrawn, and draws A's "
-                  "own geometry, not the edit's composite",
-                  code == 0 and shown and pair is not None
-                  and [edit.action for edit in geometry.session.edits] == edits
-                  and max(abs(a - b) for a, b in
-                          zip(shape(pair.atoms[:pair.first_count]), shape(own))) < 1e-9
-                  and abs(math.dist(pair.atoms[0][1:], pair.atoms[1][1:]) - 0.96) < 1e-6,
-                  f"{code} {out!r} {err!r} {edits} "
-                  f"{None if pair is None else pair.atoms[:pair.first_count]} {own}")
-
-            partner = next(j for j in app.jobs if j.label == "partner_b")
-            await scan()
-            await scan()
-            snapshot = [tuple(atom) for atom in pair.atoms]
-            (root / "partner_b" / "job.xyz").write_text(
-                "3\nrewritten\nC 5.0 5.0 5.0\nH 6.09 5.0 5.0\nH 4.64 6.03 5.0\n")
-            await scan()
-            check("the second job stays read in full while the pair lasts",
-                  partner.parsed, f"{partner.parsed}")
-            check("and rewriting B's xyz does not move the drawing until the next "
-                  "focus",
-                  [tuple(atom) for atom in geometry.session.pair.atoms] == snapshot,
-                  f"{geometry.session.pair.atoms}")
-
-            geometry.focus()
-            await pilot.press("escape")
-            await pilot.pause(0.3)
-            await pilot.press("escape")
-            await pilot.pause(0.3)
-            check("escape leaves the pair and A's pending edits are still the same list",
-                  geometry.session.pair is None
-                  and [edit.action for edit in geometry.session.edits] == edits,
-                  f"{geometry.session.pair} {[e.action for e in geometry.session.edits]}")
-
-            await scan()
-            await scan()
-            check("after leaving the pair, the scan releases B's full state again",
-                  await until(lambda: not partner.parsed, 5), f"{partner.parsed}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2897,128 +2545,6 @@ def test_view_and_focus_work_during_a_held_first_pass():  # noqa: PLR0915
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_user_selection_cancels_a_pending_draft_focus():  # noqa: PLR0915
-    print("\n#456: selecting another job cancels a pending own-draft focus; "
-          "stays on user job, preserves draft files and prior receipt, and G refuses")
-    import asyncio
-    import tempfile
-    import threading
-    from pathlib import Path
-
-    from chemchi.core import steer
-    from chemchi.core.job import Job
-    from chemchi.tui import focus as focus_module
-    from chemchi.tui.app import JobTree, MonitorApp
-
-    async def drive(root):  # noqa: PLR0915
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        seen = []
-        real_notify = app.notify
-        app.notify = lambda message, **kw: (seen.append(str(message)), real_notify(message, **kw))[1]
-        async with app.run_test(size=(180, 50)) as pilot:
-            pane = app.query_one("#geometry")
-            table = app.query_one("#job_table", JobTree)
-            await _until(lambda: bool(app.jobs) and all(j.status_known for j in app.jobs),
-                         10, pilot)
-            app._select_label("qmx")
-            await _until(lambda: pane.session.job is not None
-                         and pane.session.job.label == "qmx", 10, pilot)
-            app.open_all_folders()
-            await pilot.pause(0.1)
-            # Record a completed agent receipt before the own-draft focus.
-            prior_receipt = {"id": "prior-agent", "ok": True, "message": "showing qmx"}
-            app._last_focus = prior_receipt
-            app.update_detail()
-
-            # Create a draft on disk and hold its first full read with an Event.
-            draft_dir = root / "qmx_qm"
-            draft_dir.mkdir()
-            draft_inp = draft_dir / "job.inp"
-            draft_inp.write_text((root / "qmx" / "job.inp").read_text())
-            read_started = threading.Event()
-            release_read = threading.Event()
-            draft = Job(draft_dir, "job", root)
-            real_refresh = draft.refresh
-
-            def held_refresh(*args, **kwargs):
-                read_started.set()
-                release_read.wait(30)
-                return real_refresh(*args, **kwargs)
-
-            draft.refresh = held_refresh
-            app.jobs.append(draft)
-            draft.set_cheap(draft.status, draft.liveness, False)
-            app._rebuild_rows()
-            app.show_draft(draft_inp, (0,))
-            await _until(lambda: read_started.is_set(), 5, pilot)
-            check("draft has cheap status and pending own-draft focus waits",
-                  draft.status_known and draft.snapshot is None
-                  and app._pending_focus is not None,
-                  f"{draft.status_known} {draft.snapshot} {app._pending_focus}")
-
-            # Select readable no-QM job 'water' using real keys on JobTree.
-            table.focus()
-            water_row = table.get_row_index("water")
-            steps = water_row - table.cursor_coordinate.row
-            key = "down" if steps > 0 else "up"
-            for _ in range(abs(steps)):
-                await pilot.press(key)
-                await pilot.pause(0.05)
-            await _until(lambda: app.selected_label == "water"
-                         and pane.session.job is not None
-                         and pane.session.job.label == "water", 5, pilot)
-            app._check_focus()
-            check("user key navigation cancels pending draft focus immediately",
-                  app._pending_focus is None
-                  and any(focus_module.CANCELLED_MESSAGE in m
-                          and "draft written but not shown" in m for m in seen),
-                  f"pending={app._pending_focus!r} seen={seen!r}")
-
-            # Release the held read and tick focus again: no pullback.
-            release_read.set()
-            await _until(lambda: draft.snapshot is not None, 5, pilot)
-            app._check_focus()
-            await pilot.pause(0.2)
-            check("after releasing read, row/summary/geometry stay on water, "
-                  "draft files survive and prior agent receipt stays intact",
-                  app.selected_label == "water"
-                  and _cursor_row_key(app) == "water"
-                  and pane.session.job is not None
-                  and pane.session.job.label == "water"
-                  and draft_inp.is_file()
-                  and (steer.read_json(steer.view_path()) or {}).get("focus") == prior_receipt,
-                  f"sel={app.selected_label!r} cursor={_cursor_row_key(app)!r} "
-                  f"pane={pane.session.job} view={(steer.read_json(steer.view_path()) or {}).get('focus')!r}")
-
-            # G on the rendered no-QM water job gives its existing refusal.
-            pane.set_selection((0,))
-            pane.focus()
-            await pilot.press("G")
-            refusal = ("this input has no QMAtoms list: G changes the QM region of a "
-                       "multilayer job")
-            check("G on water gives its existing no-QM refusal",
-                  await _until(lambda: refusal in seen, 5, pilot), f"{seen!r}")
-
-    saved = os.environ.get("XDG_STATE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["XDG_STATE_HOME"] = tmp
-        try:
-            root = Path(tmp) / "tree"
-            qmx = root / "qmx"
-            qmx.mkdir(parents=True)
-            atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
-            (qmx / "job.inp").write_text(
-                "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
-                "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
-            _water_job(root, "water")
-            asyncio.run(drive(root))
-        finally:
-            if saved is None:
-                os.environ.pop("XDG_STATE_HOME", None)
-            else:
-                os.environ["XDG_STATE_HOME"] = saved
-
-
 def test_user_mouse_selection_cancels_agent_focus_with_a_receipt():  # noqa: PLR0915
     print("\n#456: mouse selection cancels an agent focus, persists negative receipt "
           "and CLI exits 2 before read release; late read cannot overwrite it")
@@ -3657,7 +3183,6 @@ TESTS = [
     "test_notifications_are_off_by_default",
     "test_a_waiting_focus_wins_over_the_opening",
     "test_view_and_focus_work_during_a_held_first_pass",
-    "test_user_selection_cancels_a_pending_draft_focus",
     "test_user_mouse_selection_cancels_agent_focus_with_a_receipt",
     "test_cancelled_pair_focus_releases_only_pending_retention",
     "test_focus_receipts_do_not_wait_for_a_render",
@@ -3672,10 +3197,8 @@ TESTS = [
     "test_view_names_the_geometry_its_numbers_belong_to",
     "test_view_hands_over_an_edit",
     "test_view_prints_an_older_documents_draft_as_before",
-    "test_view_shows_a_pending_qm_change",
     "test_focus_waits_for_the_tui_to_take_it",
     "test_the_tui_takes_the_agents_focus",
-    "test_the_view_document_lists_every_pending_edit",
     "test_focus_and_view_carry_a_group",
     "test_view_offers_the_selection_as_a_region",
     "test_view_hands_over_a_build",
@@ -3684,7 +3207,6 @@ TESTS = [
     "test_focus_beside_needs_the_tuis_echo",
     "test_the_pair_view_is_read_only_apart_from_the_picks",
     "test_the_pair_view_leaves_on_every_way_it_should",
-    "test_the_pair_view_keeps_pending_work_and_the_snapshot",
     "test_view_prints_the_pair",
     "test_the_pair_view_s_names_each_atom_with_its_molecule",
     "test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number",

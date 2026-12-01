@@ -132,7 +132,6 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/tui/geometry_pane.py` | `TextGeometry.show_job` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
 | `src/chemchi/tui/cell_driver.py` | `module` | [0004](0004-read-the-mouse-in-cells.md) |
 | `src/chemchi/tui/editsession.py` | `EditSession.__init__` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
-| `src/chemchi/tui/editsession.py` | `EditSession.live_edit` | [0011](0011-the-pane-keeps-an-ordered-list-of-pending-edits.md) |
 | `src/chemchi/tui/editsession.py` | `EditSession.set_group` | [0011](0011-the-pane-keeps-an-ordered-list-of-pending-edits.md) |
 | `src/chemchi/tui/editsession.py` | `EditSession.set_picks` | [0011](0011-the-pane-keeps-an-ordered-list-of-pending-edits.md) |
 | `src/chemchi/tui/focus.py` | `module` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md), [0073](0073-user-navigation-cancels-a-pending-focus.md) |

@@ -1202,22 +1202,6 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
                   orders is None and label is None and "orders:" not in pane.border_title,
                   f"{orders} {label} {pane.border_title!r}")
 
-            # (b) a pending edit draws none.
-            pane.show_job(job, None)
-            pane.set_selection((0, 1))
-            pane.focus()
-            await pilot.press("e")
-            await pilot.pause(0.2)
-            await pilot.press(*"1.2")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            check("(b) a pending edit draws no orders",
-                  bool(pane.session.edits) and pane._orders_for(job, None) == (None, None),
-                  f"{len(pane.session.edits)} edits")
-            await pilot.press("escape")
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-
             # (d) a mode animating draws none.
             app._select_label("orders_mode")
             deadline = _time.monotonic() + 3
@@ -1531,48 +1515,6 @@ def test_the_border_carries_a_single_points_geometry_energy():
             "    1    -76.10000000    0.0000e+00\n"
             + _coords(0.0)
             + "\nFINAL SINGLE POINT ENERGY    -76.100000000\n" + DONE + "\n")
-        asyncio.run(drive(root))
-
-
-def test_the_border_keeps_the_base_geometrys_energy_under_a_draft():
-    print("\na live draft preview shows the base geometry's energy, unmarked, "
-          "before the picks and the DRAFT")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.tui.app import MonitorApp
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and pane.session.job is not None) and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            pane.set_selection((0, 1))
-            pane.focus()
-            await pilot.press("e")
-            for _ in range(6):
-                await pilot.press("backspace")
-            await pilot.press(*"1.2")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            title = pane.border_title
-            check("the preview keeps the base cycle's energy, with no draft mark on it",
-                  "· cycle 2 · -80.100000 Eh · -262.5 kJ/mol "
-                  "from the first geometry" in title
-                  and title.count("DRAFT") == 1, repr(title))
-            check("the order is geometry · energy · measurement · DRAFT",
-                  title.index("-80.100000 Eh") < title.index("distance 0-1")
-                  < title.index("DRAFT"), repr(title))
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp) / "tree"
-        root.mkdir()
-        _water_job(root, "water")
         asyncio.run(drive(root))
 
 
@@ -3039,7 +2981,7 @@ def test_the_input_popup_fits_a_narrow_pane():
         asyncio.run(drive(root))
 
 
-def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
+def test_the_keys_need_no_ctrl_or_alt():
     print("\nthe key map uses no Ctrl or Alt: + = - zoom, Shift+arrows pan, Tab changes pane")
     import asyncio
     import tempfile
@@ -3049,7 +2991,7 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
     from chemchi.tui.app import ConvergencePlot, JobTree, MonitorApp
     from chemchi.tui.geometry_pane import GEOMETRY_BINDINGS
 
-    async def drive(root):  # noqa: PLR0915
+    async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -3065,7 +3007,6 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
                        and geometry.session.job.label == "water") \
                     and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
-            title = lambda: geometry.border_title
 
             bound = (
                 list(JobTree.BINDINGS) + list(ConvergencePlot.BINDINGS)
@@ -3094,52 +3035,6 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
             await pilot.pause(0.2)
             check("Shift+Right pans the view",
                   geometry.pan != (0.0, 0.0, 0.0), f"{geometry.pan}")
-
-            geometry.focus()
-            await pilot.press("s")
-            for _ in range(5):
-                await pilot.press("backspace")
-            await pilot.press(*"1 0 2")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            await pilot.press("e")
-            for _ in range(5):
-                await pilot.press("backspace")
-            await pilot.press(*"110")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            zoom_before = geometry.zoom
-            await pilot.press("plus")
-            await pilot.pause(0.2)
-            check("+ steps a live preview and leaves the zoom alone",
-                  geometry.session.edits
-                  and "to 111.0° (was 104.5°)" in title()
-                  and abs(geometry.zoom - zoom_before) < 1e-9,
-                  f"{title()!r} {geometry.zoom} {zoom_before}")
-
-            # Picks alone must not turn + into an edit key, so pick 0 1
-            # (the newest edit is no longer live), bring the camera back to
-            # 1.0 with - and check that + zooms rather than stepping the edit
-            # (#121: the edit stays).
-            geometry.focus()
-            await pilot.press("s")
-            for _ in range(5):
-                await pilot.press("backspace")
-            await pilot.press(*"0 1")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            target = geometry.session.edits[-1].target
-            await pilot.press("minus")
-            await pilot.pause(0.2)
-            await pilot.press("plus")
-            await pilot.pause(0.2)
-            check("with picks but no live edit, + and - zoom the camera and "
-                  "leave the edit (#121)",
-                  geometry.session.live_edit is None
-                  and len(geometry.session.edits) == 1
-                  and geometry.session.edits[-1].target == target
-                  and abs(geometry.zoom - 1.2) < 1e-9,
-                  f"{geometry.session.edits} {geometry.zoom} {target}")
 
             table = app.query_one("#job_table")
             table.focus()
@@ -3400,94 +3295,6 @@ def test_the_command_palette_is_off():
         asyncio.run(drive(t.root))
 
 
-def test_w_asks_for_the_keywords():  # noqa: PLR0915
-    print("\nw asks for the draft's keywords, pre-filled from the source")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.tui.app import MonitorApp
-    from chemchi.tui.modals import ValuePrompt
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)) \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            # The opening is the newest-file Job now, so name the Job this
-            # test edits; what the test asserts is unchanged.
-            app._select_label("water")
-            deadline = _time.monotonic() + 5
-            while not (geometry.session.job is not None
-                       and geometry.session.job.label == "water") \
-                    and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-
-            geometry.focus()
-            await pilot.press("s")
-            for _ in range(5):
-                await pilot.press("backspace")
-            await pilot.press(*"1 0 2")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            await pilot.press("e")
-            for _ in range(5):
-                await pilot.press("backspace")
-            await pilot.press(*"110")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-
-            await pilot.press("w")
-            await pilot.pause(0.2)
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            prompt = app.screen
-            field = prompt.query_one("#value") if isinstance(prompt, ValuePrompt) else None
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-            check("after the directory, w asks for the keywords from the source; "
-                  "escape writes nothing and keeps the preview",
-                  isinstance(prompt, ValuePrompt)
-                  and getattr(field, "value", None) == "! B97-3c Opt Freq PAL4"
-                  and not isinstance(app.screen, ValuePrompt)
-                  and not (root / "water_edit1").exists()
-                  and geometry.session.edits,
-                  f"{prompt!r} {getattr(field, 'value', None)!r} {app.screen!r} "
-                  f"{(root / 'water_edit1').exists()} {geometry.session.edits}")
-
-            await pilot.press("w")
-            await pilot.pause(0.2)
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            app.screen.query_one("#value").value = "! B97-3c OptTS Freq"
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            text = (root / "water_edit1" / "job.inp").read_text()
-            check("the keywords line replaces the source's ! lines in the written input",
-                  text == ("# chemchi draft: water · cycle 2 · set angle 1-0-2 to "
-                           "110.0° (was 104.5°)\n! B97-3c OptTS Freq\n"
-                           "%maxcore 2000\n* xyzfile 0 1 job.xyz\n"),
-                  repr(text))
-
-    saved = os.environ.get("XDG_STATE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["XDG_STATE_HOME"] = tmp
-        try:
-            root = Path(tmp) / "tree"
-            root.mkdir()
-            _water_job(root, "water")
-            asyncio.run(drive(root))
-        finally:
-            if saved is None:
-                os.environ.pop("XDG_STATE_HOME", None)
-            else:
-                os.environ["XDG_STATE_HOME"] = saved
-
-
 def test_the_group_keys_reach_the_session():  # noqa: C901, PLR0915
     print("\n] [ M and g reach the edit session's walks, the pane shows the "
           "result, and a refusal is notified with today's text")
@@ -3637,7 +3444,7 @@ def test_every_popup_shares_one_frame():  # noqa: PLR0915
 
     from chemchi.tui import settings
     from chemchi.tui.app import KeysPanel, MonitorApp, ThemePicker
-    from chemchi.tui.modals import AtomPrompt, ValuePrompt
+    from chemchi.tui.modals import AtomPrompt
 
     config = settings.config_dir() / "settings.json"
     previous = config.read_text() if config.exists() else None
@@ -3702,18 +3509,6 @@ def test_every_popup_shares_one_frame():  # noqa: PLR0915
                 await pilot.press("s")
                 await popup(AtomPrompt, "pick atoms",
                             "s opens the shared 96 x 24 frame titled pick atoms")
-                await pilot.press("escape")
-                await pilot.pause(0.2)
-
-                await pilot.press("s")
-                for _ in range(5):
-                    await pilot.press("backspace")
-                await pilot.press(*"1 0 2")
-                await pilot.press("enter")
-                await pilot.pause(0.2)
-                await pilot.press("e")
-                await popup(ValuePrompt, "set value",
-                            "e opens the shared 96 x 24 frame titled set value")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
 
@@ -4378,7 +4173,6 @@ TESTS = [
     "test_the_border_quotes_a_borrowed_cycles_geometry_energy",
     "test_the_border_leaves_the_energy_out_until_it_is_printed",
     "test_the_border_carries_a_single_points_geometry_energy",
-    "test_the_border_keeps_the_base_geometrys_energy_under_a_draft",
     "test_the_pane_carries_a_multilayer_cycles_energy",
     "test_the_border_carries_an_irc_points_geometry_energy",
     "test_the_border_carries_a_path_points_geometry_energy",
@@ -4407,7 +4201,6 @@ TESTS = [
     "test_statuses_take_the_theme_colours",
     "test_every_theme_is_readable",
     "test_the_command_palette_is_off",
-    "test_w_asks_for_the_keywords",
     "test_the_group_keys_reach_the_session",
     "test_every_popup_shares_one_frame",
     "test_clicks_land_whatever_the_terminal_reports",

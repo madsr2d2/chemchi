@@ -17,7 +17,6 @@ from . import commandjob, legacy, steer
 from .cresttoml import FLAGS_PREFIX, MTD_RUNTYPES, ORCA_TEMPLATE
 from .inputcheck import InputCheck, check_input
 from .job import Job
-from .liveness import Liveness
 from .orca_input import COORDS_RE, PAL_RE, QMATOMS_RE, initial_hessian
 from .selection import format_ranges
 
@@ -1190,17 +1189,6 @@ class DraftOutcome:
     tui_pid: int | None
 
 
-def load_written(path: Path | str, root: Path | str) -> Job:
-    """The plain loader the TUI hands the operation: the written file as the
-    job of its own directory, read with modification-time liveness and no
-    cache. The command tier passes its own loader instead, which honours
-    `--no-cache` and the liveness options."""
-    path = Path(path)
-    job = Job(path.parent, path.stem, Path(root))
-    job.refresh(Liveness(None, "mtime"))
-    return job
-
-
 def _check_written(job: Job) -> InputCheck:
     """The check `chemchi check` runs for this kind of job: the input
     check for an ORCA input, the command-job check for an xtb or CREST job
@@ -1235,19 +1223,3 @@ def finish_draft(written: Draft | Replace | Dock,
                 steer.write_focus(view, file, atoms=focus.atoms, group=focus.group)
                 queued, pid = True, view["pid"]
     return DraftOutcome(job, findings, queued, pid)
-
-
-def default_draft_dir(job_dir: Path, root: Path | str) -> Path:
-    """The first free `<job_dir>_edit<N>` beside the job, or
-    `<root>/edit<N>` when the job is the root itself."""
-    job_dir, root = Path(job_dir), Path(root)
-    if job_dir.resolve() == root.resolve():
-        base = root / "edit"
-    else:
-        base = job_dir.parent / f"{job_dir.name}_edit"
-    n = 1
-    while True:
-        candidate = Path(f"{base}{n}")
-        if not candidate.exists():
-            return candidate
-        n += 1
