@@ -845,14 +845,7 @@ class TextGeometry(Widget):
     def action_cycle_layer(self) -> None:
         """`G`: toggle the group -- or the picks when there is no group --
         between the QM region and the environment of an ORCA multilayer job,
-        as a pending layer change the pane draws and `w` writes.
-
-        The mirror refusal is the application's; the session owns every other
-        rule and every refusal's wording."""
-        reason = self.app.drafts_refused()
-        if reason:
-            self.notify(reason, severity="error")
-            return
+        as a pending layer change the pane draws and `w` writes."""
         self._after_session(self.session.cycle_qm())
 
     def _after_preview(self, outcome: Outcome) -> None:
@@ -874,10 +867,6 @@ class TextGeometry(Widget):
     def action_edit_value(self) -> None:
         """`e`: type the value the picked distance, angle or dihedral should
         have; enter previews it."""
-        reason = self.app.drafts_refused()
-        if reason:
-            self.notify(reason, severity="error")
-            return
         outcome = self.session.value_prompt()
         if outcome.refusal is not None:
             self.notify(outcome.refusal, severity="error")
@@ -910,10 +899,6 @@ class TextGeometry(Widget):
     def action_move_group(self) -> None:
         """`t`: type a distance and preview moving the whole group away from
         the picks."""
-        reason = self.app.drafts_refused()
-        if reason:
-            self.notify(reason, severity="error")
-            return
         outcome = self.session.move_prompt()
         if outcome.refusal is not None:
             self.notify(outcome.refusal, severity="error")
@@ -960,10 +945,6 @@ class TextGeometry(Widget):
             self.action_zoom_out()
 
     def _step(self, sign: float) -> None:
-        reason = self.app.drafts_refused()
-        if reason:
-            self.notify(reason, severity="error")
-            return
         self._after_preview(self.session.step(sign))
 
     def action_list_edits(self) -> None:
@@ -1012,10 +993,6 @@ class TextGeometry(Widget):
         The prompt is pre-filled with the first free `<job>_edit<N>` beside
         the job; a path outside the TUI's root is refused, because the TUI
         could not show a draft it does not watch."""
-        reason = self.app.drafts_refused()
-        if reason:
-            self.notify(reason, severity="error")
-            return
         plan = self.session.write_target()
         if plan.refusal is not None:
             self.notify(plan.refusal, severity="error")

@@ -300,21 +300,6 @@ def test_compare_trees_a_changed_write_is_reported_as_a_file_difference():
               out[:3000])
 
 
-def test_compare_trees_a_changed_remote_refusal_is_reported():
-    print("\na remote-refused command's changed refusal is a difference")
-    with tempfile.TemporaryDirectory() as tmp:
-        old = _copy_src(tmp, "old")
-        new = _copy_src(tmp, "new", [(
-            "src/chemchi/cli/commands/_shared.py",
-            "works only on a local root for now",
-            "PLANTED REMOTE refusal")])
-        code, out, err = _tool(None, str(old), str(new), "--only", "check")
-        check("the run exits 1", code == 1, err[-500:])
-        check("the remote case is the one reported",
-              "case: check:remote" in out, out[:3000])
-        check("the planted refusal is shown", "PLANTED REMOTE" in out, out[:3000])
-
-
 def test_compare_trees_the_stand_in_tui_is_compared():
     print("\nview against the stand-in live TUI, and no helper outlives the run")
     token = f"{compare_trees.TUI_HELPER_TOKEN} {os.getpid()}"
@@ -335,27 +320,19 @@ def test_compare_trees_the_stand_in_tui_is_compared():
         check("no stand-in helper outlives the run", not _live_helper_token(token))
 
 
-def test_compare_trees_list_shows_remote_tui_and_writer_cases():
-    print("\nthe matrix lists a remote case per command, view's TUI case and "
-          "a file comparison per writer")
+def test_compare_trees_list_shows_tui_and_writer_cases():
+    print("\nthe matrix lists view's TUI case and a file comparison per writer")
     code, lines, err = _listed()
     check("--list exits 0", code == 0, err)
-    remote = [line for line in lines if line.startswith("remote")]
-    missing_remote = []
     missing_files = []
     for name in sorted(COMMAND_NAMES):
-        pattern = re.compile(r"^remote(?:\+files)?\s+--root 'fakehost:<ROOT>' " + re.escape(name) + r"\b")
-        if not any(pattern.match(line) for line in lines):
-            missing_remote.append(name)
         if compare_trees.MATRIX[name].writer:
             writer = re.compile(r"^\S*\+files\s+--root '<ROOT>' " + re.escape(name) + r"\b")
             if not any(writer.match(line) for line in lines):
                 missing_files.append(name)
-    check("every command has a remote case", not missing_remote, missing_remote)
     check("every writer has a file-compared case", not missing_files, missing_files)
     check("view has a stand-in TUI case",
           any(line.startswith("tui") and " view" in line for line in lines), lines[:5])
-    check("the remote set is not vacuous", len(remote) >= len(COMMAND_NAMES))
 
 
 def test_compare_trees_a_timed_out_case_is_a_difference():
@@ -706,9 +683,8 @@ TESTS = [
     "test_compare_trees_a_git_ref_resolves",
     "test_compare_trees_only_and_list",
     "test_compare_trees_a_changed_write_is_reported_as_a_file_difference",
-    "test_compare_trees_a_changed_remote_refusal_is_reported",
     "test_compare_trees_the_stand_in_tui_is_compared",
-    "test_compare_trees_list_shows_remote_tui_and_writer_cases",
+    "test_compare_trees_list_shows_tui_and_writer_cases",
     "test_compare_trees_a_timed_out_case_is_a_difference",
     "test_compare_trees_list_with_two_only_names",
     "test_compare_trees_a_missing_job_refusal_is_compared",

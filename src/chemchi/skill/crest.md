@@ -160,8 +160,7 @@ becomes `OMP_NUM_THREADS`. `check` reads the job file before it runs. `stop`
 ends the `xtb`/`crest` processes whose working directory is the job's and
 whose command line names the job's input file (`job.toml`, or the coordinate
 file of a one-line job), with their descendants; a job SLURM runs is refused
-with the `scancel` command, as for ORCA. Remote roots (`HOST:PATH`) refuse
-`derive --crest`, `run` and `stop`.
+with the `scancel` command, as for ORCA.
 
 ## What is not supported
 

@@ -28,7 +28,6 @@ from support.fixtures import (
     _OPT_FREQ,
     _RADIUS_C,
     _RADIUS_H,
-    _Remote,
     _Tree,
     _change_jobs,
     _charged_docker_job,
@@ -471,16 +470,6 @@ def test_dock_refuses_a_bad_request():
             check(f"a {side} whose charge is not known is refused, naming it",
                   code == 2 and "charge and multiplicity are not known" in err
                   and not draft.exists(), f"{code} {out!r} {err!r}")
-
-    with _Remote() as r:
-        tmp = r.root.parent
-        code, out, err = run_chemchi(["--root", r.spec, "dock", "--orca-docker",
-                                   "opt_done", "opt_done",
-                                   "--host-atom", "0", "--guest-atom", "0",
-                                   "--draft", str(tmp / "remote_dock")])
-        check("dock refuses a remote root and writes no directory",
-              code == 2 and "works only on a local root" in err
-              and not (tmp / "remote_dock").exists(), f"{code} {out!r} {err!r}")
 
 
 def test_dock_writes_an_xtb_job():

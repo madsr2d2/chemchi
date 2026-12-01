@@ -29,8 +29,7 @@ A standalone xtb or CREST run beside an ORCA job is a job too; chemchi finds
 it however it was launched and reads its status and files.
 
 The discovery, status and result rules are in `crest.md`; read it with
-`chemchi skill --file crest.md`. Remote roots (`HOST:PATH`) do not show xtb
-and CREST runs: the mirror copies only ORCA files.
+`chemchi skill --file crest.md`.
 
 ## A new job from an existing one
 

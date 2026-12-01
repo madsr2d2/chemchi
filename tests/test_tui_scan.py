@@ -287,13 +287,10 @@ def test_the_scan_rules_for_timing_the_cache_and_the_opening():
           scan.discovery_kind(False, False) == "full"
           and scan.discovery_kind(True, True) == "full"
           and scan.discovery_kind(True, False) == "relist", "")
-    check("a local root retires the opening at the first full pass with a job",
-          scan.opening_retired(False, False, True, True)
-          and not scan.opening_retired(True, False, False, True)
-          and not scan.opening_retired(True, False, True, False), "")
-    check("a remote root retires it at a pass that started after the first sync",
-          scan.opening_retired(True, True, False, False)
-          and not scan.opening_retired(False, True, True, True), "")
+    check("retires the opening at the first full pass with a job",
+          scan.opening_retired(True, True)
+          and not scan.opening_retired(False, True)
+          and not scan.opening_retired(True, False), "")
 
 
 def test_the_scan_cost_document_lists_the_slowest_job_first():

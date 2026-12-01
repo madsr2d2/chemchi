@@ -9,13 +9,13 @@ from __future__ import annotations
 import argparse
 
 from . import (
-    barrier, build, changes, check, clean, compare, connect, connectivity, conv, derive,
+    barrier, build, changes, check, clean, compare, connectivity, conv, derive,
     describe, displace, dock, edit, energies, errors, files, focus,
     freqs, geom, input, ls,
     measure, new, notes, pot, run, select, show, skill as skill_command,
     snapshot, stop, tail, tui, view, wait,
 )
-from ._shared import Command, add_command, attach_remote, common
+from ._shared import Command, add_command, common
 
 # Every command, in the order `chemchi --help` lists them.
 COMMANDS: list[Command] = [
@@ -44,7 +44,6 @@ COMMANDS: list[Command] = [
     run.COMMAND,
     stop.COMMAND,
     clean.COMMAND,
-    connect.COMMAND,
     view.COMMAND,
     focus.COMMAND,
     snapshot.COMMAND,
@@ -57,7 +56,7 @@ COMMANDS: list[Command] = [
     skill_command.COMMAND,
 ]
 
-__all__ = ["COMMANDS", "attach_remote", "build_parser"]
+__all__ = ["COMMANDS", "build_parser"]
 
 
 def build_parser(description: str, version: str) -> argparse.ArgumentParser:

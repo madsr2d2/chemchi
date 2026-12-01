@@ -2,8 +2,6 @@
 
     chemchi [ROOT]                 the TUI (needs the `tui` extra)
     chemchi tui [ROOT]             the same
-    chemchi HOST:PATH              the TUI on a directory of another machine,
-                                   mirrored over ssh (--root takes it too)
     chemchi <command> [args]       one bounded answer about a job, for agents,
                                    scripts and people in a shell
 
@@ -21,9 +19,8 @@ import sys
 
 from .. import __version__
 from . import skill
-from ..core import remote
 from ..shared import skillcheck
-from .commands import attach_remote, build_parser as _build_parser
+from .commands import build_parser as _build_parser
 from .commands._shared import subcommands
 from .constants import EXIT_INTERRUPTED
 
@@ -99,14 +96,10 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901
         acting = skillcheck.target(getattr(args, "project", None)).parent
     if getattr(args, "command", None) != "tui" and not skillcheck.disabled():
         try:
-            root = None if remote.parse_spec(args.root) is not None else args.root
-            skillcheck.warn_on_stderr(root, skill.all_files(parser), acting)
+            skillcheck.warn_on_stderr(args.root, skill.all_files(parser), acting)
         except Exception:  # a failed check never fails a command
             pass
     try:
-        code = attach_remote(args)
-        if code is not None:
-            return code
         return args.func(args)
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)

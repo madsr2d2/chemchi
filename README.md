@@ -41,11 +41,10 @@ install on the machine that runs the jobs. The development install is in
 
 ```
 chemchi tui runs/           # every job under runs/, live
-chemchi tui cluster:runs/   # the same on another machine, over ssh
 ```
 
 [docs/tui.md](docs/tui.md) covers liveness, the TUI over ssh and working beside
-an agent; [docs/remote-jobs.md](docs/remote-jobs.md) covers jobs on a cluster.
+an agent.
 
 ## For an agent: `chemchi show --json`
 
@@ -85,7 +84,6 @@ step.
 | [docs/commands.md](docs/commands.md) | every command's `--help`, one block each |
 | [docs/json-contract.md](docs/json-contract.md) | the JSON documents, exit codes, status and attention flags |
 | [docs/tui.md](docs/tui.md) | liveness, the TUI over ssh, working beside an agent |
-| [docs/remote-jobs.md](docs/remote-jobs.md) | jobs on another machine |
 | [docs/workflows.md](docs/workflows.md) | saving a structure, reaction paths, xtb and CREST, new jobs, docking, geometry, groups, building, running, the state cache |
 | [docs/agents-guide.md](docs/agents-guide.md) | the shipped skill and how it stays current |
 | [docs/licence-and-scope.md](docs/licence-and-scope.md) | what is not included, and the ORCA licence reading |

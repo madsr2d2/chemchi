@@ -15,8 +15,6 @@ usage: chemchi [-h] [--version] [--root DIR] [--liveness {auto,process,slurm,mti
 
     chemchi [ROOT]                 the TUI (needs the `tui` extra)
     chemchi tui [ROOT]             the same
-    chemchi HOST:PATH              the TUI on a directory of another machine,
-                                   mirrored over ssh (--root takes it too)
     chemchi <command> [args]       one bounded answer about a job, for agents,
                                    scripts and people in a shell
 
@@ -67,8 +65,6 @@ positional arguments:
     clean               delete a job's own scratch files (displaced-gradient, cosmo,
                         gbw, tmp); its input, output, Hessian, geometry and final .gbw
                         stay
-    connect             open the ssh connection a remote root uses, typing a password or
-                        second factor if asked
     view                what the person's chemchi TUI shows: job, geometry, picked atoms
     focus               show a job in the person's chemchi TUI: a geometry, picked
                         atoms, a mode
@@ -112,8 +108,7 @@ the terminal UI: every job under ROOT, live
 example: chemchi tui runs/
 
 positional arguments:
-  ROOT                  directory to watch, or HOST:PATH on another machine (default:
-                        --root)
+  ROOT                  directory to watch (default: --root)
 
 options:
   -h, --help            show this help message and exit
@@ -1197,32 +1192,6 @@ options:
   --dry-run             say what would be removed; remove nothing
   --yes                 confirm the deletion
   --json                print one JSON document instead of text
-```
-
-### `chemchi connect`
-
-```
-usage: chemchi connect [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] [--check]
-                       HOST
-
-open the ssh connection a remote root uses, typing a password or second factor if asked
-
-example: chemchi connect cluster
-
-positional arguments:
-  HOST
-
-options:
-  -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
-  --liveness {auto,process,slurm,mtime}
-                        how a job is known to be running (default: auto)
-  --quiet-after S       seconds without output before a job of unknown liveness is
-                        called quiet (default: 1800)
-  --no-cache            parse every output from scratch; neither read nor write the
-                        state cache
-  --check               only say whether the connection is open
 ```
 
 ### `chemchi view`

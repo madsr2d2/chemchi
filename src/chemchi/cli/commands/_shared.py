@@ -22,7 +22,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Protocol, cast
 
-from ...core import envfile, jobload, remote
+from ...core import envfile, jobload
 from ...core.discovery import JobRef
 from ...core.errors import UsageError
 from ...core.job import Job
@@ -379,24 +379,20 @@ def confirm(container: argparse.ArgumentParser
 @dataclass(frozen=True)
 class Common:
     """The options every command takes, read once from the parsed command
-    line: where jobs are looked for, how a running job is known, and the
-    mirror of a remote root when the command was pointed at one. A handler
+    line: where jobs are looked for and how a running job is known. A handler
     reads it in its first step and the work below loads jobs through it."""
     root: Path
     liveness: str
     quiet_after: float
     no_cache: bool
-    mirror: remote.Mirror | None = None
 
 
 def read_common(args: argparse.Namespace) -> Common:
     return Common(Path(args.root).expanduser(), args.liveness, args.quiet_after,
-                  args.no_cache, getattr(args, "mirror", None))
+                  args.no_cache)
 
 
 def liveness_probe(opts: Common) -> LivenessProbe:
-    if opts.mirror is not None:
-        return opts.mirror.probe(opts.liveness, opts.quiet_after)
     return make_probe(opts.liveness, quiet_after=opts.quiet_after)
 
 
@@ -420,82 +416,6 @@ def external_xtb_text(info: dict, run: bool | None = None) -> str:
     """The one informational line `check` and `show` print for an external
     xtb job."""
     return _external_xtb_text(info, run)
-
-
-def _first_job(args):
-    """The first JOB argument of a command, a string or the head of a list."""
-    job = getattr(args, "job", None)
-    if isinstance(job, list):
-        job = job[0] if job else None
-    if not isinstance(job, str):
-        job = getattr(args, "host", None)
-    return job if isinstance(job, str) else None
-
-
-def _mirror_job_args(args, mirror: remote.Mirror) -> None:
-    """Every JOB argument under the remote root as its mirror path, so
-    the remote path a person typed and the mirror path `chemchi view` prints
-    both work."""
-    remote_root = mirror.remote_root
-    if remote_root is None:
-        return
-    prefix = remote_root if remote_root.endswith("/") else remote_root + "/"
-
-    def local(arg: str) -> str:
-        if arg == remote_root or arg.startswith(prefix):
-            found = mirror.local_path(arg)
-            if found is not None:
-                return str(found)
-        return arg
-
-    job = getattr(args, "job", None)
-    if isinstance(job, list):
-        args.job = [local(arg) for arg in job]
-    elif isinstance(job, str):
-        args.job = local(job)
-
-
-def attach_remote(args: argparse.Namespace) -> int | None:
-    """Point a command at the mirror of a remote root, or refuse.
-
-    `--root HOST:PATH` and a JOB argument inside a mirror both name a remote
-    root; anything else takes today's local path unchanged. A read
-    command syncs first unless the mirror is fresh, then its JOB arguments are
-    rewritten to mirror paths, so the rest of the command does not know."""
-    command = getattr(args, "command", None)
-    if command is None or command in ("view", "skill", "connect"):
-        return None
-    spec = remote.parse_spec(getattr(args, "tui_root", None) or args.root)
-    mirror: remote.Mirror | None
-    if spec is not None:
-        mirror = remote.Mirror(spec)
-    else:
-        first = _first_job(args)
-        mirror = remote.Mirror.containing(first) if first is not None else None
-    if mirror is None:
-        return None
-    # A command declares for itself whether it is refused on a remote root.
-    if getattr(getattr(args, "func", None), "remote_refused", False):
-        return error(f"`chemchi {command}` works only on a local root for now: "
-                     f"{mirror.spec} is a mirror of another machine")
-    args.mirror = mirror
-    args.root = str(mirror.root)
-    if getattr(args, "tui_root", None):
-        args.tui_root = str(mirror.root)
-    if command == "tui":
-        return None  # the TUI opens the connection itself, where a prompt can be answered
-
-    def progress(done: int, total: int) -> None:
-        if total >= 16_000_000:
-            print(f"chemchi: mirroring {mirror.spec}: {done / 1e6:.0f} of {total / 1e6:.0f} MB",
-                  file=sys.stderr)
-
-    try:
-        mirror.sync(max_age=remote.FRESH_S, progress=progress)
-    except remote.RemoteError as exc:
-        return error(str(exc))
-    _mirror_job_args(args, mirror)
-    return None
 
 
 def _loading(opts: Common) -> jobload.Loading:

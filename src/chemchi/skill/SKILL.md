@@ -115,8 +115,7 @@ are in reference.md; `--until change` returns on a new status or a new flag.
 
 Run a call that does work in the background, where the shell wakes you when
 it exits, and report the result then: `chemchi wait`; `chemchi pot ts
-FOLDER`, with or without `--plan-only` (pot.md); any command on a `HOST:PATH`
-root, whose mirror syncs first. A `sleep` loop around `show`, `conv` or
+FOLDER`, with or without `--plan-only` (pot.md). A `sleep` loop around `show`, `conv` or
 `tail` holds your turn too. A read that answers at once, `show` or `view`,
 stays in place: its output is your next step.
 
@@ -221,14 +220,6 @@ Before changing anything:
 
 ## Other rules
 
-- Another machine: on a root of the form `HOST:PATH` (or `CHEMCHI_ROOT` set
-  to one), every read command runs on a local mirror that chemchi brings up
-  to date over ssh first. The paths `chemchi view` prints for such a TUI are
-  mirror paths, which every command accepts. `chemchi edit`, `chemchi derive`,
-  `chemchi check`, `chemchi run`, `chemchi stop`, `chemchi clean` and
-  `chemchi files` refuse on a remote root for now. When a
-  command says it cannot reach the host, ask the person to run
-  `chemchi connect HOST` in a terminal.
 - Where `squeue` is installed, liveness comes from SLURM, with this machine's
   own process table for anything SLURM does not list. `show` prints a
   `liveness:` line whenever the answer did not come from a local process,

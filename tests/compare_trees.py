@@ -183,8 +183,7 @@ MATRIX: dict[str, Entry] = {
     "stop": Entry(jobs=("opt_done",)),
     "clean": Entry(args=(("--scratch", "--yes"),), jobs=("scratchjob",),
                    writer=True),
-    "connect": Entry(args=(("--check", "fakehost"),)),
-    "view": Entry(note="against the stand-in live TUI; a refusal is its remote case"),
+    "view": Entry(note="against the stand-in live TUI"),
     "focus": Entry(jobs=("opt_done",),
                    note="its refusals: the stand-in never takes a focus request"),
     "snapshot": Entry(args=(("-o", "snap.txt"),), jobs=("opt_done",), writer=True),
@@ -236,7 +235,6 @@ class Case:
     label: str
     command: str
     args: tuple[str, ...]
-    remote: bool = False
     parser: bool = False
     writer: bool = False
     scenario: bool = False
@@ -245,8 +243,7 @@ class Case:
         if self.parser:
             scope = f" ({self.command})" if self.command else ""
             return f"parser actions{scope}"
-        where = f"fakehost:{root}" if self.remote else root
-        line = shlex.join(["--root", where, *self.args])
+        line = shlex.join(["--root", root, *self.args])
         return f"{line} [{self.label}]" if self.scenario else line
 
 
@@ -352,9 +349,6 @@ def _matrix_cases(selected: set[str] | None = None) -> list[Case]:  # noqa: C901
                     f"{name}:max-lines={value}", name,
                     (base_text.args[0], "--max-lines", value, *base_text.args[1:]),
                     writer=entry.writer))
-        if base_text is not None:
-            cases.append(Case(f"{name}:remote", name, base_text.args, remote=True,
-                              writer=entry.writer))
     if selected is None:
         cases.append(Case("help:top", "", ("--help",)))
         parser_scope = ""
@@ -395,7 +389,7 @@ WARM_REFUSALS = frozenset({
 
 # Scenario 1's kind, in one place: which matrix cases are read cold then warm.
 def _is_warm_read(case: Case) -> bool:
-    if case.command not in READ_COMMANDS or case.remote or case.parser:
+    if case.command not in READ_COMMANDS or case.parser:
         return False
     if case.label.endswith(":json"):
         return False
@@ -808,11 +802,9 @@ def _run_invocation(case: Case, tree: Path, fixture: Path, work: Path,  # noqa: 
     if case.parser:
         argv = [sys.executable, "-c", PARSER_HELPER, *(selected or [])]
     else:
-        root = f"fakehost:{fixture}" if case.remote else str(fixture)
         args = [arg.replace(FIXTURE_TOKEN, str(fixture)) for arg in case.args]
-        argv = [sys.executable, "-m", "chemchi", "--root", root, *args]
-    if (case.command == "view" and not case.remote and not case.parser
-            and helper_pid is not None):
+        argv = [sys.executable, "-m", "chemchi", "--root", str(fixture), *args]
+    if case.command == "view" and not case.parser and helper_pid is not None:
         _write_view(work, fixture, helper_pid)
     process = subprocess.Popen(
         argv, cwd=str(fixture), env=env, text=True, start_new_session=True,
@@ -984,10 +976,7 @@ def _list_cases(cases: list[Case]) -> str:
         if case.parser:
             lines.append(f"parser       {case.display()}")
             continue
-        if case.command == "view" and not case.remote:
-            kind = "tui"
-        else:
-            kind = "remote" if case.remote else "text"
+        kind = "tui" if case.command == "view" else "text"
         if case.writer:
             kind += "+files"
         lines.append(f"{kind:12} {case.display()}")
@@ -1081,7 +1070,7 @@ def main(argv: list[str] | None = None) -> int:
                     else CHECKOUT)
         template = build_fixtures(scratch / "fixtures")
         standins = build_standins(scratch / "bin")
-        needs_tui = any(case.command == "view" and not case.remote and not case.parser
+        needs_tui = any(case.command == "view" and not case.parser
                         for case in cases)
         if needs_tui:
             helper = _start_helper()

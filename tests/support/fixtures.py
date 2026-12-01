@@ -3035,46 +3035,6 @@ def _fake_ssh(directory):
     return ssh
 
 
-class _Remote:
-    """The synthetic tree behind the stand-in ssh, the cache isolated.
-
-    No real host is reached: `CHEMCHI_SSH` is the script above and
-    `CHEMCHI_REMOTE_PYTHON` is this interpreter, so the remote side is this
-    machine under a fake host name."""
-
-    def __enter__(self):
-        from pathlib import Path
-
-        from chemchi.core import remote
-
-        self._tmp = tempfile.TemporaryDirectory(prefix="chemchi_remote_")
-        base = Path(self._tmp.name)
-        self._env = {k: os.environ.get(k) for k in (
-            "XDG_CACHE_HOME", "CHEMCHI_ROOT", "COLUMNS",
-            "CHEMCHI_SSH", "CHEMCHI_REMOTE_PYTHON")}
-        os.environ["XDG_CACHE_HOME"] = str(base / "cache")
-        os.environ.pop("CHEMCHI_ROOT", None)
-        os.environ["COLUMNS"] = "120"
-        os.environ["CHEMCHI_SSH"] = str(_fake_ssh(base / "bin"))
-        os.environ["CHEMCHI_REMOTE_PYTHON"] = sys.executable
-        self.root = base / "tree"
-        self.dirs = _tree(self.root)
-        self._liveness = liveness_file({self.dirs["scan_running"]})
-        self.live = self._liveness.__enter__()
-        self.spec = f"fakehost:{self.root}"
-        self.mirror = remote.Mirror(remote.parse_spec(self.spec))
-        return self
-
-    def __exit__(self, *exc):
-        self._liveness.__exit__(None, None, None)
-        for k, v in self._env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-        self._tmp.cleanup()
-
-
 @contextlib.contextmanager
 def _skill_home(home, state):
     """Point HOME and the state dir at scratch folders and turn the automatic

@@ -7,12 +7,11 @@ import argparse
 
 import re
 import signal
-import sys
 import time
 from collections import namedtuple
 from dataclasses import dataclass
 
-from ...core import cache, remote
+from ...core import cache
 from ...core.job import Job
 from ...core.liveness import lookup
 from ...core.report import JobReport, build_report, render_plain
@@ -261,21 +260,10 @@ def wait_for(request: WaitRequest) -> WaitAnswer:  # noqa: C901
             cache.restore(job.parser)
     first: dict[int, JobReport] = {}
     deadline = time.monotonic() + max(0.0, request.timeout)
-    mirror = request.opts.mirror
-    sync_failed = False
 
     def poll() -> tuple[list[JobReport], list[int]]:
         # One liveness snapshot per poll; each Job is kept across polls, so a
-        # poll reads only the bytes appended since the last. A remote root is
-        # synced on every poll, so a wait sees the append it is waiting for.
-        nonlocal sync_failed
-        if mirror is not None:
-            try:
-                mirror.sync()
-            except remote.RemoteError as exc:
-                if not sync_failed:
-                    print(f"chemchi: sync failed ({exc}); retrying", file=sys.stderr)
-                    sync_failed = True
+        # poll reads only the bytes appended since the last.
         snapshot = probe.snapshot([job.state.path for job in jobs])
         now = time.time()
         reports = []

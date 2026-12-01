@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import remote, selection, steer
+from ...core import selection, steer
 from ...core.geometry import measurement_text
 from ...core.units import format_age
 from ..constants import EXIT_USAGE
@@ -87,9 +87,6 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
     as_region = _as_region(doc)
     json_doc = {**doc, "age_s": round(age, 1), "as_region": as_region}
     where = doc["root"]
-    mirror = remote.Mirror.containing(doc["root"])
-    if mirror is not None:
-        where = f"{mirror.spec} (mirrored at {doc['root']})"
     scanning = bool(doc.get("scanning"))
     lines = [f"TUI pid {doc['pid']} on {doc['host']}, watching {where}, "
              f"last change {format_age(age)} ago"

@@ -206,8 +206,7 @@ a job restarted some other way, where liveness cannot see it, can read
   quiet or queued, or with a live driver — still warns: its row, or a folder
   holding one, says what is running and asks to delete anyway, so `⏎` removes
   it once the person insists. A row whose file is
-  already gone says so and rescans. On a remote root `d` refuses, since deleting
-  would only change the local mirror until the next sync restores it. A symlink
+  already gone says so and rescans. A symlink
   row — file or folder — is unlinked: the link goes and nothing it points at is
   touched, and a linked directory is never walked into. A path that cannot be
   removed — permission denied, or vanished mid-delete — is reported as a count

@@ -1403,9 +1403,9 @@ def test_the_env_file_is_found_above_the_root():
               envfile.find(reaction) == project / ".chemchi.env",
               f"{envfile.find(reaction)}")
         check("the commands that are not `run` read the same file",
-              root_environment(Common(reaction, "process", 1800, False, None))[0]
+              root_environment(Common(reaction, "process", 1800, False))[0]
               == project / ".chemchi.env",
-              f"{root_environment(Common(reaction, 'process', 1800, False, None))[0]}")
+              f"{root_environment(Common(reaction, 'process', 1800, False))[0]}")
         (reaction / ".chemchi.env").write_text("XTBEXE=/reaction/xtb\n")
         check("the nearest file wins",
               envfile.find(reaction) == reaction / ".chemchi.env",

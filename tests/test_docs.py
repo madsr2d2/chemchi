@@ -644,7 +644,6 @@ README_HEADINGS = {
     "The JSON contract": "docs/json-contract.md",
     "Liveness: is the job running?": "docs/tui.md",
     "The TUI over ssh": "docs/tui.md",
-    "Jobs on another machine": "docs/remote-jobs.md",
     "Working beside an agent": "docs/tui.md",
     "Saving a structure": "docs/workflows.md",
     "Reaction paths": "docs/workflows.md",
@@ -662,7 +661,7 @@ README_HEADINGS = {
 }
 
 MANUAL_PAGES = ("docs/commands.md", "docs/json-contract.md", "docs/tui.md",
-                "docs/remote-jobs.md", "docs/workflows.md", "docs/agents-guide.md",
+                "docs/workflows.md", "docs/agents-guide.md",
                 "docs/licence-and-scope.md")
 
 
@@ -4134,7 +4133,7 @@ def test_the_readme_is_a_front_door():
         "no install command": readme.replace("uv tool install '.[tui]'", "pip install ."),
         "no exit code": readme.replace("exit 0", "exits"),
         "no licence link": readme.replace("(docs/licence-and-scope.md)", "(licence)"),
-        "no page link": readme.replace("(docs/remote-jobs.md)", "(remote)"),
+        "no page link": readme.replace("(docs/workflows.md)", "(workflows)"),
         "no docs/adr link": readme.replace("](docs/adr/)", "](docs/)"),
         "a star": readme + "\n12 ★\n",
         "an image": readme + "\n![demo](docs/demo.gif)\n",
@@ -4169,8 +4168,8 @@ def test_every_readme_section_has_a_home():
     root = Path(__file__).resolve().parents[1]
     texts = {name: (root / name).read_text(encoding="utf-8")
              for name in {*README_HEADINGS.values()}}
-    check("the list holds the 23 headings of the old README",
-          len(README_HEADINGS) == 23, f"{len(README_HEADINGS)}")
+    check("the list holds the 22 headings of the manual",
+          len(README_HEADINGS) == 22, f"{len(README_HEADINGS)}")
     problems = heading_problems(texts)
     check("every heading is on its page", not problems, "; ".join(problems))
     for heading, where in README_HEADINGS.items():

@@ -240,15 +240,10 @@ def first_save_due(use_cache: bool, done: bool, jobs: list[Job]) -> bool:
             and all(job.status_known for job in jobs))
 
 
-def opening_retired(after_first_sync: bool, remote_root: bool, full: bool,
-                    has_jobs: bool) -> bool:
+def opening_retired(full: bool, has_jobs: bool) -> bool:
     """Whether a pass's end retires the startup opening rule for the rest of
-    the session. A local root retires it at the end of the first full pass
-    that held a Job. A remote root retires it at the end of the first pass
-    that starts after the first sync has ended, whether that sync succeeded or
-    failed: a pass over a still-empty, partly synced or stale mirror must not
-    end it, or a Job the sync brings later would never win."""
-    return after_first_sync if remote_root else full and has_jobs
+    the session: the end of the first full pass that held a Job."""
+    return full and has_jobs
 
 
 def pass_cost(pass_s: float, discover_s: float | None,

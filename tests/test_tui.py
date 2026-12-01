@@ -1820,8 +1820,6 @@ def test_the_tui_previews_an_edit():  # noqa: PLR0915
 
     note = ("the angle 0-1-2 is not a bond angle: 1 is not bonded to 2 (1.52 Å); "
             "the bond angle of these atoms is 1-0-2, now 104.5°")
-    mirror_refusal = ("this TUI mirrors h:/x: drafts are written on the machine "
-                      "that holds the jobs")
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1932,16 +1930,6 @@ def test_the_tui_previews_an_edit():  # noqa: PLR0915
                       "draft discarded: the pane no longer shows the geometry it was made on")
                       for message in seen),
                   f"{geometry.session.edits} {seen!r}")
-
-            app.drafts_refused = lambda: mirror_refusal
-            await pick("1 0 2")
-            await pilot.press("e")
-            await pilot.pause(0.2)
-            check("a mirroring TUI refuses an edit and names the machine",
-                  not geometry.session.edits and mirror_refusal in seen
-                  and not isinstance(app.screen, ValuePrompt),
-                  f"{geometry.session.edits} {seen!r} {app.screen!r}")
-            del app.drafts_refused
 
             # #120: another job drops the pending edit with the same notice.
             await pick("1 0 2")

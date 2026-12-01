@@ -20,7 +20,7 @@ from textual.events import (Click, Key, MouseDown, MouseScrollDown, MouseScrollL
 from textual.widgets import DataTable, Input, Static
 from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotExist
 
-from ..core import cache, cheap, paths, remote, steer, vibrations
+from ..core import cache, cheap, paths, steer, vibrations
 from ..core.discovery import Listing
 from ..core.geometry import REPRESENTATION_NAMES, describe_measurement
 from ..core.job import Job
@@ -39,11 +39,6 @@ from .modals import DeletePrompt, InputPanel, KeysPanel, OverlayScreen, ThemePic
 from .theme import pickable_themes, summary_renderable, theme_palette, themed, themed_markup
 
 REFRESH_SECONDS = 3.0
-
-# How often a remote root's mirror is brought up to date while the TUI runs.
-# `r` syncs at once; the periodic sync is started as a worker, so the
-# screen never blocks on ssh.
-REMOTE_SYNC_S = 15.0
 
 READING = "reading…"
 READING_STYLE = "dim italic"
@@ -449,7 +444,6 @@ class MonitorApp(App):
         self, root: Path, liveness: str = "auto", quiet_after: float = QUIET_AFTER_S,
         exclude: tuple[str, ...] = (), use_cache: bool = True,
         notify_mode: str = "off", on_event: str | None = None,
-        mirror: remote.Mirror | None = None,
         skill_files: dict[str, str] | None = None,
     ):
         super().__init__()
@@ -462,10 +456,6 @@ class MonitorApp(App):
         else:
             self.theme = "tokyo-night"
         self.root = root.resolve()
-        # The mirror when ROOT is a remote root: the TUI syncs it on a
-        # timer and on `r`, off the main thread, and reads its liveness from
-        # the remote's last sync.
-        self.mirror = mirror
         # The files this chemchi ships as its skill, for the stale-skill line.
         # `chemchi tui` hands them in; an app built without them
         # has nothing to compare an installed copy to and shows no line.
@@ -474,10 +464,9 @@ class MonitorApp(App):
         self.use_cache = use_cache
         self.notify_mode = notify_mode
         self._hook = notify.Hook(on_event)
-        # The status line: the line's resting content (the root,
-        # or a remote root's sync state), the one notice on it now, and the
-        # timer that clears it. The line raises no toasts; `notify` writes
-        # here, so every existing notice reaches it.
+        # The status line: the line's resting content (the root), the one
+        # notice on it now, and the timer that clears it. The line raises no
+        # toasts; `notify` writes here, so every existing notice reaches it.
         self._resting_line = ""
         self._status_message: tuple[str, str] | None = None
         self._status_timer = None
@@ -491,8 +480,8 @@ class MonitorApp(App):
         # The tree's directories as the last listing saw them:
         # the scan worker walks the whole root once, then re-lists the
         # directories whose mtime changed, and any still young enough to be
-        # settling. `_force_discover` asks for the whole walk again (`r`, a
-        # remote sync that moved anything, a focus naming an unknown Job).
+        # settling. `_force_discover` asks for the whole walk again (`r`, or a
+        # focus naming an unknown Job).
         self._listing: Listing | None = None
         self._force_discover = False
         # The events the JobsList raised during a scan, announced once when the
@@ -507,10 +496,7 @@ class MonitorApp(App):
         self._first_save_done = False
         # The loop and signals `on_mount` registered, for `on_unmount`.
         self._signal_handlers: list[tuple[asyncio.AbstractEventLoop, int]] = []
-        if mirror is not None:
-            self.probe = mirror.probe(liveness, quiet_after=quiet_after)
-        else:
-            self.probe = make_probe(liveness, quiet_after=quiet_after)
+        self.probe = make_probe(liveness, quiet_after=quiet_after)
         self.quiet_after = quiet_after
         # The cheap status's tail memo: one entry per log, so a
         # row whose output is unchanged costs a stat per tick.
@@ -570,13 +556,9 @@ class MonitorApp(App):
         self._pending_back: tuple | None = None
         # The startup opening rule: while it is armed the
         # selection follows `JobsList.opening` as the first full pass lands.
-        # The person's first key, mouse press or agent focus retires it. On
-        # a local root the end of the first full pass that held a Job retires
-        # it too; on a remote root, the end of the first pass that starts
-        # after the first sync has ended, which
-        # `_first_sync_ended` records.
+        # The person's first key, mouse press or agent focus retires it, as
+        # does the end of the first full pass that held a Job.
         self._opening_armed = True
-        self._first_sync_ended = False
 
     # Thin forwards to the JobsList, so existing call sites (and the headless
     # TUI tests that read them) keep working unchanged while the list gains
@@ -808,15 +790,7 @@ class MonitorApp(App):
         self.refresh_all()
         self.set_interval(REFRESH_SECONDS, self.refresh_all)
         self.set_interval(FOCUS_CHECK_S, self._check_focus)
-        if self.mirror is not None:
-            # The first sync fills the empty mirror the scan above ran on;
-            # `_synced` asks for a whole walk when it brought anything.
-            self._set_status_line(f"{self.mirror.spec} · connecting")
-            self._sync()
-            self.set_interval(REMOTE_SYNC_S, self._sync)
-        else:
-            # No mirror: the subtitle names the tree this TUI watches.
-            self._set_status_line(str(self.root))
+        self._set_status_line(str(self.root))
         self._show_skill_warning()
         # A theme change re-themes what this app wrote from the palette.
         self.theme_changed_signal.subscribe(self, self._on_theme_changed)
@@ -843,8 +817,7 @@ class MonitorApp(App):
         if self.skill_files is None:
             return
         try:
-            root = None if self.mirror is not None else self.root
-            lines = skillcheck.warning_lines(root, self.skill_files)
+            lines = skillcheck.warning_lines(self.root, self.skill_files)
         except Exception:  # a failed check never breaks the TUI
             return
         if lines:
@@ -902,8 +875,6 @@ class MonitorApp(App):
     def action_refresh_now(self) -> None:
         self._force_discover = True
         self.refresh_all()
-        if self.mirror is not None:
-            self._sync()
 
     def action_agent_back(self) -> None:
         """`b`: cancel any pending focus request and return to the job, atoms
@@ -977,23 +948,6 @@ class MonitorApp(App):
         self._back = None
         self._apply_back(selection, mode, group)
 
-    def drafts_refused(self) -> str | None:
-        """Why this pane refuses to preview or write an edit, or None:
-        a mirror cannot write on the machine that holds the jobs."""
-        return self._mirror_refusal(
-            "drafts are written on the machine that holds the jobs")
-
-    def delete_refused(self) -> str | None:
-        """Why this pane refuses to Delete, or None (delete): a mirror holds
-        only a local copy, so deleting there would be undone by the next sync."""
-        return self._mirror_refusal(
-            "deleting would only change the local mirror, which the next sync restores")
-
-    def _mirror_refusal(self, why: str) -> str | None:
-        if self.mirror is None:
-            return None
-        return f"this TUI mirrors {self.mirror.spec}: {why}"
-
     def show_draft(self, inp_path, atoms, group=None) -> None:
         """Show a draft this TUI itself wrote, through the focus path and with
         the same atoms picked; a move draft also carries the group that
@@ -1063,10 +1017,6 @@ class MonitorApp(App):
         empty list or a row that names neither a Job nor a folder does
         nothing."""
         if row is None:
-            return
-        reason = self.delete_refused()
-        if reason is not None:
-            self.notify(reason)
             return
         path = jobtree.row_path(row, self.root, self._tree_paths, self._tree_files)
         if path is None:
@@ -1567,45 +1517,6 @@ class MonitorApp(App):
     def refresh_all(self) -> None:
         self._scan()
 
-    @work(thread=True, exclusive=True, group="sync")
-    def _sync(self) -> None:
-        """Bring a remote root's mirror up to date, off the main thread.
-
-        The progress callback and the outcome come back to the main thread.
-        A failed sync changes only the status line and is announced once: the
-        mirror keeps working with what the last complete sync left, so the
-        screen stays usable while the connection is down."""
-        try:
-            result = self.mirror.sync(
-                progress=lambda done, total: self.call_from_thread(self._mirror_progress))
-        except remote.RemoteError as exc:
-            self.call_from_thread(self._synced, str(exc), False)
-            return
-        self.call_from_thread(self._synced, None, result.changed)
-
-    def _mirror_progress(self) -> None:
-        # More bytes are in the mirror while the first sync of a big tree
-        # still runs: walk again so the jobs just arrived get rows.
-        self._force_discover = True
-        self.refresh_all()
-
-    def _synced(self, error: str | None, changed: bool) -> None:
-        """Show the last sync's outcome on the status line, and bring the
-        table in line when the sync moved anything. The first sync's ending --
-        success or failure -- lets the next pass retire the startup opening
-        rule: a pass already running when it ends must not
-        count, so the scan worker reads this when a pass starts."""
-        self._first_sync_ended = True
-        if error is not None:
-            # The status line already says the sync failed; a second notice
-            # would say it twice.
-            self._set_status_line(f"{self.mirror.spec} · sync failed: {error}")
-        else:
-            self._set_status_line(f"{self.mirror.spec} · synced {time.strftime('%H:%M:%S')}")
-            if changed:
-                self._force_discover = True
-                self.refresh_all()
-
     @work(thread=True, exclusive=True)
     def _scan(self) -> None:  # noqa: C901, PLR0912, PLR0915
         """Read every job's new output, off the main thread.
@@ -1631,11 +1542,6 @@ class MonitorApp(App):
             return  # a previous scan is still going; this tick can be skipped
         self._scan_active = True
         started = time.monotonic()
-        # Whether this pass may end the startup opening rule on a remote root
-        #: decided here, when the pass starts, so a pass already
-        # running when the first sync ends does not count. It crosses to the
-        # main thread with this pass's final apply.
-        after_first_sync = self._first_sync_ended
         discover_s: float | None = None
         read: list[tuple[str, float]] = []
         completed = False
@@ -1750,8 +1656,7 @@ class MonitorApp(App):
             if not completed:
                 self._scan_active = False
             self._scan_lock.release()
-        self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full,
-                              after_first_sync)
+        self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full)
 
     def _focus_holds(self, jobs: list[Job]) -> frozenset[str]:
         """Labels held open for a pending focus: explicit holds plus any job in
@@ -2016,13 +1921,12 @@ class MonitorApp(App):
         self._last_cache_save = time.monotonic()
 
     def _apply_scan(self, batch=(), cheap=(), final: bool = False,  # noqa: C901
-                    full: bool = False, after_first_sync: bool = False) -> None:
+                    full: bool = False) -> None:
         """Apply a batch of scan results on the main thread and repaint the
         status cells. `batch` is the Jobs a pass read in full; `cheap` names
         the Jobs it gave the cheap status. The JobsList returns the
         events the full reads raised; they are announced once, when `final`
-        says the scan is done. `after_first_sync` is the pass-start fact that
-        lets a remote root end the startup opening rule."""
+        says the scan is done."""
         raised = self.jobs_list.apply_scan(batch, cheap)
         if raised:
             self._pending_events.extend(raised)
@@ -2074,26 +1978,17 @@ class MonitorApp(App):
         self.update_detail()
         self._finish_pending_back()
         if final:
-            self._finish_scan_apply(full, after_first_sync)
+            self._finish_scan_apply(full)
         if self._pending_focus is not None:
             self._check_focus()
 
-    def _finish_scan_apply(self, full: bool, after_first_sync: bool) -> None:
+    def _finish_scan_apply(self, full: bool) -> None:
         """Announce a completed pass's events and retire the startup opening
         rule when the pass qualifies."""
         if self._pending_events:
             announced, self._pending_events = self._pending_events, []
             self._announce(announced)
-        # The startup opening rule retires for the rest of the session.
-        # A local root retires it at the end of the first full pass that held
-        # a Job. A remote root retires it at the end of the first pass that
-        # starts after the first sync has ended, whether that sync succeeded
-        # or failed: a pass over a still-empty, partly synced or stale mirror
-        # must not end it, or a Job the sync brings later would never win.
-        # `after_first_sync` is decided on the scan worker when the pass
-        # starts, so a pass already running when the sync ends does not count.
-        if scan.opening_retired(after_first_sync, self.mirror is not None,
-                                full, bool(self.jobs)):
+        if scan.opening_retired(full, bool(self.jobs)):
             self._opening_armed = False
 
     def _apply_offsets(self, offsets: dict) -> None:
@@ -2380,7 +2275,6 @@ def run(root: Path, args=None, skill_files: dict[str, str] | None = None) -> Non
         use_cache=not getattr(args, "no_cache", False),
         notify_mode=getattr(args, "notify", "off"),
         on_event=getattr(args, "on_event", None),
-        mirror=getattr(args, "mirror", None),
         skill_files=skill_files,
     )
     app.run()

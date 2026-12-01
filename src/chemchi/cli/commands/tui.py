@@ -10,7 +10,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import remote
 from ...shared import skillcheck
 from .. import skill
 from ..constants import EXIT_USAGE, TUI_MISSING
@@ -24,7 +23,7 @@ EXAMPLE = "chemchi tui runs/"
 # reference) lists them without importing Textual.
 def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("tui_root", nargs="?", metavar="ROOT",
-                   help="directory to watch, or HOST:PATH on another machine (default: --root)")
+                   help="directory to watch (default: --root)")
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                    help="skip jobs and directories matching GLOB (repeatable)")
     p.add_argument("--notify", choices=("off", "bell", "osc", "all"), default="off",
@@ -70,23 +69,13 @@ def start_tui(request: TuiRequest) -> TuiAnswer:
     if not request.terminal:
         return TuiAnswer(code=EXIT_USAGE, error="the TUI needs a terminal; from a script or an agent "
                                                 "use `chemchi ls`, `chemchi show JOB` or `chemchi --help`")
-    mirror = opts.mirror
-    if mirror is not None:
-        # Open the shared connection HERE, before Textual owns the
-        # terminal, so ssh can ask the person for a password or a second
-        # factor; the first sync then runs behind the opening screen.
-        code = remote.connect(mirror.spec.host, interactive=True)
-        if code != 0:
-            return TuiAnswer(code=EXIT_USAGE,
-                             error=f"could not connect to {mirror.spec.host} (ssh exit {code})")
     try:
         from ...tui.app import run
     except ImportError as exc:
         if exc.name and exc.name.split(".")[0] in {"textual", "textual_plotext", "plotext", "rich"}:
             return TuiAnswer(unprefixed=True, code=EXIT_USAGE, error=TUI_MISSING)
         raise
-    root = mirror.root if mirror is not None else (
-        Path(tui_root).expanduser() if tui_root else opts.root)
+    root = Path(tui_root).expanduser() if tui_root else opts.root
     # The TUI application reads its own options from the parsed command line.
     run(root, request.args, skill_files(request.args))
     return TuiAnswer()

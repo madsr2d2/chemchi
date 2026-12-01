@@ -26,7 +26,6 @@ from support.fixtures import (
     _CYCLE,
     _ERROR_OUT,
     _OPT_FREQ,
-    _Remote,
     _TABLE,
     _Tree,
     _age_tree,
@@ -4342,92 +4341,6 @@ def test_a_scroll_of_the_jobs_list_stands_against_the_opening():
         asyncio.run(drive(t, wheel_sideways(MouseScrollRight)))
 
 
-def test_a_failed_first_sync_opens_on_the_mirror_and_retires_the_opening():
-    print("\nthe start: a remote root whose first sync fails opens on the "
-          "mirror's Job, and a pass after the failure still ends the rule "
-          "(#212, #220)")
-    import asyncio
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.core import steer
-    from chemchi.tui.app import MonitorApp
-
-    async def first(t):
-        t.mirror.root.mkdir(parents=True, exist_ok=True)
-        app = MonitorApp(t.mirror.root, liveness="mtime",
-                         notify_mode="off", mirror=t.mirror)
-        async with app.run_test(size=(180, 50)) as pilot:
-            seen = await _until(
-                lambda: app.mirror.state() is not None
-                and app.mirror.state().get("complete")
-                and app.selected_label == "scan_running"
-                and app.jobs and all(job.status_known for job in app.jobs),
-                20, pilot)
-            check("the first session leaves a complete mirror on scan_running",
-                  seen, f"{app.selected_label!r}")
-
-    async def failing(t):
-        t.mirror.root.mkdir(parents=True, exist_ok=True)
-        app = MonitorApp(t.mirror.root, liveness="mtime",
-                         notify_mode="off", mirror=t.mirror)
-        async with app.run_test(size=(180, 50)) as pilot:
-            opened = await _until(
-                lambda: app.selected_label == "scan_running"
-                and app.jobs and all(job.status_known for job in app.jobs),
-                20, pilot)
-            check("the TUI opens on the Job the mirror's opening names, "
-                  "scan_running",
-                  opened and _cursor_row_key(app) == "scan_running",
-                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
-            failed = await _until(
-                lambda: "· sync failed" in app.sub_title, 20, pilot)
-            check("the failed sync is on the status line and raises nothing",
-                  failed and bool(app.jobs), app.sub_title)
-
-            def scan_stamp():
-                doc = steer.read_json(steer.scan_path())
-                return None if doc is None else doc.get("updated_unix_s")
-
-            # Two passes that end after the failure: the second one certainly
-            # started after the first sync ended, so the rule has retired by
-            # its end. A Job made newly running in the mirror must then not
-            # pull the cursor; an armed rule would move to it.
-            stamp = scan_stamp()
-            seen_passes, deadline = 0, _time.monotonic() + 30
-            while seen_passes < 2 and _time.monotonic() < deadline:
-                await pilot.pause(0.1)
-                now_stamp = scan_stamp()
-                if now_stamp is not None and (stamp is None or now_stamp > stamp):
-                    seen_passes += 1
-                    stamp = now_stamp
-            check("two passes end after the failed sync", seen_passes >= 2,
-                  f"{seen_passes}")
-            out = t.mirror.root / "opt_maxiter" / "job.out"
-            out.write_text(out.read_text().replace(DONE, ""))
-            _stamp(out, 1)
-            seen = await _until(
-                lambda: (app.jobs_list.status_fact("opt_maxiter") or ("", ""))[1]
-                == "running", 20, pilot)
-            await pilot.pause(0.3)
-            check("a mirror Job made newly running does not pull the retired "
-                  "cursor",
-                  seen and app.selected_label == "scan_running"
-                  and _cursor_row_key(app) == "scan_running",
-                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
-
-    with _Remote() as t:
-        _age_tree(t.root, 3600)
-        _stamp(t.dirs["scan_running"] / "job.out", 5)
-        _stamp(t.dirs["not_yet"] / "job.inp", 1)
-        asyncio.run(first(t))
-        ssh = Path(os.environ["CHEMCHI_SSH"]).with_name("ssh-fail")
-        ssh.write_text("#!/bin/sh\nexit 1\n")
-        ssh.chmod(0o755)
-        os.environ["CHEMCHI_SSH"] = str(ssh)
-        asyncio.run(failing(t))
-
-
 BLACK_BOX_TESTS = [
     'test_a_running_multi_guest_docker_job_lists_the_poses_it_has',
     'test_a_running_docker_job_lists_its_poses_without_a_complete_section',
@@ -4454,7 +4367,6 @@ TESTS = [
     "test_the_opening_follows_the_latest_start",
     "test_a_person_key_stands_against_the_opening",
     "test_a_scroll_of_the_jobs_list_stands_against_the_opening",
-    "test_a_failed_first_sync_opens_on_the_mirror_and_retires_the_opening",
     "test_the_pane_and_snapshot_need_no_numpy_or_pillow",
     "test_a_text_click_picks_from_the_dot_owner_map",
     "test_a_text_click_falls_back_when_the_map_cannot_decide",
