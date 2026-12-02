@@ -117,7 +117,7 @@ ZOOM_MAX = 5.0
 PAN_STEP = 0.6  # angstrom, per keypress -- about half a bond length
 ROCK_AMPLITUDE_DEG = 15.0
 ROCK_PERIOD_S = 6.0
-ANIM_FPS = 15
+ANIM_FPS = 30
 ANIM_INTERVAL_S = 1.0 / ANIM_FPS
 
 

@@ -1590,15 +1590,22 @@ class MonitorApp(App):
                 if choice.kind == scan.SKIP:
                     continue
                 if choice.kind == scan.CHEAP:
+                    changed = (
+                        choice.release_first or not job.status_known
+                        or job.status is not choice.answer.status
+                        or job.liveness != liveness
+                        or job.state.has_out != choice.answer.has_out
+                    )
                     if choice.release_first:
                         # Left while quiet or not run: the full state goes
                         # now, as for any Job the person moved away from.
                         self._release(job, offsets)
-                    job.set_cheap(choice.answer.status, liveness,
-                                  choice.answer.has_out)
-                    cheap_batch.append(job.label)
-                    if scan.progress_due(last_apply, time.monotonic()):
-                        flush()
+                    if changed:
+                        job.set_cheap(choice.answer.status, liveness,
+                                      choice.answer.has_out)
+                        cheap_batch.append(job.label)
+                        if scan.progress_due(last_apply, time.monotonic()):
+                            flush()
                     continue
                 if self.use_cache and offsets.get(job.label) is None:
                     # Resume the read from the Job's cache entry where one is

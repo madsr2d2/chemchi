@@ -308,8 +308,9 @@ class SlurmProbe(LivenessProbe):
         guess."""
         live: dict[Path, Liveness] = {}
         self._ambiguous = {}
-        wanted = [_resolve(d) for d in job_dirs] if job_dirs is not None else None
-        for job_id, state, workdir, started in self.entries():
+        entries = self.entries()
+        wanted = [_resolve(d) for d in job_dirs] if (entries and job_dirs is not None) else None
+        for job_id, state, workdir, started in entries:
             result = _slurm_liveness(self.name, job_id, state, started)
             if result is None:
                 continue
@@ -354,7 +355,7 @@ class SlurmProbe(LivenessProbe):
     def default(self, job_dir: Path):
         if type(self)._squeue_failed:
             return Liveness(None, "mtime", note="squeue failed")
-        note = self._ambiguous.get(_resolve(job_dir))
+        note = self._ambiguous.get(_resolve(job_dir)) if self._ambiguous else None
         age = _output_age(job_dir)
         if note is None and age is not None and age >= self.quiet_after:
             return Liveness(False, self.name)
@@ -420,13 +421,21 @@ def _looks_finished(job_dir: Path) -> bool:
 
 
 def _output_age(job_dir: Path) -> float | None:
-    ages = []
-    for out in job_dir.glob("*.out"):
-        try:
-            ages.append(time.time() - out.stat().st_mtime)
-        except OSError:
-            pass
-    return min(ages) if ages else None
+    newest = None
+    try:
+        with os.scandir(job_dir) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".out"):
+                    continue
+                try:
+                    mtime = entry.stat().st_mtime
+                except OSError:
+                    continue
+                if newest is None or mtime > newest:
+                    newest = mtime
+    except OSError:
+        return None
+    return None if newest is None else time.time() - newest
 
 
 class TestFileProbe(LivenessProbe):
@@ -498,7 +507,11 @@ def make_probe(mode: str = "auto", quiet_after: float | None = None) -> Liveness
 
 def lookup(snapshot: dict[Path, Liveness], probe: LivenessProbe, job_dir: Path,
            stem: str | None = None, program: str = "orca") -> Liveness:
-    entry = snapshot.get(_resolve(job_dir))
+    if not snapshot:
+        return probe.default(job_dir)
+    entry = snapshot.get(job_dir)
+    if entry is None:
+        entry = snapshot.get(_resolve(job_dir))
     if entry is None:
         return probe.default(job_dir)
     # The source saw which program runs here and it is not this one.
