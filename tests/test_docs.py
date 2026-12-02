@@ -3029,10 +3029,9 @@ def test_the_docs_name_group_selection():
           "## Selecting groups of atoms" in manual and "editing.md" in section,
           "the section or its pointer is missing")
     editing = skillcheck.files()["editing.md"]
-    check("the skill's editing topic names the command, ctrl+click, --clean-cuts "
-          "and focus --group",
+    check("the skill's editing topic names the command, --clean-cuts and focus --atoms",
           "chemchi select" in editing and "--clean-cuts" in editing
-          and "ctrl+click" in editing.lower() and "focus JOB --group" in editing,
+          and "focus JOB --atoms" in editing,
           "the topic or one of the terms is missing")
     body = skill_body()
     check("the shipped skill says when and how to select atoms",

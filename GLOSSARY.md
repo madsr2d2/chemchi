@@ -245,15 +245,12 @@ conformer or pose for an ensemble, the first geometry otherwise -- or, once a
 long run has outgrown the kept history, the oldest geometry kept.
 _Avoid_: per-frame energy, step energy
 
-**Picks**:
-The 1–4 ordered atoms a person selects in the geometry pane: two measure a
-distance, three an angle and four a dihedral, in the order picked.
-_Avoid_: selection, selected atoms
-
-**Group**:
-The geometry pane's second selection, unordered and of any size, separate from
-the picks; a QM layer, a move and a written `select` spec are made of it.
-_Avoid_: selection, set
+**Selection**:
+The ordered list of atoms selected in the geometry pane (any size, highlighted
+in electric cyan with atom numbers). Two measure a distance, three an angle and
+four a dihedral in selection order; `]` and `g` grow it along bonds and `[`
+undoes or peels it.
+_Avoid_: picks, separate group
 
 **Edit**:
 One pending change to a geometry's atoms in the geometry pane, made on top of

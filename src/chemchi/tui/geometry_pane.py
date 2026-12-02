@@ -108,8 +108,7 @@ GEOMETRY_BINDINGS = [
     ("escape", "back_out", "Back out / clear"),
     ("right_square_bracket", "grow_group", "Group +"),
     ("left_square_bracket", "shrink_group", "Group -"),
-    ("M", "group_molecule", "Group molecule"),
-    ("g", "group_picks", "Group picks"),
+    ("g", "group_molecule", "Group molecule"),
 ]
 ZOOM_STEP = 1.2
 ZOOM_MIN = 0.2
@@ -287,7 +286,7 @@ class TextGeometry(Widget):
             pan=self.pan, representation=self.representation,
             show_labels=self.show_labels, show_distances=self.show_distances,
             show_hydrogens=self._show_hydrogens(), see_through=self.see_through,
-            selected=self.session.picks, group=self.session.group, background=background,
+            selected=self.session.selection, background=background,
             # The pair view numbers each atom in its own job; a single job
             # keeps the drawn index, which is its own number.
             atom_labels=None if pair is None else pair.label_map(),
@@ -599,16 +598,16 @@ class TextGeometry(Widget):
         return atoms
 
     def action_select_atoms(self) -> None:
-        """`s`: type up to four atom numbers to ring and measure. In
+        """`s`: type atom numbers (or `a:b` ranges) to select and measure. In
         the pair view each number carries its molecule's letter, `a3 b5`, so
-        each pick stays in the numbering of the job it belongs to."""
+        each atom stays in the numbering of the job it belongs to."""
         pair = self.session.pair
         if pair is None:
-            start = " ".join(str(i) for i in self.session.picks)
+            start = " ".join(str(i) for i in self.session.selection)
         else:
             start = " ".join(
                 ("a" if index < pair.first_count else "b") + str(pair.owners[index][1])
-                for index in self.session.picks)
+                for index in self.session.selection)
         self.app.push_screen(AtomPrompt(start), self._atoms_entered)
 
     def _atoms_entered(self, value: str | None) -> None:
@@ -618,7 +617,7 @@ class TextGeometry(Widget):
             return
         if self.session.pair is not None:
             try:
-                chosen = self._pair_picks(value)
+                chosen = self._pair_selection(value)
             except ValueError as exc:
                 self.notify(str(exc), severity="error")
                 return
@@ -633,19 +632,16 @@ class TextGeometry(Widget):
             return
         self.set_selection(chosen)
 
-    def _pair_picks(self, text: str) -> tuple[int, ...]:
+    def _pair_selection(self, text: str) -> tuple[int, ...]:
         """The drawn indices `s` names in the pair view: each token is
         a molecule letter and that job's own atom number, `a3 b5`; the
-        letters are case-insensitive and today's spaces and commas separate
-        them. A bare number, a third letter, a number outside the named
-        job's atoms, a repeat and a fifth pick are ValueError, saying how."""
+        letters are case-insensitive and spaces/commas separate them. A bare
+        number, a third letter, an out-of-range number or a repeat is
+        ValueError, saying how."""
         pair = self.session.pair
         tokens = [token for token in re.split(r"[\s,]+", text.strip()) if token]
         if not tokens:
             return ()
-        if len(tokens) > 4:
-            raise ValueError("at most 4 atoms: 2 measure a distance, 3 an angle, "
-                             "4 a dihedral")
         chosen = []
         for token in tokens:
             match = re.fullmatch(r"([A-Za-z])(\d+)", token)
@@ -665,21 +661,10 @@ class TextGeometry(Widget):
             chosen.append(index)
         return tuple(chosen)
 
-    def set_selection(self, atoms) -> None:
-        """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title. The edits stay; only the newest, made for other
-        atoms, stops being live. The session changes; the pane redraws and its
-        detail follows."""
-        self.session.set_picks(atoms)
-        self._input.request()
-        self.app.update_detail()
-
-    def set_group(self, atoms, keep_undo: bool = False) -> None:
-        """Show `atoms` as the group: tinted by the renderer, never
-        ringed. The session owns the rule -- every change empties the undo
-        stack except those `[`/`]`/`M` make, and the edits stay with only the
-        newest group move stopping live; the pane redraws."""
-        self.session.set_group(atoms, keep_undo=keep_undo)
+    def set_selection(self, atoms, keep_undo: bool = False) -> None:
+        """Show `atoms` as selected: tinted in electric cyan, labelled with
+        their numbers, and measured in the pane title for 1-4 atoms."""
+        self.session.set_selection(atoms, keep_undo=keep_undo)
         self._input.request()
         self.app.update_detail()
 
@@ -705,19 +690,14 @@ class TextGeometry(Widget):
         self._after_session(self.session.grow(self._shown_bonds()))
 
     def action_group_molecule(self) -> None:
-        """`M`: the whole molecule(s) the group -- or the picks, when the
+        """`g`: the whole molecule(s) the group -- or the picks, when the
         group is empty -- sit in."""
         self._after_session(self.session.molecule(self._shown_bonds()))
 
     def action_shrink_group(self) -> None:
-        """`[`: undo the last `]`/`M`; with nothing to undo, take the group's
+        """`[`: undo the last `]`/`g`; with nothing to undo, take the group's
         outer layer off."""
         self._after_session(self.session.shrink(self._shown_bonds()))
-
-    def action_group_picks(self) -> None:
-        """`g`: move the picks into the group, or out when every one of them
-        is already in it; either way the picks clear."""
-        self._after_session(self.session.move_picks())
 
     def action_back_out(self) -> None:
         """`escape`: back out one step -- stop rocking/modes, then clear picks,
@@ -755,7 +735,7 @@ class TextGeometry(Widget):
         pick_map = self._pick_map
         if (pick_map is not None and self.mode_index is None
                 and pick_map[0] is atoms
-                and pick_map[1] == replace(self.view(), selected=(), group=frozenset())):
+                and pick_map[1] == replace(self.view(), selected=())):
             atom = self._pick_from_map(pick_map, (offset.x, offset.y), (width, height))
         if atom is None:
             atom = pick_atom(atoms, self.view(), self._pick_frame(width, height),
@@ -763,11 +743,7 @@ class TextGeometry(Widget):
                              dot_aspect=self._pick_aspect())
         if atom is None:
             return
-        if event.ctrl:
-            # Ctrl+click adjusts the group and leaves the picks alone.
-            self.set_group(self.session.group ^ {atom})
-            return
-        self.set_selection(toggle_selection(self.session.picks, atom))
+        self.set_selection(toggle_selection(self.session.selection, atom))
 
     def action_zoom_in(self) -> None:
         self.zoom = min(ZOOM_MAX, self.zoom * ZOOM_STEP)
@@ -987,11 +963,8 @@ class TextGeometry(Widget):
         else:
             text = ""
         self._last_render_s = time.monotonic() - started
-        # The map keeps the atoms and view it describes, and the picks
-        # and the group are left out of that view -- a pick's ring and the
-        # group's tint are drawn over the dots, and neither changes a dot's
-        # owner (`plot(owns=False)` for the ring, a colour-only mix for the
-        # group).
+        # The map keeps the atoms and view it describes without `selected` --
+        # highlighting an atom only changes its colour and never a dot's owner.
         self._pick_map = None if frame is None or self.mode_index is not None else (
-            atoms, replace(view, selected=(), group=frozenset()), frame)
+            atoms, replace(view, selected=()), frame)
         return text

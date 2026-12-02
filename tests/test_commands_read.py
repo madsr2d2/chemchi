@@ -1366,7 +1366,6 @@ def test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it():
     import time as _time
     from pathlib import Path
 
-    from chemchi.core.geometry import SELECTION_RGB
     from chemchi.tui.app import MonitorApp
 
     async def drive(root):
@@ -1397,21 +1396,18 @@ def test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it():
                         x0, y0 = col * 2, row * 4
                         dots = [(y0 + dy) * frame.dots_w + x0 + dx
                                 for dy in range(4) for dx in (0, 1)]
-                        near = any(frame.owner[k] == 1 for k in dots)
-                        ring = any(frame.colour[k] == SELECTION_RGB and frame.ink[k]
-                                   for k in dots)
-                        if near and ring:
+                        if all(frame.owner[k] == 1 for k in dots):
                             cell = (col, row)
                             break
                     if cell is not None:
                         break
-            check("a cell holds the nearer atom's dots under the pick's ring",
+            check("a cell holds the nearer atom's dots beside the picked atom",
                   cell is not None, f"{cell}")
 
             if cell is not None:
                 pane.on_click(_click_event(pane, *cell))
-                check("the click picks the nearer atom, not the ringed one",
-                      pane.session.picks == (0, 1), f"{pane.session.picks}")
+                check("the click selects the nearer atom, not the already-selected one",
+                      pane.session.selection == (0, 1), f"{pane.session.selection}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

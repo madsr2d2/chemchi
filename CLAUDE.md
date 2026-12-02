@@ -125,11 +125,10 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   and in what order, which gets the cheap status, which is released, when the
   cache is saved, a discovery's new-and-gone diff, the opening facts and the
   scan-cost document -- are `tui/scan.py`, an agent's `chemchi focus` request
-  (its check, the wait and rediscovery, the picks and the answer) is
+  (its check, the wait and rediscovery, the selection and the answer) is
   `tui/focus.py`, the view document the TUI publishes is `tui/viewdoc.py`, the
   geometry pane's edit session is `tui/editsession.py` (the shown geometry,
-  the picks, the group, the pending QM-region change, the pending edits, the
-  back-out order, the pair state and what `w` writes), and the pair view's
+  the selection and its undo, the back-out order and the pair state), and the pair view's
   layout is `tui/pairview.py` (the two molecules' turn and their 4 Å shift).
   Every one of these but the application imports no Textual, so each is tested
   with no terminal. The terminal-free geometry renderer is in

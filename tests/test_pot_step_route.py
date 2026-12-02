@@ -1742,17 +1742,17 @@ def test_b_does_not_leave_the_agents_mode_running():
 
             code, out, err = cli("focus", "modes_all", "--atoms", "1,0", "--mode", "5",
                                  "--timeout", "0")
-            check("focus starts the agent's mode 5 on the picked atoms",
+            check("focus starts the agent's mode 5 on the selected atoms",
                   code == 0 and await until(
-                      lambda: geometry.mode_index == 5 and geometry.session.picks == (1, 0), 3),
-                  f"{code} {geometry.mode_index} {geometry.session.picks} {out!r} {err!r}")
+                      lambda: geometry.mode_index == 5 and geometry.session.selection == (1, 0), 3),
+                  f"{code} {geometry.mode_index} {geometry.session.selection} {out!r} {err!r}")
 
             await pilot.press("b")
             await pilot.pause(0.4)
             check("b stops the agent's mode: no mode, no selection, no cm-1 in the title",
-                  geometry.mode_index is None and geometry.session.picks == ()
+                  geometry.mode_index is None and geometry.session.selection == ()
                   and "cm-1" not in title(),
-                  f"{geometry.mode_index} {geometry.session.picks} {title()!r}")
+                  f"{geometry.mode_index} {geometry.session.selection} {title()!r}")
 
             geometry.focus()
             await pilot.press("i")

@@ -796,11 +796,11 @@ def test_the_tui_takes_the_agents_focus():  # noqa: PLR0915
             check("focus shows the job, its atoms and its mode, and the title measures them",
                   code == 0 and await until(
                       lambda: app.selected_label == "modes_all"
-                      and geometry.session.picks == (1, 0, 2)
+                      and geometry.session.selection == (1, 0, 2)
                       and geometry.mode_index == 5
                       and "mode 5 50.0 cm-1 (real 1/5)" in title()
                       and "angle 1-0-2: 104.5°" in title(), 3),
-                  f"{code} {app.selected_label} {geometry.session.picks} "
+                  f"{code} {app.selected_label} {geometry.session.selection} "
                   f"{geometry.mode_index} {title()!r} {out!r} {err!r}")
 
             focus = (steer.read_json(steer.view_path()) or {}).get("focus")
@@ -822,9 +822,9 @@ def test_the_tui_takes_the_agents_focus():  # noqa: PLR0915
             await pilot.press("b")
             await pilot.pause(0.4)
             check("b returns to the job, atoms and mode the agent interrupted",
-                  app.selected_label == "modes_all" and geometry.session.picks == (1, 0, 2)
+                  app.selected_label == "modes_all" and geometry.session.selection == (1, 0, 2)
                   and geometry.mode_index == 5,
-                  f"{app.selected_label} {geometry.session.picks} {geometry.mode_index} "
+                  f"{app.selected_label} {geometry.session.selection} {geometry.mode_index} "
                   f"{title()!r}")
 
             await pilot.press("b")
@@ -891,11 +891,11 @@ def test_focus_and_view_carry_a_group():
                 "job": {"label": "sel", "file": file},
                 "geometry": {"shown": "input geometry", "following": True, "args": []},
                 "atoms_shown": 10, "mode": None,
-                "selection": [0],
-                "selection_atoms": [{"atom": 0, "element": "C"}],
+                "selection": [0, 1, 2, 5, 6],
+                "selection_atoms": [
+                    {"job": "sel", "atom": i, "element": "C"} for i in (0, 1, 2, 5, 6)],
                 "measurement": None,
-                "group": [0, 1, 2, 5],
-                "as_select": "chemchi select /r/w/job.inp --atoms 0:2,5",
+                "as_select": "chemchi select /r/w/job.inp --atoms 0:2,5:6",
                 "as_measure": f"chemchi measure {file} 0",
                 "as_xyz": f"chemchi geom {file}",
                 "focus": None,
@@ -907,38 +907,37 @@ def test_focus_and_view_carry_a_group():
 
             steer.write_json(steer.view_path(), base)
             code, lines, err = view()
-            check("view prints the group after the elements row and the select command "
-                  "directly before the measure command",
+            check("view prints the 5+ atom selection as ranges and as_select before as_measure",
                   code == 0
-                  and lines[lines.index("elements   C") + 1] == "group      4 atoms {0:2 5}"
-                  and lines[lines.index("as select  chemchi select /r/w/job.inp --atoms 0:2,5")
+                  and "selection  5 atoms {0:2 5:6}" in lines
+                  and lines[lines.index("as select  chemchi select /r/w/job.inp --atoms 0:2,5:6")
                              + 1] == f"as measure chemchi measure {file} 0",
                   f"{code} {lines} {err!r}")
 
-            older = {k: v for k, v in base.items() if k not in ("group", "as_select")}
+            older = {k: v for k, v in base.items() if k != "as_select"}
             steer.write_json(steer.view_path(), older)
             code, lines, err = view()
-            check("a document without the two keys prints neither row",
+            check("a document without as_select prints no as select row",
                   code == 0
-                  and not any(line.startswith(("group ", "as select")) for line in lines)
+                  and not any(line.startswith("as select") for line in lines)
                   and lines[-1] == f"as XYZ     chemchi geom {file}",
                   f"{code} {lines} {err!r}")
 
-            code, out, err = cli("focus", "sel", "--group", "0:2", "--timeout", "0")
+            code, out, err = cli("focus", "sel", "--atoms", "0:2", "--timeout", "0")
             request = steer.read_json(steer.focus_path(os.getpid()))
-            check("focus --group queues the parsed, sorted group",
-                  code == 0 and request is not None and request.get("group") == [0, 1, 2],
+            check("focus --atoms with a range queues the parsed atoms",
+                  code == 0 and request is not None and request.get("atoms") == [0, 1, 2],
                   f"{code} {out!r} {err!r} {request}")
 
-            code, out, err = cli("focus", "sel", "--group", "0:12", "--timeout", "0")
-            check("a group atom outside the geometry is refused with the range",
+            code, out, err = cli("focus", "sel", "--atoms", "0:12", "--timeout", "0")
+            check("an atom range outside the geometry is refused with the range",
                   code == 2 and "atom 10 is out of range: the geometry has 10 atoms (0-9)" in err,
                   f"{code} {out!r} {err!r}")
 
             code, out, err = cli("focus", "sel", "--timeout", "0")
             request = steer.read_json(steer.focus_path(os.getpid()))
-            check("focus without --group queues a null group",
-                  code == 0 and request is not None and request.get("group") is None,
+            check("focus without --atoms queues an empty atoms list",
+                  code == 0 and request is not None and request.get("atoms") == [],
                   f"{code} {out!r} {err!r} {request}")
         finally:
             if saved is None:
@@ -1008,8 +1007,8 @@ def test_view_offers_the_selection_as_a_region():
 
             pair = {**base,
                     "beside": {"label": "B", "file": file_b, "atoms_shown": 3},
-                    "picks": [{"job": "A", "atom": 0, "element": "O"},
-                              {"job": "B", "atom": 1, "element": "H"}]}
+                    "selection_atoms": [{"job": "A", "atom": 0, "element": "O"},
+                                        {"job": "B", "atom": 1, "element": "H"}]}
             steer.write_json(steer.view_path(), pair)
             code, lines, err = view()
             check("the pair view maps each pick to its partner letter",
@@ -1427,22 +1426,18 @@ def test_focus_beside_shows_the_pair_in_one_view():  # noqa: PLR0915
                       "label": "partner_b",
                       "file": str((root / "partner_b" / "job.inp").resolve()),
                       "atoms_shown": 3}, f"{doc.get('beside')}")
-            check("picks give each atom its own job and numbering, in pick order",
-                  doc.get("picks") == [
+            check("selection_atoms gives each selected atom its own job and numbering, in order",
+                  doc.get("selection_atoms") == [
                       {"job": "water", "atom": 0, "element": "O"},
                       {"job": "water", "atom": 1, "element": "H"},
                       {"job": "partner_b", "atom": 2, "element": "H"}],
-                  f"{doc.get('picks')}")
-            check("selection, selection_atoms and measurement are the first "
-                  "job's picks only",
+                  f"{doc.get('selection_atoms')}")
+            check("selection and measurement are the first job's atoms only",
                   doc.get("selection") == [0, 1]
-                  and doc.get("selection_atoms") == [
-                      {"atom": 0, "element": "O"}, {"atom": 1, "element": "H"}]
                   and doc.get("measurement", {}).get("kind") == "distance"
                   and abs(doc["measurement"]["value"] - 0.96) < 1e-6
                   and doc.get("atoms_shown") == 3,
-                  f"{doc.get('selection')} {doc.get('selection_atoms')} "
-                  f"{doc.get('measurement')} {doc.get('atoms_shown')}")
+                  f"{doc.get('selection')} {doc.get('measurement')} {doc.get('atoms_shown')}")
             check("every as_* value is null in the pair view",
                   all(doc.get(key) is None for key in
                       ("as_xyz", "as_select", "as_measure", "as_edit", "as_build",
@@ -1450,18 +1445,18 @@ def test_focus_beside_shows_the_pair_in_one_view():  # noqa: PLR0915
 
             code, text, err = cli("view")
             lines = text.strip().split("\n")
-            check("view prints the pair and each pick with its job",
+            check("view prints the pair and each selected atom with its job",
                   code == 0 and "pair       water | partner_b" in lines
                   and "selection  water:0 (O) · water:1 (H) · partner_b:2 (H)" in lines,
                   f"{code} {lines} {err!r}")
 
             code, out, err = cli("focus", "water", "--beside", "partner_b",
                                  "--timeout", "0")
-            check("a pair with no picks shows both partners and an empty picks list",
+            check("a pair with no selection shows both partners and an empty selection_atoms list",
                   code == 0 and await until(
                       lambda: (steer.read_json(steer.view_path()) or {}).get("beside")
                       is not None
-                      and (steer.read_json(steer.view_path()) or {}).get("picks") == [], 5),
+                      and (steer.read_json(steer.view_path()) or {}).get("selection_atoms") == [], 5),
                   f"{code} {out!r} {err!r} "
                   f"{steer.read_json(steer.view_path())}")
             snapshot_before = [tuple(atom) for atom in geometry.session.pair.atoms]
@@ -1541,9 +1536,6 @@ def test_focus_beside_refuses_bad_requests_before_the_tui():
             refused("--mode with --beside is a usage error",
                     "focus", "water", "--beside", "partner_b", "--mode", "0",
                     message="--mode cannot be combined with --beside")
-            refused("--group with --beside is a usage error",
-                    "focus", "water", "--beside", "partner_b", "--group", "0",
-                    message="--group cannot be combined with --beside")
             refused("--beside naming JOB itself is a usage error",
                     "focus", "water", "--beside", "water",
                     message="--beside names water itself")
@@ -1551,10 +1543,6 @@ def test_focus_beside_refuses_bad_requests_before_the_tui():
                     "focus", "water", "--beside", "partner_b",
                     "--beside-atoms", "9",
                     message="atom 9 is out of range")
-            refused("more than four picks in total is refused",
-                    "focus", "water", "--beside", "partner_b",
-                    "--atoms", "0,1,2", "--beside-atoms", "0,1",
-                    message="at most 4 picked atoms in the pair view")
 
             request.unlink(missing_ok=True)
             fake["updated_unix_s"] = _time.time()
@@ -1658,7 +1646,8 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():  # noqa: PLR0915
     from chemchi.core import steer
     from chemchi.tui.app import MonitorApp
 
-    expected = "picks only: the pair view is read-only apart from the picks"
+    from chemchi.tui.editsession import PAIR_REFUSAL
+    expected = PAIR_REFUSAL
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1687,11 +1676,11 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():  # noqa: PLR0915
             before = _pair_tree_snapshot(root)
 
             geometry.focus()
-            for key, label in (("right_square_bracket", "]"), ("g", "g"), ("M", "M")):
+            for key, label in (("right_square_bracket", "]"), ("g", "g")):
                 await pilot.press(key)
                 await pilot.pause(0.2)
                 notice = (app._status_message or ("", ""))[0]
-                check(f"{label} refuses with the picks-only notice",
+                check(f"{label} refuses with the pair refusal notice",
                       notice == expected, f"{key} {app._status_message}")
             check("nothing was written: every file under the root is byte-identical",
                   _pair_tree_snapshot(root) == before, "the tree changed")
@@ -1702,13 +1691,13 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():  # noqa: PLR0915
             await pilot.press("enter")
             await pilot.pause(0.3)
             pair = geometry.session.pair
-            check("s with a0 b1 picks one atom on each molecule, in its own numbering",
+            check("s with a0 b1 selects one atom on each molecule, in its own numbering",
                   pair is not None
-                  and geometry.session.picks == (0, pair.first_count + 1)
-                  and (steer.read_json(steer.view_path()) or {}).get("picks") == [
+                  and geometry.session.selection == (0, pair.first_count + 1)
+                  and (steer.read_json(steer.view_path()) or {}).get("selection_atoms") == [
                       {"job": "water", "atom": 0, "element": "O"},
                       {"job": "partner_b", "atom": 1, "element": "H"}],
-                  f"{None if pair is None else geometry.session.picks} "
+                  f"{None if pair is None else geometry.session.selection} "
                   f"{steer.read_json(steer.view_path())}")
 
             await pilot.press("s")
@@ -1717,10 +1706,10 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():  # noqa: PLR0915
             await pilot.press("enter")
             await pilot.pause(0.3)
             notice = (app._status_message or ("", ""))[0]
-            check("a bare number is refused, saying how to name it, and the picks stay",
+            check("a bare number is refused, saying how to name it, and the selection stays",
                   "name each atom with its molecule, a3 b5" in notice
-                  and geometry.session.picks == (0, pair.first_count + 1),
-                  f"{notice} {geometry.session.picks}")
+                  and geometry.session.selection == (0, pair.first_count + 1),
+                  f"{notice} {geometry.session.selection}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1777,8 +1766,8 @@ def test_the_pair_view_leaves_on_every_way_it_should():  # noqa: PLR0915
             geometry.focus()
             await pilot.press("escape")
             await pilot.pause(0.3)
-            check("escape with picks clears them and keeps the pair",
-                  ok and geometry.session.picks == ()
+            check("escape with selection clears it and keeps the pair",
+                  ok and geometry.session.selection == ()
                   and geometry.session.pair is not None, f"{detail} {geometry.session}")
             await pilot.press("escape")
             await pilot.pause(0.3)
@@ -1814,19 +1803,19 @@ def test_the_pair_view_leaves_on_every_way_it_should():  # noqa: PLR0915
             ok, detail = await pair_up("--atoms", "2,0", "--beside-atoms", "1")
             ok2, detail2 = await pair_up("--atoms", "0", "--beside-atoms", "2")
             # Water has 3 atoms, so partner_b's atom 2 is drawn at index 3 + 2.
-            replaced = await until(lambda: geometry.session.picks == (0, 5), 5)
-            check("a second pair replaces the first with its own fresh picks",
+            replaced = await until(lambda: geometry.session.selection == (0, 5), 5)
+            check("a second pair replaces the first with its own fresh selection",
                   ok and ok2 and replaced
                   and geometry.session.pair is not None
                   and geometry.session.pair.labels == ("water", "partner_b"),
-                  f"{detail} {detail2} {geometry.session.picks} "
+                  f"{detail} {detail2} {geometry.session.selection} "
                   f"{None if geometry.session.pair is None else geometry.session.pair.labels}")
 
             geometry.focus()
             await pilot.press("g")
             await pilot.pause(0.3)
-            check("back in the pair, group actions are refused again",
-                  (app._status_message or ("", ""))[0].startswith("picks only"),
+            check("back in the pair, bond-expansion actions are refused again",
+                  (app._status_message or ("", ""))[0].startswith("the pair view does not expand"),
                   f"{app._status_message}")
 
     saved = os.environ.get("XDG_STATE_HOME")
@@ -1861,11 +1850,11 @@ def test_view_prints_the_pair():
                 "job": {"label": "A", "file": "/r/A/job.inp"},
                 "geometry": {"shown": "latest", "following": True, "args": []},
                 "atoms_shown": 4, "mode": None,
-                "selection": [1], "selection_atoms": [{"atom": 1, "element": "O"}],
+                "selection": [1],
+                "selection_atoms": [{"job": "A", "atom": 1, "element": "O"},
+                                    {"job": "B", "atom": 0, "element": "C"}],
                 "measurement": None,
                 "beside": {"label": "B", "file": "/r/B/job.inp", "atoms_shown": 2},
-                "picks": [{"job": "A", "atom": 1, "element": "O"},
-                          {"job": "B", "atom": 0, "element": "C"}],
                 "as_xyz": None, "as_select": None, "as_measure": None,
                 "as_edit": None, "as_build": None, "as_derive": None,
                 "focus": None,
@@ -1936,52 +1925,52 @@ def test_the_pair_view_s_names_each_atom_with_its_molecule():  # noqa: PLR0915
             await enter("a0 b1")
             picks = (0, first + 1)
             _pair_pick_doc()
-            check("s a0 b1 picks atom 0 of hex and atom 1 of four, each with "
+            check("s a0 b1 selects atom 0 of hex and atom 1 of four, each with "
                   "its own job and number",
-                  await until(lambda: _pair_pick_doc().get("picks") == [
+                  await until(lambda: _pair_pick_doc().get("selection_atoms") == [
                       {"job": "hex", "atom": 0, "element": _PAIR_PICK_A[0][0]},
                       {"job": "four", "atom": 1, "element": _PAIR_PICK_B[1][0]}], 3)
-                  and geometry.session.picks == picks,
-                  f"{geometry.session.picks} {_pair_pick_doc()}")
-            check("and every pick maps through the drawn-index map to one job "
+                  and geometry.session.selection == picks,
+                  f"{geometry.session.selection} {_pair_pick_doc()}")
+            check("and every selected atom maps through the drawn-index map to one job "
                   "and number within its atom count",
-                  _pair_pick_chain(geometry.session.pair, geometry.session.picks),
-                  f"{geometry.session.pair} {geometry.session.picks}")
+                  _pair_pick_chain(geometry.session.pair, geometry.session.selection),
+                  f"{geometry.session.pair} {geometry.session.selection}")
 
-            before = _pair_pick_doc().get("picks")
+            before = _pair_pick_doc().get("selection_atoms")
             await enter("3")
             notice = (app._status_message or ("", ""))[0]
             check("s with a bare 3 is refused with the notice and leaves the "
-                  "picks as they were",
+                  "selection as it was",
                   expected_notice in notice
-                  and geometry.session.picks == picks
-                  and _pair_pick_doc().get("picks") == before,
-                  f"{notice!r} {geometry.session.picks} {_pair_pick_doc()}")
+                  and geometry.session.selection == picks
+                  and _pair_pick_doc().get("selection_atoms") == before,
+                  f"{notice!r} {geometry.session.selection} {_pair_pick_doc()}")
 
             await enter("A0,B1")
-            check("A0,B1 is the same picks: the letters ignore case and a "
+            check("A0,B1 is the same selection: the letters ignore case and a "
                   "comma separates like a space",
-                  await until(lambda: _pair_pick_doc().get("picks") == before, 3)
-                  and geometry.session.picks == picks,
-                  f"{geometry.session.picks} {_pair_pick_doc()}")
+                  await until(lambda: _pair_pick_doc().get("selection_atoms") == before, 3)
+                  and geometry.session.selection == picks,
+                  f"{geometry.session.selection} {_pair_pick_doc()}")
 
             await enter("c0")
             notice = (app._status_message or ("", ""))[0]
             check("a letter that is neither a nor b is refused with the notice, "
-                  "and the picks stay",
+                  "and the selection stays",
                   expected_notice in notice
-                  and geometry.session.picks == picks
-                  and _pair_pick_doc().get("picks") == before,
-                  f"{notice!r} {geometry.session.picks} {_pair_pick_doc()}")
+                  and geometry.session.selection == picks
+                  and _pair_pick_doc().get("selection_atoms") == before,
+                  f"{notice!r} {geometry.session.selection} {_pair_pick_doc()}")
 
             await enter("a99")
             notice = (app._status_message or ("", ""))[0]
             check("an atom outside hex is refused, naming hex and its atom count",
                   "a99 is out of range" in notice and "hex" in notice
                   and "6 atoms" in notice
-                  and geometry.session.picks == picks
-                  and _pair_pick_doc().get("picks") == before,
-                  f"{notice!r} {geometry.session.picks} {_pair_pick_doc()}")
+                  and geometry.session.selection == picks
+                  and _pair_pick_doc().get("selection_atoms") == before,
+                  f"{notice!r} {geometry.session.selection} {_pair_pick_doc()}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2044,31 +2033,31 @@ def test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number():
                   f"{code} {out!r} {err!r} {current}")
 
             cell = await click(2)
-            check("a click on hex's drawn atom 2 picks hex's own atom 2",
-                  await until(lambda: _pair_pick_doc().get("picks") == [
+            check("a click on hex's drawn atom 2 selects hex's own atom 2",
+                  await until(lambda: _pair_pick_doc().get("selection_atoms") == [
                       {"job": "hex", "atom": 2, "element": _PAIR_PICK_A[2][0]}], 3)
-                  and geometry.session.picks == (2,),
-                  f"{cell} {geometry.session.picks} {_pair_pick_doc()}")
+                  and geometry.session.selection == (2,),
+                  f"{cell} {geometry.session.selection} {_pair_pick_doc()}")
 
             cell = await click(first + 1)
             check("a click on four's drawn atom 1 adds four's own atom 1, not "
                   "the drawn index",
-                  await until(lambda: _pair_pick_doc().get("picks") == [
+                  await until(lambda: _pair_pick_doc().get("selection_atoms") == [
                       {"job": "hex", "atom": 2, "element": _PAIR_PICK_A[2][0]},
                       {"job": "four", "atom": 1, "element": _PAIR_PICK_B[1][0]}], 3)
-                  and geometry.session.picks == (2, first + 1)
+                  and geometry.session.selection == (2, first + 1)
                   and geometry.session.pair.owner(first + 1) == ("four", 1),
-                  f"{cell} {geometry.session.picks} {_pair_pick_doc()}")
-            check("after clicks every pick maps through the drawn-index map to "
+                  f"{cell} {geometry.session.selection} {_pair_pick_doc()}")
+            check("after clicks every selected atom maps through the drawn-index map to "
                   "one job and number within its atom count",
-                  _pair_pick_chain(geometry.session.pair, geometry.session.picks),
-                  f"{geometry.session.pair} {geometry.session.picks}")
+                  _pair_pick_chain(geometry.session.pair, geometry.session.selection),
+                  f"{geometry.session.pair} {geometry.session.selection}")
 
             await click(first + 1)
             check("a second click on four's atom 1 drops it again",
-                  await until(lambda: len(_pair_pick_doc().get("picks") or []) == 1, 3)
-                  and geometry.session.picks == (2,),
-                  f"{geometry.session.picks} {_pair_pick_doc()}")
+                  await until(lambda: len(_pair_pick_doc().get("selection_atoms") or []) == 1, 3)
+                  and geometry.session.selection == (2,),
+                  f"{geometry.session.selection} {_pair_pick_doc()}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2134,35 +2123,36 @@ def test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick():  # noqa: PLR0
                 {"job": "four", "atom": 2, "element": _PAIR_PICK_B[2][0]},
                 {"job": "hex", "atom": 1, "element": _PAIR_PICK_A[1][0]},
             ]
-            check("the picks a5, b2, a1 report in pick order, each with its job",
-                  await until(lambda: _pair_pick_doc().get("picks") == ordered, 3),
-                  f"{geometry.session.picks} {_pair_pick_doc()}")
-            check("and every pick maps through the drawn-index map to one job "
+            check("the selection a5, b2, a1 reports in click order, each with its job",
+                  await until(lambda: _pair_pick_doc().get("selection_atoms") == ordered, 3),
+                  f"{geometry.session.selection} {_pair_pick_doc()}")
+            check("and every selected atom maps through the drawn-index map to one job "
                   "and number within its atom count",
-                  _pair_pick_chain(geometry.session.pair, geometry.session.picks),
-                  f"{geometry.session.pair} {geometry.session.picks}")
+                  _pair_pick_chain(geometry.session.pair, geometry.session.selection),
+                  f"{geometry.session.pair} {geometry.session.selection}")
 
-            # Clear the picks the way the pair view does, then pick four atoms
-            # of A by clicking and a fifth: the same four-then-one sequence the
-            # single view of A gets below.
+            # Clear the selection the way the pair view does, then select five atoms
+            # of A by clicking.
             geometry.focus()
             await pilot.press("escape")
             await pilot.pause(0.3)
             for index in range(5):
                 await click(index)
             pair_doc = _pair_pick_doc()
-            pair_picks = [(one["job"], one["atom"]) for one in pair_doc.get("picks") or []]
-            check("a fifth click in the pair view keeps four picks and drops "
-                  "the oldest",
-                  len(pair_picks) == 4
-                  and pair_picks == [("hex", index) for index in (1, 2, 3, 4)],
-                  f"{pair_picks} {geometry.session.picks} {pair_doc}")
+            pair_picks = [(one["job"], one["atom"])
+                          for one in pair_doc.get("selection_atoms") or []]
+            check("a fifth click in the pair view keeps all five selected atoms and "
+                  "stops reporting a measurement",
+                  len(pair_picks) == 5
+                  and pair_picks == [("hex", index) for index in range(5)]
+                  and pair_doc.get("measurement") is None,
+                  f"{pair_picks} {geometry.session.selection} {pair_doc}")
 
             await pilot.press("escape")
             await pilot.pause(0.3)
             await pilot.press("escape")
             left = await until(lambda: geometry.session.pair is None, 3)
-            check("two escapes clear the picks and leave the pair, showing hex alone",
+            check("two escapes clear the selection and leave the pair, showing hex alone",
                   left and geometry.session.job is not None
                   and geometry.session.job.label == "hex",
                   f"{geometry.session.pair} "
@@ -2172,11 +2162,12 @@ def test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick():  # noqa: PLR0
                 await click(index)
             single_doc = _pair_pick_doc()
             single_picks = [(one["job"], one["atom"])
-                            for one in single_doc.get("picks") or []]
-            check("the same four-then-one clicks in the single view of hex give "
-                  "the same pick list",
+                            for one in single_doc.get("selection_atoms") or []]
+            check("the same five clicks in the single view of hex give "
+                  "the same selection and stop reporting a measurement",
                   single_picks == pair_picks
-                  and single_picks == [("hex", index) for index in (1, 2, 3, 4)],
+                  and single_picks == [("hex", index) for index in range(5)]
+                  and single_doc.get("measurement") is None,
                   f"pair {pair_picks} single {single_picks} {single_doc}")
 
     saved = os.environ.get("XDG_STATE_HOME")
@@ -2343,14 +2334,14 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0
                 return cond()
 
             def picks_name_atoms_of_water():
-                """Every pick is an atom of the single job shown, with its
+                """Every selected atom is an atom of the single job shown, with its
                 element: what an agent reading `view` must be able to trust."""
                 view = steer.read_json(steer.view_path()) or {}
                 count = len(geometry.session.atoms)
                 return (geometry.session.job is not None
                         and geometry.session.job.label == "water"
                         and all(0 <= index < count
-                                for index in geometry.session.picks)
+                                for index in geometry.session.selection)
                         and all(row.get("element")
                                 for row in view.get("selection_atoms") or []))
 
@@ -2359,9 +2350,9 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0
                                  "--atoms", "0", "--beside-atoms", "2", "--timeout", "0")
             paired = code == 0 and await until(
                 lambda: geometry.session.pair is not None
-                and geometry.session.picks == (0, 5), 5)
+                and geometry.session.selection == (0, 5), 5)
             check("the pair shows water's atom 0 and partner_b's atom 2 (drawn 5)",
-                  paired, f"{code} {out!r} {err!r} {geometry.session.picks}")
+                  paired, f"{code} {out!r} {err!r} {geometry.session.selection}")
 
             code, out, err = cli("focus", "other", "--timeout", "0")
             check("a plain focus interrupts the pair",
@@ -2375,10 +2366,10 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0
             await until(lambda: geometry.session.job is not None
                         and geometry.session.job.label == "water", 5)
             await pilot.pause(2.0)
-            check("after b, every pick names an atom of the job shown",
+            check("after b, every selected atom names an atom of the job shown",
                   picks_name_atoms_of_water()
-                  and geometry.session.picks == (0,),
-                  f"{geometry.session.picks} "
+                  and geometry.session.selection == (0,),
+                  f"{geometry.session.selection} "
                   f"{(steer.read_json(steer.view_path()) or {}).get('selection_atoms')}")
 
             code, out, err = cli("focus", "water", "--beside", "partner_b",
@@ -2391,9 +2382,9 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0
             replaced = code == 0 and await until(
                 lambda: geometry.session.pair is not None
                 and geometry.session.pair.labels == ("water", "other")
-                and geometry.session.picks == (1, 4), 5)
+                and geometry.session.selection == (1, 4), 5)
             check("a second pair replaces the first", first_pair and replaced,
-                  f"{code} {out!r} {err!r} {geometry.session.picks} "
+                  f"{code} {out!r} {err!r} {geometry.session.selection} "
                   f"{None if geometry.session.pair is None else geometry.session.pair.labels}")
 
             app.action_agent_back()
@@ -2401,9 +2392,9 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0
                         and geometry.session.job is not None
                         and geometry.session.job.label == "water", 5)
             await pilot.pause(2.0)
-            check("after b, a replaced pair leaves only water's own picks, all in range",
-                  picks_name_atoms_of_water() and geometry.session.picks == (0,),
-                  f"{geometry.session.picks} "
+            check("after b, a replaced pair leaves only water's own selection, all in range",
+                  picks_name_atoms_of_water() and geometry.session.selection == (0,),
+                  f"{geometry.session.selection} "
                   f"{(steer.read_json(steer.view_path()) or {}).get('selection_atoms')}")
 
     saved = os.environ.get("XDG_STATE_HOME")

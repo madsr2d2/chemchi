@@ -1172,11 +1172,10 @@ def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0
 @dataclass(frozen=True)
 class FocusIntent:
     """What to ask the person's TUI to show once a draft is written: the new
-    job, with these picked `atoms` ringed, or this `group` selected. The
-    operation's `focus` is None to queue nothing -- `--no-focus`, a replace,
-    or the TUI, which shows its own draft."""
+    job, with these `atoms` selected. The operation's `focus` is None to queue
+    nothing -- `--no-focus`, a replace, or the TUI, which shows its own
+    draft."""
     atoms: tuple = ()
-    group: tuple | None = None
 
 
 @dataclass
@@ -1220,6 +1219,6 @@ def finish_draft(written: Draft | Replace | Dock,
         if view is not None:
             file = job.file.resolve()
             if file.is_relative_to(Path(view["root"])):
-                steer.write_focus(view, file, atoms=focus.atoms, group=focus.group)
+                steer.write_focus(view, file, atoms=focus.atoms)
                 queued, pid = True, view["pid"]
     return DraftOutcome(job, findings, queued, pid)

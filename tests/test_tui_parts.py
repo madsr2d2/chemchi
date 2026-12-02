@@ -794,7 +794,7 @@ def test_a_text_click_picks_from_the_dot_owner_map():  # noqa: PLR0915
                 pane.set_selection(())
                 await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] + dy))
                 await pilot.pause(0.05)
-                check(label, pane.session.picks == (0,), f"{pane.session.picks}")
+                check(label, pane.session.selection == (0,), f"{pane.session.selection}")
 
             dot = ring[len(ring) // 2]
             ring_cell = (dot % frame.dots_w // 2, dot // frame.dots_w // 4)
@@ -821,8 +821,8 @@ def test_a_text_click_picks_from_the_dot_owner_map():  # noqa: PLR0915
             pane.refresh()
             await pilot.pause(0.1)
             atoms, view, frame = pane._pick_map
-            check("the stored view carries neither the picks nor the group",
-                  view.selected == () and view.group == frozenset(), f"{view}")
+            check("the stored view carries no selection",
+                  view.selected == (), f"{view}")
             pane.set_selection(())
             await click(ring_cell, "a click still reads the map after a pick was drawn")
 
@@ -834,8 +834,8 @@ def test_a_text_click_picks_from_the_dot_owner_map():  # noqa: PLR0915
             pane.azim += 40.0
             pane.on_click(_click_event(pane, ring_cell[0], ring_cell[1]))
             check("a click after the view moved but before the frame did falls back",
-                  pane.session.picks == () and pane._pick_map is stale,
-                  f"{pane.session.picks}")
+                  pane.session.selection == () and pane._pick_map is stale,
+                  f"{pane.session.selection}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -888,7 +888,7 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():  # noqa: PLR0915
             await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] - 1 + dy))
             await pilot.pause(0.05)
             check("an empty cell within PICK_RADIUS_CELLS of a dot atom still picks it",
-                  pane.session.picks == (0,), f"{pane.session.picks}")
+                  pane.session.selection == (0,), f"{pane.session.selection}")
 
             # A mode animating: no animated frame can have a stored map.
             app._select_label("mode")
@@ -906,7 +906,7 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():  # noqa: PLR0915
                   f"{pane.mode_index} {pane._pick_map}")
             pane.on_click(_click_event(pane, cell[0], cell[1] - 1))
             check("a click while a mode plays is decided by pick_atom, and this one "
-                  "lands on nothing", pane.session.picks == (), f"{pane.session.picks}")
+                  "lands on nothing", pane.session.selection == (), f"{pane.session.selection}")
             await pilot.press("i")
             await pilot.pause(0.2)
 
@@ -922,8 +922,8 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():  # noqa: PLR0915
             check("a job with no geometry draws nothing and stores no map",
                   pane.render() == "" and pane._pick_map is None, f"{pane._pick_map}")
             pane.on_click(_click_event(pane, 2, 2))
-            check("a click on the blank pane picks nothing", pane.session.picks == (),
-                  f"{pane.session.picks}")
+            check("a click on the blank pane picks nothing", pane.session.selection == (),
+                  f"{pane.session.selection}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3353,70 +3353,54 @@ def test_the_group_keys_reach_the_session():  # noqa: C901, PLR0915
                 await pilot.pause(0.2)
 
             await click(cell(2), control=True)
-            check("a ctrl+click starts the group and leaves the picks alone",
-                  geometry.session.group == frozenset({2}) and geometry.session.picks == (),
-                  f"{geometry.session.group} {geometry.session.picks}")
+            check("clicking starts the selection",
+                  geometry.session.selection == (2,),
+                  f"{geometry.session.selection}")
             await press("right_square_bracket")
-            check("] reaches the walk and the pane draws the grown group",
-                  geometry.session.group == frozenset({0, 2}) and "group 2" in title(),
-                  f"{geometry.session.group} {title()!r}")
+            check("] grows the selection and prints its distance in the title",
+                  geometry.session.selection == (2, 0) and "distance 2-0:" in title(),
+                  f"{geometry.session.selection} {title()!r}")
 
             await press("left_square_bracket")
-            check("[ reaches the undo and the pane draws the group it restored",
-                  geometry.session.group == frozenset({2}) and "group 1" in title(),
-                  f"{geometry.session.group} {title()!r}")
+            check("[ reaches the undo and restores the selection",
+                  geometry.session.selection == (2,) and "atom 2" in title(),
+                  f"{geometry.session.selection} {title()!r}")
 
-            # The click rules are the widget's own, so only a click can pin
-            # them: no session test sees which atom a click names or what
-            # ctrl does with it.
             await click(cell(1), control=True)
-            check("a ctrl+click adds an atom to the group",
-                  geometry.session.group == frozenset({1, 2}), f"{geometry.session.group}")
+            check("clicking another atom adds it to the selection",
+                  geometry.session.selection == (2, 1), f"{geometry.session.selection}")
             await click(cell(1), control=True)
             await click(cell(2), control=True)
-            check("a ctrl+click on an atom already in the group takes it out",
-                  geometry.session.group == frozenset(), f"{geometry.session.group}")
+            check("clicking an atom already in the selection takes it out",
+                  geometry.session.selection == (), f"{geometry.session.selection}")
 
             await click(cell(1))
-            check("a plain click still picks the atom",
-                  geometry.session.picks == (1,) and geometry.session.group == frozenset(),
-                  f"{geometry.session.picks} {geometry.session.group}")
-            await press("M")
-            check("M reaches the walk and the pane draws the molecule the picks sit in",
-                  geometry.session.group == frozenset({0, 1, 2}) and "group 3" in title(),
-                  f"{geometry.session.group} {title()!r}")
+            check("a plain click selects the atom",
+                  geometry.session.selection == (1,), f"{geometry.session.selection}")
+            await press("g")
+            check("g selects the whole molecule and prints its angle in the title",
+                  geometry.session.selection == (1, 0, 2) and "angle 1-0-2:" in title(),
+                  f"{geometry.session.selection} {title()!r}")
 
             await press("left_square_bracket")
-            check("[ undoes M", geometry.session.group == frozenset(),
-                  f"{geometry.session.group}")
-            await press("M")
-
-            await press("escape")
-            await press("escape")
-            await click(cell(1))
+            check("[ undoes g", geometry.session.selection == (1,),
+                  f"{geometry.session.selection}")
             await press("g")
-            check("g reaches the rule and the pane draws the picks moved into the group",
-                  geometry.session.group == frozenset({1}) and geometry.session.picks == ()
-                  and "group 1" in title(),
-                  f"{geometry.session.group} {geometry.session.picks} {title()!r}")
 
             await press("escape")
+            check("one escape clears the grown selection",
+                  geometry.session.selection == (), f"{geometry.session.selection}")
             await press("right_square_bracket")
-            check("] with nothing picked is refused with today's text",
-                  "pick an atom first (click it), or ctrl+click to start a group" in seen
-                  and geometry.session.group == frozenset(),
-                  f"{seen!r} {geometry.session.group}")
+            check("] with nothing selected is refused with today's text",
+                  "select an atom first (click it, or press s)" in seen
+                  and geometry.session.selection == (),
+                  f"{seen!r} {geometry.session.selection}")
 
             await press("g")
-            check("g with nothing picked is refused with today's text",
-                  "pick atoms first (s, or click them)" in seen,
-                  f"{seen!r}")
-
-            await press("M")
-            check("M with nothing picked is refused with today's text",
-                  seen.count("pick an atom first (click it), or ctrl+click to start a group") == 2
-                  and geometry.session.group == frozenset(),
-                  f"{seen!r} {geometry.session.group}")
+            check("g with nothing selected is refused with today's text",
+                  seen.count("select an atom first (click it, or press s)") == 2
+                  and geometry.session.selection == (),
+                  f"{seen!r} {geometry.session.selection}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

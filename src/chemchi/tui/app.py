@@ -887,7 +887,7 @@ class MonitorApp(App):
             if not cancelled:
                 self.notify("nothing to go back to")
             return
-        label, selection, mode, group = self._back
+        label, selection, mode = self._back
         try:
             geometry = self.query_one("#geometry")
         except NoMatches:
@@ -916,15 +916,14 @@ class MonitorApp(App):
             return
         self._back = None
         self._pending_back = None
-        self._apply_back(selection, mode, group)
+        self._apply_back(selection, mode)
 
-    def _apply_back(self, selection, mode, group) -> None:
+    def _apply_back(self, selection, mode) -> None:
         try:
             geometry = self.query_one("#geometry")
         except NoMatches:
             return
         geometry.set_selection(selection)
-        geometry.set_group(group)
         if mode is not None:
             geometry.show_mode(mode)
         else:
@@ -943,10 +942,10 @@ class MonitorApp(App):
         if (job is None or job.label != label or not job.parsed
                 or geometry.session.job is not job):
             return
-        _label, selection, mode, group = self._pending_back
+        _label, selection, mode = self._pending_back
         self._pending_back = None
         self._back = None
-        self._apply_back(selection, mode, group)
+        self._apply_back(selection, mode)
 
     def focus_search(self) -> None:
         """`/`: put the cursor in the jobs pane's search box (search)."""
@@ -1258,13 +1257,12 @@ class MonitorApp(App):
             return
         if "_back" not in doc:
             pair = geometry.session.pair
-            picks = geometry.session.picks
+            selected = geometry.session.selection
             if pair is not None:
-                # The pair view's picks are indices in the combined list: only
-                # the first job's own ones mean anything in its single view.
-                picks = tuple(index for index in picks if index < pair.first_count)
-            doc["_back"] = (self.selected_label, picks,
-                            geometry.mode_index, geometry.session.group)
+                # The pair view's selection holds indices in the combined list:
+                # only the first job's own ones mean anything in its single view.
+                selected = tuple(index for index in selected if index < pair.first_count)
+            doc["_back"] = (self.selected_label, selected, geometry.mode_index)
         if other is None and geometry.session.pair is not None:
             # A plain focus arriving during the pair view leaves it and shows
             # its job as usual.
@@ -1294,42 +1292,40 @@ class MonitorApp(App):
         self._finish_focus(doc, True, message, beside_label=beside_label)
 
     def _focus_single(self, geometry, request: focus.Request, notes: list) -> None:
-        """Pick the atoms, show the group and the mode a plain focus asks for,
+        """Select the atoms and animate the mode a plain focus asks for,
         adding a note for each the pane could not show."""
         job = geometry.session.job
         atoms = geometry_shown(geometry.session.data_for(job),
                                self.query_one("#chart", ConvergencePlot).selected_point())[0]
-        wanted = focus.picks(request, len(atoms))
+        wanted = focus.selection(request, len(atoms))
         notes.extend(wanted.notes)
         if wanted.atoms:
             geometry.set_selection(wanted.atoms)
-        if wanted.group is not None:
-            geometry.set_group(wanted.group)
         if request.mode is not None and not geometry.show_mode(request.mode):
             notes.append(f"mode {request.mode} not shown: no such mode")
 
     def _focus_pair(self, geometry, request: focus.Request, jobs: tuple,
                     notes: list) -> None:
-        """Draw two jobs in one view, laid out by `pairview`, with the picks
-        of each, adding a note for a pick list that does not parse."""
+        """Draw two jobs in one view, laid out by `pairview`, with the
+        selection of each, adding a note for a list that does not parse."""
         job, other = jobs
         first_point = self.query_one("#chart", ConvergencePlot).selected_point()
         first_atoms = geometry_shown(job.snapshot or job, first_point)[0]
         second_atoms = geometry_shown(other.snapshot or other, None)[0]
-        wanted = focus.picks(request, len(first_atoms), with_group=False)
-        second_picks, second_notes = focus.beside_picks(
+        wanted = focus.selection(request, len(first_atoms))
+        second_sel, second_notes = focus.beside_selection(
             request, len(second_atoms), other.label)
         notes.extend(wanted.notes)
         notes.extend(second_notes)
         first, second = pairview.layout(
             first_atoms, wanted.atoms[0] if wanted.atoms else None,
-            second_atoms, second_picks[0] if second_picks else None)
+            second_atoms, second_sel[0] if second_sel else None)
         # The pair is a snapshot: an animation would draw displaced atoms the
         # layout no longer describes.
         geometry.clear_mode()
         geometry.session.show_pair(
             job, first_point, job.label, first, other, other.label, second,
-            first_picks=wanted.atoms, second_picks=second_picks,
+            first_selection=wanted.atoms, second_selection=second_sel,
             first_file=str(job.file), second_file=str(other.file))
         geometry.show_job(job, first_point, job.snapshot)
 
@@ -1494,14 +1490,17 @@ class MonitorApp(App):
 
         self.push_screen(ThemePicker(), chosen)
 
+    def _geometry_animating(self) -> bool:
+        try:
+            return self._first_pass_done and self.query_one("#geometry", TextGeometry).is_animating
+        except Exception:
+            return False
+
     def refresh_all(self) -> None:
         # Defer periodic scans while the geometry pane is actively animating or
         # rotating so the scan worker does not contend for the GIL mid-motion.
-        try:
-            if self._first_pass_done and self.query_one("#geometry", TextGeometry).is_animating:
-                return
-        except Exception:
-            pass
+        if self._geometry_animating():
+            return
         self._scan()
 
     @work(thread=True, exclusive=True)
@@ -1565,6 +1564,8 @@ class MonitorApp(App):
                            program=job.state.program),
                     job.state.path, job.state.stem, job.state.program)
 
+            if not full and self._geometry_animating():
+                return
             live = {job.label: liveness_of(job) for job in jobs}
             last_apply = time.monotonic()
             batch = []
@@ -1580,7 +1581,9 @@ class MonitorApp(App):
                 last_apply = time.monotonic()
 
             held_labels = self._focus_holds(jobs, pending_focus, pending_holds)
-            for job in scan.read_order(jobs, selected, held_labels):
+            for idx, job in enumerate(scan.read_order(jobs, selected, held_labels)):
+                if not full and (idx & 255) == 0 and self._geometry_animating():
+                    return
                 liveness = live[job.label]
                 choice = scan.choose(
                     job, liveness, full=full, selected=selected,
@@ -2145,8 +2148,8 @@ class MonitorApp(App):
             values = viewdoc.ViewValues(
                 job_label=data.label, job_file=str(data.file), atoms=atoms,
                 shown=shown, following=chart.following, energy=energy, de=de,
-                de_from=words, picks=tuple(session.picks), group=session.group,
-                pick_problem=geometry_edit.selection_problem,
+                de_from=words, selection=tuple(session.selection),
+                selection_problem=geometry_edit.selection_problem,
                 mode=None if found is None else {"index": found.index, "cm1": found.cm1},
                 **common)
         doc = viewdoc.build(values)
@@ -2182,23 +2185,23 @@ class MonitorApp(App):
         if pair is not None:
             first = pair.atoms[:pair.first_count]
             second = pair.atoms[pair.first_count:]
-            picks = tuple(geometry.session.picks)
-            a_picks = tuple(i for i in picks if i < pair.first_count)
-            b_picks = tuple(i - pair.first_count for i in picks
-                            if i >= pair.first_count)
+            selected = tuple(geometry.session.selection)
+            a_sel = tuple(i for i in selected if i < pair.first_count)
+            b_sel = tuple(i - pair.first_count for i in selected
+                          if i >= pair.first_count)
             title = f"{pair.labels[0]} | {pair.labels[1]} · {self._geometry_title()}"
-            if len(a_picks) >= 2:
-                picked = describe_measurement(first, a_picks)
-            elif len(b_picks) >= 2:
-                picked = describe_measurement(second, b_picks)
-            elif len(a_picks) == 1:
-                # One pick on the first job names its atom, as the single view
-                # does; the doc's selection is likewise the first job's.
-                picked = describe_measurement(first, a_picks)
+            if len(a_sel) >= 2:
+                measured = describe_measurement(first, a_sel)
+            elif len(b_sel) >= 2:
+                measured = describe_measurement(second, b_sel)
+            elif len(a_sel) == 1:
+                measured = describe_measurement(first, a_sel)
             else:
-                picked = ""
-            if picked:
-                title += f" · {picked}"
+                measured = ""
+            if measured:
+                title += f" · {measured}"
+            elif len(selected) > 4:
+                title += f" · {len(selected)} atoms"
             self._write_title(geometry, title)
             self._geometry_label = _border_content(
                 f"{pair.labels[0]} | {pair.labels[1]}")
@@ -2227,11 +2230,12 @@ class MonitorApp(App):
             # Before the picks: a narrow pane clips a measurement, not the
             # number the person came for.
             title += f" · {segment}"
-        picked = describe_measurement(atoms, geometry.session.picks)
-        if picked:
-            title += f" · {picked}"
-        if geometry.session.group:
-            title += f" · group {len(geometry.session.group)}"
+        selected = geometry.session.selection
+        measured = describe_measurement(atoms, selected)
+        if measured:
+            title += f" · {measured}"
+        elif selected:
+            title += f" · {len(selected)} atoms"
         if data is not None and paths.live_path(data) is not None:
             # What the pane draws for a running CREST search is not
             # a result, and the border always says so -- at the end, so no

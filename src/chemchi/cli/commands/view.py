@@ -14,7 +14,7 @@ from ..constants import EXIT_USAGE
 from ._shared import Answer, Command, Result, no_tui, output
 
 NAME = "view"
-HELP = "what the person's chemchi TUI shows: job, geometry, picked atoms"
+HELP = "what the person's chemchi TUI shows: job, geometry, selected atoms"
 EXAMPLE = "chemchi view --json"
 
 
@@ -56,17 +56,18 @@ def _partner_letter(file: str | None) -> str | None:
 
 def _as_region(doc: dict) -> str | None:
     """The person's current selection as `--atoms` region tokens, when every
-    picked atom belongs to a reaction folder's partner; None otherwise. The
-    pair view's picks name their own job, so each maps to its own partner."""
+    selected atom belongs to a reaction folder's partner; None otherwise. The
+    pair view's `selection_atoms` name their own job, so each maps to its own
+    partner."""
     if doc.get("beside"):
         files = {item.get("label"): item.get("file")
                  for item in (doc.get("job"), doc.get("beside")) if item}
         tokens = []
-        for pick in doc.get("picks") or []:
-            letter = _partner_letter(files.get(pick.get("job")))
+        for entry in doc.get("selection_atoms") or []:
+            letter = _partner_letter(files.get(entry.get("job")))
             if letter is None:
                 return None
-            tokens.append(f"{letter}{pick['atom']}")
+            tokens.append(f"{letter}{entry['atom']}")
     else:
         letter = _partner_letter((doc.get("job") or {}).get("file"))
         if letter is None:
@@ -112,30 +113,25 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
     mode = doc.get("mode")
     if mode is not None:
         lines.append(f"{'mode':<11}{mode['index']} ({mode['cm1']:.1f} cm-1)")
-    picks = doc.get("selection") or []
+    selected = doc.get("selection") or []
     measurement = doc.get("measurement")
     if beside:
-        picked = " · ".join(
+        shown_sel = " · ".join(
             f"{one.get('job', '?')}:{one.get('atom', '?')} ({one.get('element') or '?'})"
-            for one in doc.get("picks") or [])
-        picked = picked or "none"
+            for one in doc.get("selection_atoms") or [])
+        shown_sel = shown_sel or "none"
     elif measurement is not None:
-        picked = measurement_text(measurement["kind"], picks, measurement["value"])
-    elif picks:
-        picked = " ".join(str(i) for i in picks)
+        shown_sel = measurement_text(measurement["kind"], selected, measurement["value"])
+    elif selected:
+        shown_sel = (f"{len(selected)} atoms {selection.orca_ranges(selected)}"
+                     if len(selected) > 4 else " ".join(str(i) for i in selected))
     else:
-        picked = "none"
-    lines.append(f"{'selection':<11}{picked}")
-    if doc.get("selection_atoms"):
+        shown_sel = "none"
+    lines.append(f"{'selection':<11}{shown_sel}")
+    if doc.get("selection_atoms") and not beside:
         lines.append(f"{'elements':<11}"
                      + "-".join(a.get("element") or "?" for a in doc["selection_atoms"]))
-    # The person's group and the ready `chemchi select` command for it.
-    # An older document has neither key and prints as before.
-    group = doc.get("group")
-    if group:
-        lines.append(f"{'group':<11}{len(group)} atom{'s' if len(group) != 1 else ''} "
-                     f"{selection.orca_ranges(group)}")
-    # The pick's problem, a draft the TUI is previewing, and the edit
+    # The selection's problem, a draft the TUI is previewing, and the edit
     # command for it. An older document has none of the keys and prints
     # exactly as before.
     if doc.get("selection_note"):

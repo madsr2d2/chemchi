@@ -1,9 +1,9 @@
 """The geometry pane's selection session, apart from the terminal drawing it.
 
 `EditSession` owns what the pane shows -- the job, the path point and the
-atoms drawn -- the picks, the group and its undo, the pair view, and the
-rules between them. The widget keeps the camera, the drawing, the keys, the
-prompts and the timers, and asks the session what to do. It imports no
+atoms drawn -- the ordered atom selection and its undo, the pair view, and
+the rules between them. The widget keeps the camera, the drawing, the keys,
+the prompts and the timers, and asks the session what to do. It imports no
 terminal or graphics library: the core's selection and report code are its
 only dependencies, so its rules can be exercised with no terminal.
 """
@@ -15,9 +15,9 @@ from ..core import selection
 from ..core.job import Job
 from ..core.report import geometry_shown
 
-# The pair view is read-only apart from the picks: every group action answers
-# with this one refusal, so the person reads one notice whatever they pressed.
-PAIR_REFUSAL = "picks only: the pair view is read-only apart from the picks"
+# The pair view is read-only apart from clicking/entering atoms: bond-graph
+# expansion actions answer with this one refusal.
+PAIR_REFUSAL = "the pair view does not expand selections across bonds"
 
 
 @dataclass
@@ -35,8 +35,8 @@ class Outcome:
     # Why an operation refused and changed nothing, in the pane's own words;
     # the caller turns it into a notification.
     refusal: str | None = None
-    # Which of `back_out`'s own steps an operation took, or None: "picks",
-    # "group", or "pair" when escape left the pair view.
+    # Which of `back_out`'s own steps an operation took, or None: "selection",
+    # or "pair" when escape left the pair view.
     backed_out: str | None = None
 
 
@@ -76,7 +76,8 @@ class PairState:
 
 class EditSession:
     """The geometry pane's selection session: the shown job and point, the
-    picks, the group and its undo, the pair view, and the rules between them."""
+    ordered atom selection and its undo, the pair view, and the rules between
+    them."""
 
     def __init__(self) -> None:
         self.job: Job | None = None
@@ -85,15 +86,13 @@ class EditSession:
         # itself. Identity -- which job -- stays `job`'s.
         self.view: Job | None = None
         self.point = None
-        # ORCA's 0-based numbers of the atoms the person picked: kept
-        # while the job stays the same -- a scrub re-measures them on the new
-        # geometry -- and cleared when the pane changes job.
-        self.picks: tuple = ()
-        # The person's group: a second, unordered selection of any
-        # size, separate from the picks. `_group_undo` holds the groups `]`
-        # and `M` replaced, so `[` undoes them exactly.
-        self.group: frozenset = frozenset()
-        self._group_undo: list[frozenset] = []
+        # ORCA's 0-based numbers of the selected atoms, in selection order.
+        # Kept while the job stays the same -- a scrub re-measures them on the
+        # new geometry -- and cleared when the pane changes job.
+        # `_selection_undo` holds the tuples `]` and `g` replaced, so `[`
+        # undoes them exactly.
+        self.selection: tuple[int, ...] = ()
+        self._selection_undo: list[tuple[int, ...]] = []
         # The pair view's state, or None while the pane shows one job.
         self.pair: PairState | None = None
 
@@ -102,20 +101,18 @@ class EditSession:
 
         Reports whether the job changed and whether what is shown changed --
         a new job, or another point of the same job. A new job starts with
-        nothing picked, no group and no undo; another point of the same job
-        keeps them, and a scrub re-measures the picks on the new geometry.
+        nothing selected and no undo; another point of the same job keeps the
+        selection, and a scrub re-measures it on the new geometry.
         """
         job_changed = job is not self.job
         shown_changed = job_changed or point is not self.point
         if self.pair is not None and shown_changed:
             self.pair = None
-            self.picks = ()
-            self.group = frozenset()
-            self._group_undo.clear()
+            self.selection = ()
+            self._selection_undo.clear()
         if job_changed:
-            self.picks = ()
-            self.group = frozenset()
-            self._group_undo.clear()
+            self.selection = ()
+            self._selection_undo.clear()
         self.view = view
         self.job = job
         self.point = point
@@ -123,14 +120,13 @@ class EditSession:
 
     def show_pair(self, first_job: Job | None, first_point, first_label: str,  # noqa: PLR0913
                   first_atoms, second_job: Job | None, second_label: str,
-                  second_atoms, first_picks=(), second_picks=(),
+                  second_atoms, first_selection=(), second_selection=(),
                   first_file: str = "", second_file: str = "") -> Outcome:
         """Show two jobs in the one pane: the combined atom list, the
-        map from every drawn atom to its own job and number, and the picks
-        in each job's own numbering."""
-        self.picks = ()
-        self.group = frozenset()
-        self._group_undo.clear()
+        map from every drawn atom to its own job and number, and the selected
+        atoms in each job's own numbering."""
+        self.selection = ()
+        self._selection_undo.clear()
         self.view = None
         self.job = first_job
         self.point = first_point
@@ -140,8 +136,8 @@ class EditSession:
         self.pair = PairState(labels=(first_label, second_label), atoms=drawn,
                               owners=owners, first_count=len(first_atoms),
                               files=(first_file, second_file))
-        self.picks = tuple(first_picks) + tuple(
-            len(first_atoms) + index for index in second_picks)
+        self.selection = tuple(first_selection) + tuple(
+            len(first_atoms) + index for index in second_selection)
         return Outcome(changed=True, shown_changed=True)
 
     def clear_pair(self) -> Outcome:
@@ -150,9 +146,8 @@ class EditSession:
         if self.pair is None:
             return Outcome()
         self.pair = None
-        self.picks = ()
-        self.group = frozenset()
-        self._group_undo.clear()
+        self.selection = ()
+        self._selection_undo.clear()
         return Outcome(changed=True, shown_changed=True)
 
     @property
@@ -188,109 +183,91 @@ class EditSession:
     def _pair_refusal(self) -> Outcome | None:
         return Outcome(refusal=PAIR_REFUSAL) if self.pair is not None else None
 
-    def set_picks(self, atoms) -> Outcome:
-        """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title."""
-        self.picks = tuple(atoms)
-        return Outcome(changed=True)
-
-    def set_group(self, atoms, keep_undo: bool = False) -> Outcome:
-        """Show `atoms` as the group: tinted by the renderer, never ringed.
-        Every change empties the undo stack except those `[`/`]`/`M` make,
-        which keep it so `[` undoes them exactly."""
-        refusal = self._pair_refusal()
-        if refusal is not None:
-            return refusal
-        self.group = frozenset(atoms)
+    def set_selection(self, atoms, keep_undo: bool = False) -> Outcome:
+        """Show `atoms` as selected: tinted in electric cyan, labelled with
+        their numbers, and measured in the pane title for 1-4 atoms. Every
+        change empties the undo stack except `[`/`]`/`g`, which keep it so
+        `[` undoes them exactly."""
+        self.selection = tuple(dict.fromkeys(atoms))
         if not keep_undo:
-            self._group_undo.clear()
+            self._selection_undo.clear()
         return Outcome(changed=True)
 
-    def _remember_group(self) -> None:
-        self._group_undo.append(self.group)
+    def _remember_selection(self) -> None:
+        self._selection_undo.append(self.selection)
 
-    def _recall_group(self) -> frozenset | None:
-        return self._group_undo.pop() if self._group_undo else None
+    def _recall_selection(self) -> tuple[int, ...] | None:
+        return self._selection_undo.pop() if self._selection_undo else None
 
     def _adjacency(self, bonds: list) -> list[list[int]]:
         return selection.adjacency(len(self.atoms), bonds)
 
     def grow(self, bonds: list) -> Outcome:
-        """`]`: add one bond shell to the group, starting from the picks when
-        it is empty. The replaced group is remembered so `[` undoes this."""
+        """`]`: add one bond shell to the selection. The replaced selection is
+        remembered so `[` undoes this; a press that adds no atoms is a no-op
+        and pushes nothing to undo."""
         refusal = self._pair_refusal()
         if refusal is not None:
             return refusal
-        base = self.group or frozenset(self.picks)
-        if not base:
-            return Outcome(refusal="pick an atom first (click it), or ctrl+click to start a group")
-        self._remember_group()
-        self.set_group(selection.grow(self._adjacency(bonds), base), keep_undo=True)
+        if not self.selection:
+            return Outcome(refusal="select an atom first (click it, or press s)")
+        grown = selection.grow(self._adjacency(bonds), frozenset(self.selection))
+        added = sorted(grown - set(self.selection))
+        if not added:
+            return Outcome()
+        self._remember_selection()
+        self.set_selection(self.selection + tuple(added), keep_undo=True)
         return Outcome(changed=True)
 
     def molecule(self, bonds: list) -> Outcome:
-        """`M`: the whole molecule(s) the group -- or the picks, when the group
-        is empty -- sit in. The replaced group is remembered so `[` undoes this."""
+        """`g`: add the whole molecule(s) the selection sits in. The replaced
+        selection is remembered so `[` undoes this; a press that adds no atoms
+        is a no-op and pushes nothing to undo."""
         refusal = self._pair_refusal()
         if refusal is not None:
             return refusal
-        base = self.group or frozenset(self.picks)
-        if not base:
-            return Outcome(refusal="pick an atom first (click it), or ctrl+click to start a group")
-        self._remember_group()
-        self.set_group(selection.molecule(self._adjacency(bonds), base), keep_undo=True)
+        if not self.selection:
+            return Outcome(refusal="select an atom first (click it, or press s)")
+        grown = selection.molecule(self._adjacency(bonds), frozenset(self.selection))
+        added = sorted(grown - set(self.selection))
+        if not added:
+            return Outcome()
+        self._remember_selection()
+        self.set_selection(self.selection + tuple(added), keep_undo=True)
         return Outcome(changed=True)
 
     def shrink(self, bonds: list) -> Outcome:
-        """`[`: undo the last `]`/`M`; with nothing to undo, take the group's
-        outer layer off."""
+        """`[`: undo the last `]`/`g`; with nothing to undo, peel the outer
+        bond layer off the selection."""
         refusal = self._pair_refusal()
         if refusal is not None:
             return refusal
-        remembered = self._recall_group()
+        remembered = self._recall_selection()
         if remembered is not None:
-            self.set_group(remembered, keep_undo=True)
+            self.set_selection(remembered, keep_undo=True)
             return Outcome(changed=True)
-        if not self.group:
+        if not self.selection:
             return Outcome()
-        self.set_group(selection.shrink(self._adjacency(bonds), self.group),
-                       keep_undo=True)
-        return Outcome(changed=True)
-
-    def move_picks(self) -> Outcome:
-        """`g`: move the picks into the group, or out when every one of them is
-        already in it; either way the picks clear and the undo stack clears."""
-        refusal = self._pair_refusal()
-        if refusal is not None:
-            return refusal
-        picks = frozenset(self.picks)
-        if not picks:
-            return Outcome(refusal="pick atoms first (s, or click them)")
-        if picks <= self.group:
-            self.set_group(self.group - picks)
-        else:
-            self.set_group(self.group | picks)
-        self.set_picks(())
+        shrunk = selection.shrink(self._adjacency(bonds), frozenset(self.selection))
+        self.set_selection(tuple(i for i in self.selection if i in shrunk),
+                           keep_undo=True)
         return Outcome(changed=True)
 
     def back_out(self, past_animation: bool = False) -> Outcome:
         """`escape`: back out one step, in the pane's own order.
 
-        In the pair view, escape with picks clears them and escape with no
-        picks leaves the pair. In a single view, once animation has stopped
-        (`past_animation`), escape clears the picks, then the group."""
+        In the pair view, escape with a selection clears it and escape with
+        none leaves the pair. In a single view, once animation has stopped
+        (`past_animation`), escape clears the selection in one press."""
         if self.pair is not None:
-            if self.picks:
-                self.set_picks(())
-                return Outcome(changed=True, backed_out="picks")
+            if self.selection:
+                self.set_selection(())
+                return Outcome(changed=True, backed_out="selection")
             self.pair = None
             return Outcome(changed=True, shown_changed=True, backed_out="pair")
         if not past_animation:
             return Outcome()
-        if self.picks:
-            self.set_picks(())
-            return Outcome(changed=True, backed_out="picks")
-        if self.group:
-            self.set_group(frozenset())
-            return Outcome(changed=True, backed_out="group")
+        if self.selection:
+            self.set_selection(())
+            return Outcome(changed=True, backed_out="selection")
         return Outcome()

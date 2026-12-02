@@ -832,9 +832,9 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
               and not isinstance(app.screen, ValuePrompt),
               f"{seen!r} {app.screen!r}")
 
-        pane.set_group(frozenset({7, 8, 9}))
+        pane.set_selection((7, 8, 9))
         await press("G")
-        check("G puts the group into the QM region and names the change in the title",
+        check("G puts the selection into the QM region and names the change in the title",
               pane.session.qm_change == (frozenset({0, 1, 2, 3}),
                                     frozenset({0, 1, 2, 3, 7, 8, 9}))
               and pane.session.qm_region(pane.session.job) == {0, 1, 2, 3, 7, 8, 9}
@@ -842,21 +842,20 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
               f"{pane.session.qm_change} {pane.session.qm_region(pane.session.job)} {title()!r}")
 
         await press("G")
-        check("G again takes the group back out and drops the pending change",
+        check("G again takes the selection back out and drops the pending change",
               pane.session.qm_change is None, f"{pane.session.qm_change} {title()!r}")
 
-        pane.set_group(frozenset())
         pane.set_selection((3,))
         await press("G")
-        check("G takes the picks out of the region when they are all in it",
+        check("G takes the selection out of the region when all atoms are in it",
               pane.session.qm_change == (frozenset({0, 1, 2, 3}),
                                     frozenset({0, 1, 2})),
               f"{pane.session.qm_change}")
 
         await press("escape")
-        check("escape drops the pending change and keeps the picks",
-              pane.session.qm_change is None and pane.session.picks == (3,),
-              f"{pane.session.qm_change} {pane.session.picks}")
+        check("escape drops the pending change and keeps the selection",
+              pane.session.qm_change is None and pane.session.selection == (3,),
+              f"{pane.session.qm_change} {pane.session.selection}")
 
         pane.set_selection((0, 1, 2, 3))
         await press("G")
@@ -865,14 +864,12 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
               and pane.session.qm_change is None,
               f"{seen!r} {pane.session.qm_change}")
 
-        pane.set_selection(())
-        pane.set_group(frozenset({7, 8, 9}))
+        pane.set_selection((7, 8, 9))
         await press("G")
-        # With the group and the picks cleared, the picture itself
+        # With the selection cleared, the picture itself
         # must show the pending layer change -- not only the title.
         width, height = pane.content_size.width, pane.content_size.height
         atoms = pane.session.atoms_for(pane.session.job, pane.session.point)
-        pane.set_group(frozenset())
         pane.set_selection(())
         drawn = pane.render().rows
         changed = geometry_text.render_dots(

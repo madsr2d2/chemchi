@@ -44,13 +44,12 @@ class ViewValues:
     energy: float | None = None
     de: float | None = None
     de_from: str | None = None
-    picks: tuple = ()
-    group: frozenset = frozenset()
+    selection: tuple = ()
     pair: object = None
     actions: tuple = ()
     qm_change: tuple | None = None
     mode: dict | None = None
-    pick_problem: Callable | None = None
+    selection_problem: Callable | None = None
     scanning: bool = False
 
 
@@ -67,7 +66,6 @@ def _skeleton(values: ViewValues) -> dict:
         "mode": None,
         "selection": [],
         "measurement": None,
-        "group": [],
         "as_xyz": None,
         "as_select": None,
         "atoms_shown": None,
@@ -79,10 +77,7 @@ def _skeleton(values: ViewValues) -> dict:
         "draft": None,
         "qm_change": None,
         "as_derive": None,
-        # The pair view's second job and every pick with its own job;
-        # both are empty or None for a single job.
         "beside": None,
-        "picks": [],
         "focus": values.focus,
     }
 
@@ -105,27 +100,25 @@ def _element(atoms: list, index: int) -> str | None:
 
 
 def _pair_part(doc: dict, values: ViewValues) -> None:
-    """The pair view: `selection`, `selection_atoms` and `measurement` are the
-    first job's picks in its own numbering, `picks` gives every pick with the
-    job it belongs to, and every command stays None because the view is
-    read-only."""
+    """The pair view: `selection` and `measurement` are the first job's
+    selected atoms in its own numbering, `selection_atoms` carries every
+    selected atom with its own job, and every command stays None because the
+    view is read-only."""
     pair = values.pair
     first_count = pair.first_count
     doc["atoms_shown"] = first_count
-    a_picks = [i for i in values.picks if i < first_count]
-    doc["selection"] = a_picks
+    a_sel = [i for i in values.selection if i < first_count]
+    doc["selection"] = a_sel
     doc["selection_atoms"] = [
-        {"atom": i, "element": pair.atoms[i][0]} for i in a_picks]
-    if 2 <= len(a_picks) <= 4:
-        kind, value = measure(pair.atoms[:first_count], a_picks)
+        {"job": pair.owners[index][0], "atom": pair.owners[index][1],
+         "element": pair.atoms[index][0]}
+        for index in values.selection]
+    if 2 <= len(a_sel) <= 4:
+        kind, value = measure(pair.atoms[:first_count], a_sel)
         doc["measurement"] = {
             "kind": kind, "value": round(value, 4),
             "unit": "angstrom" if kind == "distance" else "degree",
         }
-    doc["picks"] = [
-        {"job": pair.owners[index][0], "atom": pair.owners[index][1],
-         "element": pair.atoms[index][0]}
-        for index in values.picks]
     doc["beside"] = {
         "label": pair.labels[1], "file": pair.files[1],
         "atoms_shown": len(pair.atoms) - first_count,
@@ -135,55 +128,50 @@ def _pair_part(doc: dict, values: ViewValues) -> None:
 
 
 def _commands(doc: dict, values: ViewValues, file: str, args: list) -> None:
-    """The commands that stand for the picks: measure, edit, build, select."""
-    picks, atoms = list(values.picks), values.atoms
-    in_range = all(0 <= i < len(atoms) for i in picks)
-    if 2 <= len(picks) <= 4 and in_range:
+    """The commands that stand for the selection: measure, edit, build, select."""
+    sel, atoms = list(values.selection), values.atoms
+    in_range = all(0 <= i < len(atoms) for i in sel)
+    if 2 <= len(sel) <= 4 and in_range:
         doc["as_measure"] = shlex.join(
-            ["chemchi", "measure", file, *(str(i) for i in picks), *args])
-        flag = {2: "--set-distance", 3: "--set-angle", 4: "--set-dihedral"}[len(picks)]
+            ["chemchi", "measure", file, *(str(i) for i in sel), *args])
+        flag = {2: "--set-distance", 3: "--set-angle", 4: "--set-dihedral"}[len(sel)]
         doc["as_edit"] = shlex.join(
-            ["chemchi", "edit", file, flag, *(str(i) for i in picks), "VALUE",
+            ["chemchi", "edit", file, flag, *(str(i) for i in sel), "VALUE",
              *args, "--draft", "DIR"])
-        doc["selection_note"] = (values.pick_problem(atoms, tuple(picks))
-                                 if values.pick_problem is not None else None)
-    if 1 <= len(picks) <= 2 and in_range:
-        # The person's picks are the build's --at; the agent copies this
+        doc["selection_note"] = (values.selection_problem(atoms, tuple(sel))
+                                 if values.selection_problem is not None else None)
+    if 1 <= len(sel) <= 2 and in_range:
+        # The person's selection is the build's --at; the agent copies this
         # line and fills in FRAGMENT and DIR.
         doc["as_build"] = shlex.join(
-            ["chemchi", "build", file, "--at", *(str(i) for i in picks),
+            ["chemchi", "build", file, "--at", *(str(i) for i in sel),
              "--fragment", "FRAGMENT", *args, "--draft", "DIR"])
-    chosen = values.group or frozenset(picks)
-    if chosen:
+    if sel:
         doc["as_select"] = shlex.join(
-            ["chemchi", "select", file, "--atoms", selection.cli_ranges(chosen), *args])
+            ["chemchi", "select", file, "--atoms", selection.cli_ranges(sel), *args])
 
 
 def _single_part(doc: dict, values: ViewValues, file: str, args: list) -> None:
-    """One job's own view: its atoms, picks, measurement, mode, QM change and
-    the commands that stand for them."""
+    """One job's own view: its atoms, selection, measurement, mode, QM change
+    and the commands that stand for them."""
     atoms = values.atoms
-    picks = list(values.picks)
+    sel = list(values.selection)
     doc["atoms_shown"] = len(atoms)
-    doc["selection_atoms"] = [{"atom": i, "element": _element(atoms, i)} for i in picks]
+    doc["selection_atoms"] = [
+        {"job": values.job_label, "atom": i, "element": _element(atoms, i)}
+        for i in sel]
     _commands(doc, values, file, args)
     if values.mode is not None:
         doc["mode"] = values.mode
-    doc["selection"] = picks
-    doc["group"] = sorted(values.group)
-    if 2 <= len(picks) <= 4:
-        doc["measurement"] = _measurement(atoms, picks)
+    doc["selection"] = sel
+    if 2 <= len(sel) <= 4:
+        doc["measurement"] = _measurement(atoms, sel)
     if values.qm_change is not None:
         before, after = values.qm_change
         doc["qm_change"] = {"before": sorted(before), "after": sorted(after)}
         doc["as_derive"] = shlex.join(
             ["chemchi", "derive", file, "--qm-atoms", selection.cli_ranges(after),
              *args, "--draft", "DIR"])
-    # Every pick with its own job, as the pair view gives it: for one job the
-    # job is this one and the number is ORCA's.
-    doc["picks"] = [
-        {"job": values.job_label, "atom": i, "element": _element(atoms, i)}
-        for i in picks]
 
 
 def build(values: ViewValues) -> dict:

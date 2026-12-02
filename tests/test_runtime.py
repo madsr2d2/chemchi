@@ -1029,22 +1029,22 @@ def test_escape_stops_an_animation():  # noqa: PLR0915
             started = geometry.mode_index
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("escape stops a mode animation and keeps the picks",
+            check("escape stops a mode animation and keeps the selection",
                   started == 0 and geometry.mode_index is None
-                  and geometry.session.picks == (0, 1) and "cm-1" not in title(),
-                  f"{started} {geometry.mode_index} {geometry.session.picks} {title()!r}")
+                  and geometry.session.selection == (0, 1) and "cm-1" not in title(),
+                  f"{started} {geometry.mode_index} {geometry.session.selection} {title()!r}")
 
             await pilot.press("o")
             await pilot.pause(0.2)
             rocking = geometry._rock_timer is not None
             await pilot.press("escape")
             await pilot.pause(0.2)
-            kept = geometry._rock_timer is None and geometry.session.picks == (0, 1)
+            kept = geometry._rock_timer is None and geometry.session.selection == (0, 1)
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("escape stops the rocking and keeps the picks, then clears them",
-                  rocking and kept and geometry.session.picks == (),
-                  f"{rocking} {kept} {geometry._rock_timer} {geometry.session.picks}")
+            check("escape stops the rocking and keeps the selection, then clears it",
+                  rocking and kept and geometry.session.selection == (),
+                  f"{rocking} {kept} {geometry._rock_timer} {geometry.session.selection}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

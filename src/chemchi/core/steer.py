@@ -115,8 +115,7 @@ def current_view() -> dict | None:
 def write_focus(view: dict, file: object,  # noqa: PLR0913
                 atoms: list | tuple | None = (), point: object = None,
                 step: int | None = None, cycle: int | None = None,
-                mode: object = None, group: list | tuple | None = None,
-                beside: object = None) -> str:
+                mode: object = None, beside: object = None) -> str:
     """Write one focus request for `view`'s TUI and return its id.
 
     The request's keys, its id's form and the steering schema number live
@@ -125,7 +124,7 @@ def write_focus(view: dict, file: object,  # noqa: PLR0913
     request is written atomically, so the TUI's reader never sees half of it.
 
     `beside` is the pair view's second job: `{"file": ..., "atoms":
-    [...]}`, its own picks in its own numbering, or None for a single job.
+    [...]}`, its own selection in its own numbering, or None for a single job.
     The key is written only when there is a pair, so a single-job request
     keeps exactly the keys it always had and an older TUI sees nothing new.
     """
@@ -133,7 +132,7 @@ def write_focus(view: dict, file: object,  # noqa: PLR0913
     doc = {
         "schema": STEER_SCHEMA, "id": request_id, "file": str(file),
         "point": point, "step": step, "cycle": cycle,
-        "mode": mode, "atoms": list(atoms or ()), "group": group,
+        "mode": mode, "atoms": list(atoms or ()),
         "requested_unix_s": time.time(),
     }
     if beside is not None:

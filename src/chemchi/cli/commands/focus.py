@@ -8,15 +8,15 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import selection, steer
+from ...core import steer
 from ...core.job import Job
-from ...core.geometry import MAX_PICKED, parse_atom_list
+from ...core.geometry import parse_atom_list
 from ..constants import EXIT_TIMEOUT, EXIT_USAGE
 from ._shared import (Answer, AtomValues, Common, Kind, Command, Result, UsageError, load_job, geometry_address, job_argument, no_tui, output, read_address, read_common)
 from ...core.points import Address, requested_point
 
 NAME = "focus"
-HELP = "show a job in the person's chemchi TUI: a geometry, picked atoms, a mode"
+HELP = "show a job in the person's chemchi TUI: a geometry, selected atoms, a mode"
 EXAMPLE = "chemchi focus opt/ts --atoms 12,15 --beside opt/rc --beside-atoms 3"
 
 FOCUS_POLL_S = 0.1
@@ -25,18 +25,15 @@ FOCUS_POLL_S = 0.1
 def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--atoms", action=AtomValues, nargs="+", metavar="ATOM",
-                   help="atoms to ring and measure: ORCA's 0-based numbers, comma- or "
-                        "space-separated, up to 4")
-    p.add_argument("--group", metavar="SPEC",
-                   help="a group to highlight: ORCA's 0-based numbers and inclusive ranges, "
-                        "e.g. 0:12,15")
+                   help="atoms to select (and measure when 2-4): ORCA's 0-based "
+                        "numbers and inclusive a:b ranges, comma- or space-separated")
     geometry_address(p, order=("point", "step", "cycle"))
     p.add_argument("--mode", type=int, metavar="N", help="animate this normal mode (ORCA's mode number)")
     p.add_argument("--beside", metavar="JOB",
                    help="show a second job in the same pane, side by side: the pair view")
     p.add_argument("--beside-atoms", action=AtomValues, nargs="+", metavar="ATOM",
-                   help="the second job's own atoms to ring and measure: its own "
-                        "0-based numbers, comma- or space-separated")
+                   help="the second job's own atoms to select: its own 0-based "
+                        "numbers or a:b ranges, comma- or space-separated")
     p.add_argument("--timeout", type=float, default=5.0, metavar="S",
                    help="seconds to wait for the TUI to take it; 0 queues it and returns "
                         "(default: %(default)s)")
@@ -51,7 +48,6 @@ class FocusRequest:
     opts: Common
     where: Address
     atoms: str | None
-    group: str | None
     mode: int | None
     beside: str | None
     beside_atoms: str | None
@@ -77,7 +73,6 @@ def _read(args, job: Job) -> FocusRequest:
         opts=read_common(args),
         where=read_address(args),
         atoms=None if args.atoms is None else " ".join(args.atoms),
-        group=args.group,
         mode=args.mode,
         beside=args.beside,
         beside_atoms=None if args.beside_atoms is None else " ".join(args.beside_atoms),
@@ -87,25 +82,22 @@ def _read(args, job: Job) -> FocusRequest:
 
 def focus_job(request: FocusRequest) -> FocusAnswer:  # noqa: C901, PLR0912, PLR0915
     """Put a job in front of the person: their TUI jumps to it with the named
-    atoms ringed and measured and a mode animated, and waits up to --timeout
-    for it to take the request. The geometry, the atoms and the mode
-    are checked against the job first, so a bad request never reaches the
+    atoms selected (and measured when 2-4) and a mode animated, and waits up
+    to --timeout for it to take the request. The geometry, the atoms and the
+    mode are checked against the job first, so a bad request never reaches the
     person's screen.
 
     With `--beside`, the second job and its own atoms are checked the same
     way and the one pane shows both; the request waits for the TUI to
     echo the pair back, because a TUI from before the pair view would
-    silently show only the first job. `--mode` and `--group` cannot be
-    combined with it, and neither job may be named twice."""
+    silently show only the first job. `--mode` cannot be combined with it,
+    and neither job may be named twice."""
     job = request.job
 
     # The pair view's flag combinations are refused before the TUI is even
     # looked for: they are wrong with or without one running.
     if request.beside_atoms is not None and request.beside is None:
         raise UsageError("--beside-atoms needs --beside")
-    if request.beside is not None and request.group is not None:
-        raise UsageError("--group cannot be combined with --beside: "
-                         "the pair view draws one job's picks")
     if request.beside is not None and request.mode is not None:
         raise UsageError("--mode cannot be combined with --beside: "
                          "the pair view animates no mode")
@@ -119,11 +111,6 @@ def focus_job(request: FocusRequest) -> FocusAnswer:  # noqa: C901, PLR0912, PLR
     point = requested_point(job, request.where)
     try:
         atoms = parse_atom_list(request.atoms or "", len(point.atoms))
-    except ValueError as exc:
-        raise UsageError(str(exc)) from None
-    try:
-        group = (sorted(selection.parse_ranges(request.group, len(point.atoms)))
-                 if request.group is not None else None)
     except ValueError as exc:
         raise UsageError(str(exc)) from None
     if request.mode is not None:
@@ -151,16 +138,12 @@ def focus_job(request: FocusRequest) -> FocusAnswer:  # noqa: C901, PLR0912, PLR
                                            len(other_point.atoms))
         except ValueError as exc:
             raise UsageError(str(exc)) from None
-        if len(atoms) + len(beside_atoms) > MAX_PICKED:
-            raise UsageError(
-                f"at most {MAX_PICKED} picked atoms in the pair view: "
-                f"{len(atoms)} on {job.label} and {len(beside_atoms)} on {other.label}")
         if not other_file.is_relative_to(tui_root):
             raise UsageError(f"the TUI (pid {pid}) watches {tui_root}; {other_file} is outside it")
         beside = {"file": str(other_file), "atoms": list(beside_atoms)}
 
     request_id = steer.write_focus(view, file, atoms=atoms, point=request.where.point, step=request.where.step,
-                                   cycle=request.where.cycle, mode=request.mode, group=group,
+                                   cycle=request.where.cycle, mode=request.mode,
                                    beside=beside)
     document = {"tui_pid": pid, "request": request_id, "taken": False, "ok": None, "message": None}
     if request.timeout <= 0:

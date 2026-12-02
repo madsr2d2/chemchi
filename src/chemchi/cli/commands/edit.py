@@ -357,8 +357,8 @@ def _finish(req: EditRequest, outcome: _Edited) -> EditAnswer:  # noqa: C901
             raise UsageError(str(exc)) from None
         focus = None
         if not req.no_focus:
-            focus = (draft.FocusIntent(group=tuple(sorted(req.group))) if kind == "move-group"
-                     else draft.FocusIntent(atoms=tuple(req.edit_atoms)))
+            focus = draft.FocusIntent(
+                atoms=tuple(sorted(req.group)) if kind == "move-group" else tuple(req.edit_atoms))
         finish = draft.finish_draft(made, loader, focus)
         found = finish.findings
         doc["written"] = str(made.geometry)

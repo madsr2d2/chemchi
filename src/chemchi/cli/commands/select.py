@@ -352,7 +352,7 @@ def select_atoms(request: SelectRequest) -> SelectAnswer:  # noqa: C901, PLR0912
         if flags.where.cycle is not None:
             geometry_flags += ["--cycle", str(flags.where.cycle)]
         lines.append(f"{'as focus':<11}" + shlex.join(
-            ["chemchi", "focus", str(job.file), "--group", selection.cli_ranges(sel), *geometry_flags]))
+            ["chemchi", "focus", str(job.file), "--atoms", selection.cli_ranges(sel), *geometry_flags]))
     return SelectAnswer(document=doc, lines=lines)
 
 

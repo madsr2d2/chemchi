@@ -955,10 +955,11 @@ def test_measurements_follow_the_iupac_convention():
         except ValueError as exc:
             return str(exc)
 
-    check("an atom list is split on spaces and commas and bounded to four",
+    check("an atom list is split on spaces and commas, accepts ranges, and has no 4-atom cap",
           parse("129, 55", 200) == (129, 55)
           and parse("  ", 3) == ()
-          and parse("1 2 3 4 5", 200) == "at most 4 atoms: 2 measure a distance, 3 an angle, 4 a dihedral"
+          and parse("1 2 3 4 5", 200) == (1, 2, 3, 4, 5)
+          and parse("0:2, 5", 200) == (0, 1, 2, 5)
           and parse("a", 3) == "not an atom number: 'a'"
           and parse("1 1", 3) == "an atom is named twice"
           and parse("7", 3) == "atom 7 is out of range: the geometry has 3 atoms (0-2)")
@@ -1296,81 +1297,57 @@ def test_the_selection_is_ringed_and_labelled():
 
     w = [("O", 0.2, 0.0, 0.0), ("H", 1.16, 0.0, 0.0), ("H", -0.04, 0.93, 0.0)]
 
-    def picked_frame(view):
+    def selected_frame(view):
         frame = geometry_text.render_dots(w, 40, 12, view)
         text = frame.to_text()
         labels = [span for span in text.spans
                   if span.style is not None and span.style.color is not None
                   and span.style.color.triplet == ColorTriplet(255, 255, 255)
                   and "2" in text.plain[span.start:span.end]]
-        ring = {frame.colour[k] for k in range(len(frame.owner))
-                if frame.colour[k] is not None and frame.ink[k]}
-        return ring, labels
+        cyan = any(frame.colour[k][1] > frame.colour[k][0]
+                   and frame.colour[k][2] > frame.colour[k][0]
+                   for k in range(len(frame.owner))
+                   if frame.owner[k] == 2 and frame.ink[k])
+        return cyan, labels
 
-    ring, labels = picked_frame(View(selected=(2,), show_labels=False))
-    check("a picked atom is ringed in the shared cyan and labelled, show_labels off",
-          (0, 229, 255) in ring and bool(labels), f"{ring} {labels}")
+    cyan, labels = selected_frame(View(selected=(2,), show_labels=False))
+    check("a selected atom is highlighted in electric cyan and labelled, show_labels off",
+          cyan and bool(labels), f"{cyan} {labels}")
 
-    ring, labels = picked_frame(View(show_hydrogens=False, selected=(2,)))
-    check("and it does so for a hidden hydrogen", (0, 229, 255) in ring and bool(labels),
-          f"{ring} {labels}")
+    _cyan_h, labels = selected_frame(View(show_hydrogens=False, selected=(2,)))
+    check("and a hidden hydrogen still displays its number", bool(labels),
+          f"{labels}")
 
-    ring, labels = picked_frame(View(selected=(7,)))
-    check("a selection outside the geometry draws nothing", (0, 229, 255) not in ring,
-          f"{ring} {labels}")
+    cyan_o, labels_o = selected_frame(View(selected=(7,), show_labels=False))
+    check("a selection outside the geometry draws nothing",
+          not cyan_o and not labels_o, f"{cyan_o} {labels_o}")
 
 
 def test_a_group_is_drawn_tinted():
-    print("\na group is tinted amber, and a pick wins its cell")
-    from chemchi.core.geometry import View
+    print("\nselected atoms are pre-shaded in electric cyan")
+    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View, element_color
     from chemchi.shared import geometry_text
 
     W = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
 
-    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT
-
-    def group_colours(frame, atom):
-        return {frame.colour[k] for k in range(len(frame.owner))
-                if frame.owner[k] == atom and frame.ink[k]}
-
     plain_frame = geometry_text.render_dots(W, 40, 12, View(show_labels=False))
     grouped_frame = geometry_text.render_dots(W, 40, 12,
-                                              View(show_labels=False, group=frozenset({1})))
-    untinted = group_colours(plain_frame, 1)
-    tinted = group_colours(grouped_frame, 1)
-    expected = {(c[0] * (1 - GROUP_TINT) + GROUP_RGB[0] * GROUP_TINT,
-                 c[1] * (1 - GROUP_TINT) + GROUP_RGB[1] * GROUP_TINT,
-                 c[2] * (1 - GROUP_TINT) + GROUP_RGB[2] * GROUP_TINT)
-                for c in untinted}
-    check("text mode mixes every dot the group atom owns toward GROUP_RGB",
-          tinted == expected, f"{tinted} vs {expected}")
+                                              View(show_labels=False, selected=(1,)))
+    base_h = element_color("H", plain_frame.background)
+    hi_h = geometry_text._mix(base_h, GROUP_RGB, GROUP_TINT)
+    ratios = tuple(hi_h[c] / base_h[c] for c in range(3))
+    fill_dots = [k for k in range(len(grouped_frame.owner))
+                 if grouped_frame.owner[k] == 1 and grouped_frame.ink[k]
+                 and grouped_frame.dots.kind[k] == geometry_text._FILL]
+    ok = fill_dots and all(
+        max(abs(grouped_frame.colour[k][c] - min(255.0, plain_frame.colour[k][c] * ratios[c]))
+            for c in range(3)) <= 1e-6
+        for k in fill_dots)
+    check("text mode blends the selected atom's base colour toward GROUP_RGB before shading",
+          ok, f"{len(fill_dots)} fill dots")
 
-    picked_frame = geometry_text.render_dots(W, 40, 12, View(show_labels=False,
-                                                             group=frozenset({1}),
-                                                             selected=(1,)))
-    cyan = 0
-    mixed = []
-    for row in range(picked_frame.height):
-        for col in range(picked_frame.width):
-            c = row * picked_frame.width + col
-            if not picked_frame.cell_bits[c]:
-                continue
-            colours = set()
-            for dy in range(row * 4, min(row * 4 + 4, picked_frame.dots_h)):
-                for dx in range(col * 2, min(col * 2 + 2, picked_frame.dots_w)):
-                    k = dy * picked_frame.dots_w + dx
-                    if picked_frame.ink[k]:
-                        colours.add(picked_frame.colour[k])
-            if (0, 229, 255) in colours:
-                cyan += 1
-                if len(colours) > 1:
-                    mixed.append((col, row))
-    check("a pick's ring owns the cells it shares with a group atom, so its "
-          "cyan is the only colour in them", cyan and not mixed,
-          f"{cyan} cyan cells, mixed {mixed[:4]}")
-
-    out_of_range = geometry_text.render(W, 40, 12, View(group=frozenset({7})))
-    check("a group index outside the geometry draws nothing",
+    out_of_range = geometry_text.render(W, 40, 12, View(selected=(7,)))
+    check("a selection index outside the geometry draws nothing",
           out_of_range == geometry_text.render(W, 40, 12, View()),
           f"{out_of_range.plain!r}")
 
@@ -1412,7 +1389,7 @@ def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
     import chemchi.shared.geometry_text as text_renderer
 
     names = sorted(
-        "BALL_SCALE BALL_BOND_RGB LABEL_RGB SELECTION_RGB SELECTION_RING_SCALE "
+        "BALL_SCALE BALL_BOND_RGB LABEL_RGB "
         "GROUP_RGB GROUP_TINT ENV_DESATURATE "
         "SEE_THROUGH_ALPHA DISTANCE_RGB LIGHT AMBIENT DIFFUSE SPECULAR SHININESS "
         "VIEWER HALF_VECTOR".split())
@@ -2025,42 +2002,53 @@ def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():  # noqa
 
 
 def test_the_text_fill_respects_the_pick_and_the_group():
-    print("\n#182: a pick's ring and number stay readable over a fill, and a "
-          "group's fill carries its tint")
-    from chemchi.core.geometry import (
-        GROUP_RGB, GROUP_TINT, LABEL_RGB, SELECTION_RGB, View,
-    )
+    print("\n#182: picked and grouped atoms carry the pre-shaded electric cyan "
+          "tint and display their numbers")
+    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, LABEL_RGB, View, element_color
     from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
+    plain = geometry_text.render_dots(
+        atoms, 100, 40, View(show_labels=False))
     picked = geometry_text.render_dots(
         atoms, 100, 40, View(show_labels=False, selected=(3,)))
-    ring_cells = [cell for cell in range(picked.width * picked.height)
-                  if picked.cell_depth[cell] == math.inf and picked.cell_bits[cell]]
-    check("every cell of the pick's ring is SELECTION_RGB",
-          ring_cells and all(picked.cell_colour[cell] == SELECTION_RGB
-                             for cell in ring_cells),
-          f"{len(ring_cells)} cells")
+
+    def expected_fill(atom_idx, k):
+        base = element_color(atoms[atom_idx][0], plain.background)
+        hi = geometry_text._mix(base, GROUP_RGB, GROUP_TINT)
+        return tuple(min(255.0, plain.colour[k][c] * hi[c] / base[c]) for c in range(3))
+
+    pick_dots = [k for k in range(len(picked.owner))
+                 if picked.owner[k] == 3 and picked.ink[k]
+                 and picked.dots.kind[k] == geometry_text._FILL]
+    pick_wrong = [
+        k for k in pick_dots
+        if max(abs(a - b) for a, b in zip(picked.colour[k], expected_fill(3, k))) > 1e-6
+    ]
+    check("a picked atom's fill dots carry the pre-shaded cyan highlight",
+          bool(pick_dots) and not pick_wrong,
+          f"{len(pick_dots)} dots, {len(pick_wrong)} wrong")
     label_style = geometry_text._style(LABEL_RGB, picked.background)
     numbered = [glyph for glyph in picked.glyphs.values() if glyph[0] == "3"]
     check("and its number is in LABEL_RGB",
           numbered and any(glyph[1] == label_style for glyph in numbered),
           f"{numbered[:1]}")
 
-    group = frozenset({10, 11, 12})
-    plain = geometry_text.render_dots(
-        atoms, 100, 40, View(show_labels=False))
+    group = (10, 11, 12)
     frame = geometry_text.render_dots(
-        atoms, 100, 40, View(show_labels=False, group=group))
+        atoms, 100, 40, View(show_labels=False, selected=group))
     wrong = []
     for k in range(len(frame.owner)):
         if frame.owner[k] not in group or not frame.ink[k] or frame.dots.kind[k] != geometry_text._FILL:
             continue
-        want = geometry_text._mix(plain.colour[k], GROUP_RGB, GROUP_TINT)
+        want = expected_fill(frame.owner[k], k)
         if max(abs(a - b) for a, b in zip(frame.colour[k], want)) > 1e-6:
             wrong.append((frame.owner[k], frame.colour[k], want))
-    check("a group atom's fill dots carry the group tint", not wrong,
+    check("a group atom's fill dots carry the pre-shaded cyan highlight", not wrong,
           f"{len(wrong)}; {wrong[:3]}")
+    plain_text = frame.to_text().plain
+    check("and every grouped atom displays its number",
+          all(str(i) in plain_text for i in group))
 
 
 def test_every_cell_takes_the_ladder_tone_nearest_its_ink():
@@ -2070,7 +2058,7 @@ def test_every_cell_takes_the_ladder_tone_nearest_its_ink():
     from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
-    group = frozenset({10, 11, 12})
+    group = (10, 11, 12)
     qm = set(range(40))
     for representation in ("cpk", "vdw"):
         for elev, azim in ((20, -60), (0, 0), (60, 120)):
@@ -2084,7 +2072,7 @@ def test_every_cell_takes_the_ladder_tone_nearest_its_ink():
                     atoms, 100, 40,
                     View(elev=elev, azim=azim, show_labels=False,
                          representation=representation, see_through=see_through,
-                         group=() if tint is None else tint), subset)
+                         selected=() if tint is None else tint), subset)
                 checked, wrong = 0, []
                 for cell in range(frame.width * frame.height):
                     if not frame.cell_bits[cell]:
@@ -2312,13 +2300,13 @@ def test_cell_space_bayer_dithering_smooths_transitions():
     grouped = geometry_text.render_dots(
         [("C", 0.0, 0.0, 0.0)], 60, 30,
         View(elev=0, azim=0, zoom=zoom, show_labels=False,
-             group=frozenset({0})))
+             selected=(0,)))
     tinted_cells = [grouped.cell_colour[c] for c in range(grouped.width * grouped.height)
                     if grouped.cell_bits[c]]
     check("(e) grouped cells shift toward GROUP_RGB in step-8 truecolour",
           tinted_cells
           and all(all(ch % 8 == 0 or ch == 255 for ch in col) for col in tinted_cells)
-          and any(col[0] > col[1] and col[2] > col[1] for col in tinted_cells),
+          and any(col[1] > col[0] and col[2] > col[0] for col in tinted_cells),
           f"{tinted_cells[:3]} vs {GROUP_RGB} ({GROUP_TINT})")
 
 

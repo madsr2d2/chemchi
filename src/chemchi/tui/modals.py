@@ -148,18 +148,18 @@ KEY_PANEL = {
         ("x", ("toggle_see_through",), "see-through"),
         ("i n", ("cycle_modes", "cycle_real_modes"), "imaginary / real modes"),
     ),
-    "geometry · picks": (
-        ("s", ("select_atoms",), "pick atoms"),
-        ("[ ]", ("shrink_group", "grow_group"), "group − / +"),
-        ("M g", ("group_molecule", "group_picks"), "group mol / picks"),
+    "geometry · selection": (
+        ("s", ("select_atoms",), "select atoms"),
+        ("[ ]", ("shrink_group", "grow_group"), "selection − / +"),
+        ("g", ("group_molecule",), "select molecule"),
         ("esc", ("back_out",), "back out"),
     ),
 }
 
 # The panel's three columns: jobs and app; chart and geometry · view; geometry
-# · picks. Each name is a group from `KEY_PANEL`.
+# · selection. Each name is a group from `KEY_PANEL`.
 KEY_PANEL_COLUMNS = (("jobs", "app"), ("chart", "geometry · view"),
-                     ("geometry · picks",))
+                     ("geometry · selection",))
 
 
 class KeysPanel(OverlayScreen):

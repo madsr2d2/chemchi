@@ -139,8 +139,8 @@ only when the person says so, then `chemchi wait`.
 
 When the person says "the selected substrate", "this fragment", "these
 groups" or means a set of atoms rather than one, run `chemchi view` first.
-Take the `as select` line it prints — the group's atoms, or the picks when
-the group is empty — and add the steps that turn it into the set they mean:
+Take the `as select` line it prints — the current selection's atoms — and add
+the steps that turn it into the set they mean:
 `--molecule` for the whole molecule an atom sits in, `--side I J` for the
 substituent on J's side of the bond I-J, `--within R` or
 `--within-molecules R` for every atom, or every molecule, within R Å of the
@@ -150,18 +150,15 @@ layer, add `--clean-cuts`: it grows the group until every bond it cuts is a
 single C-C bond outside a small ring, at least 1.45 Å long, where a link atom
 is safe.
 
-In the geometry pane the **picks** are the 1-4 ordered atoms a plain click or
-`s` adds by number; the **group** is a second, unordered selection of any
-size, drawn tinted amber, that a change moves or calculates as one piece.
-Ctrl+click adds or removes one atom in the group and leaves the picks alone.
-`]` grows the group by one bond, starting from the picks when it is empty, and
-`M` makes it the whole molecule(s) the group or the picks sit in. `[` undoes
-the last `]` or `M`, exactly; with nothing to undo it removes the group's
-outer layer, so repeated `[` shrinks it one shell at a time. `g` moves the
-picks into the group, or out when every one of them is already in it, and
-clears the picks. `escape` backs out one layer at a time: the newest pending
-edit first, then a pending change to a multilayer job's QM region, then a
-running animation, then the picks, then the group.
+In the geometry pane the **selection** is one ordered list of atoms of any
+size, tinted electric cyan with each atom's number shown. A click or `s`
+toggles or enters atoms by number (or `a:b` ranges); 2 atoms measure a
+distance, 3 an angle and 4 a dihedral, and 5+ atoms stop printing
+measurements. `]` grows the selection by one bond shell, and `g` adds the
+whole molecule(s) the selection sits in. `[` undoes the last `]` or `g`,
+exactly; with nothing to undo it removes the selection's outer layer, so
+repeated `[` shrinks it one shell at a time. `escape` stops any running
+animation first, then clears the selection in one press.
 Selection walks exactly the bonds the pane draws, with the same bond rule as
 `edit` above.
 
@@ -173,7 +170,7 @@ when a cut is not clean say what it is and ask before using the group as a
 layer: the boundary changes the chemistry. The `electrons` row counts the
 neutral atoms plus one hydrogen cap per cut bond and gives the parity at
 charge 0; the charge is the person's to supply. Show the group with the `as
-focus` line (`chemchi focus JOB --group SPEC` with the same geometry
+focus` line (`chemchi focus JOB --atoms SPEC` with the same geometry
 flags), and use `--save NAME` to keep a group the
 person names and `--name NAME` to add it to a later selection. `--list` shows
 this job's saved selections with their ranges and flags one saved for a

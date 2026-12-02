@@ -1698,7 +1698,7 @@ def test_select_builds_a_group_step_by_step():
               and lines[1] == "atoms      {0:6}"
               and lines[2] == "cuts       none"
               and lines[3] == "electrons  42 with 0 H caps: even at charge 0"
-              and lines[4].startswith("as focus   chemchi focus ") and lines[4].endswith(" --group 0:6"),
+              and lines[4].startswith("as focus   chemchi focus ") and lines[4].endswith(" --atoms 0:6"),
               f"{code} {out!r} {err!r}")
 
         code, doc, err = run_json([*argv, "select", "sel", "--atoms", "0", "--ring", "0"])

@@ -4362,11 +4362,10 @@ def test_the_pair_session_keeps_one_map_from_drawn_atom_to_job():
 
     session = EditSession()
     session.show(first, None)
-    session.set_picks((1,))
-    session.set_group({0, 1})
+    session.set_selection((1, 0))
     outcome = session.show_pair(first, None, "first", first_atoms,
                                 second, "second", second_atoms,
-                                first_picks=(1,), second_picks=(2,))
+                                first_selection=(1,), second_selection=(2,))
 
     check("showing a pair reports the change and draws exactly the two jobs' atoms",
           outcome.changed and outcome.shown_changed
@@ -4388,25 +4387,23 @@ def test_the_pair_session_keeps_one_map_from_drawn_atom_to_job():
           pair is not None
           and pair.label_map() == {0: 0, 1: 1, 2: 0, 3: 1, 4: 2},
           f"{None if pair is None else pair.label_map()}")
-    check("the picks are the two requests' own numbers, drawn indices in pick order",
-          session.picks == (1, len(first_atoms) + 2), f"{session.picks}")
-    check("the old group is gone, the pair draws no QM split, and the first job's "
-          "atoms come first",
-          session.group == frozenset() and session.qm_region(first) is None
+    check("the selection holds the two requests' own numbers, drawn indices in order",
+          session.selection == (1, len(first_atoms) + 2), f"{session.selection}")
+    check("the pair draws no QM split, and the first job's atoms come first",
+          session.qm_region(first) is None
           and session.atoms_for(first, None) is session.pair.atoms,
-          f"{session.group} {session.qm_region(first)}")
+          f"{session.qm_region(first)}")
 
     # Thread-safety, pinned rather than shown: a drawing worker reads the
     # session from its own thread, so it must never see the new pair beside
-    # the old picks or group. A test cannot schedule that interleaving, so it
+    # the old selection. A test cannot schedule that interleaving, so it
     # pins the order in `show_pair`: the old state clears before the one
     # `PairState` is assigned, the way `show` orders a new job.
     source = (Path(__file__).resolve().parents[1]
               / "src" / "chemchi" / "tui" / "editsession.py").read_text()
     body = source[source.index("    def show_pair("):source.index("    def clear_pair(")]
-    check("show_pair clears the old picks and group before it assigns the pair",
-          body.index("self.picks = ()") < body.index("self.pair = PairState(")
-          and body.index("self.group = frozenset()") < body.index("self.pair = PairState("),
+    check("show_pair clears the old selection before it assigns the pair",
+          body.index("self.selection = ()") < body.index("self.pair = PairState("),
           "the pair is assigned before the old state is cleared")
 
     check("the same job and point leave the pair alone",
@@ -4414,23 +4411,23 @@ def test_the_pair_session_keeps_one_map_from_drawn_atom_to_job():
           and session.pair is not None, f"{session.pair}")
     check("another point of the same job leaves the pair",
           session.show(first, first.state.points[0]).shown_changed
-          and session.pair is None and session.picks == (),
-          f"{session.pair} {session.picks}")
+          and session.pair is None and session.selection == (),
+          f"{session.pair} {session.selection}")
 
     session.show_pair(first, None, "first", first_atoms, second, "second",
-                      second_atoms, first_picks=(0,), second_picks=(1,))
+                      second_atoms, first_selection=(0,), second_selection=(1,))
     outcome = session.clear_pair()
     check("leaving the pair keeps the first job drawn as the single job it is",
-          outcome.changed and session.pair is None and session.picks == ()
+          outcome.changed and session.pair is None and session.selection == ()
           and session.atoms == geometry_shown(first, None)[0],
           f"{outcome} {session.atoms}")
 
 
 def test_the_pair_session_refuses_every_write_with_one_notice():
-    print("\nthe pair view refuses every group action with the one picks-only outcome (#243)")
-    from chemchi.tui.editsession import EditSession
+    print("\nthe pair view refuses bond-expansion actions with one notice (#243)")
+    from chemchi.tui.editsession import PAIR_REFUSAL, EditSession
 
-    expected = "picks only: the pair view is read-only apart from the picks"
+    expected = PAIR_REFUSAL
     first = _session_job(atoms=[("C", 0.0, 0.0, 0.0), ("C", 3.0, 0.0, 0.0)],
                          cycles=1)
     second = _session_job(stem="other", cycles=1)
@@ -4438,32 +4435,29 @@ def test_the_pair_session_refuses_every_write_with_one_notice():
 
     session = EditSession()
     session.show_pair(first, None, "first", base, second, "second",
-                      [("C", 0.0, 0.0, 0.0)], first_picks=(0,), second_picks=())
+                      [("C", 0.0, 0.0, 0.0)], first_selection=(0,), second_selection=())
 
     calls = [
-        ("set_group", lambda: session.set_group({0})),
         ("grow", lambda: session.grow([])),
         ("molecule", lambda: session.molecule([])),
         ("shrink", lambda: session.shrink([])),
-        ("move_picks", session.move_picks),
     ]
     outcomes = [(name, call()) for name, call in calls]
-    check("every group action returns the same refusal, and changes nothing",
+    check("every bond-expansion action returns the same refusal, and changes nothing",
           all(outcome.refusal == expected and not outcome.changed
               for _name, outcome in outcomes),
           f"{[(name, outcome.refusal) for name, outcome in outcomes if outcome.refusal != expected]}")
     check("and the session still holds exactly the state it was given",
-          session.pair is not None and session.picks == (0,)
-          and session.group == frozenset(),
-          f"{session.picks} {session.group}")
+          session.pair is not None and session.selection == (0,),
+          f"{session.selection}")
 
-    check("the picks themselves are not a refusal: set_picks still works",
-          session.set_picks((1,)).changed and session.picks == (1,),
-          f"{session.picks}")
-    check("escape clears the picks first and keeps the pair",
-          session.back_out().backed_out == "picks" and session.picks == ()
-          and session.pair is not None, f"{session.pair} {session.picks}")
-    check("an escape with no picks leaves the pair",
+    check("set_selection still works in the pair view",
+          session.set_selection((1,)).changed and session.selection == (1,),
+          f"{session.selection}")
+    check("escape clears the selection first and keeps the pair",
+          session.back_out().backed_out == "selection" and session.selection == ()
+          and session.pair is not None, f"{session.pair} {session.selection}")
+    check("an escape with no selection leaves the pair",
           session.back_out().backed_out == "pair" and session.pair is None,
           f"{session.pair}")
 

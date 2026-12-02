@@ -583,8 +583,7 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
                 pane.show_job(job)
                 pane.representation = representation
                 pane.show_labels = True
-                pane.session.set_picks((3,))
-                pane.session.set_group(frozenset({10, 11, 12}))
+                pane.session.set_selection((3, 10, 11, 12))
                 pane.see_through = True
                 pane.refresh()
                 await pilot.pause(0.3)
@@ -602,8 +601,7 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
                 pane256.show_job(job)
                 pane256.representation = representation
                 pane256.show_labels = True
-                pane256.session.set_picks((3,))
-                pane256.session.set_group(frozenset({10, 11, 12}))
+                pane256.session.set_selection((3, 10, 11, 12))
                 pane256.see_through = True
                 pane256.refresh()
                 await pilot.pause(0.3)

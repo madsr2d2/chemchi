@@ -25,9 +25,9 @@ FOCUS_MODULES = ("chemchi.tui.focus", "chemchi.tui.viewdoc")
 # The keys of a view document, as the view tests and `chemchi view` read them.
 VIEW_KEYS = {
     "schema", "pid", "host", "root", "scanning", "job", "geometry", "mode",
-    "selection", "measurement", "group", "as_xyz", "as_select", "atoms_shown",
+    "selection", "measurement", "as_xyz", "as_select", "atoms_shown",
     "selection_atoms", "as_measure", "as_edit", "as_build", "selection_note",
-    "draft", "qm_change", "as_derive", "beside", "picks", "focus",
+    "draft", "qm_change", "as_derive", "beside", "focus",
 }
 
 
@@ -72,13 +72,13 @@ def test_a_request_outside_the_root_is_refused_with_its_reason():
               second == f"/elsewhere/b.inp is outside the TUI's root {root}",
               f"{second!r}")
         inside = focus.check({"file": str(root / "a" / "job.inp"), "cycle": 2,
-                              "point": 3, "atoms": [0, 1], "group": [2], "mode": 1},
+                              "point": 3, "atoms": [0, 1], "mode": 1},
                              root)
         check("a request inside the root keeps the keys it gave, point first",
               isinstance(inside, focus.Request)
               and inside.path == root / "a" / "job.inp"
               and inside.select == (("point", 3), ("cycle", 2))
-              and inside.atoms == [0, 1] and inside.group == [2]
+              and inside.atoms == [0, 1]
               and inside.mode == 1 and inside.beside_path is None, f"{inside!r}")
 
 
@@ -197,38 +197,30 @@ def test_a_pair_request_waits_for_the_second_job():
 
 
 def test_a_request_asks_for_picks_checked_against_the_geometry():
-    print("\nthe picks a request asks for")
+    print("\nthe selection a request asks for")
     from chemchi.tui import focus
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
-        request = _request(root, "a", atoms=[0, 2], group=[1, 2])
-        got = focus.picks(request, 3)
-        check("atoms and a group inside the geometry are picked, with no note",
-              got.atoms == (0, 2) and got.group == frozenset({1, 2}) and not got.notes,
-              f"{got}")
-        got = focus.picks(_request(root, "a", atoms=[0, 7], group=[1, 9]), 3)
-        check("an atom off the geometry is not picked and a note says why",
-              got.atoms == () and len(got.notes) == 2
-              and got.notes[0].startswith("atoms not picked:"), f"{got}")
-        check("a group atom off the geometry is not shown and the note says "
-              "how many atoms there are",
-              got.group is None and got.notes[-1] == "group not shown: an atom is "
-              "out of range (the geometry has 3 atoms)", f"{got}")
-        check("a pair request has no group to show or to note",
-              focus.picks(_request(root, "a", group=[9]), 3, with_group=False)
-              == focus.Picks(), "")
-        second, notes = focus.beside_picks(
+        request = _request(root, "a", atoms=[0, 2])
+        got = focus.selection(request, 3)
+        check("atoms inside the geometry are selected, with no note",
+              got.atoms == (0, 2) and not got.notes, f"{got}")
+        got = focus.selection(_request(root, "a", atoms=[0, 7]), 3)
+        check("an atom off the geometry is not selected and a note says why",
+              got.atoms == () and len(got.notes) == 1
+              and got.notes[0].startswith("atoms not selected:"), f"{got}")
+        second, notes = focus.beside_selection(
             _request(root, "a", beside="b", atoms=[0]), 2, "b")
-        check("a pair's second picks are none unless its request names atoms",
+        check("a pair's second selection is empty unless its request names atoms",
               second == () and notes == [], f"{second} {notes}")
         request = focus.check({"file": str(root / "a" / "job.inp"),
                                "beside": {"file": str(root / "b" / "job.inp"),
                                           "atoms": [1, 5]}}, root)
-        second, notes = focus.beside_picks(request, 2, "b")
-        check("a second job's atoms off its geometry are not picked, named by "
+        second, notes = focus.beside_selection(request, 2, "b")
+        check("a second job's atoms off its geometry are not selected, named by "
               "its label", second == () and len(notes) == 1
-              and notes[0].startswith("b's atoms not picked:"), f"{notes}")
+              and notes[0].startswith("b's atoms not selected:"), f"{notes}")
         check("the answer's text is what is shown, then each note",
               focus.message("a", None, ["n1", "n2"]) == "showing a; n1; n2"
               and focus.message("a", "b", []) == "showing a | b", "")
@@ -409,8 +401,8 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
     doc = viewdoc.build(_values(
         job_label="water", job_file="/r/water/job.inp", atoms=RIGHT_ANGLE,
         shown=None, following=True, energy=-80.1, de=-262.5512, de_from="the first geometry",
-        picks=(1, 0, 2), group=frozenset({2}), mode={"index": 6, "cm1": -500.0},
-        pick_problem=lambda atoms, picked: None))
+        selection=(1, 0, 2), mode={"index": 6, "cm1": -500.0},
+        selection_problem=lambda atoms, sel: None))
     check("a shown job names its label, file and geometry",
           doc["job"] == {"label": "water", "file": "/r/water/job.inp"}
           and doc["geometry"] == {"shown": "latest", "following": True, "args": [],
@@ -418,40 +410,37 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
                                   "dE_from": "the first geometry"}
           and doc["as_xyz"] == shlex.join(["chemchi", "geom", "/r/water/job.inp"]),
           f"{doc['job']} {doc['geometry']}")
-    check("the picks are the selection, with their elements and the job's own label",
+    check("the selection lists its atoms with their elements and job label",
           doc["selection"] == [1, 0, 2] and doc["atoms_shown"] == 3
-          and doc["selection_atoms"] == [{"atom": 1, "element": "H"},
-                                         {"atom": 0, "element": "O"},
-                                         {"atom": 2, "element": "H"}]
-          and doc["picks"] == [{"job": "water", "atom": 1, "element": "H"},
-                               {"job": "water", "atom": 0, "element": "O"},
-                               {"job": "water", "atom": 2, "element": "H"}],
-          f"{doc['picks']}")
-    check("three picks measure an angle of 90 degrees, as drawn by hand",
+          and doc["selection_atoms"] == [{"job": "water", "atom": 1, "element": "H"},
+                                         {"job": "water", "atom": 0, "element": "O"},
+                                         {"job": "water", "atom": 2, "element": "H"}],
+          f"{doc['selection_atoms']}")
+    check("three selected atoms measure an angle of 90 degrees, as drawn by hand",
           doc["measurement"] == {"kind": "angle", "value": 90.0, "unit": "degree"},
           f"{doc['measurement']}")
-    check("the commands that stand for the picks are the measure, edit and "
+    check("the commands that stand for the selection are the measure, edit and "
           "select lines",
           doc["as_measure"] == "chemchi measure /r/water/job.inp 1 0 2"
           and doc["as_edit"] == "chemchi edit /r/water/job.inp --set-angle 1 0 2 "
                                 "VALUE --draft DIR"
           and doc["as_build"] is None
-          and doc["as_select"] == "chemchi select /r/water/job.inp --atoms 2"
-          and doc["group"] == [2] and doc["mode"] == {"index": 6, "cm1": -500.0},
+          and doc["as_select"] == "chemchi select /r/water/job.inp --atoms 0:2"
+          and doc["mode"] == {"index": 6, "cm1": -500.0},
           f"{doc['as_measure']!r} {doc['as_edit']!r} {doc['as_select']!r}")
     two = viewdoc.build(_values(job_label="w", job_file="/w", atoms=RIGHT_ANGLE,
-                                picks=(0, 1), pick_problem=lambda *_: "no"))
-    check("two picks measure a distance of 1 angstrom and offer a build line "
+                                selection=(0, 1), selection_problem=lambda *_: "no"))
+    check("two selected atoms measure a distance of 1 angstrom and offer a build line "
           "and the edit's refusal",
           two["measurement"] == {"kind": "distance", "value": 1.0, "unit": "angstrom"}
           and two["as_build"] == "chemchi build /w --at 0 1 --fragment FRAGMENT "
                                  "--draft DIR"
           and two["selection_note"] == "no", f"{two}")
     off = viewdoc.build(_values(job_label="w", job_file="/w", atoms=RIGHT_ANGLE,
-                                picks=(0, 9), pick_problem=lambda *_: "no"))
-    check("a pick off the geometry offers no command and no element",
+                                selection=(0, 9), selection_problem=lambda *_: "no"))
+    check("an atom off the geometry offers no command and no element",
           off["as_measure"] is None and off["as_build"] is None
-          and off["selection_atoms"][1] == {"atom": 9, "element": None}, f"{off}")
+          and off["selection_atoms"][1] == {"job": "w", "atom": 9, "element": None}, f"{off}")
 
 
 def test_a_provisional_geometry_has_no_command_standing_for_it():
@@ -463,9 +452,9 @@ def test_a_provisional_geometry_has_no_command_standing_for_it():
     provisional = PathPoint(kind="crest", index=1, label="conformer 1", energy=None,
                             de_kj_mol=0.0, atoms=RIGHT_ANGLE, provisional=True)
     doc = viewdoc.build(_values(job_label="c", job_file="/c", atoms=RIGHT_ANGLE,
-                                shown=provisional, picks=(0, 1),
-                                pick_problem=lambda *_: None))
-    check("every as_ command is None, whatever was picked",
+                                shown=provisional, selection=(0, 1),
+                                selection_problem=lambda *_: None))
+    check("every as_ command is None, whatever was selected",
           all(value is None for key, value in doc.items() if key.startswith("as_")),
           f"{doc}")
     check("the geometry says it is provisional, in the pane's words",
@@ -487,7 +476,7 @@ def test_two_documents_differing_only_in_their_timestamp_are_unchanged():
     check("two stamped documents with different stamps are unchanged",
           viewdoc.unchanged(later, stamped), "")
     moved = viewdoc.build(_values(job_label="w", job_file="/w", atoms=RIGHT_ANGLE,
-                                  picks=(0,)))
+                                  selection=(0,)))
     check("a document that differs in anything else is changed",
           not viewdoc.unchanged(dict(moved, updated_unix_s=1.0), stored), "")
 

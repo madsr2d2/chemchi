@@ -537,9 +537,9 @@ def test_the_tui_selects_atoms_by_number():  # noqa: PLR0915
             await pilot.press(*"1 0 2")
             await pilot.press("enter")
             await pilot.pause(0.2)
-            check("s and the numbers pick the three atoms and the title measures them",
-                  geometry.session.picks == (1, 0, 2) and "angle 1-0-2: 104.5°" in title(),
-                  f"{geometry.session.picks} {title()!r}")
+            check("s and the numbers select the three atoms and the title measures them",
+                  geometry.session.selection == (1, 0, 2) and "angle 1-0-2: 104.5°" in title(),
+                  f"{geometry.session.selection} {title()!r}")
 
             chart = app.query_one("#chart")
             chart.focus()
@@ -547,8 +547,8 @@ def test_the_tui_selects_atoms_by_number():  # noqa: PLR0915
             await pilot.pause(0.2)
             check("scrubbing the chart keeps the selection and measures it there",
                   "cycle 1" in title() and "angle 1-0-2: 104.5°" in title()
-                  and geometry.session.picks == (1, 0, 2),
-                  f"{geometry.session.picks} {title()!r}")
+                  and geometry.session.selection == (1, 0, 2),
+                  f"{geometry.session.selection} {title()!r}")
 
             geometry.focus()
             await pilot.press("s")
@@ -558,8 +558,8 @@ def test_the_tui_selects_atoms_by_number():  # noqa: PLR0915
             await pilot.press("enter")
             await pilot.pause(0.2)
             check("an atom number the geometry does not have is refused, changing nothing",
-                  geometry.session.picks == (1, 0, 2),
-                  f"{geometry.session.picks} {title()!r}")
+                  geometry.session.selection == (1, 0, 2),
+                  f"{geometry.session.selection} {title()!r}")
 
             await pilot.press("s")
             for _ in range(5):
@@ -567,8 +567,8 @@ def test_the_tui_selects_atoms_by_number():  # noqa: PLR0915
             await pilot.press("enter")
             await pilot.pause(0.2)
             check("an empty entry clears the selection and the title",
-                  geometry.session.picks == () and "angle" not in title(),
-                  f"{geometry.session.picks} {title()!r}")
+                  geometry.session.selection == () and "angle" not in title(),
+                  f"{geometry.session.selection} {title()!r}")
 
             await pilot.press("s")
             await pilot.press(*"0 1")
@@ -586,8 +586,8 @@ def test_the_tui_selects_atoms_by_number():  # noqa: PLR0915
             await pilot.press("down")
             await pilot.pause(0.4)
             check("moving to another job clears the selection",
-                  app.selected_label == "water2" and geometry.session.picks == (),
-                  f"{app.selected_label} {geometry.session.picks}")
+                  app.selected_label == "water2" and geometry.session.selection == (),
+                  f"{app.selected_label} {geometry.session.selection}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2279,27 +2279,27 @@ def test_the_tui_picks_atoms_by_click():  # noqa: C901, PLR0915
                 await pilot.pause(0.2)
 
             await click(cell(2))
-            check("a click on an atom picks it",
-                  geometry.session.picks == (2,),
-                  f"{geometry.session.picks} {cell(2)} {width}x{height}")
+            check("a click on an atom selects it",
+                  geometry.session.selection == (2,),
+                  f"{geometry.session.selection} {cell(2)} {width}x{height}")
 
             await click(cell(2))
             check("a second click on the same atom drops it",
-                  geometry.session.picks == (), f"{geometry.session.picks}")
+                  geometry.session.selection == (), f"{geometry.session.selection}")
 
             await click(cell(0))
             await click(cell(1))
             check("clicking a second atom adds it, and the title measures the pair",
-                  geometry.session.picks == (0, 1) and "distance 0-1: 0.960 Å" in title(),
-                  f"{geometry.session.picks} {title()!r}")
+                  geometry.session.selection == (0, 1) and "distance 0-1: 0.960 Å" in title(),
+                  f"{geometry.session.selection} {title()!r}")
 
             atoms = geometry.session.atoms
             empty = pick_atom(atoms, geometry.view(), geometry._pick_frame(width, height),
                               (width, height), (0, 0))
             await click((0, 0))
             check("a click on nothing leaves the selection alone",
-                  empty is None and geometry.session.picks == (0, 1),
-                  f"{empty} {geometry.session.picks}")
+                  empty is None and geometry.session.selection == (0, 1),
+                  f"{empty} {geometry.session.selection}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2375,53 +2375,53 @@ def test_the_tui_shares_its_group_with_an_agent():  # noqa: C901, PLR0915
                 await pilot.press(key)
                 await pilot.pause(0.2)
 
-            await click(cell(0), control=True)
-            await click(cell(2), control=True)
-            check("the view carries the group and the ready select command",
-                  await until(lambda: doc().get("group") == [0, 2]
+            await click(cell(0))
+            await click(cell(2))
+            check("the view carries the selection and the ready select command",
+                  await until(lambda: doc().get("selection") == [0, 2]
                               and str(doc().get("as_select", "")).startswith("chemchi select ")
                               and str(doc().get("as_select", "")).endswith("--atoms 0,2"), 3),
                   f"{doc()}")
 
             await press("escape")
-            check("with no group and no picks the view is empty and has no select command",
-                  await until(lambda: doc().get("group") == []
+            check("with no selection the view is empty and has no select command",
+                  await until(lambda: doc().get("selection") == []
                               and doc().get("as_select") is None, 3),
                   f"{doc()}")
 
             await click(cell(1))
-            check("with the picks and no group, the select command names the picks",
-                  await until(lambda: doc().get("group") == []
+            check("with one selected atom, the select command names it",
+                  await until(lambda: doc().get("selection") == [1]
                               and str(doc().get("as_select", "")).endswith("--atoms 1"), 3),
                   f"{doc()}")
 
             await press("escape")
-            code, out, err = cli("focus", "water", "--group", "0:1", "--timeout", "0")
-            check("focus --group is taken and shows the group in the pane",
-                  code == 0 and await until(lambda: geometry.session.group == frozenset({0, 1}), 3),
-                  f"{code} {geometry.session.group} {out!r} {err!r}")
+            code, out, err = cli("focus", "water", "--atoms", "0:1", "--timeout", "0")
+            check("focus --atoms with a range is taken and selects the atoms in the pane",
+                  code == 0 and await until(lambda: geometry.session.selection == (0, 1), 3),
+                  f"{code} {geometry.session.selection} {out!r} {err!r}")
 
             await pilot.press("b")
             await pilot.pause(0.3)
-            check("b restores the group the pane held before the focus",
-                  geometry.session.group == frozenset() and geometry.session.picks == (),
-                  f"{geometry.session.group} {geometry.session.picks} {geometry.border_title!r}")
+            check("b restores the selection the pane held before the focus",
+                  geometry.session.selection == (),
+                  f"{geometry.session.selection} {geometry.border_title!r}")
 
-            await click(cell(0), control=True)
-            # The CLI refuses `--group 5` before it queues it, so write the
+            await click(cell(0))
+            # The CLI refuses `--atoms 5` before it queues it, so write the
             # request the CLI would never make and check the pane's own guard.
             steer.write_json(steer.focus_path(os.getpid()), {
                 "schema": steer.STEER_SCHEMA, "id": "out-of-range",
                 "file": str(geometry.session.job.file), "point": None, "step": None,
-                "cycle": None, "mode": None, "atoms": [], "group": [5],
+                "cycle": None, "mode": None, "atoms": [5],
                 "requested_unix_s": _time.time(),
             })
-            check("a group atom out of range keeps the pane's group and is named in the note",
+            check("an atom out of range keeps the pane's selection and is named in the note",
                   await until(lambda: (doc().get("focus") or {}).get("message")
-                              == "showing water; group not shown: an atom is out of range "
-                                 "(the geometry has 3 atoms)", 3)
-                  and geometry.session.group == frozenset({0}),
-                  f"{doc().get('focus')} {geometry.session.group}")
+                              == "showing water; atoms not selected: atom 5 is out of range: "
+                                 "the geometry has 3 atoms (0-2)", 3)
+                  and geometry.session.selection == (0,),
+                  f"{doc().get('focus')} {geometry.session.selection}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:

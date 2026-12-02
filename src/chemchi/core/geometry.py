@@ -103,10 +103,8 @@ DEFAULT_VDW_RADIUS = 1.70
 BALL_SCALE = 0.28                     # ball radius = BALL_SCALE * vdW radius
 BALL_BOND_RGB = (184, 184, 184)       # CPK bonds: light grey
 LABEL_RGB = (255, 255, 255)
-SELECTION_RGB = (0, 229, 255)
-SELECTION_RING_SCALE = 1.4            # a pick's ring, as a multiple of the ball radius
-GROUP_RGB = (230, 60, 230)
-GROUP_TINT = 0.55
+GROUP_RGB = (0, 240, 220)
+GROUP_TINT = 0.78
 ENV_DESATURATE = 0.5                  # mix environment colours halfway to grey
 SEE_THROUGH_ALPHA = 0.3               # the host layer's opacity when see-through ghosts it
 DISTANCE_RGB = (255, 224, 102)        # the label `--distances` draws on a QM-QM bond
@@ -139,12 +137,11 @@ HALF_VECTOR = _normalize(tuple(light + viewer for light, viewer in zip(LIGHT, VI
 REPRESENTATIONS = ("cpk", "vdw", "wireframe")
 REPRESENTATION_NAMES = {"cpk": "CPK", "vdw": "vdW", "wireframe": "wireframe"}
 
-# A selection holds 1-4 distinct atoms; 2 measure a distance, 3 an angle
-# and 4 a dihedral. The number is ORCA's 0-based atom number, the one the
-# pane labels, `geom` prints in line order and ORCA's own `%geom` takes.
-MAX_PICKED = 4
+# 2 selected atoms measure a distance, 3 an angle and 4 a dihedral;
+# above MAX_MEASURED, selection keeps growing without printing measurements.
+MAX_MEASURED = 4
 
-# A click picks the atom whose projected centre is nearest the clicked
+# A click selects the atom whose projected centre is nearest the clicked
 # cell's centre within this many cell widths. The vertical distance counts
 # double, because a cell is twice as tall as it is wide.
 PICK_RADIUS_CELLS = 1.5
@@ -168,12 +165,9 @@ class View:
     show_distances: bool = False
     show_hydrogens: bool = True
     see_through: bool = False
-    # ORCA's numbers of the atoms the person picked; ringed and labelled
-    # whatever the other options say.
+    # ORCA's 0-based numbers of the selected atoms, in selection order;
+    # tinted in electric cyan and labelled.
     selected: tuple = ()
-    # The person's group, an unordered set of ORCA's 0-based numbers.
-    # The renderer draws it tinted; unlike the picks it is never ringed.
-    group: frozenset = frozenset()
     # The pane's background as (r, g, b), the theme's `surface`; the
     # renderer paints against it and darkens its element greys on a light one.
     background: tuple = (30, 30, 30)
@@ -487,11 +481,12 @@ def measurement_text(kind: str,
     return text + (f"{value:.3f} Å" if kind == "distance" else f"{value:.1f}°")
 
 
-def describe_measurement(atoms: list, indices: list) -> str:
+def describe_measurement(atoms: list, indices: list | tuple) -> str:
     """The one line a title can carry for a selection: one atom is its
-    element, 2-4 are measured, and anything the geometry cannot hold is empty
-    so the caller shows nothing rather than something wrong."""
-    if not indices or any(not 0 <= i < len(atoms) for i in indices):
+    element, 2-4 are measured, and anything empty, out of range or above 4
+    is empty so the caller stops printing measurements."""
+    if (not indices or len(indices) > MAX_MEASURED
+            or any(not 0 <= i < len(atoms) for i in indices)):
         return ""
     if len(indices) == 1:
         return f"atom {indices[0]} {atoms[indices[0]][0]}"
@@ -526,24 +521,41 @@ def rmsd(a_atoms: list, b_atoms: list) -> float:
     return math.sqrt(sum(d * d for _, _, d in per_atom) / len(per_atom))
 
 
-def parse_atom_list(text: str, n: int) -> tuple[int, ...]:
-    """The atom numbers in `text`, split on spaces and commas; `()` for an
-    empty entry, which is how a selection is cleared.
-
-    `n` is the geometry's atom count for the in-range check (None skips it).
-    More than MAX_PICKED, a repeated number and anything that is not an
-    integer are ValueError with the words the prompt shows."""
-    tokens = [token for token in re.split(r"[\s,]+", text.strip()) if token]
-    if not tokens:
-        return ()
-    indices = []
-    for token in tokens:
+def _parse_atom_token(token: str) -> list[int]:
+    if ":" not in token:
         try:
-            indices.append(int(token))
+            return [int(token)]
         except ValueError:
             raise ValueError(f"not an atom number: {token!r}") from None
-    if len(indices) > MAX_PICKED:
-        raise ValueError(f"at most {MAX_PICKED} atoms: 2 measure a distance, 3 an angle, 4 a dihedral")
+    parts = token.split(":")
+    if len(parts) != 2:
+        raise ValueError(f"not an atom number: {token!r}")
+    try:
+        lo, hi = int(parts[0]), int(parts[1])
+    except ValueError:
+        raise ValueError(f"not an atom number: {token!r}") from None
+    if lo > hi:
+        raise ValueError(f"reversed range: {token!r}")
+    return list(range(lo, hi + 1))
+
+
+def parse_atom_list(text: str, n: int | None) -> tuple[int, ...]:
+    """The atom numbers in `text`, split on spaces and commas, preserving
+    order; `()` for an empty entry, which is how a selection is cleared.
+
+    Accepts single 0-based integers and inclusive `a:b` ranges (with optional
+    surrounding braces `{0:3 5}`). `n` is the geometry's atom count for the
+    in-range check (None skips it). A repeated number or non-integer token
+    is ValueError with the words the prompt shows."""
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        stripped = stripped[1:-1].strip()
+    tokens = [token for token in re.split(r"[\s,]+", stripped) if token]
+    if not tokens:
+        return ()
+    indices: list[int] = []
+    for token in tokens:
+        indices.extend(_parse_atom_token(token))
     if len(set(indices)) != len(indices):
         raise ValueError("an atom is named twice")
     if n is not None:
@@ -625,11 +637,9 @@ def pick_atom(atoms: list, view: View, frame: tuple[int, int],  # noqa: PLR0913
 
 def toggle_selection(selection: tuple, atom: int) -> tuple:
     """The selection after clicking `atom`: a picked atom is dropped;
-    otherwise it is added, and a fifth atom drops the oldest."""
+    otherwise it is appended, with no upper limit on how many can be picked."""
     if atom in selection:
         return tuple(a for a in selection if a != atom)
-    if len(selection) >= MAX_PICKED:
-        return selection[1:] + (atom,)
     return selection + (atom,)
 
 

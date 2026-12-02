@@ -63,15 +63,13 @@ from ..core.bondorders import DASHED, SOLID, lines as order_lines, order as orde
 # SHININESS and HALF_VECTOR from there, and labels/picks use the shared
 # constants directly.
 from ..core.geometry import (
-    AMBIENT, BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, DIFFUSE, DISTANCE_RGB,
+    AMBIENT, BALL_BOND_RGB, DEFAULT_VDW_RADIUS, DIFFUSE, DISTANCE_RGB,
     ENV_DESATURATE,
     GROUP_RGB, GROUP_TINT, HALF_VECTOR, LABEL_RGB,
-    LIGHT, REPRESENTATIONS, SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE,
+    LIGHT, REPRESENTATIONS, SEE_THROUGH_ALPHA,
     SHININESS, SPECULAR, VDW_RADII, View, atom_radius, bonds, camera_basis,
     camera_forward, dot, element_color,
 )
-
-PICK_RING_MIN_DOTS = 2.5  # a pick's ring never shrinks below this
 
 # Braille: each cell is a 2x4 dot grid, indexed by ((dx & 1) << 2) | (dy & 3).
 _BRAILLE_BITS = (0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80)
@@ -254,7 +252,7 @@ def _shade_factors(nx, ny, nz):
 @functools.lru_cache(maxsize=512)
 def _disc_patch(tenths: int, aspect: float = 1.0):
     """Precomputed 2D arrays for a filled sphere of radius `tenths / 10` dots:
-    `(reach_x, reach_y, mask, factor, diff_scale, spec_w, kind, ring_offsets)`.
+    `(reach_x, reach_y, mask, factor, diff_scale, spec_w, kind)`.
 
     Caching per tenth of a dot and dot aspect keeps trig, sqrt and pow out of
     the per-frame rasterisation loop. A radius under one dot draws a single
@@ -268,7 +266,6 @@ def _disc_patch(tenths: int, aspect: float = 1.0):
             np.array([[1.0]], dtype=np.float64),
             np.array([[0.0]], dtype=np.float64),
             np.array([[_RING]], dtype=np.uint8),
-            ((0, 0),),
         )
     rx = int(math.ceil(radius))
     ry = int(math.ceil(radius * aspect))
@@ -287,11 +284,7 @@ def _disc_patch(tenths: int, aspect: float = 1.0):
     spec_w = np.where(is_fill, spec_w, 0.0)
     factor = np.where(is_fill, nz, 0.0)
     kind = np.where(is_fill, _FILL, np.where(is_ring, _RING, 0)).astype(np.uint8)
-    ring_ys, ring_xs = np.nonzero(is_ring)
-    ring_offsets = tuple(
-        (int(x) - rx, int(y) - ry) for y, x in zip(ring_ys.tolist(), ring_xs.tolist())
-    )
-    return rx, ry, mask, factor, diff_scale, spec_w, kind, ring_offsets
+    return rx, ry, mask, factor, diff_scale, spec_w, kind
 
 
 class _FlatView:
@@ -418,21 +411,6 @@ class _Dots:
         self.spec_2d[dy, dx] = spec
 
 
-def _tint_group(dots: _Dots, group) -> None:
-    """Mix every dot a group atom owns `GROUP_TINT` toward `GROUP_RGB`, once."""
-    if dots.min_row is None or dots.max_row is None:
-        return
-    y0, y1 = dots.min_row * 4, (dots.max_row + 1) * 4
-    group_arr = np.fromiter(group, dtype=np.int32, count=len(group))
-    hit = np.isin(dots.owner_2d[y0:y1], group_arr) & (dots.ink_2d[y0:y1] != 0)
-    if not hit.any():
-        return
-    col = dots.colour_2d[y0:y1]
-    u = 1.0 - GROUP_TINT
-    tint = np.array(GROUP_RGB, dtype=np.float64) * GROUP_TINT
-    col[hit] = col[hit] * u + tint
-
-
 def _apply_depth_ao(dots: _Dots, span_depth: float) -> None:
     """Darken inked dots directly adjacent to a significantly nearer atom
     (depth-edge ambient occlusion) so overlapping spheres separate cleanly."""
@@ -480,7 +458,8 @@ def _contested_winner(owner_c: np.ndarray, depth_c: np.ndarray,
 
 def _cell_final_colour(sr, sg, sb, sum_spec, max_spec, cnt,  # noqa: PLR0913
                        truecolour: bool, col, row,
-                       is_stick_only, is_foreign, quant_step: int = 8):
+                       is_stick_only, is_foreign, quant_step: int = 8,
+                       dither: bool = True):
     """Combine diffuse sum and peak-weighted specular into final RGB (scalar or
     vectorised), applying step-N quantisation in truecolour or 2x2 Bayer
     dithering in 256-colour mode."""
@@ -501,11 +480,12 @@ def _cell_final_colour(sr, sg, sb, sum_spec, max_spec, cnt,  # noqa: PLR0913
         step = float(quant_step)
         q = np.clip(np.rint(rgb / step) * quant_step, 0, 255).astype(np.int32)
     else:
-        dither = ~(foreign | stick)
-        if dither.any():
-            r_arr = np.atleast_1d(row)[dither]
-            c_arr = np.atleast_1d(col)[dither]
-            rgb[dither] *= (1.0 + _BAYER_2X2[r_arr & 1, c_arr & 1] * 0.14)[:, None]
+        if dither:
+            dither_mask = ~(foreign | stick)
+            if dither_mask.any():
+                r_arr = np.atleast_1d(row)[dither_mask]
+                c_arr = np.atleast_1d(col)[dither_mask]
+                rgb[dither_mask] *= (1.0 + _BAYER_2X2[r_arr & 1, c_arr & 1] * 0.14)[:, None]
         q = np.clip(np.rint(rgb), 0, 255).astype(np.int32)
     if scalar:
         return (int(q[0, 0]), int(q[0, 1]), int(q[0, 2]))
@@ -520,7 +500,7 @@ def _cells_8(arr: np.ndarray, y0: int, y1: int, n_rows: int, w: int) -> np.ndarr
 
 
 def _resolve_cells(frame: "Frame", truecolour: bool = True,
-                   quant_step: int = 8) -> None:
+                   quant_step: int = 8, dither: bool = True) -> None:
     """Resolve every active cell's braille bits, nearest depth and majority-owner
     colour in one vectorised pass."""
     dots = frame.dots
@@ -571,41 +551,13 @@ def _resolve_cells(frame: "Frame", truecolour: bool = True,
         sum_rgb[:, 0], sum_rgb[:, 1], sum_rgb[:, 2],
         sp.sum(axis=1), sp.max(axis=1), cnt,
         truecolour, nz_c, nz_r + r0, is_stick_only, is_foreign, quant_step,
+        dither=dither,
     )
+    packed = (1 << 24) | (q[:, 0] << 16) | (q[:, 1] << 8) | q[:, 2]
+    frame._rgb_key_2d[nz_r + r0, nz_c] = packed
     cell_colour = frame.cell_colour
     for cell_idx, rgb in zip(((nz_r + r0) * w + nz_c).tolist(), q.tolist()):
         cell_colour[cell_idx] = (rgb[0], rgb[1], rgb[2])
-
-
-def _resolve_picks(frame: "Frame", cells: set[int], ring_dots: set[int]) -> None:
-    """A pick's ring owns every cell it touches: the cell keeps the ring's
-    own dots and no others, in SELECTION_RGB."""
-    dots = frame.dots
-    w = frame.width
-    dots_w = frame.dots_w
-    for cell in cells:
-        col, row = cell % w, cell // w
-        x0, y0 = col * 2, row * 4
-        keep = 0
-        for dy in range(4):
-            yy = y0 + dy
-            for dx in range(2):
-                xx = x0 + dx
-                bit = int(dots.ink_2d[yy, xx])
-                if not bit:
-                    continue
-                if yy * dots_w + xx in ring_dots:
-                    keep |= bit
-                else:
-                    dots.ink_2d[yy, xx] = 0
-                    dots.ink_depth_2d[yy, xx] = -np.inf
-                    dots.depth_2d[yy, xx] = -np.inf
-                    dots.kind_2d[yy, xx] = 0
-                    dots.drawn_by_2d[yy, xx] = -1
-                    dots.spec_2d[yy, xx] = 0.0
-        frame.cell_bits[cell] = keep
-        frame.cell_depth[cell] = math.inf if keep else -math.inf
-        frame.cell_colour[cell] = SELECTION_RGB if keep else None
 
 
 class FrameRenderable:
@@ -639,7 +591,7 @@ class Frame:
 
     __slots__ = ("width", "height", "dots_w", "dots_h", "scale", "projected",
                  "dots", "cell_bits", "cell_depth", "cell_colour", "bit_grid",
-                 "glyphs", "background", "truecolour", "active_rows",
+                 "_rgb_key_2d", "glyphs", "background", "truecolour", "active_rows",
                  "_qm_dots", "_env_dots", "_depth_view", "_ink_view",
                  "_colour_view", "_owner_view")
 
@@ -657,6 +609,7 @@ class Frame:
         self.cell_depth: list[float] = [-math.inf] * size
         self.cell_colour: list = [None] * size
         self.bit_grid = np.tile(_BRAILLE_TILE, (height, width))
+        self._rgb_key_2d = np.zeros((height, width), dtype=np.int32)
         self.glyphs: dict[int, tuple[str, Style, float]] = {}
         self.active_rows: tuple[int, int] | None = None
         self._qm_dots: _Dots | None = None
@@ -691,6 +644,7 @@ class Frame:
             self.cell_bits[c0:c1] = [0] * count
             self.cell_depth[c0:c1] = [-math.inf] * count
             self.cell_colour[c0:c1] = [None] * count
+            self._rgb_key_2d[r0:r1 + 1].fill(0)
         self.dots.clear()
         self.glyphs.clear()
         self.active_rows = None
@@ -825,8 +779,36 @@ class Frame:
                 text.append("\n")
         return text
 
+    def _fast_row_segments(self, row: int, base: Style) -> list[Segment]:
+        """Vectorised run-length segments for a glyph-free row."""
+        keys = self._rgb_key_2d[row]
+        changes = (np.flatnonzero(keys[1:] != keys[:-1]) + 1).tolist()
+        starts = [0, *changes]
+        ends = [*changes, self.width]
+        row_base = row * self.width
+        cell_bits = self.cell_bits
+        background = self.background
+        tc = self.truecolour
+        bg_get = _STYLE_WITH_BG.get
+        segs: list[Segment] = []
+        for s, e in zip(starts, ends):
+            key = int(keys[s])
+            if key == 0:
+                segs.append(Segment(" " * (e - s), base))
+                continue
+            colour = ((key >> 16) & 255, (key >> 8) & 255, key & 255)
+            style = bg_get((colour, background, tc, base)) or _style_on_bg(colour, background, tc, base)
+            run = "".join(chr(0x2800 + b) for b in cell_bits[row_base + s:row_base + e])
+            if segs and segs[-1].style is style:
+                segs[-1] = Segment(segs[-1].text + run, style)
+            else:
+                segs.append(Segment(run, style))
+        return segs
+
     def row_segments(self, row: int, base: Style) -> list[Segment]:
         """Run-length encoded Rich `Segment`s for `row` with `base` baked in."""
+        if not self.glyphs:
+            return self._fast_row_segments(row, base)
         row_base = row * self.width
         cell_bits = self.cell_bits
         cell_colour = self.cell_colour
@@ -834,13 +816,13 @@ class Frame:
         background = self.background
         tc = self.truecolour
         bg_get = _STYLE_WITH_BG.get
-        glyph_get = self.glyphs.get if self.glyphs else None
+        glyph_get = self.glyphs.get
         segs: list[Segment] = []
         run_chars: list[str] = []
         run_style: Style = base
         for cell in range(row_base, row_base + self.width):
             bits = cell_bits[cell]
-            glyph = glyph_get(cell) if glyph_get is not None else None
+            glyph = glyph_get(cell)
             if glyph is not None and (not bits or glyph[2] >= cell_depth[cell]):
                 ch, style = glyph[0], base + glyph[1]
             elif bits:
@@ -932,7 +914,7 @@ def _blit_sphere(layer: _Dots, bit_grid: np.ndarray, cxi: int, cyi: int,  # noqa
                  atom_depth: float, r: float, atom_idx: int,
                  base_rgb: tuple[float, float, float], patch) -> None:
     """Blit one precomputed sphere patch into `layer` with automatic clipping."""
-    rx, ry, mask, factor, d_diff, d_spec, d_kind, _ring = patch
+    rx, ry, mask, factor, d_diff, d_spec, d_kind = patch
     x0, y0 = cxi - rx, cyi - ry
     cx0, cy0 = max(0, x0), max(0, y0)
     cx1, cy1 = min(layer.dots_w, cxi + rx + 1), min(layer.dots_h, cyi + ry + 1)
@@ -1076,45 +1058,27 @@ def _bond_cylinders(layer: _Dots, bit_grid: np.ndarray,  # noqa: PLR0913
         )
 
 
-def _draw_picks(frame: Frame, atoms: list, view: View,  # noqa: PLR0913
-                picked: frozenset[int], dot_aspect: float,
-                truecolour: bool) -> None:
-    """Draw selection rings and labels over `picked` atoms."""
+def _draw_highlights(frame: Frame, view: View, selected: frozenset[int],
+                     visible: list[bool]) -> None:
+    """Draw atom-number labels over every selected atom."""
     width, height = frame.width, frame.height
-    dots_w, dots_h = frame.dots_w, frame.dots_h
     projected = frame.projected
     labels = view.atom_labels
-    label_style = _style(LABEL_RGB, view.background, truecolour)
-    pick_cells: set[int] = set()
-    pick_dots: set[int] = set()
-    for i in sorted(picked):
-        r = max(PICK_RING_MIN_DOTS,
-                SELECTION_RING_SCALE * BALL_SCALE
-                * VDW_RADII.get(atoms[i][0], DEFAULT_VDW_RADIUS) * frame.scale)
-        ring_offsets = _disc_patch(int(round(r * 10.0)), dot_aspect)[7]
-        cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
-        for dx, dy in ring_offsets:
-            x, y = cxi + dx, cyi + dy
-            frame.dots.plot(dots_w, dots_h, x, y, math.inf,
-                            SELECTION_RGB, i, owns=False)
-            if 0 <= x < dots_w and 0 <= y < dots_h:
-                pick_dots.add(y * dots_w + x)
-                pick_cells.add((y >> 2) * width + (x >> 1))
+    label_style = _style(LABEL_RGB, view.background, frame.truecolour)
+    show_hidden = len(selected) <= 4
+    for i in sorted(selected):
+        if not visible[i] and not show_hidden:
+            continue
         text = str(i if labels is None else labels.get(i, i))
         _put_glyph(frame, width, height, int(projected[i][1]) // 4,
                    int(projected[i][0]) // 2, text, label_style, math.inf)
-    if pick_cells:
-        _resolve_picks(frame, pick_cells, pick_dots)
-        if frame.dots.min_row is not None and frame.dots.max_row is not None:
-            frame._touch_row(frame.dots.min_row)
-            frame._touch_row(frame.dots.max_row)
 
 
 def _draw_overlays(frame: Frame, atoms: list, view: View,  # noqa: C901, PLR0913
                    visible: list[bool], is_qm: list[bool],
-                   pairs: list[tuple[int, int]], picked: frozenset[int],
-                   dot_aspect: float, truecolour: bool) -> None:
-    """Draw atom labels, bond-distance labels and selection pick rings."""
+                   pairs: list[tuple[int, int]], selected: frozenset[int],
+                   truecolour: bool) -> None:
+    """Draw atom labels, bond-distance labels and selected atom numbers."""
     width, height = frame.width, frame.height
     projected = frame.projected
     labels = view.atom_labels
@@ -1129,7 +1093,7 @@ def _draw_overlays(frame: Frame, atoms: list, view: View,  # noqa: C901, PLR0913
     if view.show_labels:
         label_style = _style(LABEL_RGB, view.background, truecolour)
         for i in range(len(atoms)):
-            if not visible[i] or not is_qm[i] or i in picked or i not in drawn:
+            if not visible[i] or not is_qm[i] or i in selected or i not in drawn:
                 continue
             row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
             if 0 <= row < height:
@@ -1151,8 +1115,8 @@ def _draw_overlays(frame: Frame, atoms: list, view: View,  # noqa: C901, PLR0913
             _put_glyph(frame, width, height, row, col - (len(label) - 1) // 2, label,
                        dist_style, math.inf)
 
-    if picked:
-        _draw_picks(frame, atoms, view, picked, dot_aspect, truecolour)
+    if selected:
+        _draw_highlights(frame, view, selected, visible)
 
 
 def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
@@ -1181,11 +1145,13 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     is_qm = [(i in qm_atom_indices) if multilayer else True for i in range(n)]
     visible = [view.show_hydrogens or el != "H" for el, *_ in atoms]
     background = view.background
-    group = frozenset(i for i in view.group if 0 <= i < n)
-    picked = frozenset(i for i in view.selected if 0 <= i < n)
+    selected = frozenset(i for i in view.selected if 0 <= i < n)
 
     def element_rgb(element: str):
         return element_color(element, background)
+
+    def maybe_highlight(rgb, atom_idx: int):
+        return _mix(rgb, GROUP_RGB, GROUP_TINT) if atom_idx in selected else rgb
 
     representation = view.representation
     if representation not in REPRESENTATIONS:
@@ -1217,13 +1183,14 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         depth = dot(rel, forward)
         projected.append((ox + sx * scale, oy - sy * scale * dot_aspect, depth))
 
+    frame_tc = truecolour and not fast
     if (reuse is not None and reuse.width == width and reuse.height == height
             and reuse.dots_w == dots_w and reuse.dots_h == dots_h):
         frame = reuse
-        frame.reset(scale, projected, background, truecolour=truecolour)
+        frame.reset(scale, projected, background, truecolour=frame_tc)
     else:
         frame = Frame(width, height, dots_w, dots_h, scale, projected,
-                      truecolour=truecolour)
+                      truecolour=frame_tc)
         frame.background = background
 
     span_depth = 2.0 * (radius + pad)
@@ -1253,7 +1220,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         _blit_sphere(
             qm_dots, frame.bit_grid,
             int(round(projected[i][0])), int(round(projected[i][1])),
-            projected[i][2], r, i, element_rgb(element), patch,
+            projected[i][2], r, i, maybe_highlight(element_rgb(element), i), patch,
         )
 
     if representation != "vdw":
@@ -1264,8 +1231,10 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             qm_bond = is_qm[i] and is_qm[j]
             drawing = order_lines(order_value(bond_orders, i, j))
             if qm_bond and representation == "cpk":
-                colours = (_mix(element_rgb(atoms[i][0]), BALL_BOND_RGB, _BOND_MIX),
-                           _mix(element_rgb(atoms[j][0]), BALL_BOND_RGB, _BOND_MIX))
+                colours = (
+                    maybe_highlight(_mix(element_rgb(atoms[i][0]), BALL_BOND_RGB, _BOND_MIX), i),
+                    maybe_highlight(_mix(element_rgb(atoms[j][0]), BALL_BOND_RGB, _BOND_MIX), j),
+                )
                 if use_cyl:
                     _bond_cylinders(
                         qm_dots, frame.bit_grid,
@@ -1277,10 +1246,11 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                     )
                     continue
             elif qm_bond:
-                colours = (element_rgb(atoms[i][0]), element_rgb(atoms[j][0]))
+                colours = (maybe_highlight(element_rgb(atoms[i][0]), i),
+                           maybe_highlight(element_rgb(atoms[j][0]), j))
             else:
-                colours = (_desaturate(element_rgb(atoms[i][0])),
-                           _desaturate(element_rgb(atoms[j][0])))
+                colours = (maybe_highlight(_desaturate(element_rgb(atoms[i][0])), i),
+                           maybe_highlight(_desaturate(element_rgb(atoms[j][0])), j))
             target = qm_dots if qm_bond else env_dots
             _bond(target, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
                   int(projected[j][0]), int(projected[j][1]), projected[i][2],
@@ -1289,8 +1259,8 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         for i, j in pairs:
             if not (visible[i] and visible[j]) or (is_qm[i] and is_qm[j]):
                 continue
-            colours = (_desaturate(element_rgb(atoms[i][0])),
-                       _desaturate(element_rgb(atoms[j][0])))
+            colours = (maybe_highlight(_desaturate(element_rgb(atoms[i][0])), i),
+                       maybe_highlight(_desaturate(element_rgb(atoms[j][0])), j))
             drawing = order_lines(order_value(bond_orders, i, j))
             _bond(env_dots, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
                   int(projected[j][0]), int(projected[j][1]), projected[i][2],
@@ -1300,15 +1270,13 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         _compose(frame.dots, qm_dots, env_dots, background)
     elif not fast:
         _apply_depth_ao(frame.dots, span_depth)
-    if group:
-        _tint_group(frame.dots, group)
 
-    _resolve_cells(frame, truecolour=truecolour, quant_step=32 if fast else 8)
+    _resolve_cells(frame, truecolour=frame_tc, quant_step=8, dither=not fast)
     if frame.dots.min_row is not None and frame.dots.max_row is not None:
         frame.active_rows = (frame.dots.min_row, frame.dots.max_row)
 
-    _draw_overlays(frame, atoms, view, visible, is_qm, pairs, picked,
-                   dot_aspect, truecolour)
+    _draw_overlays(frame, atoms, view, visible, is_qm, pairs, selected,
+                   frame_tc)
     return frame
 
 

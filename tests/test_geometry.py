@@ -425,49 +425,52 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
 
 
 def test_a_pick_is_ringed_and_labelled_in_text():
-    print("\na pick is a cyan ring at the shared ring scale, with its number at the centre")
-    import math as _math
-    from chemchi.core.geometry import (
-        BALL_SCALE, DEFAULT_VDW_RADIUS, LABEL_RGB, SELECTION_RGB,
-        SELECTION_RING_SCALE, VDW_RADII, View,
-    )
+    print("\na pick is tinted in electric cyan (GROUP_RGB) before shading and "
+          "labelled with its number at the centre")
+    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, LABEL_RGB, View, element_color
     from chemchi.shared import geometry_text
 
     atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     for hidden in (False, True):
+        plain = geometry_text.render_dots(
+            atoms, 40, 12, View(elev=0, azim=0, show_labels=False,
+                                show_hydrogens=not hidden))
         view = View(elev=0, azim=0, show_labels=False, show_hydrogens=not hidden,
                     selected=(1,))
         frame = geometry_text.render_dots(atoms, 40, 12, view)
-        sx, sy = frame.projected[1][0], frame.projected[1][1]
-        ring = [k for k in range(len(frame.owner))
-                if frame.colour[k] == SELECTION_RGB and frame.ink[k]]
-        radii = [_math.hypot(k % frame.dots_w - sx, k // frame.dots_w - sy) for k in ring]
-        expected = max(2.5, SELECTION_RING_SCALE * BALL_SCALE
-                       * VDW_RADII.get("H", DEFAULT_VDW_RADIUS) * frame.scale)
-        check(f"the pick's ring is at the shared scale, hidden={hidden}",
-              ring and abs(max(radii) - expected) <= 1,
-              f"{max(radii) if radii else None:.2f} vs {expected:.2f}")
+        if not hidden:
+            tinted = [k for k in range(len(frame.owner))
+                      if frame.owner[k] == 1 and frame.ink[k]
+                      and frame.dots.kind[k] == geometry_text._FILL]
+            base_h = element_color("H", view.background)
+            hi_h = geometry_text._mix(base_h, GROUP_RGB, GROUP_TINT)
+            ratios = tuple(hi_h[c] / base_h[c] for c in range(3))
+            want_ok = tinted and all(
+                max(abs(frame.colour[k][c] - min(255.0, plain.colour[k][c] * ratios[c]))
+                    for c in range(3)) <= 1e-6
+                for k in tinted)
+            check("the picked atom's fill dots carry the pre-shaded cyan highlight",
+                  want_ok, f"{len(tinted)} dots")
         labels = {chars for chars, style, _depth in frame.glyphs.values()
                   if style == geometry_text._style(LABEL_RGB, view.background)}
         check(f"and the picked atom's number is at its centre, hidden={hidden}",
               "1" in labels, f"{labels}")
 
-    atoms = geometry_text.render_dots(
+    behind = geometry_text.render_dots(
         [("O", 0.0, 0.0, 0.0), ("C", -2.5, 0.0, 0.0), ("C", -2.5, 1.4, 0.0)],
         40, 12, View(elev=0, azim=0, show_labels=False, selected=(0,)), {1, 2})
-    check("a picked atom behind the host is still ringed and labelled",
-          atoms is not None
-          and any(chars == "0" for chars, _style, _depth in atoms.glyphs.values()))
+    check("a picked atom behind the host is still labelled",
+          behind is not None
+          and any(chars == "0" for chars, _style, _depth in behind.glyphs.values()))
 
 
 def test_a_pick_ring_leaves_the_owner_map_alone():
-    print("\na pick's ring paints over the frame, it takes no dot in "
-          "the owner map")
-    from chemchi.core.geometry import SELECTION_RGB, View
+    print("\na pick highlight tints the atom in place and leaves the owner map alone")
+    from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
-    atoms = [("C", -2.0, 0.0, 0.0),   # 0: the picked atom, at the back
-             ("O", 2.0, 0.0, 0.62)]   # 1: nearer, under the pick's ring
+    atoms = [("C", -2.0, 0.0, 0.0),   # 0: the picked atom
+             ("O", 2.0, 0.0, 0.62)]   # 1: nearer neighbour
     cells = (40, 20)
     plain_view = View(elev=0, azim=0, show_labels=False)
     plain = geometry_text.render_dots(atoms, *cells, plain_view)
@@ -482,78 +485,67 @@ def test_a_pick_ring_leaves_the_owner_map_alone():
                != geometry_text.atom_at(picked, (col, row), cells)]
     check("atom_at answers the same in every cell with atom 0 picked as without",
           not changed, f"{changed[:8]}")
-    check("the pick's ring is still drawn in its cyan",
-          any(picked.colour[k] == SELECTION_RGB and picked.ink[k]
-              for k in range(len(picked.owner))))
+    atom0_dots = [k for k in range(len(picked.owner))
+                  if picked.owner[k] == 0 and picked.ink[k]]
+    check("the picked atom's own dots are shifted to electric cyan",
+          atom0_dots and all(
+              picked.colour[k][1] > picked.colour[k][0]
+              and picked.colour[k][2] > picked.colour[k][0]
+              for k in atom0_dots))
 
     grouped = geometry_text.render_dots(
         atoms, *cells, View(elev=0, azim=0, show_labels=False,
-                            group=frozenset({0, 1})))
+                            selected=(0, 1)))
     changed_owners = [(k, grouped.owner[k], plain.owner[k])
                       for k in range(len(plain.owner))
                       if grouped.owner[k] != plain.owner[k]]
-    check("the group's tint leaves every dot's owner alone",
+    check("the selection's tint leaves every dot's owner alone",
           grouped.owner == plain.owner, f"{changed_owners[:5]}")
 
 
-def test_a_pick_ring_owns_the_cells_it_touches():  # noqa: C901
-    print("\ntext mode: a pick's ring owns every cell it touches, so its cyan "
-          "never repaints the picture it crosses")
-    from chemchi.core.geometry import SELECTION_RGB, View
+def test_a_pick_ring_owns_the_cells_it_touches():
+    print("\ntext mode: selected atoms carry the electric cyan highlight "
+          "and atom-number labels without erasing underlying dots")
+    from chemchi.core.geometry import LABEL_RGB, View
     from chemchi.shared import geometry_text
 
-    def cyan_cells(frame):
-        """`{cell: the colours of its inked dots}` for every cyan cell."""
-        out = {}
-        for row in range(frame.height):
-            for col in range(frame.width):
-                c = row * frame.width + col
-                if not frame.cell_bits[c]:
-                    continue
-                colours = set()
-                for dy in range(row * 4, min(row * 4 + 4, frame.dots_h)):
-                    for dx in range(col * 2, min(col * 2 + 2, frame.dots_w)):
-                        k = dy * frame.dots_w + dx
-                        if frame.ink[k]:
-                            colours.add(frame.colour[k])
-                if SELECTION_RGB in colours:
-                    out[(col, row)] = colours
-        return out
-
-    def check_a_pick(frame, label):
-        cells = cyan_cells(frame)
-        leaks = [(cell, colours) for cell, colours in cells.items()
-                 if len(colours) > 1]
-        check(f"{label}: the ring is drawn and mixes with no other colour",
-              cells and not leaks, f"{len(cells)} cells, leaks {leaks[:4]}")
-
-    # A water molecule: the picked hydrogen's ring passes through cells that
-    # hold the oxygen's ring.
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
-    view = View(elev=0, azim=0, show_labels=False, selected=(1,))
-    frame = geometry_text.render_dots(water, 40, 12, view)
-    check_a_pick(frame, "a picked hydrogen")
-    check("the picked atom's own circle is still drawn in its colour",
-          any(frame.ink[k] and frame.owner[k] == 1
-              and frame.colour[k] != SELECTION_RGB for k in range(len(frame.owner))))
+    plain = geometry_text.render_dots(
+        water, 40, 12, View(elev=0, azim=0, show_labels=False))
+    selected = geometry_text.render_dots(
+        water, 40, 12, View(elev=0, azim=0, show_labels=False, selected=(1,)))
 
-    # And on a real molecule, where the ring crosses bonds and neighbours.
+    check("no underlying dots are erased when an atom is selected",
+          selected.cell_bits == plain.cell_bits, "cell_bits differ")
+
+    label_style = geometry_text._style(LABEL_RGB, selected.background)
+    labels = {chars for chars, style, _depth in selected.glyphs.values()
+              if style == label_style}
+    check("a selected atom displays its atom number", "1" in labels, f"{labels}")
+
+    # On a real molecule, selecting preserves every dot bit and labels each atom.
     atoms = geometry_fixture()
     for representation in ("cpk", "vdw"):
-        frame = geometry_text.render_dots(
+        base = geometry_text.render_dots(
+            atoms, 100, 40, View(show_labels=False, representation=representation))
+        hi = geometry_text.render_dots(
             atoms, 100, 40, View(show_labels=False, representation=representation,
-                                 selected=(20,)))
-        check_a_pick(frame, f"{representation}: 133 atoms")
+                                 selected=(20, 21)))
+        check(f"{representation}: 133 atoms keeps every dot bit intact",
+              hi.cell_bits == base.cell_bits)
+        plain_text = hi.to_text().plain
+        check(f"{representation}: every selected atom shows its number",
+              "20" in plain_text and "21" in plain_text)
 
 
 def test_the_group_tints_an_environment_atoms_bonds():
-    print("\nan environment atom in the group has its bond halves tinted")
+    print("\nan environment atom in the selection has its bond halves tinted")
     from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View, element_color
     from chemchi.shared import geometry_text
 
     atoms = [("C", 0.0, 0.0, 0.0), ("O", 0.0, 3.0, 0.0), ("O", 0.0, 4.4, 0.0)]
     qm = {0}
-    view = View(elev=0, azim=0, show_labels=False, group=frozenset({1}))
+    view = View(elev=0, azim=0, show_labels=False, selected=(1,))
     frame = geometry_text.render_dots(atoms, 50, 25, view, qm)
     colours = {frame.colour[k] for k in range(len(frame.owner))
                if frame.owner[k] == 1 and frame.ink[k]}
@@ -566,9 +558,9 @@ def test_the_group_tints_an_environment_atoms_bonds():
 
 
 def test_the_group_tints_once_with_see_through():
-    print("\na group atom's dots get one GROUP_TINT mix, after the "
-          "see-through composite")
-    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View
+    print("\na selected atom's base colour is tinted once before shading and "
+          "see-through compositing")
+    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View, element_color
     from chemchi.shared import geometry_text
 
     atoms = [("C", -2.0, 0.0, 0.0),           # QM, behind the host bond
@@ -580,22 +572,28 @@ def test_the_group_tints_once_with_see_through():
         plain = geometry_text.render_dots(atoms, 50, 25, View(**base), qm)
         for member in (0, 1):
             grouped = geometry_text.render_dots(
-                atoms, 50, 25, View(**base, group=frozenset({member})), qm)
-            seen = bad = 0
-            for k in range(len(plain.owner)):
-                if plain.owner[k] != member or not plain.ink[k]:
-                    continue
-                seen += 1
-                want = tuple((1 - GROUP_TINT) * c + GROUP_TINT * g
-                             for c, g in zip(plain.colour[k], GROUP_RGB))
-                got = grouped.colour[k]
-                if max(abs(a - b) for a, b in zip(want, got)) > 1:
-                    if bad == 0:
-                        first = (plain.colour[k], want, got)
-                    bad += 1
-            check(f"group atom {member} is tinted exactly once, x={see_through}",
-                  seen > 0 and bad == 0,
-                  f"{bad}/{seen} differ" + (f", e.g. {first}" if bad else ""))
+                atoms, 50, 25, View(**base, selected=(member,)), qm)
+            dots = [k for k in range(len(plain.owner))
+                    if plain.owner[k] == member and plain.ink[k]
+                    and plain.dots.drawn_by[k] == member]
+            if member == 0:
+                base_c = element_color("C", plain.background)
+                hi_c = geometry_text._mix(base_c, GROUP_RGB, GROUP_TINT)
+                ratios = tuple(hi_c[c] / base_c[c] for c in range(3))
+                bad = [k for k in dots
+                       if max(abs(grouped.colour[k][c]
+                                  - min(255.0, plain.colour[k][c] * ratios[c]))
+                              for c in range(3)) > 1]
+            else:
+                base_o = geometry_text._desaturate(element_color("O", plain.background))
+                want_o = geometry_text._mix(base_o, GROUP_RGB, GROUP_TINT)
+                if see_through:
+                    want_o = geometry_text._mix(plain.background, want_o,
+                                                geometry_text.SEE_THROUGH_ALPHA)
+                bad = [k for k in dots
+                       if max(abs(a - b) for a, b in zip(grouped.colour[k], want_o)) > 1]
+            check(f"selected atom {member} carries one pre-shaded tint, x={see_through}",
+                  bool(dots) and not bad, f"{len(bad)}/{len(dots)} differ")
 
 
 def test_the_text_palette_is_one_shared_contrast_rule():
@@ -1054,7 +1052,7 @@ def _check_occlusion_pair(atoms, near, view, qm):
 
     rep = view.representation
     st = view.see_through
-    grp = bool(view.group)
+    grp = bool(view.selected)
     frame = geometry_text.render_dots(atoms, 40, 20, view, qm)
     cx = int(round(frame.projected[near][0]))
     cy = int(round(frame.projected[near][1]))
@@ -1079,12 +1077,12 @@ def test_front_to_back_and_atom_before_bond_occlusion():
     for rep in ("cpk", "vdw"):
         for atoms, near in (([("C", 1.5, 0.0, 0.0), ("O", -1.5, 0.3, 0.0)], 0),
                             ([("O", -1.5, 0.3, 0.0), ("C", 1.5, 0.0, 0.0)], 1)):
-            for see_through, qm, grp in (
-                    (False, None, frozenset()),
-                    (False, {0, 1}, frozenset({near})),
-                    (True, {0, 1}, frozenset({near}))):
+            for see_through, qm, sel in (
+                    (False, None, ()),
+                    (False, {0, 1}, (near,)),
+                    (True, {0, 1}, (near,))):
                 view = View(elev=0, azim=0, show_labels=False,
-                            representation=rep, see_through=see_through, group=grp)
+                            representation=rep, see_through=see_through, selected=sel)
                 _check_occlusion_pair(atoms, near, view, qm)
 
     pair = [("C", 0.0, -0.75, 0.0), ("C", 0.0, 0.75, 0.0)]
@@ -1093,7 +1091,7 @@ def test_front_to_back_and_atom_before_bond_occlusion():
             (View(elev=0, azim=0, show_labels=False, representation="cpk"),
              "cpk"),
             (View(elev=0, azim=0, show_labels=False, representation="cpk",
-                  group=frozenset({0})), "cpk group")):
+                  selected=(0,)), "cpk selected")):
         frame = geometry_text.render_dots(pair, 40, 20, view, bond_orders=orders)
         r = atom_radius("C", "cpk", True) * frame.scale
         # A shaded 3D cylinder meets the sphere at its outer 1-dot ring (which
@@ -1163,10 +1161,8 @@ def test_front_to_back_eliminates_occluded_overwrites():
           full is not None and fast is not None and fast.cell_bits == full.cell_bits)
     check("fast motion LOD preserves dot owners on clipped vdW spheres",
           fast.owner == full.owner)
-    fast_rgb = [c for c in fast.cell_colour if c is not None]
-    check("fast motion LOD quantises truecolour channels to step 32",
-          bool(fast_rgb) and all(v % 32 == 0 or v == 255 for rgb in fast_rgb for v in rgb),
-          f"{fast_rgb[:5]}")
+    check("fast motion LOD switches to 256-colour mode for smaller wire payloads",
+          full.truecolour is True and fast.truecolour is False)
 
 
 def _assert_frame_parity(got, want, label):
@@ -1203,7 +1199,7 @@ def test_reuse_frame_parity_and_buffer_identity():
                                        show_labels=True, show_distances=True), None),
         ("see_through + group + pick",
          View(elev=20, azim=-30, representation="cpk", see_through=True,
-              group=frozenset({2, 3, 4}), selected=(5,), show_labels=True), qm),
+              selected=(2, 3, 4, 5), show_labels=True), qm),
         ("see_through shrunk",
          View(elev=60, azim=90, zoom=0.3, representation="cpk", see_through=True,
               show_labels=False), qm),
@@ -1365,11 +1361,15 @@ def test_a_click_picks_the_atom_under_it():
     check("a hidden hydrogen cannot be clicked",
           pick((1, 4), View(elev=0, azim=0, show_hydrogens=False)) is None)
 
-    check("toggle_selection adds, drops, and drops the oldest past MAX_PICKED",
+    check("toggle_selection adds, drops, and keeps growing past 4 atoms",
           toggle_selection((), 3) == (3,)
           and toggle_selection((3,), 3) == ()
-          and toggle_selection((0, 1, 2, 3), 4) == (1, 2, 3, 4)
+          and toggle_selection((0, 1, 2, 3), 4) == (0, 1, 2, 3, 4)
           and toggle_selection((0, 1), 2) == (0, 1, 2))
+    from chemchi.core.geometry import describe_measurement
+    five = [("C", float(i), 0.0, 0.0) for i in range(5)]
+    check("describe_measurement stops printing above 4 selected atoms",
+          describe_measurement(five, [0, 1, 2, 3, 4]) == "")
 
     check("nothing to pick, or no size to pick in, is None",
           pick_atom([], View(), (100, 100), (20, 10), (1, 1)) is None
@@ -2205,64 +2205,59 @@ def test_the_edit_session_walks_the_group():
     session = EditSession()
     session.show(_session_job(), None)
 
-    session.set_picks((7,))
+    session.set_selection((7,))
     session.grow(wires)
-    check("] grows from the picks when the group is empty",
-          session.group == frozenset({7, 8, 9}), f"{session.group}")
+    check("] grows the selection by one bond shell",
+          session.selection == (7, 8, 9), f"{session.selection}")
+    extra = session.grow(wires)
+    session.grow(wires)
+    check("extra ] presses past the whole molecule are no-ops",
+          not extra.changed and session.selection == (7, 8, 9),
+          f"{extra} {session.selection}")
 
     session.shrink(wires)
-    check("then [ restores the group exactly",
-          session.group == frozenset(), f"{session.group}")
+    check("then one [ restores the selection immediately without popping no-ops",
+          session.selection == (7,), f"{session.selection}")
 
     session.molecule(wires)
-    check("M takes the molecule the picks sit in",
-          session.group == frozenset({7, 8, 9}), f"{session.group}")
+    check("g selects the whole molecule the selection sits in",
+          session.selection == (7, 8, 9), f"{session.selection}")
+    extra_mol = session.molecule(wires)
+    check("a second g on the full molecule is a no-op",
+          not extra_mol.changed and session.selection == (7, 8, 9),
+          f"{extra_mol}")
     session.shrink(wires)
-    check("then [ restores M exactly",
-          session.group == frozenset(), f"{session.group}")
+    check("then one [ restores g immediately",
+          session.selection == (7,), f"{session.selection}")
 
-    session.set_group(frozenset({0, 1, 2}))
+    session.set_selection((0, 1, 2))
     session.shrink(wires)
-    check("with nothing to undo, [ takes the group's outer layer off",
-          session.group == frozenset({1, 2}), f"{session.group}")
+    check("with nothing to undo, [ takes the selection's outer layer off",
+          session.selection == (1, 2), f"{session.selection}")
 
-    session.set_picks((7,))
+    session.set_selection((7,))
     session.grow(wires)
-    session.set_group(frozenset({0, 1, 2}))
+    session.set_selection((0, 1, 2))
     session.shrink(wires)
-    check("a group set from outside clears the undo, so the next [ peels",
-          session.group == frozenset({1, 2}), f"{session.group}")
+    check("a selection set from outside clears the undo, so the next [ peels",
+          session.selection == (1, 2), f"{session.selection}")
 
-    session.set_group(frozenset())
-    session.set_picks((7,))
-    session.move_picks()
-    check("g moves the picks into the group and clears them",
-          session.group == frozenset({7}) and session.picks == (),
-          f"{session.group} {session.picks}")
+    session.set_selection((7,))
+    session.grow(wires)
+    backed = session.back_out(past_animation=True)
+    check("one Esc clears the grown selection immediately",
+          backed.changed and backed.backed_out == "selection"
+          and session.selection == (), f"{backed} {session.selection}")
 
-    session.set_group(frozenset({7, 8, 9}))
-    session.set_picks((7,))
-    session.move_picks()
-    check("g moves the picks out when every one is already in the group",
-          session.group == frozenset({8, 9}) and session.picks == (),
-          f"{session.group} {session.picks}")
-
-    session.set_picks(())
-    session.set_group(frozenset())
     grew = session.grow(wires)
-    check("] with nothing picked and no group refuses, unchanged",
-          grew.refusal == "pick an atom first (click it), or ctrl+click to start a group"
-          and session.group == frozenset() and not grew.changed,
-          f"{grew.refusal!r} {session.group}")
-    check("M refuses the same way, unchanged",
+    check("] with nothing selected refuses, unchanged",
+          grew.refusal == "select an atom first (click it, or press s)"
+          and session.selection == () and not grew.changed,
+          f"{grew.refusal!r} {session.selection}")
+    check("g refuses the same way, unchanged",
           session.molecule(wires).refusal
-          == "pick an atom first (click it), or ctrl+click to start a group"
-          and session.group == frozenset(), f"{session.group}")
-    moved = session.move_picks()
-    check("g with nothing picked refuses, unchanged",
-          moved.refusal == "pick atoms first (s, or click them)"
-          and session.picks == () and session.group == frozenset(),
-          f"{moved.refusal!r} {session.picks} {session.group}")
+          == "select an atom first (click it, or press s)"
+          and session.selection == (), f"{session.selection}")
 
 
 def test_a_status_reads_in_five_letters():

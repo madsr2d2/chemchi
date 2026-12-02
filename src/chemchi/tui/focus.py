@@ -32,15 +32,14 @@ CANCELLED_MESSAGE = "cancelled because you selected another job"
 @dataclass(frozen=True)
 class Request:
     """A focus request as the TUI reads it: the file it names, the second
-    file of a pair, and what to pick once the job is shown. `select` holds the
-    `point`, `step` and `cycle` the request gave, in that order."""
+    file of a pair, and what to select once the job is shown. `select` holds
+    the `point`, `step` and `cycle` the request gave, in that order."""
 
     path: Path
     root: Path
     beside_path: Path | None = None
     select: tuple = ()
     atoms: object = None
-    group: object = None
     mode: object = None
     beside_atoms: object = None
 
@@ -64,13 +63,12 @@ class Decision:
 
 
 @dataclass(frozen=True)
-class Picks:
+class Selection:
     """What a request asks the pane to select, checked against the geometry:
-    the atoms and the group to show and the notes to tell the person about
-    anything that could not be shown."""
+    the atoms to select and the notes to tell the person about anything that
+    could not be shown."""
 
     atoms: tuple = ()
-    group: frozenset | None = None
     notes: list = field(default_factory=list)
 
 
@@ -89,7 +87,7 @@ def check(doc: dict, root: Path) -> Request | str:
                    if doc.get(key) is not None)
     return Request(
         path=path, root=root, beside_path=beside_path, select=select,
-        atoms=doc.get("atoms"), group=doc.get("group"), mode=doc.get("mode"),
+        atoms=doc.get("atoms"), mode=doc.get("mode"),
         beside_atoms=beside.get("atoms") if isinstance(beside, dict) else None)
 
 
@@ -236,30 +234,22 @@ def decide(request: Request, jobs: Sequence, *, waited: float,  # noqa: PLR0913
     return Decision(APPLY, job=job, other=other, hold=hold)
 
 
-def picks(request: Request, atom_count: int, *, with_group: bool = True) -> Picks:
-    """The atoms and the group the request asks for, against a geometry of
-    `atom_count` atoms. Atoms no list parses or a group out of range are not
-    shown, and a note says why. A pair request has no group: `with_group` is
-    False and the group is neither shown nor noted."""
+def selection(request: Request, atom_count: int) -> Selection:
+    """The atoms the request asks to select, against a geometry of
+    `atom_count` atoms. Atoms that do not parse are not shown, and a note
+    says why."""
     notes: list[str] = []
     chosen: tuple = ()
     if request.atoms:
         try:
             chosen = parse_atom_list(" ".join(map(str, request.atoms)), atom_count)
         except ValueError as exc:
-            notes.append(f"atoms not picked: {exc}")
-    group = None
-    if with_group and isinstance(request.group, list) and request.group:
-        if all(isinstance(i, int) and 0 <= i < atom_count for i in request.group):
-            group = frozenset(request.group)
-        else:
-            notes.append(f"group not shown: an atom is out of range "
-                         f"(the geometry has {atom_count} atoms)")
-    return Picks(atoms=tuple(chosen), group=group, notes=notes)
+            notes.append(f"atoms not selected: {exc}")
+    return Selection(atoms=tuple(chosen), notes=notes)
 
 
-def beside_picks(request: Request, atom_count: int, label: str) -> tuple[tuple, list[str]]:
-    """The second job's picks of a pair request against its `atom_count`
+def beside_selection(request: Request, atom_count: int, label: str) -> tuple[tuple, list[str]]:
+    """The second job's selection of a pair request against its `atom_count`
     atoms, and the note for a list that does not parse."""
     if not request.beside_atoms:
         return (), []
@@ -267,7 +257,7 @@ def beside_picks(request: Request, atom_count: int, label: str) -> tuple[tuple, 
         return (tuple(parse_atom_list(" ".join(map(str, request.beside_atoms)),
                                       atom_count)), [])
     except ValueError as exc:
-        return (), [f"{label}'s atoms not picked: {exc}"]
+        return (), [f"{label}'s atoms not selected: {exc}"]
 
 
 def point_note(name: str, value) -> str:
