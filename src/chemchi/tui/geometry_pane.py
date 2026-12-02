@@ -246,6 +246,7 @@ class TextGeometry(Widget):
         self._anim_timer = None
         self._settle_timer = None
         self._motion_burst = False
+        self._last_motion_t = 0.0
         self._last_render_s = 0.0
         # Two-slot double buffer so `_pick_map`'s Frame stays untouched while
         # the next frame builds into the spare slot.
@@ -254,7 +255,7 @@ class TextGeometry(Widget):
         self._last_frame: geometry_text.Frame | None = None
         self._strips: list[Strip] = []
         self._direct_strips = False
-        self._input = Coalescer(self, ANIM_INTERVAL_S, self.refresh,
+        self._input = Coalescer(self, self._next_tick_delay, self.refresh,
                                 steady=True)
 
     @property
@@ -368,14 +369,17 @@ class TextGeometry(Widget):
         return None, None
 
     def _request_motion(self) -> None:
-        """Request a redraw for camera motion; a rapid key-repeat burst renders
-        in fast LOD and schedules one crisp settle frame after keys stop."""
-        self._input.request()
-        if self._input._timer is not None:
+        """Request a redraw for camera motion; any key arriving within 0.15 s
+        of the previous motion key switches to fast LOD (and pauses background
+        scans) until 0.15 s after the burst ends."""
+        now = time.monotonic()
+        if now - self._last_motion_t < 0.15:
             self._motion_burst = True
             if self._settle_timer is not None:
                 self._settle_timer.stop()
-            self._settle_timer = self.set_timer(0.12, self._settle_motion)
+            self._settle_timer = self.set_timer(0.15, self._settle_motion)
+        self._last_motion_t = now
+        self._input.request()
 
     def _settle_motion(self) -> None:
         self._settle_timer = None
