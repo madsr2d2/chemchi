@@ -1164,8 +1164,8 @@ def test_front_to_back_eliminates_occluded_overwrites():
     check("fast motion LOD preserves dot owners on clipped vdW spheres",
           fast.owner == full.owner)
     fast_rgb = [c for c in fast.cell_colour if c is not None]
-    check("fast motion LOD quantises truecolour channels to step 16",
-          bool(fast_rgb) and all(v % 16 == 0 or v == 255 for rgb in fast_rgb for v in rgb),
+    check("fast motion LOD quantises truecolour channels to step 32",
+          bool(fast_rgb) and all(v % 32 == 0 or v == 255 for rgb in fast_rgb for v in rgb),
           f"{fast_rgb[:5]}")
 
 

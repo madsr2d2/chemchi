@@ -874,7 +874,7 @@ class MonitorApp(App):
 
     def action_refresh_now(self) -> None:
         self._force_discover = True
-        self.refresh_all()
+        self._scan()
 
     def action_agent_back(self) -> None:
         """`b`: cancel any pending focus request and return to the job, atoms
@@ -1495,6 +1495,13 @@ class MonitorApp(App):
         self.push_screen(ThemePicker(), chosen)
 
     def refresh_all(self) -> None:
+        # Defer periodic scans while the geometry pane is actively animating or
+        # rotating so the scan worker does not contend for the GIL mid-motion.
+        try:
+            if self._first_pass_done and self.query_one("#geometry", TextGeometry).is_animating:
+                return
+        except Exception:
+            pass
         self._scan()
 
     @work(thread=True, exclusive=True)

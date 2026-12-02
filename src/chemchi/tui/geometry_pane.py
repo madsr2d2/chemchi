@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from textual.color import Color
 from textual.events import Click
+from textual.strip import Strip
 from textual.widget import Widget
 
 from ..core import bondorders, vibrations
@@ -251,8 +252,17 @@ class TextGeometry(Widget):
         # the next frame builds into the spare slot.
         self._frame_slots: list[geometry_text.Frame | None] = [None, None]
         self._frame_slot = 0
+        self._last_frame: geometry_text.Frame | None = None
+        self._strips: list[Strip] = []
+        self._direct_strips = False
         self._input = Coalescer(self, ANIM_INTERVAL_S, self.refresh,
                                 steady=True)
+
+    @property
+    def is_animating(self) -> bool:
+        """True while rocking, animating a mode, or inside a key-repeat burst."""
+        return (self._rock_timer is not None or self._mode_timer is not None
+                or self._motion_burst)
 
     def _apply_display_defaults(self, job: Job | None) -> None:
         """Every job opens in CPK; a multilayer job also opens with
@@ -917,11 +927,39 @@ class TextGeometry(Widget):
             return None
         return geometry_text.atom_at(frame, cell, cells)
 
+    def render_line(self, y: int) -> Strip:
+        """Build cached Textual `Strip`s directly from `Frame` without Rich's
+        `Console.render_lines` / `split_and_crop_lines` pass."""
+        if self._dirty_regions:
+            self._dirty_regions.clear()
+            self._direct_strips = True
+            try:
+                self.render()
+            finally:
+                self._direct_strips = False
+            base = self.rich_style
+            frame = self._last_frame
+            width, height = self.content_size.width, self.content_size.height
+            blank = Strip.blank(width, base)
+            if frame is None or frame.active_rows is None or width <= 0 or height <= 0:
+                self._strips = [blank] * max(0, height)
+            else:
+                r0, r1 = frame.active_rows
+                self._strips = [
+                    Strip(frame.row_segments(row, base), width)
+                    if r0 <= row <= r1 else blank
+                    for row in range(height)
+                ]
+        if 0 <= y < len(self._strips):
+            return self._strips[y]
+        return Strip.blank(self.content_size.width, self.rich_style)
+
     def render(self):
         size = self.content_size
         atoms = self._atoms
         if not atoms or size.width <= 0 or size.height <= 0:
             self._pick_map = None
+            self._last_frame = None
             return ""
         started = time.monotonic()
         atoms = self._apply_mode(atoms, self.session.job)
@@ -933,20 +971,19 @@ class TextGeometry(Widget):
         if self._pick_map is not None and spare is self._pick_map[2]:
             next_slot = self._frame_slot
             spare = self._frame_slots[next_slot]
-        fast = (self._rock_timer is not None or self._mode_timer is not None
-                or self._motion_burst)
         frame = geometry_text.render_dots(
             atoms, size.width, size.height, view,
             self.session.qm_region(self.session.job), self._bonds_for(base_atoms),
             orders, dot_aspect=self._dot_aspect(), reuse=spare,
-            truecolour=self._use_truecolour(), fast=fast)
+            truecolour=self._use_truecolour(), fast=self.is_animating)
+        self._last_frame = frame
         if frame is not None:
             self._frame_slots[next_slot] = frame
             self._frame_slot = next_slot
             # The pane hands Textual a renderable that is not a Text: a Text
             # would become Content, whose RGB colours turn every 256-colour
             # style back into truecolour.
-            text = frame.renderable(frame.cells())
+            text = "" if self._direct_strips else frame.renderable(frame.cells())
         else:
             text = ""
         self._last_render_s = time.monotonic() - started

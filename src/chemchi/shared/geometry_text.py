@@ -82,6 +82,7 @@ _CUBE_LEVELS = (0, 95, 135, 175, 215, 255)
 _BAYER_2X2 = np.array([[-0.375, 0.125], [0.375, -0.125]], dtype=np.float64)
 _STYLES: dict[tuple[str, str, bool], Style] = {}
 _STYLE_BY_RGB: dict[tuple, Style] = {}
+_STYLE_WITH_BG: dict[tuple, Style] = {}
 
 # Shading parameters tuned for crisp braille readability across CPK and vdW.
 _HEMI_FILL = 0.08
@@ -193,6 +194,22 @@ def _style(colour, background, truecolour: bool = True) -> Style:
     if len(_STYLE_BY_RGB) >= 8192:
         _STYLE_BY_RGB.clear()
     _STYLE_BY_RGB[rgb_key] = style
+    return style
+
+
+def _style_on_bg(colour, background, truecolour: bool, base: Style) -> Style:
+    """Cached Rich `Style` with `base` (pane background) already combined."""
+    key = (colour, background, truecolour, base)
+    style = _STYLE_WITH_BG.get(key)
+    if style is not None:
+        return style
+    fg = _STYLE_BY_RGB.get((colour, background, truecolour))
+    if fg is None:
+        fg = _style(colour, background, truecolour)
+    style = base + fg
+    if len(_STYLE_WITH_BG) >= 8192:
+        _STYLE_WITH_BG.clear()
+    _STYLE_WITH_BG[key] = style
     return style
 
 
@@ -808,6 +825,39 @@ class Frame:
                 text.append("\n")
         return text
 
+    def row_segments(self, row: int, base: Style) -> list[Segment]:
+        """Run-length encoded Rich `Segment`s for `row` with `base` baked in."""
+        row_base = row * self.width
+        cell_bits = self.cell_bits
+        cell_colour = self.cell_colour
+        cell_depth = self.cell_depth
+        background = self.background
+        tc = self.truecolour
+        bg_get = _STYLE_WITH_BG.get
+        glyph_get = self.glyphs.get if self.glyphs else None
+        segs: list[Segment] = []
+        run_chars: list[str] = []
+        run_style: Style = base
+        for cell in range(row_base, row_base + self.width):
+            bits = cell_bits[cell]
+            glyph = glyph_get(cell) if glyph_get is not None else None
+            if glyph is not None and (not bits or glyph[2] >= cell_depth[cell]):
+                ch, style = glyph[0], base + glyph[1]
+            elif bits:
+                colour = cell_colour[cell]
+                style = bg_get((colour, background, tc, base)) or _style_on_bg(colour, background, tc, base)
+                ch = chr(0x2800 + bits)
+            else:
+                ch, style = " ", base
+            if style is not run_style and run_chars:
+                segs.append(Segment("".join(run_chars), run_style))
+                run_chars = []
+            run_style = style
+            run_chars.append(ch)
+        if run_chars:
+            segs.append(Segment("".join(run_chars), run_style))
+        return segs
+
     def renderable(self, rows=None) -> FrameRenderable:
         """The cells as a renderable that preserves exact Rich styles."""
         return FrameRenderable(self.cells() if rows is None else rows)
@@ -1253,7 +1303,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     if group:
         _tint_group(frame.dots, group)
 
-    _resolve_cells(frame, truecolour=truecolour, quant_step=16 if fast else 8)
+    _resolve_cells(frame, truecolour=truecolour, quant_step=32 if fast else 8)
     if frame.dots.min_row is not None and frame.dots.max_row is not None:
         frame.active_rows = (frame.dots.min_row, frame.dots.max_row)
 
