@@ -189,7 +189,7 @@ class Job:
         # Held by the scan thread while it mutates `state`. The UI never takes
         # it: it renders `snapshot`, because iterating a deque
         # another thread is appending to raises.
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         # What the panes render: a copy of this Job as its last full read left
         # it, published by `publish` under `lock` and replaced as a whole, so a
         # reader holding it sees one read's state. None until a full read has
@@ -212,7 +212,7 @@ class Job:
             snapshot.parser = cast(Parser, _Detached(_frozen_record(self.state, clones)))
             self._clones = snapshot._clones = clones
             snapshot.flags = list(self.flags)
-            snapshot.lock = threading.Lock()
+            snapshot.lock = threading.RLock()
             snapshot.snapshot = None
             self.snapshot = snapshot
 
@@ -251,16 +251,17 @@ class Job:
         A run's log may only be found after the job was built (it was launched
         since), so the state is reset to its own fresh contents --
         what was parsed belonged to another file."""
-        if log == self.state.log_name:
-            return
-        self.state.log_name = log
-        self.parser.reset_for_restart()
-        self.state.offset = 0
-        self.state.inode = None
-        self.state.has_out = False
-        self.parsed = False
-        self.snapshot = None
-        self._clones = None
+        with self.lock:
+            if log == self.state.log_name:
+                return
+            self.state.log_name = log
+            self.parser.reset_for_restart()
+            self.state.offset = 0
+            self.state.inode = None
+            self.state.has_out = False
+            self.parsed = False
+            self.snapshot = None
+            self._clones = None
 
     @property
     def out_path(self) -> Path | None:
@@ -452,15 +453,16 @@ class Job:
         a row's Shown file reads. The Job keeps no full state, so `parsed`
         stays False and there are no attention flags: those need the output,
         and only the opened Job and a running one are read for them."""
-        self.liveness = liveness
-        self.status = status
-        self.flags = []
-        self.wall_time_s = None
-        self.state.has_out = has_out
-        self.parsed = False
-        self.snapshot = None
-        self._clones = None
-        self.status_known = True
+        with self.lock:
+            self.liveness = liveness
+            self.status = status
+            self.flags = []
+            self.wall_time_s = None
+            self.state.has_out = has_out
+            self.parsed = False
+            self.snapshot = None
+            self._clones = None
+            self.status_known = True
 
     def release(self) -> None:
         """Drop the full state of a Job that is neither opened nor running,
@@ -470,26 +472,27 @@ class Job:
         from it rather than parsing the output from zero. The state object is
         replaced, not emptied, so nothing derived from the old contents can
         outlive it."""
-        has_out = self.state.has_out
-        self.parser = new_parser(self.state.path, self.state.stem,
-                                 self.state.program, self.state.log_name,
-                                 self.state.job_stem)
-        # Whether a log is there is the row's fact (its Shown file), not
-        # part of the full state: keeping it keeps the row as it was.
-        self.state.has_out = has_out
-        self.input = None
-        self._input_mtime = None
-        self.input_qm = None
-        self._xyz_count = None
-        self.file_geometry = None
-        self._file_stamp = None
-        self.path_view = None
-        self.live_view = None
-        self.flags = []
-        self.wall_time_s = None
-        self.parsed = False
-        self.snapshot = None
-        self._clones = None
+        with self.lock:
+            has_out = self.state.has_out
+            self.parser = new_parser(self.state.path, self.state.stem,
+                                     self.state.program, self.state.log_name,
+                                     self.state.job_stem)
+            # Whether a log is there is the row's fact (its Shown file), not
+            # part of the full state: keeping it keeps the row as it was.
+            self.state.has_out = has_out
+            self.input = None
+            self._input_mtime = None
+            self.input_qm = None
+            self._xyz_count = None
+            self.file_geometry = None
+            self._file_stamp = None
+            self.path_view = None
+            self.live_view = None
+            self.flags = []
+            self.wall_time_s = None
+            self.parsed = False
+            self.snapshot = None
+            self._clones = None
 
     def _attach_xtb_frames(self, name: str) -> None:
         """Give an xtb optimisation's cycles the frames of its own

@@ -4532,6 +4532,36 @@ def test_cluster_safety_and_env_trust_regressions():
               and not out.exists())
 
 
+def test_job_mutations_serialize_on_lock():
+    print("\nregression: Job.set_log, set_cheap, and release serialize on job.lock (RLock)")
+    import tempfile, threading
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        child = root / "j"
+        child.mkdir()
+        job = Job(child, "job", root)
+        entered = threading.Event()
+        finished = threading.Event()
+
+        def mutate_under_lock():
+            entered.set()
+            job.set_cheap(Status.FINISHED, Liveness(False, "mtime"), has_out=True)
+            job.set_log("other.out")
+            job.release()
+            finished.set()
+
+        with job.lock:
+            worker = threading.Thread(target=mutate_under_lock)
+            worker.start()
+            entered.wait(timeout=2.0)
+            check("set_cheap/set_log/release block while job.lock is held",
+                  not finished.wait(timeout=0.05))
+            job.release()
+        worker.join(timeout=2.0)
+        check("worker completes once job.lock is released", finished.is_set())
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -4613,6 +4643,7 @@ TESTS = [
     "test_the_pair_session_keeps_one_map_from_drawn_atom_to_job",
     "test_the_pair_session_refuses_every_write_with_one_notice",
     "test_cluster_safety_and_env_trust_regressions",
+    "test_job_mutations_serialize_on_lock",
 ]
 
 

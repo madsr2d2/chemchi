@@ -543,7 +543,7 @@ class MonitorApp(App):
         # Labels held open strictly for a pending focus request, separate from
         # `_pair_beside_label` so cancelling a pending focus never drops an
         # already-shown pair's retention.
-        self._pending_focus_holds: set[str] = set()
+        self._pending_focus_holds: frozenset[str] = frozenset()
         # Monotonic clock for focus deadlines; tests may supply their own.
         self._clock = time.monotonic
         # The pair view's second job: while it is named here the scan
@@ -1204,7 +1204,7 @@ class MonitorApp(App):
             if newer is not None:
                 newer["_since"] = now
                 self._pending_focus = newer
-                self._pending_focus_holds.clear()
+                self._pending_focus_holds = frozenset()
                 # An agent focus wins over the startup opening rule and retires
                 # it: one waiting at startup or arriving during the first pass.
                 self._opening_armed = False
@@ -1232,9 +1232,9 @@ class MonitorApp(App):
             self._finish_focus(doc, False, decision.message,
                                beside_label=decision.beside_label)
             return
-        self._pending_focus_holds = {
+        self._pending_focus_holds = frozenset(
             label for label in (decision.hold_first, decision.hold)
-            if label is not None}
+            if label is not None)
         if decision.kind == focus.REDISCOVER:
             # A job may have appeared since the last discovery: ask for one,
             # and only one, so a draft input can be found.
@@ -1341,7 +1341,7 @@ class MonitorApp(App):
         shown, and let the next request be taken. `focus.answer` says what is
         published and for which requests."""
         self._pending_focus = None
-        self._pending_focus_holds.clear()
+        self._pending_focus_holds = frozenset()
         reply = focus.answer(doc, ok, message, beside_label)
         if reply is not None:
             self._last_focus = reply
@@ -1526,8 +1526,8 @@ class MonitorApp(App):
         read: list[tuple[str, float]] = []
         completed = False
         try:
-            offsets = self.call_from_thread(self.jobs_list.offsets)
-            jobs = list(self.jobs)
+            offsets, jobs = self.call_from_thread(
+                lambda: (self.jobs_list.offsets(), list(self.jobs)))
             # The per-Job stat drops a Job removed from disk within
             # a tick, without asking the walk to decide it.
             gone_now = scan.gone_from_disk(jobs)
@@ -1542,20 +1542,15 @@ class MonitorApp(App):
                     self.root, self.exclude)
             else:
                 refs = self._listing.refresh()
-            new, gone = scan.new_and_gone(self.jobs, refs, self.root)
+            new, gone = scan.new_and_gone(jobs, refs, self.root)
             if new:
                 self.call_from_thread(self._apply_discovery, new, gone)
             elif gone:
                 self.call_from_thread(self._apply_discovery, [], gone)
-            if full or new:
-                # Newly discovered Jobs are read in this pass, so the rows have
-                # their statuses at once rather than a tick later: the start
-                # walk's list was empty, and a forced walk or relist may have
-                # found Jobs the pass had not captured.
-                jobs = list(self.jobs)
+            (jobs, selected, _sel_label, beside_label,
+             pending_focus, pending_holds) = self.call_from_thread(self._scan_ui_state)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
             now = time.time()
-            selected = self.selected_job()
 
             def liveness_of(job) -> object:
                 return resolved(
@@ -1577,12 +1572,12 @@ class MonitorApp(App):
                 batch, cheap_batch = [], []
                 last_apply = time.monotonic()
 
-            held_labels = self._focus_holds(jobs)
+            held_labels = self._focus_holds(jobs, pending_focus, pending_holds)
             for job in scan.read_order(jobs, selected, held_labels):
                 liveness = live[job.label]
                 choice = scan.choose(
                     job, liveness, full=full, selected=selected,
-                    beside_label=self._pair_beside_label, cheap_status=self._cheap,
+                    beside_label=beside_label, cheap_status=self._cheap,
                     now=now, quiet_after=self.quiet_after,
                     held=held_labels)
                 if choice.kind == scan.SKIP:
@@ -1615,9 +1610,11 @@ class MonitorApp(App):
             # A Job the person has moved away from, and whose process is gone,
             # keeps no full state: its cache entry keeps what was
             # read, and the row shows the cheap status from now on.
-            for job in scan.to_release(jobs, live, self.selected_label,
-                                       self._pair_beside_label,
-                                       self._focus_holds(jobs)):
+            (_, _, selected_label, beside_label,
+             pending_focus, pending_holds) = self.call_from_thread(self._scan_ui_state)
+            for job in scan.to_release(jobs, live, selected_label,
+                                       beside_label,
+                                       self._focus_holds(jobs, pending_focus, pending_holds)):
                 self._release(job, offsets)
                 cheap_batch.append(job.label)
             if scan.cache_save_due(self.use_cache, self._last_cache_save,
@@ -1638,11 +1635,23 @@ class MonitorApp(App):
             self._scan_lock.release()
         self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full)
 
-    def _focus_holds(self, jobs: list[Job]) -> frozenset[str]:
+    def _scan_ui_state(self) -> tuple[list[Job], Job | None, str | None, str | None, dict | None, frozenset[str]]:
+        """Snapshot of UI-owned job list, selection and focus state for `_scan`."""
+        return (
+            list(self.jobs),
+            self.selected_job(),
+            self.selected_label,
+            self._pair_beside_label,
+            self._pending_focus,
+            self._pending_focus_holds,
+        )
+
+    @staticmethod
+    def _focus_holds(jobs: list[Job], pending_focus: dict | None,
+                     pending_holds: frozenset[str]) -> frozenset[str]:
         """Labels held open for a pending focus: explicit holds plus any job in
         `jobs` whose file matches the pending focus request."""
-        return (frozenset(self._pending_focus_holds)
-                | focus.target_labels(self._pending_focus, jobs))
+        return pending_holds | focus.target_labels(pending_focus, jobs)
 
     def _publish_scan(self, started: float, full: bool, discover_s: float | None,
                       read: list[tuple[str, float]]) -> None:
@@ -1888,12 +1897,14 @@ class MonitorApp(App):
         written at; at exit it comes fresh from the JobsList's records."""
         if offsets is None:
             offsets = self.jobs_list.offsets()
-        for job in self.jobs:
-            if not job.parsed or job.state.offset == offsets.get(job.label):
+        for job in list(self.jobs):
+            if not job.parsed:
                 continue
             if not job.lock.acquire(timeout=-1 if lock_timeout is None else lock_timeout):
                 continue
             try:
+                if not job.parsed or job.state.offset == offsets.get(job.label):
+                    continue
                 if cache.save(job.parser):
                     offsets[job.label] = job.state.offset
             finally:
