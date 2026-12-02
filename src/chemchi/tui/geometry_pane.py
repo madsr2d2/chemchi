@@ -255,8 +255,8 @@ class TextGeometry(Widget):
         self._last_frame: geometry_text.Frame | None = None
         self._strips: list[Strip] = []
         self._direct_strips = False
-        self._input = Coalescer(self, self._next_tick_delay, self.refresh,
-                                steady=True)
+        self._input = Coalescer(self, self._next_tick_delay,
+                                self._refresh_if_clear, steady=True)
 
     @property
     def is_animating(self) -> bool:
@@ -783,17 +783,28 @@ class TextGeometry(Widget):
         )
         self._request_motion()
 
+    def _writer_backed_up(self) -> bool:
+        try:
+            writer = getattr(getattr(self.app, "_driver", None), "_writer_thread", None)
+            queue = getattr(writer, "_queue", None)
+            return queue is not None and queue.qsize() >= 2
+        except Exception:
+            return False
+
+    def _refresh_if_clear(self) -> None:
+        """Skip painting when the terminal writer queue already holds >= 2
+        frames so the 30-deep queue never fills and blocks the UI thread."""
+        if self._writer_backed_up():
+            self._input.request()
+            return
+        self.refresh()
+
     def _next_tick_delay(self) -> float:
         """Self-pacing delay: subtract recent render cost and back off when
         the terminal writer queue is backed up."""
         delay = max(0.005, ANIM_INTERVAL_S - self._last_render_s)
-        try:
-            writer = getattr(getattr(self.app, "_driver", None), "_writer_thread", None)
-            queue = getattr(writer, "_queue", None)
-            if queue is not None and queue.qsize() >= 2:
-                delay = min(0.25, max(delay, ANIM_INTERVAL_S) * 2.0)
-        except Exception:
-            pass
+        if self._writer_backed_up():
+            delay = min(0.25, max(delay, ANIM_INTERVAL_S) * 2.0)
         return delay
 
     def _start_tick(self) -> None:
@@ -810,13 +821,14 @@ class TextGeometry(Widget):
         self._anim_timer = None
         if self._rock_timer is None and self._mode_timer is None:
             return
-        now = time.monotonic()
-        if self._rock_timer is not None:
-            self._rock_offset = ROCK_AMPLITUDE_DEG * math.sin(
-                2.0 * math.pi * (now - self._rock_t0) / ROCK_PERIOD_S)
-        if self._mode_timer is not None:
-            self._mode_s = vibrations.phase_sine(now - self._mode_t0)
-        self.refresh()
+        if not self._writer_backed_up():
+            now = time.monotonic()
+            if self._rock_timer is not None:
+                self._rock_offset = ROCK_AMPLITUDE_DEG * math.sin(
+                    2.0 * math.pi * (now - self._rock_t0) / ROCK_PERIOD_S)
+            if self._mode_timer is not None:
+                self._mode_s = vibrations.phase_sine(now - self._mode_t0)
+            self.refresh()
         self._anim_timer = self.set_timer(self._next_tick_delay(), self._anim_tick)
 
     def action_toggle_rock(self) -> None:

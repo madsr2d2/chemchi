@@ -1181,6 +1181,20 @@ def test_mode_animation_caches_bonds_and_uses_motion_lod():
         asyncio.run(drive(root))
 
 
+def test_cell_driver_collapses_burst_arrow_repeats():
+    print("\nCellMouseDriver collapses consecutive identical arrow keys within one read chunk")
+    from textual.events import Key
+
+    from chemchi.tui.cell_driver import _collapse_nav_repeats
+
+    burst = [Key("left", None), Key("left", None), Key("left", None),
+             Key("right", None), Key("right", None),
+             Key("a", "a"), Key("a", "a"), Key("left", None)]
+    got = [e.key for e in _collapse_nav_repeats(burst)]
+    check("consecutive identical arrow repeats collapse; other keys stay intact",
+          got == ["left", "right", "a", "a", "left"], f"{got}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -1201,6 +1215,7 @@ TESTS = [
     "test_a_held_arrow_key_turns_the_text_pane_smoothly",
     "test_text_geometry_double_buffer_protects_pick_map",
     "test_mode_animation_caches_bonds_and_uses_motion_lod",
+    "test_cell_driver_collapses_burst_arrow_repeats",
 ]
 
 

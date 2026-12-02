@@ -21,8 +21,28 @@ from codecs import getincrementaldecoder
 from textual._parser import ParseError
 from textual._xterm_parser import XTermParser
 from textual.drivers.linux_driver import LinuxDriver
+from textual.events import Key
 from textual.message import Message
 from textual.messages import InBandWindowResize
+
+_NAV_KEYS = frozenset({"up", "down", "left", "right"})
+
+
+def _collapse_nav_repeats(events) -> list[Message]:
+    """Collapse consecutive identical arrow-key repeats within one `os.read`
+    chunk so a brief PTY stall never causes rotation to overrun after key
+    release."""
+    out: list[Message] = []
+    last_nav: str | None = None
+    for event in events:
+        if isinstance(event, Key) and event.key in _NAV_KEYS:
+            if event.key == last_nav:
+                continue
+            last_nav = event.key
+        else:
+            last_nav = None
+        out.append(event)
+    return out
 
 
 class _CellParser(XTermParser):
@@ -75,7 +95,7 @@ class CellMouseDriver(LinuxDriver):
                     if not text:
                         # Stdin is a pipe that has closed.
                         break
-                    for event in parser.feed(text):
+                    for event in _collapse_nav_repeats(parser.feed(text)):
                         self.process_message(event)
             for event in parser.tick():
                 self.process_message(event)
