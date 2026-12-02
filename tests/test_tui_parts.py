@@ -945,22 +945,19 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():  # noqa: PLR0915
 
 
 def test_the_pane_and_snapshot_need_no_numpy_or_pillow():
-    """The pane and the snapshot are pure Python plus Rich.
+    """The pane and the snapshot never import Pillow, and only `geometry_text`
+    uses NumPy (already installed via RDKit) for its vectorised dot buffer.
 
-    No command's output can show that a module failed to import numpy: on a
-    machine that has it installed the test would pass whatever the source
-    said, and on one that lacks it the failure changes shape with the
-    environment. Import purity is therefore pinned in the source, the
-    exception to asserting at the seam (the same reason the terminal-free probe
-    reads imports). `build/core.py` imports numpy on purpose -- it is the chemistry
-    tier's own scientific stack, not the pane's -- so `build/` is left out.
+    Import purity is pinned in the source because an installed machine cannot
+    show a missing-package failure through a command's output.
     """
-    print("\nthe pane and the snapshot import no numpy and no Pillow")
+    print("\nthe pane and the snapshot import no Pillow and no images extra exists")
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    forbidden = re.compile(r"^[ \t]*(?:import|from)[ \t]+(numpy|PIL)\b", re.MULTILINE)
+    forbidden_pil = re.compile(r"^[ \t]*(?:import|from)[ \t]+PIL\b", re.MULTILINE)
+    forbidden_np = re.compile(r"^[ \t]*(?:import|from)[ \t]+numpy\b", re.MULTILINE)
     files = sorted((root / "src" / "chemchi" / "tui").glob("*.py"))
     files += sorted((root / "src" / "chemchi" / "shared").glob("*.py"))
     files.append(root / "src" / "chemchi" / "cli" / "commands" / "snapshot.py")
@@ -969,11 +966,16 @@ def test_the_pane_and_snapshot_need_no_numpy_or_pillow():
           and any(path.name == "geometry_text.py" for path in files)
           and any(path.name == "snapshot.py" for path in files),
           f"{[path.name for path in files]}")
-    found = [(path.name, match.group(0).strip())
-             for path in files
-             for match in forbidden.finditer(path.read_text(encoding="utf-8"))]
-    check("no module of the pane or the snapshot imports numpy or Pillow",
-          not found, f"{found}")
+    found_pil = [(path.name, match.group(0).strip())
+                 for path in files
+                 for match in forbidden_pil.finditer(path.read_text(encoding="utf-8"))]
+    check("no module of the pane or the snapshot imports Pillow",
+          not found_pil, f"{found_pil}")
+    found_np = [(path.name, match.group(0).strip())
+                for path in files if path.name != "geometry_text.py"
+                for match in forbidden_np.finditer(path.read_text(encoding="utf-8"))]
+    check("only geometry_text imports numpy in tui/shared/snapshot",
+          not found_np, f"{found_np}")
 
     metadata = (root / "pyproject.toml").read_text(encoding="utf-8")
     check("pyproject has no images extra and requires neither numpy nor pillow",

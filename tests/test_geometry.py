@@ -1136,45 +1136,37 @@ def test_front_to_back_and_atom_before_bond_occlusion():
 
 
 def test_front_to_back_eliminates_occluded_overwrites():
-    print("\nfront-to-back atom order and atom-before-bond drawing avoid _refresh_cell "
-          "on concentric spheres and coplanar bonds")
+    print("\nfront-to-back occlusion, clipped vdW spheres and fast motion LOD "
+          "preserve owners and braille geometry")
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
     concentric = [("C", -4.0, 0.0, 0.0), ("C", -2.0, 0.0, 0.0),
                   ("C", 0.0, 0.0, 0.0), ("C", 2.0, 0.0, 0.0),
                   ("C", 4.0, 0.0, 0.0)]
-    bonded_pair = [("C", 0.0, -0.75, 0.0), ("C", 0.0, 0.75, 0.0)]
+    for rep in ("cpk", "vdw"):
+        frame = geometry_text.render_dots(
+            concentric, 40, 20,
+            View(elev=0, azim=0, show_labels=False, representation=rep))
+        cx = int(round(frame.projected[4][0]))
+        cy = int(round(frame.projected[4][1]))
+        check(f"{rep} concentric front atom 4 owns the centre",
+              frame.dot_at(cx, cy)[3] == 4, f"{frame.dot_at(cx, cy)}")
 
-    real_refresh = geometry_text._refresh_cell
-    calls = []
-
-    def counting_refresh(*args, **kwargs):
-        calls.append(args)
-        return real_refresh(*args, **kwargs)
-
-    geometry_text._refresh_cell = counting_refresh
-    try:
-        for rep in ("cpk", "vdw"):
-            calls.clear()
-            frame = geometry_text.render_dots(
-                concentric, 40, 20,
-                View(elev=0, azim=0, show_labels=False, representation=rep))
-            check(f"{rep} concentric spheres trigger 0 _refresh_cell calls",
-                  len(calls) == 0 and frame is not None, f"{len(calls)} calls")
-            cx = int(round(frame.projected[4][0]))
-            cy = int(round(frame.projected[4][1]))
-            check(f"{rep} concentric front atom 4 owns the centre",
-                  frame.dot_at(cx, cy)[3] == 4, f"{frame.dot_at(cx, cy)}")
-
-        calls.clear()
-        geometry_text.render_dots(
-            bonded_pair, 40, 20,
-            View(elev=0, azim=0, show_labels=False, representation="cpk"))
-        check("cpk bonded pair triggers 0 _refresh_cell calls when atoms draw before bonds",
-              len(calls) == 0, f"{len(calls)} calls")
-    finally:
-        geometry_text._refresh_cell = real_refresh
+    # Zoomed vdW clips spheres against all four viewport edges; fast=True
+    # preserves braille bits and owners while quantising to step-16.
+    zoomed_view = View(elev=20, azim=-60, zoom=2.5, show_labels=False,
+                       representation="vdw")
+    full = geometry_text.render_dots(concentric, 40, 20, zoomed_view, fast=False)
+    fast = geometry_text.render_dots(concentric, 40, 20, zoomed_view, fast=True)
+    check("fast motion LOD preserves braille bits on clipped vdW spheres",
+          full is not None and fast is not None and fast.cell_bits == full.cell_bits)
+    check("fast motion LOD preserves dot owners on clipped vdW spheres",
+          fast.owner == full.owner)
+    fast_rgb = [c for c in fast.cell_colour if c is not None]
+    check("fast motion LOD quantises truecolour channels to step 16",
+          bool(fast_rgb) and all(v % 16 == 0 or v == 255 for rgb in fast_rgb for v in rgb),
+          f"{fast_rgb[:5]}")
 
 
 def _assert_frame_parity(got, want, label):
