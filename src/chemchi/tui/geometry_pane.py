@@ -244,6 +244,9 @@ class TextGeometry(Widget):
         # animation runs, but both share this timer so running both draws
         # one frame per tick rather than one per animation.
         self._anim_timer = None
+        self._settle_timer = None
+        self._motion_burst = False
+        self._last_render_s = 0.0
         # Two-slot double buffer so `_pick_map`'s Frame stays untouched while
         # the next frame builds into the spare slot.
         self._frame_slots: list[geometry_text.Frame | None] = [None, None]
@@ -355,13 +358,29 @@ class TextGeometry(Widget):
             return borrowed, describe_point(start) or "cycle 1"
         return None, None
 
+    def _request_motion(self) -> None:
+        """Request a redraw for camera motion; a rapid key-repeat burst renders
+        in fast LOD and schedules one crisp settle frame after keys stop."""
+        self._input.request()
+        if self._input._timer is not None:
+            self._motion_burst = True
+            if self._settle_timer is not None:
+                self._settle_timer.stop()
+            self._settle_timer = self.set_timer(0.12, self._settle_motion)
+
+    def _settle_motion(self) -> None:
+        self._settle_timer = None
+        if self._motion_burst:
+            self._motion_burst = False
+            self.refresh()
+
     def action_rotate_left(self) -> None:
         self.azim = (self.azim - ROTATE_STEP_DEG) % 360
-        self._input.request()
+        self._request_motion()
 
     def action_rotate_right(self) -> None:
         self.azim = (self.azim + ROTATE_STEP_DEG) % 360
-        self._input.request()
+        self._request_motion()
 
     def action_rotate_up(self) -> None:
         # No clamp, same as azim: elev just keeps turning past the pole
@@ -369,11 +388,11 @@ class TextGeometry(Widget):
         # "top/bottom" limit. `camera_basis` keeps it continuous through the
         # pole; it snapped the picture upside down there until 2026-10-01.
         self.elev = (self.elev + ROTATE_STEP_DEG) % 360
-        self._input.request()
+        self._request_motion()
 
     def action_rotate_down(self) -> None:
         self.elev = (self.elev - ROTATE_STEP_DEG) % 360
-        self._input.request()
+        self._request_motion()
 
     def action_toggle_labels(self) -> None:
         self.show_labels = not self.show_labels
@@ -547,11 +566,7 @@ class TextGeometry(Widget):
     def _apply_mode(self, atoms: list, job: Job | None) -> list:
         """The atoms to draw: displaced along the current mode's own pattern
         at the current phase, or unchanged when there is no mode, the job has
-        none, or the resolver refuses to draw it on these atoms.
-
-        A mode drawn on another structure replaces `atoms` whole; the
-        renderer keeps `job.state.orca.qm_atom_indices` for the host/guest split,
-        which is the same global index set on either structure."""
+        none, or the resolver refuses to draw it on these atoms."""
         # Read once: a paced frame is drawn beside the keys that change the
         # mode, and the answer is cached under it.
         index = self.mode_index
@@ -564,6 +579,14 @@ class TextGeometry(Widget):
         if offs is None:
             return atoms
         return vibrations.displaced(resolution.atoms, offs, self._mode_s)
+
+    def _bond_base_atoms(self, atoms: list) -> list:
+        """Undisplaced atoms whose bond graph applies to the current frame."""
+        cached = self._mode_resolved
+        if (self.mode_index is not None and cached is not None
+                and not isinstance(cached[3], vibrations.ModeRefusal)):
+            return cached[3].atoms
+        return atoms
 
     def action_select_atoms(self) -> None:
         """`s`: type up to four atom numbers to ring and measure. In
@@ -738,11 +761,11 @@ class TextGeometry(Widget):
 
     def action_zoom_in(self) -> None:
         self.zoom = min(ZOOM_MAX, self.zoom * ZOOM_STEP)
-        self._input.request()
+        self._request_motion()
 
     def action_zoom_out(self) -> None:
         self.zoom = max(ZOOM_MIN, self.zoom / ZOOM_STEP)
-        self._input.request()
+        self._request_motion()
 
     def action_pan_left(self) -> None:
         self._pan_by(-PAN_STEP, 0.0)
@@ -768,11 +791,24 @@ class TextGeometry(Widget):
             py - right[1] * dx - up[1] * dy,
             pz - right[2] * dx - up[2] * dy,
         )
-        self._input.request()
+        self._request_motion()
+
+    def _next_tick_delay(self) -> float:
+        """Self-pacing delay: subtract recent render cost and back off when
+        the terminal writer queue is backed up."""
+        delay = max(0.005, ANIM_INTERVAL_S - self._last_render_s)
+        try:
+            writer = getattr(getattr(self.app, "_driver", None), "_writer_thread", None)
+            queue = getattr(writer, "_queue", None)
+            if queue is not None and queue.qsize() >= 2:
+                delay = min(0.25, max(delay, ANIM_INTERVAL_S) * 2.0)
+        except Exception:
+            pass
+        return delay
 
     def _start_tick(self) -> None:
         if self._anim_timer is None:
-            self._anim_timer = self.set_interval(ANIM_INTERVAL_S, self._anim_tick)
+            self._anim_timer = self.set_timer(ANIM_INTERVAL_S, self._anim_tick)
 
     def _stop_tick(self) -> None:
         if self._anim_timer is not None:
@@ -781,8 +817,8 @@ class TextGeometry(Widget):
 
     def _anim_tick(self) -> None:
         """One frame for whichever animation runs."""
+        self._anim_timer = None
         if self._rock_timer is None and self._mode_timer is None:
-            self._stop_tick()
             return
         now = time.monotonic()
         if self._rock_timer is not None:
@@ -791,6 +827,7 @@ class TextGeometry(Widget):
         if self._mode_timer is not None:
             self._mode_s = vibrations.phase_sine(now - self._mode_t0)
         self.refresh()
+        self._anim_timer = self.set_timer(self._next_tick_delay(), self._anim_tick)
 
     def action_toggle_rock(self) -> None:
         if self._rock_timer is not None:
@@ -839,6 +876,10 @@ class TextGeometry(Widget):
     def on_unmount(self) -> None:
         self._stop_modes()
         self._stop_rock()
+        if self._settle_timer is not None:
+            self._settle_timer.stop()
+            self._settle_timer = None
+        self._motion_burst = False
 
     def _use_truecolour(self) -> bool:
         """True unless the active console explicitly advertises a non-truecolour
@@ -882,7 +923,9 @@ class TextGeometry(Widget):
         if not atoms or size.width <= 0 or size.height <= 0:
             self._pick_map = None
             return ""
+        started = time.monotonic()
         atoms = self._apply_mode(atoms, self.session.job)
+        base_atoms = self._bond_base_atoms(atoms)
         view = self.view()
         orders, _label = self._orders_for(self.session.job, self.session.point)
         next_slot = 1 - self._frame_slot
@@ -890,11 +933,13 @@ class TextGeometry(Widget):
         if self._pick_map is not None and spare is self._pick_map[2]:
             next_slot = self._frame_slot
             spare = self._frame_slots[next_slot]
+        fast = (self._rock_timer is not None or self._mode_timer is not None
+                or self._motion_burst)
         frame = geometry_text.render_dots(
             atoms, size.width, size.height, view,
-            self.session.qm_region(self.session.job), self._bonds_for(atoms),
+            self.session.qm_region(self.session.job), self._bonds_for(base_atoms),
             orders, dot_aspect=self._dot_aspect(), reuse=spare,
-            truecolour=self._use_truecolour())
+            truecolour=self._use_truecolour(), fast=fast)
         if frame is not None:
             self._frame_slots[next_slot] = frame
             self._frame_slot = next_slot
@@ -904,6 +949,7 @@ class TextGeometry(Widget):
             text = frame.renderable(frame.cells())
         else:
             text = ""
+        self._last_render_s = time.monotonic() - started
         # The map keeps the atoms and view it describes, and the picks
         # and the group are left out of that view -- a pick's ring and the
         # group's tint are drawn over the dots, and neither changes a dot's

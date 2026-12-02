@@ -1114,6 +1114,75 @@ def test_text_geometry_double_buffer_protects_pick_map():
         asyncio.run(drive())
 
 
+def test_mode_animation_caches_bonds_and_uses_motion_lod():
+    print("\nmode animation reuses base-atom bonds and uses fast LOD until stopped")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from chemchi.shared import geometry_text
+    from chemchi.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(100, 40)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+
+            fast_flags: list[bool] = []
+            real_render_dots = geometry_text.render_dots
+
+            def spy_render_dots(*args, **kwargs):
+                fast_flags.append(bool(kwargs.get("fast", False)))
+                return real_render_dots(*args, **kwargs)
+
+            bond_calls = 0
+            real_bonds = pane._bonds_for
+
+            def spy_bonds(atoms):
+                nonlocal bond_calls
+                cached = pane._bond_cache
+                if cached is None or cached[0] is not atoms:
+                    bond_calls += 1
+                return real_bonds(atoms)
+
+            geometry_text.render_dots = spy_render_dots
+            pane._bonds_for = spy_bonds
+            try:
+                await pilot.press("i")
+                await pilot.pause(0.5)
+                check("mode animation draws multiple frames in fast LOD",
+                      len(fast_flags) >= 3 and all(fast_flags),
+                      f"{fast_flags}")
+                check("mode animation computes bonds at most once across frames",
+                      bond_calls <= 1, f"{bond_calls} bond recomputations")
+
+                fast_flags.clear()
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                check("stopping mode animation redraws in full quality (fast=False)",
+                      bool(fast_flags) and not fast_flags[-1], f"{fast_flags}")
+            finally:
+                geometry_text.render_dots = real_render_dots
+                pane._bonds_for = real_bonds
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job_dir = root / "modes_all"
+        job_dir.mkdir()
+        (job_dir / "job.inp").write_text(_OPT_FREQ)
+        (job_dir / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
+        asyncio.run(drive(root))
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -1133,6 +1202,7 @@ TESTS = [
     "test_the_text_pane_rocks_and_animates_at_a_steady_rate",
     "test_a_held_arrow_key_turns_the_text_pane_smoothly",
     "test_text_geometry_double_buffer_protects_pick_map",
+    "test_mode_animation_caches_bonds_and_uses_motion_lod",
 ]
 
 
