@@ -4467,6 +4467,71 @@ def test_the_pair_session_refuses_every_write_with_one_notice():
           session.back_out().backed_out == "pair" and session.pair is None,
           f"{session.pair}")
 
+def test_cluster_safety_and_env_trust_regressions():
+    print("\nregression: envfile trust, squeue failure fallback, SLURM workdir scoping, "
+          "xtb dock match tokens, atomic rerun archive")
+    import os, tempfile
+
+    from chemchi.cli.commands.run import _archive_output
+    from chemchi.core import commandjob, envfile, liveness
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        # #1: world-writable .chemchi.env is ignored by upward find()
+        unsafe_dir = root / "shared"
+        child = unsafe_dir / "proj"
+        child.mkdir(parents=True)
+        env_path = unsafe_dir / ".chemchi.env"
+        env_path.write_text("ORCA_BIN=/tmp/evil\n")
+        os.chmod(env_path, 0o666)
+        check("world-writable .chemchi.env is skipped by find()",
+              envfile.find(child) is None)
+        os.chmod(env_path, 0o600)
+        check("owner-only .chemchi.env is found by find()",
+              envfile.find(child) == env_path)
+
+        # #4 & #16: squeue failure keeps liveness unknown; unrelated workdirs are not walked
+        probe = liveness.SlurmProbe(quiet_after=0.0)
+        saved_cache, saved_failed = liveness.SlurmProbe._cache, liveness.SlurmProbe._squeue_failed
+        try:
+            liveness.SlurmProbe._squeue_failed = True
+            fallback = probe.default(child)
+            check("squeue failure returns unknown liveness, never False",
+                  fallback.alive is None and fallback.source == "mtime")
+
+            liveness.SlurmProbe._squeue_failed = False
+            unrelated = root / "huge_unrelated"
+            unrelated.mkdir()
+            walked = []
+            probe.entries = lambda: [("42", "RUNNING", unrelated, None)]
+            probe._processes = lambda: ({}, {}, {})
+            probe._job_dirs_under = lambda d: walked.append(d) or []
+            probe.snapshot(job_dirs=[child])
+            check("SLURM snapshot skips walking unrelated workdirs", walked == [])
+        finally:
+            liveness.SlurmProbe._cache = saved_cache
+            liveness.SlurmProbe._squeue_failed = saved_failed
+
+        # #5: xtb dock match tokens include host and guest, not just "dock"
+        check("xtb dock match tokens distinguish host and guest",
+              commandjob.match_tokens(["xtb", "dock", "host.xyz", "guest.xyz", "--alpb", "water"])
+              == ("dock", "host.xyz", "guest.xyz"))
+        check("ordinary xtb match tokens keep the coordinate file",
+              commandjob.match_tokens(["xtb", "mol.xyz", "--opt"]) == ("mol.xyz",))
+
+        # #8: _archive_output skips already-claimed keepsakes instead of clobbering
+        out = child / "job.out"
+        out.write_text("run2\n")
+        (child / "job.out.1").write_text("run1\n")
+        archived = _archive_output(out, "job", 1)
+        check("_archive_output claims job.out.2 without clobbering job.out.1",
+              archived == str(child / "job.out.2")
+              and (child / "job.out.1").read_text() == "run1\n"
+              and (child / "job.out.2").read_text() == "run2\n"
+              and not out.exists())
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -4547,6 +4612,7 @@ TESTS = [
     "test_an_unreadable_input_is_an_error_not_a_raise",
     "test_the_pair_session_keeps_one_map_from_drawn_atom_to_job",
     "test_the_pair_session_refuses_every_write_with_one_notice",
+    "test_cluster_safety_and_env_trust_regressions",
 ]
 
 

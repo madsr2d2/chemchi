@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
 
 from .errors import UsageError
@@ -71,18 +72,34 @@ def read(path: Path | str) -> dict[str, str] | None:
     return parse(text)
 
 
+def _is_trusted(path: Path) -> bool:
+    """True when `path` is a regular file owned by the current user and not
+    world-writable, so an upward walk on a shared machine cannot load another
+    user's `.chemchi.env`."""
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        return False
+    return not (st.st_mode & 0o002)
+
+
 def find(start: Path | str) -> Path | None:
-    """The nearest `.chemchi.env` at `start` or in a directory above it.
+    """The nearest trusted `.chemchi.env` at `start` or in a directory above it.
 
     A Reaction folder is its own root, so a search started in one has to see
     the project file above it. The walk is lexical (`abspath`, not `resolve`)
     so the path named in a message is the one the person gave. The
     nearest file wins, at `start` before any parent, so a project can override
-    a file further up. None when there is no such file."""
+    a file further up. Files owned by another user or world-writable are
+    skipped. None when there is no such file."""
     path = Path(os.path.abspath(Path(start).expanduser()))
     for directory in (path, *path.parents):
         candidate = directory / ENV_FILE_NAME
-        if candidate.is_file():
+        if _is_trusted(candidate):
             return candidate
     return None
 

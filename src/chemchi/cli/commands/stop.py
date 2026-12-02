@@ -70,12 +70,16 @@ def stop_job(request: StopRequest) -> StopAnswer:
         # output is not written yet keeps the fixed name `run` writes.
         tokens = commandjob.read_job_file(
             commandjob.job_file(job.state.path, job.state.file_stem, program), program)
-        coordinate = tokens[1] if tokens is not None else (
-            getattr(job.state, "coordinate_file", None) or "job.xyz")
-        roots = runner.program_pids(job.state.path, program, coordinate)
+        if tokens is not None:
+            needed = commandjob.match_tokens(tokens)
+            label_coord = " ".join(needed)
+        else:
+            label_coord = getattr(job.state, "coordinate_file", None) or "job.xyz"
+            needed = (label_coord,)
+        roots = runner.program_pids(job.state.path, program, needed)
         if not roots:
             raise UsageError(f"{job.label} is not running: no {program} in "
-                             f"{job.state.path} runs {coordinate}")
+                             f"{job.state.path} runs {label_coord}")
     try:
         terminated, killed = runner.stop_tree(roots, grace)
     except runner.RunError as exc:

@@ -93,6 +93,19 @@ def read_job_file(path: Path, program: str) -> list[str] | None:
     return tokens
 
 
+def match_tokens(tokens: list[str]) -> tuple[str, ...]:
+    """The argv tokens that identify this job's process in `/proc`.
+
+    Usually `tokens[1]` (the coordinate or TOML file). For `xtb dock HOST
+    GUEST ...`, `tokens[1]` is the subcommand `dock` shared by every dock run
+    in the directory, so include the host and guest filenames as well."""
+    if len(tokens) >= 3 and tokens[0] == Program.XTB and tokens[1] == "dock":
+        extra = [tok for tok in tokens[2:4] if not tok.startswith("-")]
+        if extra:
+            return ("dock", *extra)
+    return (tokens[1],) if len(tokens) >= 2 else ()
+
+
 def xtb_ranges(atoms: Iterable[int]) -> str:
     """`atoms` as the 1-based comma-joined ranges xtb's `$constrain` takes: a run of two or
     more as `a-b`, a lone atom as itself, ascending (`1-16,20`)."""

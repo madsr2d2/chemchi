@@ -295,16 +295,20 @@ def driver_pids(job_dir: Path, stem: str) -> list[int]:
     return sorted(found)
 
 
-def program_pids(job_dir: Path, program: str, coordinate: str) -> list[int]:
+def program_pids(job_dir: Path, program: str, coordinate: str | tuple[str, ...]) -> list[int]:
     """The pids of the `program` processes running `coordinate` in
     `job_dir`.
 
-    xtb and CREST have no driver: the coordinate file on the process's own
+    xtb and CREST have no driver: the coordinate file (or all distinguishing
+    tokens, e.g. `("dock", host, guest)` for `xtb dock`) on the process's own
     command line decides, together with `/proc`'s name for it and its working
     directory. Any argument is looked at, as `driver_pids` looks at any
     argument for the input stem: a shebang script's interpreter inserts its
     own path before the command's arguments. Another user's process files are
     unreadable and skipped, as in `driver_pids`."""
+    needed = (coordinate,) if isinstance(coordinate, str) else tuple(coordinate)
+    if not needed:
+        return []
     wanted = Path(job_dir).resolve()
     found = []
     try:
@@ -326,7 +330,7 @@ def program_pids(job_dir: Path, program: str, coordinate: str) -> list[int]:
                 args = f.read().decode("utf-8", "replace").split("\0")
         except OSError:
             continue  # gone or not ours since the scan began
-        if coordinate in args[1:] and alive(pid):
+        if all(tok in args[1:] for tok in needed) and alive(pid):
             found.append(pid)
     return sorted(found)
 

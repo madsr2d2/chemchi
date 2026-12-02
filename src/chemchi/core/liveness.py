@@ -263,6 +263,7 @@ class SlurmProbe(LivenessProbe):
 
     name = "slurm"
     _cache: tuple[float, list] | None = None
+    _squeue_failed = False
     _dirs_cache: dict = {}
     _warned = False
 
@@ -282,11 +283,13 @@ class SlurmProbe(LivenessProbe):
             if done.returncode != 0:
                 raise OSError(done.stderr.strip() or f"exit {done.returncode}")
             found = parse_squeue(done.stdout)
+            type(self)._squeue_failed = False
         except (OSError, subprocess.SubprocessError) as exc:
             if not type(self)._warned:
                 print(f"chemchi: squeue failed ({exc}); liveness falls back to output age",
                       file=sys.stderr)
                 type(self)._warned = True
+            type(self)._squeue_failed = True
             found = []
         type(self)._cache = (now, found)
         return found
@@ -305,12 +308,12 @@ class SlurmProbe(LivenessProbe):
         guess."""
         live: dict[Path, Liveness] = {}
         self._ambiguous = {}
+        wanted = [_resolve(d) for d in job_dirs] if job_dirs is not None else None
         for job_id, state, workdir, started in self.entries():
-            if state == "PENDING":
-                result = Liveness(False, self.name, queued=True, sched_id=job_id)
-            elif state in _SLURM_ALIVE:
-                result = Liveness(True, self.name, since=started, sched_id=job_id)
-            else:
+            result = _slurm_liveness(self.name, job_id, state, started)
+            if result is None:
+                continue
+            if wanted is not None and not _is_ancestor(workdir, wanted):
                 continue
             candidates = self._job_dirs_under(workdir)
             if workdir in candidates or not candidates:
@@ -349,11 +352,27 @@ class SlurmProbe(LivenessProbe):
         return type(self)._dirs_cache[key]
 
     def default(self, job_dir: Path):
+        if type(self)._squeue_failed:
+            return Liveness(None, "mtime", note="squeue failed")
         note = self._ambiguous.get(_resolve(job_dir))
         age = _output_age(job_dir)
         if note is None and age is not None and age >= self.quiet_after:
             return Liveness(False, self.name)
         return Liveness(None, "mtime" if note else self.name, note=note)
+
+
+def _slurm_liveness(source: str, job_id: str, state: str,
+                    started: float | None) -> Liveness | None:
+    if state == "PENDING":
+        return Liveness(False, source, queued=True, sched_id=job_id)
+    if state in _SLURM_ALIVE:
+        return Liveness(True, source, since=started, sched_id=job_id)
+    return None
+
+
+def _is_ancestor(workdir: Path, wanted: list[Path]) -> bool:
+    """True when `workdir` is one of `wanted` or an ancestor of one."""
+    return any(d == workdir or workdir in d.parents for d in wanted)
 
 
 def parse_squeue(text: str) -> list[tuple[str, str, Path, float | None]]:

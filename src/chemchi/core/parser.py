@@ -836,6 +836,8 @@ class Parser:
         any line while a block is open."""
         if not text:
             return
+        if not text.endswith("\n"):
+            text += "\n"
         self.state.lines_seen += text.count("\n")
         start = len(text) - 1
         for _ in range(TAIL_LINES):
@@ -1389,15 +1391,15 @@ class Parser:
                     values = [float(tok) for tok in m.group(2).split()]
                     freqs = self.state.frequencies or []
                     n3 = len(freqs)
-                    for column, mode_index in enumerate(self._modes_columns):
+                    for mode_index, value in zip(self._modes_columns, values):
                         if mode_index in self._modes_imaginary:
-                            self._modes_values.setdefault(mode_index, {})[coord] = values[column]
+                            self._modes_values.setdefault(mode_index, {})[coord] = value
                         if (self._modes_keep_all and coord < n3 and mode_index < n3
                                 and freqs[mode_index] != 0.0):
                             if mode_index not in self._modes_all:
                                 self._modes_all[mode_index] = array("d", bytes(8 * n3))
                                 self._modes_filled[mode_index] = 0
-                            self._modes_all[mode_index][coord] = values[column]
+                            self._modes_all[mode_index][coord] = value
                             self._modes_filled[mode_index] += 1
                     self._modes_seen_row = True
                 elif not self._modes_seen_row:

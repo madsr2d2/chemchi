@@ -2528,6 +2528,74 @@ def test_the_stability_facts_read_the_same_in_any_chunks():
           f"{[a.energy_eh for a in plain.analyses]}")
 
 
+def test_parser_cache_xtb_and_discovery_edge_cases():
+    print("\nregression: empty xtb scan, in-place cache overwrite, symlink loop in discovery, "
+          "unterminated feed_text and short NORMAL MODES row")
+    import os, tempfile
+
+    from chemchi.core import cache, xtblog
+    from chemchi.core.discovery import Listing
+    from chemchi.core.parser import Parser, update_job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        # #3: empty/missing xtbscan.log must not crash attach_scan
+        xs = xtblog.XtbState(path=root, stem="scan")
+        xtblog.attach_scan(xs)
+        check("attach_scan on missing xtbscan.log leaves scan empty", xs.scan.points == {})
+
+        # #9: in-place overwrite (> job.out, same inode, larger size) invalidates cache
+        job_dir = root / "rerun"
+        job_dir.mkdir()
+        out = job_dir / "job.out"
+        out.write_text("FINAL SINGLE POINT ENERGY     -10.0\n", encoding="utf-8")
+        old_xdg = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(root / "xdg_cache")
+        try:
+            p1 = Parser(JobState(path=job_dir, stem="job"))
+            update_job(p1)
+            saved = cache.save(p1)
+            check("cache.save writes an entry", saved)
+            with open(out, "w", encoding="utf-8") as handle:
+                handle.write("FINAL SINGLE POINT ENERGY     -20.0\n" + "x" * 100 + "\n")
+            p2 = Parser(JobState(path=job_dir, stem="job"))
+            check("in-place overwrite with same inode and larger size misses cache",
+                  not cache.restore(p2))
+        finally:
+            if old_xdg is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = old_xdg
+
+        # #14: symlink loop in a job directory does not hide the folder
+        loop_dir = root / "with_loop"
+        loop_dir.mkdir()
+        (loop_dir / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+        os.symlink("self_loop", loop_dir / "self_loop")
+        refs = Listing(root).refresh()
+        check("symlink loop does not hide sibling job.inp",
+              any(r.path == loop_dir for r in refs), f"{refs}")
+
+        # #18: feed_text without trailing newline terminates; short NORMAL MODES row does not crash
+        p3 = Parser(JobState(path=root, stem="nt"))
+        p3.feed_text("FINAL SINGLE POINT ENERGY     -1.25")
+        check("feed_text without trailing newline parses without looping",
+              p3.state.final_energy == -1.25 and p3.state.lines_seen == 1)
+        p4 = Parser(JobState(path=root, stem="short"))
+        p4.feed_text(
+            "VIBRATIONAL FREQUENCIES\n"
+            "  0:     -100.00 cm**-1\n"
+            "  1:      200.00 cm**-1\n"
+            "  2:      300.00 cm**-1\n\n"
+            "NORMAL MODES\n"
+            "                  0          1          2\n"
+            "      0       0.500000\n\n"
+        )
+        check("short NORMAL MODES row does not raise IndexError",
+              p4.state.modes is None)
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -2617,6 +2685,7 @@ TESTS = [
     "test_scans_read_less",
     "test_a_ring_shape_is_read",
     "test_each_convergence_table_is_filed_under_its_own_cycle",
+    "test_parser_cache_xtb_and_discovery_edge_cases",
 ]
 
 

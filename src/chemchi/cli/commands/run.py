@@ -130,6 +130,29 @@ def _first_free_output(out_path, stem: str) -> int:
     return n
 
 
+def _archive_output(out: Path, stem: str, start: int) -> str:
+    """Atomically move `out` to the first free `<stem>.out.N` using hard-link
+    creation so concurrent `--rerun` calls cannot clobber a keepsake or start
+    a duplicate run."""
+    n = start
+    while True:
+        candidate = out.with_name(f"{stem}.out.{n}")
+        try:
+            os.link(out, candidate)
+        except FileExistsError:
+            n += 1
+            continue
+        except FileNotFoundError:
+            raise UsageError(
+                f"{out.name} vanished while archiving: another run may have started"
+            ) from None
+        except OSError:
+            os.replace(out, candidate)
+            return str(candidate)
+        out.unlink()
+        return str(candidate)
+
+
 def _read(args, job) -> RunRequest:  # noqa: C901, PLR0912, PLR0915
     """Step one: read and validate the flags into plain values, and refuse a
     run that must not start before anything is written."""
@@ -173,7 +196,8 @@ def _read(args, job) -> RunRequest:  # noqa: C901, PLR0912, PLR0915
         # coordinate file is the run.
         running = ((job.liveness is not None and (job.liveness.alive is True
                                                   or job.liveness.queued))
-                   or runner.program_pids(job.state.path, program, tokens[1]))
+                   or runner.program_pids(job.state.path, program,
+                                          commandjob.match_tokens(tokens)))
     if running:
         raise UsageError(f"{job.label} is already running: chemchi stop it first, "
                          "if the person asks")
@@ -240,7 +264,7 @@ def _work(req: RunRequest) -> _Started:  # noqa: C901
     except (OSError, TypeError):
         pass
     if req.previous is not None:
-        os.replace(out, req.previous)
+        req.previous = _archive_output(out, req.stem, req.free or 1)
     if req.program == Program.ORCA:
         pid, code, tail = runner.start_orca(req.binary, req.path, req.stem,
                                             req.settle, env=req.env)

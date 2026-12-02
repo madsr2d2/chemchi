@@ -567,17 +567,11 @@ class Listing:
     def _relist(self, directory: Path, now: float) -> None:
         """List one directory again, walk any new subtree and drop refs of a
         subdirectory that is gone."""
-        try:
-            entries = list(os.scandir(directory))
-        except OSError:
+        listed = _split_entries(directory)
+        if listed is None:
             self._drop(directory)
             return
-        try:
-            filenames = [entry.name for entry in entries if not entry.is_dir()]
-            dirnames = [entry.name for entry in entries if entry.is_dir()]
-        except OSError:
-            self._drop(directory)
-            return
+        filenames, dirnames = listed
         previous = self._dirs.get(directory)
         state = _listing_state(directory, _rel(self.root, directory),
                                filenames, dirnames, self.exclude, now)
@@ -593,12 +587,10 @@ class Listing:
     def _walk(self, directory: Path, now: float) -> None:
         """Walk a subtree the incremental rule has not seen before, recording
         each directory's listing."""
-        try:
-            entries = list(os.scandir(directory))
-            filenames = [entry.name for entry in entries if not entry.is_dir()]
-            dirnames = [entry.name for entry in entries if entry.is_dir()]
-        except OSError:
+        listed = _split_entries(directory)
+        if listed is None:
             return
+        filenames, dirnames = listed
         state = _listing_state(directory, _rel(self.root, directory),
                                filenames, dirnames, self.exclude, now)
         self._dirs[directory] = state
@@ -611,6 +603,26 @@ class Listing:
         if state is not None:
             for child in state.subdirs:
                 self._drop(child)
+
+
+def _split_entries(directory: Path) -> tuple[list[str], list[str]] | None:
+    """Split `directory`'s entries into `(filenames, dirnames)`, skipping any
+    entry whose `is_dir()` fails (e.g. a symlink loop or a file that vanished
+    mid-scan) rather than dropping the whole folder."""
+    try:
+        with os.scandir(directory) as it:
+            entries = list(it)
+    except OSError:
+        return None
+    filenames: list[str] = []
+    dirnames: list[str] = []
+    for entry in entries:
+        try:
+            is_dir = entry.is_dir()
+        except OSError:
+            continue
+        (dirnames if is_dir else filenames).append(entry.name)
+    return filenames, dirnames
 
 
 def label_for(root: Path, job_dir: Path, stem: str) -> str:

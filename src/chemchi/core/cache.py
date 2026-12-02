@@ -36,6 +36,23 @@ from .parser import Parser, Program
 CACHE_VERSION = 3
 
 ENTRY_SUFFIX = ".json"
+_HEAD_BYTES = 4096
+_TAIL_BYTES = 256
+
+
+def _fingerprint(out: Path, offset: int) -> str:
+    """Digest of the log's opening bytes and the slice ending at `offset`.
+
+    Catches an in-place overwrite (`> job.out`) that keeps the same inode
+    and grows past the cached offset."""
+    digest = hashlib.sha256()
+    with open(out, "rb") as handle:
+        digest.update(handle.read(min(_HEAD_BYTES, offset)))
+        if offset > _HEAD_BYTES:
+            tail_start = max(_HEAD_BYTES, offset - _TAIL_BYTES)
+            handle.seek(tail_start)
+            digest.update(handle.read(offset - tail_start))
+    return digest.hexdigest()
 
 
 def cache_dir() -> Path:
@@ -195,6 +212,9 @@ def restore(parser: Parser) -> bool:
             return False
         if cached.inode != st.st_ino or st.st_size < cached.offset:
             return False
+        fp = document.get("fingerprint")
+        if not isinstance(fp, str) or _fingerprint(out, cached.offset) != fp:
+            return False
         saved = _decode(document.get("parser") or {})
     except Exception:  # any bad entry is simply no entry
         return False
@@ -218,7 +238,12 @@ def save(parser: Parser) -> bool:
     if out is None or not state.has_out or state.offset == 0 or parser._in_block():
         return False
     target = entry_path(out)
-    document = {"version": CACHE_VERSION, "record": _encode(state),
+    try:
+        fp = _fingerprint(out, state.offset)
+    except OSError:
+        return False
+    document = {"version": CACHE_VERSION, "fingerprint": fp,
+                "record": _encode(state),
                 "parser": _encode(_parser_fields(parser))}
     try:
         target.parent.mkdir(parents=True, exist_ok=True)

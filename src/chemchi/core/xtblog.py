@@ -408,7 +408,7 @@ def scan_trajectory(state: XtbState):
             continue
         profile.append((float(match.group(1)), atoms))
     if not profile:
-        return [], None, None, {}
+        return [], None, None, {}, None
     params, pair = _scan_parameters(state)
     if params is None:
         params = 1
