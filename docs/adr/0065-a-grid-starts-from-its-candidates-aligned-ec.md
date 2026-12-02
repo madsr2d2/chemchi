@@ -7,7 +7,7 @@ target, and a full OptTS recomputes its Hessian and retries once. Supersedes in 
 are no longer the Start pool, and no shortlist maps a set onto a pose. Amends
 ADR 0064: a grid belongs to one Candidate's start and is not shared, and a
 Transferred hydrogen's axis moves both of its bonds. One-molecule runs keep
-ADR 0027's conformer starts.
+ADR 0027's conformer starts. Amended by ADR 0081: the Aligned ECs live under `starts/`.
 
 ## Context
 

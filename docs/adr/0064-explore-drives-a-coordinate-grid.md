@@ -6,7 +6,7 @@ _Amended by ADR 0065: a grid belongs to one start, and a Transferred hydrogen's 
 
 Accepted. Supersedes in part ADRs 0020, 0024, 0031 and 0052: the product
 screen is removed, and the one-bond, concerted, proton-transfer and nested
-scan kinds are replaced by one Coordinate grid per pose and Driver list.
+scan kinds are replaced by one Coordinate grid per pose and Driver list. Amended by ADR 0081: the grids live under `grids/`, each with one `grid.json` record.
 
 ## Context
 
