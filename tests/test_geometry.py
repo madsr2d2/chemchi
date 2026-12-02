@@ -1,6 +1,6 @@
 """The terminal-free geometry and text-pane contract: representations,
 the camera, the atom fills and tones, picking and labels, the job list rows,
-the edit session, and the frame pacer."""
+and the edit session."""
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -2861,118 +2861,12 @@ def test_vector_consolidation_preserves_caller_policies():
               f"{code} {geometry.measure(edited, [0, 1, 3])[1]} {unchanged}")
 
 
-def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
-    print("\nthe text pane's frame pacer answers the interval a frame cost calls for (#167)")
-    from chemchi.tui.pacer import FramePacer
-
-    ceiling = 1.0 / FramePacer.CEILING_FPS
-
-    def paced(count, seconds, before=()):
-        """A fresh pacer fed `before`, then `count` frames of `seconds`."""
-        pacer = FramePacer()
-        for frame in before:
-            pacer.feed(frame)
-        for _ in range(count):
-            pacer.feed(seconds)
-        return pacer.interval()
-
-    check("before any frame is timed it answers the ceiling",
-          abs(FramePacer().interval() - ceiling) < 1e-9,
-          f"{FramePacer().interval()}")
-    check("eight 5 ms frames still get the ceiling",
-          abs(paced(8, 0.005) - ceiling) < 1e-9, f"{paced(8, 0.005)}")
-    check("eight 20 ms frames get twice their build time, 40 ms",
-          abs(paced(8, 0.020) - 0.040) < 0.001, f"{paced(8, 0.020)}")
-    check("eight 30 ms frames get twice their build time, 60 ms",
-          abs(paced(8, 0.030) - 0.060) < 0.001, f"{paced(8, 0.030)}")
-    check("eight 200 ms frames stop at the floor, 100 ms",
-          abs(paced(8, 0.200) - 0.100) < 1e-9, f"{paced(8, 0.200)}")
-    one_slow = (0.005,) * 10 + (0.200,)
-    check("one 200 ms frame among ten 5 ms ones does not drop the rate",
-          abs(paced(0, 0, one_slow) - ceiling) < 1e-9, f"{paced(0, 0, one_slow)}")
-    recovered = paced(8, 0.005, before=(0.200,) * 8)
-    check("eight cheap frames after a sustained slowdown bring the ceiling back",
-          abs(recovered - ceiling) < 1e-9, f"{recovered}")
-
-
-def test_the_frame_pacer_paces_by_the_wire_backlog():
-    print("\nthe text pane's pacer slows only for a wire that is really behind, "
-          "and comes back at once")
-    from chemchi.tui.pacer import FramePacer
-
-    ceiling = 1.0 / FramePacer.CEILING_FPS
-    cap = FramePacer.WIRE_MAX_S
-
-    def paced(count, seconds, backlog):
-        """A fresh pacer fed `count` frames, each preceded by `backlog`."""
-        pacer = FramePacer()
-        for _ in range(count):
-            pacer.backlog(backlog)
-            pacer.feed(seconds)
-        return pacer
-
-    one = FramePacer()
-    one.backlog(3)
-    one.feed(0.005)
-    check("(a) one frame with backlog 3 waits longer than eight 5 ms builds alone",
-          one.interval() > paced(8, 0.005, 0).interval(), f"{one.interval()}")
-
-    depth = FramePacer()
-    highest = 0.0
-    for _ in range(20):
-        depth.backlog(3)
-        depth.feed(0.005)
-        highest = max(highest, depth.interval())
-    check("(b) twenty backlogged frames reach the 0.25 s cap and never exceed it",
-          abs(depth.interval() - cap) < 1e-9 and highest <= cap,
-          f"{depth.interval()} {highest}")
-
-    drained = FramePacer()
-    for _ in range(20):
-        drained.backlog(3)
-    frames = 0
-    while abs(drained.interval() - ceiling) > 1e-9 and frames < 6:
-        drained.backlog(0)
-        frames += 1
-    check("(c) from the cap, four drained frames bring back the ceiling",
-          frames <= 4 and abs(drained.interval() - ceiling) < 1e-9,
-          f"{frames} {drained.interval()}")
-
-    in_flight = FramePacer()
-    for _ in range(8):
-        in_flight.backlog(1)
-        in_flight.feed(0.005)
-    check("(d) a queue one frame deep is the frame in flight: eight of them "
-          "leave the ceiling alone", abs(in_flight.interval() - ceiling) < 1e-9,
-          f"{in_flight.interval()}")
-
-    marginal = FramePacer()
-    for _ in range(10):
-        marginal.backlog(3)
-        marginal.backlog(0)
-    check("(e) a wire behind every second frame (ten times) stays at the "
-          "ceiling instead of ratcheting up",
-          abs(marginal.interval() - ceiling) < 1e-9, f"{marginal.interval()}")
-
-    idle = FramePacer()
-    for _ in range(20):
-        idle.backlog(3)
-    idle.backlog(0, idle=FramePacer.IDLE_S)
-    check("(f) the burst after an idle gap starts from the ceiling",
-          abs(idle.interval() - ceiling) < 1e-9, f"{idle.interval()}")
-
-    slow = paced(8, 0.200, 0)
-    check("(g) eight 200 ms builds with a drained queue still answer 0.100 s",
-          abs(slow.interval() - 0.100) < 1e-9, f"{slow.interval()}")
-
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
 
 TESTS = [
     "test_vector_consolidation_preserves_caller_policies",
-    "test_the_frame_pacer_answers_the_interval_plain_numbers_show",
-    "test_the_frame_pacer_paces_by_the_wire_backlog",
     "test_text_draws_the_environment_as_thin_desaturated_bonds",
     "test_the_text_owner_map_picks_the_atom_it_drew",
     "test_front_to_back_and_atom_before_bond_occlusion",

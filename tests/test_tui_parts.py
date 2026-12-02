@@ -72,9 +72,6 @@ import textwrap
 _EDIT_SESSION_MODULES = ("chemchi.tui.editsession",)
 
 
-_PACER_MODULES = ("chemchi.tui.pacer",)
-
-
 def _hydrogen_job(root, name, count):
     """A finished job whose `count` atoms are C and H in a chain, at least
     40% of them H."""
@@ -359,16 +356,6 @@ def test_the_edit_session_stays_terminal_free():
     lines = output.strip().splitlines()
     refused = [line for line in lines if line.startswith("IMPORT ")]
     check("the edit session imports with the TUI's dependencies refused",
-          code == 0 and output.strip().endswith("OK"),
-          "; ".join(refused) or (lines[-1] if lines else ""))
-
-
-def test_the_frame_pacer_stays_terminal_free():
-    print("\nthe frame pacer imports without the terminal or graphics libraries")
-    code, output = _terminal_free_probe(_PACER_MODULES)
-    lines = output.strip().splitlines()
-    refused = [line for line in lines if line.startswith("IMPORT ")]
-    check("the frame pacer imports with the TUI's dependencies refused",
           code == 0 and output.strip().endswith("OK"),
           "; ".join(refused) or (lines[-1] if lines else ""))
 
@@ -4147,7 +4134,6 @@ SLOW_TESTS = []
 
 TESTS = [
     "test_the_edit_session_stays_terminal_free",
-    "test_the_frame_pacer_stays_terminal_free",
     "test_a_running_multi_guest_docker_job_lists_the_poses_it_has",
     "test_a_running_docker_job_lists_its_poses_without_a_complete_section",
     "test_the_pane_draws_a_multilayer_job_whole",

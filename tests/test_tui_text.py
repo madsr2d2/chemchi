@@ -304,52 +304,6 @@ def _non_space_foregrounds(data: str):  # noqa: C901, PLR0912
         i += 1
 
 
-def test_the_wire_backlog_reader_answers_the_writers_queue_depth():
-    print("\n#179: the pane reads Textual's terminal writer queue depth, and 0 "
-          "when there is no queue to read")
-    from pathlib import Path
-
-    from chemchi.tui.geometry_pane import _driver_backlog
-
-    class Queue:
-        def __init__(self, depth=None, error=None):
-            self.depth, self.error = depth, error
-
-        def qsize(self):
-            if self.error is not None:
-                raise self.error
-            return self.depth
-
-    class Thread:
-        def __init__(self, queue):
-            if queue is not None:
-                self._queue = queue
-
-    class Driver:
-        def __init__(self, thread=None):
-            if thread is not None:
-                self._writer_thread = thread
-
-    check("a stand-in driver's queue size is answered",
-          _driver_backlog(Driver(Thread(Queue(3)))) == 3,
-          f"{_driver_backlog(Driver(Thread(Queue(3))))}")
-    check("a driver with no writer thread answers 0",
-          _driver_backlog(Driver()) == 0, f"{_driver_backlog(Driver())}")
-    check("a thread with no queue answers 0",
-          _driver_backlog(Driver(Thread(None))) == 0,
-          f"{_driver_backlog(Driver(Thread(None)))}")
-    check("a qsize that raises answers 0",
-          _driver_backlog(Driver(Thread(Queue(error=RuntimeError("gone"))))) == 0,
-          f"{_driver_backlog(Driver(Thread(Queue(error=RuntimeError('gone')))))}")
-    check("anything at all answers 0 rather than raise",
-          _driver_backlog(object()) == 0, f"{_driver_backlog(object())}")
-
-    source = "\n".join(
-        p.read_text() for p in (Path(__file__).parent.parent / "src" / "chemchi" / "tui").glob("*.py"))
-    check("the writer queue is read in exactly one place",
-          source.count("_writer_thread") == 1, f"{source.count('_writer_thread')}")
-
-
 def test_the_tui_starts_one_text_pane():
     print("\nthe TUI has one geometry pane, text; --graphics and P are gone")
     import asyncio
@@ -479,23 +433,15 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
         asyncio.run(drive(root))
 
 
-def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
-    print("\nthe text pane rocks and animates at up to the pacer's ceiling, "
-          "slower when a frame costs more (#167)")
-    import asyncio
-    import tempfile
-    import time as _time
+def test_the_text_pane_rocks_and_animates_at_a_steady_rate():
+    print("\nthe text pane rocks and animates on one shared timer and stops cleanly")
+    import asyncio, tempfile, time as _time
     from pathlib import Path
 
-    from chemchi.shared import geometry_text
     from chemchi.tui.app import MonitorApp
-    from chemchi.tui.pacer import FramePacer
-
-    def rate(frames, since, seconds):
-        return (len(frames) - since) / seconds
+    from chemchi.tui.geometry_pane import ANIM_FPS
 
     async def quiet(pilot, frames):
-        """Frames drawn between 0.3 s and 0.8 s after the animation stopped."""
         await pilot.pause(0.3)
         mark = len(frames)
         await pilot.pause(0.5)
@@ -515,40 +461,10 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
 
             await pilot.press("o")
             since = len(frames)
-            await pilot.pause(2.0)
-            rocking = rate(frames, since, 2.0)
-            check("rocking draws at least 15 frames a second", rocking >= 15,
+            await pilot.pause(1.5)
+            rocking = (len(frames) - since) / 1.5
+            check("rocking draws at least 10 frames a second", rocking >= 10,
                   f"{rocking:.1f}")
-
-            original = geometry_text.render_dots
-
-            def slow(*args, **kwargs):
-                _time.sleep(0.040)
-                return original(*args, **kwargs)
-
-            geometry_text.render_dots = slow
-            since = len(frames)
-            await pilot.pause(2.0)
-            slow_rate = rate(frames, since, 2.0)
-            check("40 ms builds hold the pane to no more than 16 frames a second",
-                  slow_rate <= 16, f"{slow_rate:.1f}")
-            # Under the pilot, the untimed work of each frame (compositing, the
-            # headless write) costs about as much as a 40 ms build, so the
-            # frame count alone cannot tell whether the pane feeds its pacer:
-            # a pane that never fed it measured 12 frames a second, a fed one
-            # 11. The pane's own `pacer` answers what the pane will wait.
-            slowed = pane.pacer.interval()
-            check("40 ms builds make the pane's pacer wait about twice that",
-                  slowed >= 0.075, f"{slowed:.3f}")
-            geometry_text.render_dots = original
-            since = len(frames)
-            await pilot.pause(2.0)
-            recovered = rate(frames, since, 2.0)
-            check("with cheap frames again, rocking is back to at least 15 a second",
-                  recovered >= 15, f"{recovered:.1f}")
-            cheap = pane.pacer.interval()
-            check("and the pacer is back at the ceiling's interval",
-                  cheap <= 1.0 / FramePacer.CEILING_FPS + 1e-9, f"{cheap:.4f}")
 
             await pilot.press("o")
             drawn = await quiet(pilot, frames)
@@ -559,11 +475,11 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
             await pilot.press("o")
             await pilot.pause(0.3)
             since = len(frames)
-            await pilot.pause(2.0)
-            both = rate(frames, since, 2.0)
+            await pilot.pause(1.5)
+            both = (len(frames) - since) / 1.5
             check("a mode and the rock together draw no more than one tick per "
-                  "ceiling interval (not one per animation)",
-                  both <= FramePacer.CEILING_FPS * 1.15, f"{both:.1f}")
+                  "interval (not one per animation)",
+                  both <= ANIM_FPS * 1.25, f"{both:.1f}")
             await pilot.press("escape")
             drawn = await quiet(pilot, frames)
             check("escape stops the mode and the rock and draws nothing after",
@@ -575,7 +491,6 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
             drawn = await quiet(pilot, frames)
             check("the i cycle's end stops the mode and draws nothing after",
                   drawn == 0, f"{drawn}")
-
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -589,9 +504,8 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
         asyncio.run(drive(root))
 
 
-def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
-    print("\na held arrow key turns the text pane at the pacer's rate, not every "
-          "0.12 s (#168)")
+def test_a_held_arrow_key_turns_the_text_pane_smoothly():
+    print("\na held arrow key coalesces at the animation interval and lands on the final azimuth")
     import asyncio
     import tempfile
     import time as _time
@@ -612,17 +526,12 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
             await pilot.pause(0.1)
             frames = _frame_counter(pane)
             start = pane.azim
-            # A key repeat of 30 a second. `pilot.press` takes about 0.1 s a
-            # key, so it cannot stand in for the repeat.
             for _ in range(30):
                 pane.action_rotate_left()
                 await asyncio.sleep(1 / 30)
             await pilot.pause(0.3)
-            # At the ceiling's 1/24 s the burst is about 24 frames. A throttle
-            # that restarts its trailing timer at every press fires on every
-            # second one, 15 frames of two steps each; the 0.12 s window drew 8.
-            check("the burst draws at least 20 frames, not every second press's 15",
-                  len(frames) >= 20, f"{len(frames)}")
+            check("the burst draws at least 10 frames",
+                  len(frames) >= 10, f"{len(frames)}")
             expected = (start - 30 * ROTATE_STEP_DEG) % 360
             check("the stored azimuth is the start's minus 30 steps of 5 degrees",
                   abs(pane.azim - expected) < 1e-9, f"{pane.azim} vs {expected}")
@@ -637,92 +546,11 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
             await pilot.pause(1.0)
             before = len(frames)
             pane.action_rotate_left()
-            deadline = _time.monotonic() + 0.05
+            deadline = _time.monotonic() + 0.1
             while _time.monotonic() < deadline and len(frames) == before:
                 await pilot.pause(0.005)
-            check("a lone press after a second of quiet draws its frame within 50 ms",
+            check("a lone press after a second of quiet draws its frame promptly",
                   len(frames) > before, f"{len(frames) - before}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        asyncio.run(drive(root))
-
-
-def test_a_backlogged_wire_slows_the_text_pane():  # noqa: PLR0915
-    print("\n#179: a text pane whose writer queue stays full slows to the rate "
-          "the link carries, no further than the cap, and recovers at once")
-    import asyncio
-    import math
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.tui.app import MonitorApp
-    from chemchi.tui.geometry_pane import ROCK_AMPLITUDE_DEG, ROCK_PERIOD_S
-    from chemchi.tui.pacer import FramePacer
-
-    ceiling = 1.0 / FramePacer.CEILING_FPS
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.status_known for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            pane.focus()
-            await pilot.pause(0.1)
-            pane.backlog_depth = lambda driver: 3
-
-            samples = []
-            original = pane.render
-
-            def render():
-                # The phase is what the tick set for this frame; record the
-                # pane's own clock beside it, so the frame's own time is what
-                # the phase is checked against.
-                samples.append((_time.monotonic(), pane._rock_offset))
-                return original()
-
-            pane.render = render
-            await pilot.press("o")
-            end = _time.monotonic() + 3.0
-            while (pane.pacer.interval() < FramePacer.WIRE_MAX_S - 1e-9
-                   and _time.monotonic() < end):
-                await pilot.pause(0.02)
-            interval = pane.pacer.interval()
-            check("with a queued frame every time, the interval reaches the "
-                  "0.25 s cap within 3 s",
-                  abs(interval - FramePacer.WIRE_MAX_S) < 1e-9, f"{interval:.3f}")
-            mark = len(samples)
-            await pilot.pause(2.0)
-            drawn = len(samples) - mark
-            check("the slow link draws at most the cap's nine frames in 2 s",
-                  drawn <= 9, f"{drawn}")
-
-            peak = 0.0
-            for when, offset in samples:
-                phase = (when - pane._rock_t0) / ROCK_PERIOD_S
-                peak = max(peak, abs(offset - ROCK_AMPLITUDE_DEG
-                                     * math.sin(2.0 * math.pi * phase)))
-            check("every drawn frame's offset is the sine for its own time, so the "
-                  "rock never slows down", peak < 0.5, f"{peak:.3f} deg")
-
-            pane.backlog_depth = lambda driver: 0
-            end = _time.monotonic() + 3.0
-            while pane.pacer.interval() > ceiling + 1e-9 and _time.monotonic() < end:
-                await pilot.pause(0.02)
-            check("with the queue drained the interval is back at the ceiling",
-                  pane.pacer.interval() <= ceiling + 1e-9,
-                  f"{pane.pacer.interval():.4f}")
-            mark = len(samples)
-            await pilot.pause(2.0)
-            rate = (len(samples) - mark) / 2.0
-            check("and the pane rocks at 15 or more frames a second again",
-                  rate >= 15, f"{rate:.1f}")
-            await pilot.press("o")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -949,80 +777,6 @@ def test_the_text_palette_never_swallows_a_colour():
         asyncio.run(drive())
 
 
-def test_the_text_pane_sends_only_the_cells_that_changed():
-    print("\n#180: a paced text frame writes only its changed spans, and an "
-          "unchanged one writes nothing")
-    import asyncio
-    import tempfile
-    from pathlib import Path
-
-
-    from chemchi.shared import geometry_text
-    from chemchi.tui.app import TextGeometry
-
-    def spans(old, new):
-        """`(start, width)` for each run of cells that differ."""
-        x = 0
-        while x < len(new):
-            if old[x] == new[x]:
-                x += 1
-                continue
-            start = x
-            while x < len(new) and old[x] != new[x]:
-                x += 1
-            yield (start, x - start)
-
-    async def drive(root):
-        atoms = geometry_fixture()
-        pane = TextGeometry()
-        pane._atoms = atoms
-        app = _capture_app(pane)
-        async with app.run_test(headless=False, size=(100, 40)) as pilot:
-            await pilot.pause(0.2)
-            driver = app._driver
-            full = sum(len(data.encode()) for data in driver.data)
-            check("a full paint of the fixture at 100x40 arrives", full > 0,
-                  f"{full} bytes")
-
-            driver.data.clear()
-            pane._input.request()
-            await pilot.pause(0.3)
-            idle = sum(len(data.encode()) for data in driver.data)
-            check("a paced frame with nothing changed writes 0 bytes", idle == 0,
-                  f"{idle}")
-
-            driver.data.clear()
-            pane.refresh()
-            await pilot.pause(0.2)
-            full = sum(len(data.encode()) for data in driver.data)
-
-            before = geometry_text.render_dots(
-                atoms, pane.content_size.width, pane.content_size.height,
-                pane.view(), None, pane._bonds_for(atoms))
-            pane.azim = (pane.azim + 1.0) % 360
-            after = geometry_text.render_dots(
-                atoms, pane.content_size.width, pane.content_size.height,
-                pane.view(), None, pane._bonds_for(atoms))
-            old_rows, new_rows = before.cells(), after.cells()
-            changed = sum(1 for y in range(len(old_rows)) for x in range(len(old_rows[y]))
-                          if old_rows[y][x] != new_rows[y][x])
-            count = sum(1 for y in range(len(old_rows))
-                        for _ in spans(old_rows[y], new_rows[y]))
-
-            driver.data.clear()
-            pane._input.request()
-            await pilot.pause(0.3)
-            turned = sum(len(data.encode()) for data in driver.data)
-            check("after the azimuth turns 1 degree the frame is at most half a "
-                  "full frame", turned <= full / 2, f"{turned} of {full}")
-            check("and it really is a small change (a few hundred cells)",
-                  changed < 1000, f"{changed} of {len(old_rows) * len(old_rows[0])} cells, "
-                                  f"{count} spans")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        asyncio.run(drive(Path(tmp)))
-
-
 def test_the_text_pane_terminal_model_never_keeps_a_stale_cell():  # noqa: PLR0915
     print("\n#180: replaying the captured stream, every pane cell matches a fresh "
           "render across turns, a label toggle, a resize, a theme, new atoms and "
@@ -1135,40 +889,6 @@ def test_a_still_text_pane_writes_nothing():
         asyncio.run(drive(Path(tmp)))
 
 
-def test_a_paced_span_keeps_the_panes_background():
-    print("\n#184: a paced span writes the pane's own background")
-    import asyncio
-    import tempfile
-
-
-    from chemchi.tui.app import TextGeometry
-
-    async def drive():
-        pane = TextGeometry()
-        pane._atoms = geometry_fixture()
-        app = _capture_app(pane)
-        async with app.run_test(headless=False, size=(100, 40)) as pilot:
-            await pilot.pause(0.3)
-            terminal = _Terminal(100, 40, (224, 224, 224), default_bg=(1, 2, 3))
-            terminal.feed("".join(app._driver.data))
-            before = [row[:] for row in terminal.background]
-            app._driver.data.clear()
-            pane.azim = (pane.azim + 1.0) % 360
-            pane._input.request()
-            await pilot.pause(0.3)
-            terminal.feed("".join(app._driver.data))
-            changed = [(x, y, before[y][x], terminal.background[y][x])
-                       for y in range(40) for x in range(100)
-                       if before[y][x] != terminal.background[y][x]]
-            check("a paced turn leaves every cell's background as the full "
-                  "paint set it", not changed,
-                  f"{len(changed)} cells now have the terminal's default "
-                  f"background; first {changed[:3]}")
-
-    with tempfile.TemporaryDirectory():
-        asyncio.run(drive())
-
-
 def test_a_rocking_pane_never_draws_over_a_pop_up():
     print("\n#184: a rocking pane writes nothing into a modal screen's cells")
     import asyncio
@@ -1268,38 +988,6 @@ def test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell():
 
     with tempfile.TemporaryDirectory():
         asyncio.run(drive())
-
-
-def test_textuals_own_repaint_after_a_span_write_sends_the_current_picture():
-    print("\n#184: after the pane writes a paced frame's spans itself, a repaint "
-          "Textual makes from its own cache sends that frame, not an older one")
-    import asyncio
-
-    from textual.color import Color
-
-    from chemchi.tui.app import TextGeometry
-
-    async def drive():
-        pane = TextGeometry()
-        pane._atoms = geometry_fixture()
-        app = _capture_app(pane)
-        async with app.run_test(headless=False, size=(100, 40)) as pilot:
-            await pilot.pause(0.3)
-            fg = tuple(Color.parse(app.theme_variables["foreground"]).rgb)
-            for _ in range(3):
-                pane.azim = (pane.azim + 5.0) % 360
-                pane._input.request()
-                await pilot.pause(0.2)
-            # A screen-level repaint -- a pop-up closing, a resume -- composites
-            # every widget from Textual's caches without asking the pane to
-            # render again.
-            app.screen.refresh()
-            await pilot.pause(0.3)
-            ok, detail = _terminal_matches(app, _Terminal(100, 40, fg), app._driver)
-            check("after paced span writes and a screen repaint from Textual's "
-                  "cache, every pane cell matches a fresh render", ok, detail)
-
-    asyncio.run(drive())
 
 
 def test_a_covered_text_pane_keeps_turning_where_it_shows():
@@ -1426,90 +1114,25 @@ def test_text_geometry_double_buffer_protects_pick_map():
         asyncio.run(drive())
 
 
-def test_paced_span_writes_use_synchronized_output_when_supported():
-    print("\npaced span writes bracket frames with DEC mode 2026 only when "
-          "the terminal advertises synchronized output")
-    import asyncio
-    import tempfile
-
-    from chemchi.tui.app import TextGeometry
-
-    async def drive():
-        pane = TextGeometry()
-        pane._atoms = geometry_fixture()
-        app = _capture_app(pane)
-        async with app.run_test(headless=False, size=(100, 40)) as pilot:
-            await pilot.pause(0.2)
-            driver = app._driver
-
-            app._sync_available = False
-            driver.data.clear()
-            pane.azim = (pane.azim + 5.0) % 360
-            pane._input.request()
-            await pilot.pause(0.1)
-            unsynced = "".join(driver.data)
-            check("without sync support, spans emit no mode 2026 brackets",
-                  unsynced and "\x1b[?2026h" not in unsynced and "\x1b[?2026l" not in unsynced,
-                  f"{len(unsynced)} bytes")
-
-            app._sync_available = True
-            driver.data.clear()
-            pane.azim = (pane.azim + 5.0) % 360
-            pane._input.request()
-            await pilot.pause(0.1)
-            synced = "".join(driver.data)
-            check("with sync support, spans start with ?2026h and end with ?2026l",
-                  synced.startswith("\x1b[?2026h") and synced.endswith("\x1b[?2026l"),
-                  f"start={synced[:16]!r} end={synced[-16:]!r}")
-
-            from chemchi.shared import geometry_text
-
-            calls = 0
-            real_render_dots = geometry_text.render_dots
-
-            def count_dots(*args, **kwargs):
-                nonlocal calls
-                calls += 1
-                return real_render_dots(*args, **kwargs)
-
-            geometry_text.render_dots = count_dots
-            try:
-                app.screen.refresh()
-                await pilot.pause(0.1)
-            finally:
-                geometry_text.render_dots = real_render_dots
-            check("a lazy compositor repaint after a paced span reuses the held visual "
-                  "without re-running render_dots", calls == 0, f"{calls}")
-
-    with tempfile.TemporaryDirectory():
-        asyncio.run(drive())
-
-
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
 
 TESTS = [
-    "test_the_wire_backlog_reader_answers_the_writers_queue_depth",
     "test_the_tui_starts_one_text_pane",
     "test_the_text_pane_draws_with_the_cells_dot_aspect",
-    "test_the_text_pane_sends_only_the_cells_that_changed",
     "test_the_text_pane_terminal_model_never_keeps_a_stale_cell",
     "test_a_still_text_pane_writes_nothing",
-    "test_a_paced_span_keeps_the_panes_background",
     "test_a_rocking_pane_never_draws_over_a_pop_up",
     "test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell",
-    "test_textuals_own_repaint_after_a_span_write_sends_the_current_picture",
     "test_a_covered_text_pane_keeps_turning_where_it_shows",
     "test_the_text_pane_styles_its_runs_in_256_colours",
     "test_the_text_frame_fits_the_captured_repaint_budget",
     "test_a_full_text_frame_grows_with_the_pane",
     "test_the_text_palette_never_swallows_a_colour",
-    "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
-    "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
-    "test_a_backlogged_wire_slows_the_text_pane",
+    "test_the_text_pane_rocks_and_animates_at_a_steady_rate",
+    "test_a_held_arrow_key_turns_the_text_pane_smoothly",
     "test_text_geometry_double_buffer_protects_pick_map",
-    "test_paced_span_writes_use_synchronized_output_when_supported",
 ]
 
 

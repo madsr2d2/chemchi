@@ -84,7 +84,7 @@ GEOMETRY_MIN_WIDTH = 40
 # swallow a held key's repeat rate, short enough that a single press still
 # feels immediate -- which it is, because the first press of a burst is acted
 # on at once (see Coalescer). The jobs list uses this fixed window; the
-# geometry pane takes its window from its frame pacer instead.
+# geometry pane uses its animation interval instead.
 COALESCE_S = 0.12
 
 # How often the TUI looks for an agent's `chemchi focus` request. How long a

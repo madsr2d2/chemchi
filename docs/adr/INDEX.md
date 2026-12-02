@@ -142,7 +142,6 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/tui/jobslist.py` | `JobsList.remove` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `src/chemchi/tui/jobslist.py` | `JobsList.successor` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `src/chemchi/tui/jobtree.py` | `folder_of` | [0050](0050-the-jobs-pane-stays-linear-in-the-tree.md) |
-| `src/chemchi/tui/pacer.py` | `module` | [0047](0047-the-text-panes-frame-pacer.md) |
 | `src/chemchi/tui/scan.py` | `gone_from_disk` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `src/chemchi/tui/scan.py` | `job_on_disk` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `src/chemchi/tui/scan.py` | `module` | [0048](0048-the-tui-paints-while-the-first-scan-runs.md), [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |

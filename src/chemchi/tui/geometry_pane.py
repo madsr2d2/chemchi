@@ -1,7 +1,6 @@
-"""The 3D molecule pane, input coalescer and direct-terminal frame writer."""
+"""The 3D molecule pane and input coalescer."""
 from __future__ import annotations
 
-import asyncio
 import math
 import re
 import struct
@@ -9,11 +8,8 @@ import sys
 import time
 from dataclasses import replace
 
-from rich.color import ColorType
-from rich.style import Style
 from textual.color import Color
 from textual.events import Click
-from textual.geometry import Region
 from textual.widget import Widget
 
 from ..core import bondorders, vibrations
@@ -43,16 +39,14 @@ class Coalescer:
     on the main thread.
 
     `delay` is a number of seconds, or a callable answering one, which is read
-    afresh at each request -- the geometry pane ties its window to its frame
-    pacer, so the window follows the rate the pane is drawing at.
+    afresh at each request.
 
     By default every request restarts the trailing timer a whole window from
     itself, so input arriving faster than the window fires on every second
     request at best. `steady=True` instead lets a pending trailing call stand
     and times it a window after the last call: a held key then fires once per
     window, and the trailing call still acts on the newest state. The geometry
-    pane, which draws at up to its pacer's rate, takes it; the jobs list keeps
-    the default."""
+    pane takes it; the jobs list keeps the default."""
 
     def __init__(self, owner, delay, action, steady: bool = False) -> None:
         self._owner = owner
@@ -122,6 +116,8 @@ ZOOM_MAX = 5.0
 PAN_STEP = 0.6  # angstrom, per keypress -- about half a bond length
 ROCK_AMPLITUDE_DEG = 15.0
 ROCK_PERIOD_S = 6.0
+ANIM_FPS = 15
+ANIM_INTERVAL_S = 1.0 / ANIM_FPS
 
 
 def is_multilayer(job: Job | None) -> bool:
@@ -168,97 +164,18 @@ def _pane_cell_pixels() -> tuple[int, int] | None:
     return _cell_pixels(fd)
 
 
-def _fg_escape(style: Style) -> str:
-    """The terminal escape that sets `style`'s foreground.
-
-    A 256-colour style is written as `38;5;N`, a truecolour one as
-    `38;2;R;G;B`; a style with no colour as the terminal's default."""
-    colour = style.color
-    if colour is None:
-        return "\x1b[39m"
-    if colour.type in (ColorType.EIGHT_BIT, ColorType.STANDARD) and colour.number is not None:
-        return f"\x1b[38;5;{colour.number}m"
-    triplet = colour.triplet
-    if triplet is None:
-        return "\x1b[39m"
-    return f"\x1b[38;2;{triplet.red};{triplet.green};{triplet.blue}m"
-
-
-def _bg_escape(rgb) -> str:
-    """The terminal escape that sets the cell background to `rgb`.
-
-    A direct span write sets only each run's foreground, and Textual ends its
-    own frame on an SGR reset, so without this every cell of a span would
-    land on the terminal's default background instead of the pane's."""
-    return "\x1b[48;2;%d;%d;%dm" % tuple(rgb)
-
-
-def _changed_spans(previous, rows) -> list[tuple[int, int, int]]:
-    """One `(x, y, width)` span for each run of cells that differ between two
-    frames' rows, and nothing where a row is unchanged.
-
-    `rows` are `Frame.cells()`' lists of `(character, style)`. A run of
-    adjacent changed cells is one span, which is one region for Textual and
-    one write to the terminal; an unchanged pane gives no spans at all, so
-    an idle frame sends nothing."""
-    spans = []
-    for y, (old, new) in enumerate(zip(previous, rows)):
-        x = 0
-        while x < len(new):
-            if x < len(old) and old[x] == new[x]:
-                x += 1
-                continue
-            start = x
-            while x < len(new) and (x >= len(old) or old[x] != new[x]):
-                x += 1
-            spans.append((start, y, x - start))
-    return spans
-
-
-def _driver_backlog(driver) -> int:
-    """How many frames are still queued in Textual's terminal writer.
-
-    Textual writes each frame into a 30-deep writer queue; a `put` on a full
-    queue blocks, and that blocks the UI thread. The depth is the only
-    observable of a link that is behind, so the pacer reads it through this
-    duck-typed callable -- no Textual import, no attribute that must exist.
-    A headless or Windows driver, a thread with no queue, or a read that
-    raises all answer 0: there is no backlog to pace.
-    """
-    try:
-        return driver._writer_thread._queue.qsize()
-    except Exception:
-        return 0
-
-
 class TextGeometry(Widget):
     """The molecule in braille and filled atoms (`geometry_text`): the
     geometry pane. Ordinary cells, so it draws anywhere -- tmux, screen,
-    mosh, a plain ssh session -- and a 256-colour frame is about 12-27 KB,
-    measured at 30 to 600 atoms.
+    mosh, a plain ssh session.
 
     A terminal cell is not always exactly 2:1, so the pane reads its pixel
     size from `cell_pixels` and draws with the cell's dot width / dot height;
     with no answer, 1.0.
 
-    The pane paces its own frames: `render` times its own build and
-    feeds it to its `pacer`, and one animation tick, rescheduled from the
-    pacer's answer, drives the rocking and the mode together. Both read their
-    phase from elapsed time, so the rate never changes an animation's speed.
-    Before each paced frame it also hands the pacer the terminal writer
-    queue's depth, so a link that cannot carry the ceiling rate
-    settles at the rate it can instead of filling the queue and stalling the
-    UI thread; the depth comes through the replaceable `backlog_depth`
-    callable, as the cell size comes through `cell_pixels`.
-
-    A paced frame sends only the cells that changed since the last one: it
-    builds the frame once, diffs its cells against the last
-    painted picture, and writes one span per changed run to the terminal.
-    An unchanged frame writes nothing. A repaint the cache cannot describe
-    -- a new job, a resize, a theme -- still goes through Textual whole, and
-    so does a paced frame while a pop-up or a widget on a higher layer is
-    over the pane: the direct write is only used while the pane is the
-    uncovered current screen.
+    One fixed-rate animation timer drives rocking and normal-mode vibration
+    together through Textual's normal `refresh()`. Both read their phase from
+    elapsed time, so frame rate never changes an animation's speed.
 
     The atoms are bound in `show_job`, which runs under the job's lock,
     rather than read in `render`, which Textual calls whenever it likes --
@@ -273,9 +190,6 @@ class TextGeometry(Widget):
     HYDROGENS_BY_DEFAULT_UP_TO: int | None = None
     # The cell-size source: no argument, `(width, height)` in pixels or None.
     cell_pixels = staticmethod(_pane_cell_pixels)
-    # The wire-backlog source: the driver, and the depth of its writer queue
-    # (0 when there is no queue). Replaced on the instance by the tests.
-    backlog_depth = staticmethod(_driver_backlog)
 
     def __init__(self, *args, session: EditSession | None = None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -325,39 +239,16 @@ class TextGeometry(Widget):
         self._orders_cache: tuple | None = None
         self._atoms: list = []
         self._qm: set | None = None
-        # One pacer per pane, imported here so the app's other modules never
-        # pay for it.
-        from .pacer import FramePacer
-        self.pacer = FramePacer()
-        # The one animation tick: a pending one-shot timer while the rock or a
-        # mode runs. `_rock_timer` and `_mode_timer` stay non-None while their
-        # own animation runs (the keys, `escape` and the tests read them that
-        # way), but both are driven by this one tick, so running both draws one
-        # frame per interval rather than one per animation.
+        # The one animation timer while rocking or a normal mode runs.
+        # `_rock_timer` and `_mode_timer` stay non-None while their own
+        # animation runs, but both share this timer so running both draws
+        # one frame per tick rather than one per animation.
         self._anim_timer = None
-        self._next_tick: float | None = None
-        # The last frame's cells handed to Textual, `(width, height)` it was
-        # built for, and the frame a paced paint built and is waiting for
-        # Textual to render. A repaint the cache cannot describe --
-        # a new job, a resize -- leaves `_rows` None until a full pass fills
-        # it, so a stale cell cannot survive.
-        self._rows: list | None = None
-        self._frame_size: tuple[int, int] | None = None
-        self._pending: tuple | None = None
-        self._held_visual: tuple | None = None
         # Two-slot double buffer so `_pick_map`'s Frame stays untouched while
         # the next frame builds into the spare slot.
         self._frame_slots: list[geometry_text.Frame | None] = [None, None]
         self._frame_slot = 0
-        # Whether the last paced or Textual pass found something painted over
-        # the pane. Frames drawn while covered may never reach the
-        # terminal, so the first frame after the cover repaints whole.
-        self._cover_seen = False
-        # When the previous paced frame was drawn, so `_pace` can tell the
-        # pacer how long the pane has been idle -- long enough to forget the
-        # wire's backlog, so the next burst starts at full speed.
-        self._last_pace: float | None = None
-        self._input = Coalescer(self, self.pacer.interval, self._on_change,
+        self._input = Coalescer(self, ANIM_INTERVAL_S, self.refresh,
                                 steady=True)
 
     def _apply_display_defaults(self, job: Job | None) -> None:
@@ -879,68 +770,36 @@ class TextGeometry(Widget):
         )
         self._input.request()
 
-    def _schedule_tick(self, delay: float | None = None) -> None:
-        """Wait until the next animation deadline, then draw the next frame.
-
-        Uses the asyncio loop's lightweight `call_later` handle when a loop is
-        running (avoiding per-frame Task creation and wakeup jitter), falling
-        back to Textual's `set_timer` otherwise. A zero delay is floored at a
-        millisecond so an overrun frame yields back to input handling before
-        drawing again."""
-        wait = self.pacer.interval() if delay is None else max(0.001, delay)
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            self._anim_timer = self.set_timer(wait, self._anim_tick)
-            return
-        self._anim_timer = loop.call_later(wait, self._anim_tick)
+    def _start_tick(self) -> None:
+        if self._anim_timer is None:
+            self._anim_timer = self.set_interval(ANIM_INTERVAL_S, self._anim_tick)
 
     def _stop_tick(self) -> None:
         if self._anim_timer is not None:
-            cancel = getattr(self._anim_timer, "cancel", None)
-            if cancel is not None:
-                cancel()
-            else:
-                self._anim_timer.stop()
+            self._anim_timer.stop()
             self._anim_timer = None
-        self._next_tick = None
 
     def _anim_tick(self) -> None:
         """One frame for whichever animation runs."""
-        self._anim_timer = None
         if self._rock_timer is None and self._mode_timer is None:
-            self._next_tick = None
+            self._stop_tick()
             return
-        started = time.monotonic()
-        now = started
+        now = time.monotonic()
         if self._rock_timer is not None:
             self._rock_offset = ROCK_AMPLITUDE_DEG * math.sin(
                 2.0 * math.pi * (now - self._rock_t0) / ROCK_PERIOD_S)
         if self._mode_timer is not None:
             self._mode_s = vibrations.phase_sine(now - self._mode_t0)
-        self._pace()
-        self._paced_paint()
-        # Phase-lock the next tick to the cadence so small timer or build
-        # variations do not accumulate into uneven presentation intervals.
-        interval = self.pacer.interval()
-        finished = time.monotonic()
-        if self._next_tick is None:
-            self._next_tick = started + interval
-        else:
-            self._next_tick += interval
-        if self._next_tick < finished + 0.001:
-            self._next_tick = finished + 0.001
-        self._schedule_tick(self._next_tick - finished)
+        self.refresh()
 
     def action_toggle_rock(self) -> None:
         if self._rock_timer is not None:
             self._stop_rock()
-            self._rock_redraw()
+            self.refresh()
             return
         self._rock_t0 = time.monotonic()
         self._rock_timer = True
-        if self._anim_timer is None:
-            self._schedule_tick()
+        self._start_tick()
 
     def _stop_rock(self) -> None:
         self._rock_timer = None
@@ -954,8 +813,7 @@ class TextGeometry(Widget):
         self._mode_t0 = time.monotonic()
         self._mode_s = 0.0
         self._mode_timer = True
-        if self._anim_timer is None:
-            self._schedule_tick()
+        self._start_tick()
 
     def _stop_modes(self) -> None:
         self._mode_timer = None
@@ -982,69 +840,6 @@ class TextGeometry(Widget):
         self._stop_modes()
         self._stop_rock()
 
-    def _rock_redraw(self) -> None:
-        self._pace()
-        self._paced_paint()
-
-    def _pace(self) -> None:
-        """Hand the pacer the wire's queue depth, and how long the pane has
-        been idle, before a paced frame."""
-        now = time.monotonic()
-        idle = 0.0 if self._last_pace is None else now - self._last_pace
-        self._last_pace = now
-        self.pacer.backlog(self.backlog_depth(self.app._driver), idle)
-
-    def _uncovered(self) -> bool:
-        """Whether the pane's own cells are what the compositor paints there.
-
-        A direct span write bypasses Textual's compositor, so it may be used
-        only when the compositor would write the pane's cells anyway: the
-        pane is on the app's current screen, and no widget composited above
-        it -- a modal screen's dialog, a widget on a higher layer -- overlaps
-        its region. `visible_widgets` is in painting order, highest first
-        (the order `Screen.get_widget_at` reads), so a widget before the pane
-        that overlaps it would be painted over the spans."""
-        try:
-            if self.app.screen is not self.screen:
-                return False
-            visible = self.screen._compositor.visible_widgets
-            region, clip = visible[self]
-            mine = region.intersection(clip)
-            for widget, (other, other_clip) in visible.items():
-                if widget is self:
-                    return True
-                if other.intersection(other_clip).overlaps(mine):
-                    return False
-            return True
-        except Exception:
-            # No screen, no compositor, or a compositor mid-update: Textual's
-            # own repaint composites correctly, so anything unknown takes it.
-            return False
-
-    def _covered_now(self) -> bool:
-        """Whether something covers the pane, remembering that it did.
-
-        A frame drawn while a pop-up or a higher-layer widget covers the pane
-        may never reach the terminal, so the diff's `_rows` no longer
-        describes the screen: the first pass after the cover has gone drops
-        it and repaints the pane whole."""
-        if self._uncovered():
-            if self._cover_seen:
-                self._cover_seen = False
-                self._invalidate()
-                self.refresh()
-            return False
-        self._cover_seen = True
-        self._invalidate()
-        return True
-
-    def _invalidate(self) -> None:
-        """Drop the cached picture: the next pass paints the pane whole."""
-        self._rows = None
-        self._frame_size = None
-        self._pending = None
-        self._held_visual = None
-
     def _use_truecolour(self) -> bool:
         """True unless the active console explicitly advertises a non-truecolour
         system (`256`, `standard`, `windows`)."""
@@ -1053,163 +848,6 @@ class TextGeometry(Widget):
         except Exception:
             return True
         return system in (None, "truecolor")
-
-    def _draw_frame(self, size):
-        """Build one frame and the cells `render` will draw for it.
-
-        The atoms are bound once and the mode applied once, so the frame,
-        the text and the pick map all describe the same picture."""
-        atoms = self._atoms
-        if not atoms or size.width <= 0 or size.height <= 0:
-            self._pick_map = None
-            return None, None, ""
-        atoms = self._apply_mode(atoms, self.session.job)
-        view = self.view()
-        orders, _label = self._orders_for(self.session.job, self.session.point)
-        # What the pacer sees is the frame's own build: the dots and the cells
-        # they become. Textual's compositing and the terminal write are not
-        # timed; the budget fraction leaves them their share.
-        started = time.monotonic()
-        next_slot = 1 - self._frame_slot
-        spare = self._frame_slots[next_slot]
-        if self._pick_map is not None and spare is self._pick_map[2]:
-            next_slot = self._frame_slot
-            spare = self._frame_slots[next_slot]
-        frame = geometry_text.render_dots(
-            atoms, size.width, size.height, view,
-            self.session.qm_region(self.session.job), self._bonds_for(atoms),
-            orders, dot_aspect=self._dot_aspect(), reuse=spare,
-            truecolour=self._use_truecolour())
-        if frame is not None:
-            self._frame_slots[next_slot] = frame
-            self._frame_slot = next_slot
-            rows = frame.cells()
-            # The pane hands Textual a renderable that is not a Text: a Text
-            # would become Content, whose RGB colours turn every 256-colour
-            # style back into truecolour.
-            text = frame.renderable(rows)
-            self.pacer.feed(time.monotonic() - started)
-        else:
-            rows, text = None, ""
-        # The map keeps the atoms and view it describes, and the picks
-        # and the group are left out of that view -- a pick's ring and the
-        # group's tint are drawn over the dots, and neither changes a dot's
-        # owner (`plot(owns=False)` for the ring, a colour-only mix for the
-        # group).
-        self._pick_map = None if frame is None or self.mode_index is not None else (
-            atoms, replace(view, selected=(), group=frozenset()), frame)
-        return frame, rows, text
-
-    def _paced_paint(self) -> None:
-        """Draw one paced frame, sending only the cells that changed since
-        the last picture.
-
-        The frame is built once, diffed against `_rows`, and one span per run
-        of changed cells is written to the terminal. `render` is called once
-        for the frame -- the pane's frame, and what the tests count -- and
-        consumed from `_pending`, so Textual does not repaint the pane again
-        on this pass. An unchanged frame sends nothing at all.
-
-        The spans are written here rather than asked of `refresh(*spans)`
-        because Textual 8.2's partial update chops a line only at widget
-        boundaries: with the pane spanning the row, a one-cell region is
-        written as the whole line from its start, and a scattered turn writes
-        the pane several times over (measured: 86,260 bytes for a one-degree
-        turn against 25,676 for the full frame). A whole repaint the cache
-        cannot describe still goes through Textual."""
-        size = self.content_size
-        if size.width <= 0 or size.height <= 0:
-            return
-        if self._covered_now():
-            # A direct write would draw over the cover, so the frame goes
-            # through Textual's own repaint, which composites it under the
-            # cover: the pane keeps turning where it shows, and repaints whole
-            # once the cover is gone.
-            self.refresh()
-            return
-        _frame, rows, text = self._draw_frame(size)
-        if rows is None:
-            return
-        if self._rows is None or self._frame_size != (size.width, size.height):
-            self._pending = (size, text, rows)
-            self.refresh()
-            return
-        spans = _changed_spans(self._rows, rows)
-        # The frame is rendered even when nothing changed: a paced tick is
-        # still a frame to the pane's rate, and an unchanged one writes no
-        # bytes at all.
-        self._pending = (size, text, rows)
-        self._hold_as_painted()
-        if spans and not self._write_spans(rows, spans):
-            # Textual's own repaint, not the changed spans: there is no
-            # driver, or the pane stopped being uncovered between the checks.
-            # Textual composites correctly either way, and a cover's close
-            # leaves a whole repaint behind it.
-            self._pending = (size, text, rows)
-            self.refresh()
-
-    def _hold_as_painted(self) -> None:
-        """Consume the pending frame into `_rows` and mark Textual's caches
-        stale without scheduling a repaint or rebuilding strips eagerly.
-
-        The spans reach the terminal past Textual, so its render cache and
-        per-line styles cache would otherwise keep an older frame; marking
-        `_dirty_regions` after clearing `_layout_cache` and `_styles_cache`
-        means a later compositor repaint (a screen refresh, another widget on
-        the same rows updating, or a pop-up closing) lazily calls
-        `_render_content` once on demand. `_held_visual` retains the already-
-        built renderable so that lazy pass reuses it without re-running
-        `render_dots` when the geometry and view have not changed."""
-        pending = self._pending
-        self.render()
-        if pending is not None:
-            size, text, _rows = pending
-            self._held_visual = (size, self._atoms, self.mode_index,
-                                 self._mode_s, self.view(), text)
-        self._layout_cache.clear()
-        self._styles_cache.clear()
-        self._dirty_regions.add(Region(0, 0, self.size.width, self.size.height))
-
-    def _write_spans(self, rows, spans) -> bool:
-        """Write one span per changed run straight to the terminal.
-
-        Each run is wrapped in DEC synchronized output (mode 2026) when the
-        terminal supports it so multi-span updates present atomically without
-        tearing, followed by the pane's background once, then a cursor move,
-        the changed characters and one foreground escape per run of one
-        colour; at most one more restores the cursor. The background is
-        written because the full paint ends on a reset and a span's cells
-        would otherwise land on the terminal's default background.
-
-        Direct writing bypasses the compositor, so it happens only while the
-        pane is the uncovered current screen (`_uncovered`). Returns False
-        when there is no driver to write to or something is painted over the
-        pane, so the caller can fall back to Textual's own repaint, which
-        composites correctly and covers the pane whole when a pop-up goes."""
-        driver = self.app._driver
-        if driver is None or not self._uncovered():
-            return False
-        origin = self.content_region
-        default = "\x1b[39m"
-        sync = bool(getattr(self.app, "_sync_available", False))
-        pieces = ["\x1b[?2026h"] if sync else []
-        pieces.append(_bg_escape(tuple(self.background_colors[1].rgb)))
-        # The terminal's foreground at the start of a write is whatever the
-        # last write left, so the first cell always emits its own escape.
-        colour = object()
-        for x, y, width in spans:
-            pieces.append(f"\x1b[{origin.y + y + 1};{origin.x + x + 1}H")
-            for ch, style in rows[y][x:x + width]:
-                if style != colour:
-                    pieces.append(default if style is None else _fg_escape(style))
-                    colour = style
-                pieces.append(ch)
-        cursor = self.app._previous_cursor_position or (0, 0)
-        pieces.append(f"\x1b[{int(cursor[1]) + 1};{int(cursor[0]) + 1}H")
-        if sync:
-            pieces.append("\x1b[?2026l")
-        driver.write("".join(pieces))
-        return True
 
     def show_job(self, job: Job | None, point=None, view: Job | None = None) -> None:
         """Show `job` at `point`, reading its geometry from `view`, the job's
@@ -1225,14 +863,7 @@ class TextGeometry(Widget):
         qm = self.session.data_for(job).qm_region() if job is not None else None
         if atoms is not self._atoms or qm is not self._qm:
             self._atoms, self._qm = atoms, qm
-            # A new geometry is not a moved one: the diff's rows describe
-            # the old picture, so drop them and paint the pane whole.
-            self._invalidate()
             self.refresh()
-
-    def _on_change(self) -> None:
-        self._pace()
-        self._paced_paint()
 
     def _pick_from_map(self, stored: tuple, cell: tuple[int, int],
                        cells: tuple[int, int]) -> int | None:
@@ -1245,57 +876,39 @@ class TextGeometry(Widget):
             return None
         return geometry_text.atom_at(frame, cell, cells)
 
-    def _paints_whole(self) -> bool:
-        """Whether the pass Textual is in has marked the pane's whole content
-        dirty, so nothing needs to be asked for twice."""
-        whole = Region(0, 0, self.size.width, self.size.height)
-        return any(region.contains_region(whole) for region in self._dirty_regions)
-
     def render(self):
         size = self.content_size
-        if size.width <= 0 or size.height <= 0:
-            self._pending = None
-            self._invalidate()
+        atoms = self._atoms
+        if not atoms or size.width <= 0 or size.height <= 0:
             self._pick_map = None
             return ""
-        if self._covered_now():
-            # Textual is compositing a repaint of the pane under a cover. The
-            # frame it gets is current, but it is not the terminal's own
-            # picture of the pane, so the diff keeps nothing; the first pass
-            # after the cover repaints the pane whole.
-            _frame, _rows, text = self._draw_frame(size)
-            return text
-        if self._pending is not None and self._pending[0] == size:
-            # The paced paint built this frame and asked for its changed
-            # spans; Textual is rendering exactly that picture now.
-            _size, text, rows = self._pending
-            self._pending = None
-            self._held_visual = None
-            self._rows = rows
-            self._frame_size = (size.width, size.height)
-            return text
-        if self._held_visual is not None:
-            held_size, held_atoms, held_mode, held_s, held_view, held_text = self._held_visual
-            self._held_visual = None
-            if (held_size == size and held_atoms is self._atoms
-                    and held_mode == self.mode_index and held_s == self._mode_s
-                    and held_view == self.view()):
-                return held_text
-        # A repaint Textual asked for on its own -- a theme, a focus restyle,
-        # a pop-up closing over the pane. Its dirty regions may be only part
-        # of the pane, so anything the new frame changes outside them is
-        # asked for again on the next pass; an unchanged pane asks for
-        # nothing.
-        _frame, rows, text = self._draw_frame(size)
-        if rows is None:
-            self._invalidate()
-            return text
-        previous, previous_size = self._rows, self._frame_size
-        self._rows, self._frame_size = rows, (size.width, size.height)
-        if (previous is not None and previous_size == (size.width, size.height)
-                and not self._paints_whole()):
-            spans = _changed_spans(previous, rows)
-            if spans:
-                self.refresh(*(Region(x, y, width, 1)
-                               for x, y, width in spans))
+        atoms = self._apply_mode(atoms, self.session.job)
+        view = self.view()
+        orders, _label = self._orders_for(self.session.job, self.session.point)
+        next_slot = 1 - self._frame_slot
+        spare = self._frame_slots[next_slot]
+        if self._pick_map is not None and spare is self._pick_map[2]:
+            next_slot = self._frame_slot
+            spare = self._frame_slots[next_slot]
+        frame = geometry_text.render_dots(
+            atoms, size.width, size.height, view,
+            self.session.qm_region(self.session.job), self._bonds_for(atoms),
+            orders, dot_aspect=self._dot_aspect(), reuse=spare,
+            truecolour=self._use_truecolour())
+        if frame is not None:
+            self._frame_slots[next_slot] = frame
+            self._frame_slot = next_slot
+            # The pane hands Textual a renderable that is not a Text: a Text
+            # would become Content, whose RGB colours turn every 256-colour
+            # style back into truecolour.
+            text = frame.renderable(frame.cells())
+        else:
+            text = ""
+        # The map keeps the atoms and view it describes, and the picks
+        # and the group are left out of that view -- a pick's ring and the
+        # group's tint are drawn over the dots, and neither changes a dot's
+        # owner (`plot(owns=False)` for the ring, a colour-only mix for the
+        # group).
+        self._pick_map = None if frame is None or self.mode_index is not None else (
+            atoms, replace(view, selected=(), group=frozenset()), frame)
         return text

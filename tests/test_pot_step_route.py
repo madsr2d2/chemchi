@@ -6037,70 +6037,6 @@ def test_run_reports_a_quick_finish():
               f"{code} {out!r} {err!r}")
 
 
-def test_a_burst_starts_from_the_ceiling_after_an_idle_gap():
-    print("\na rotation held after a pause starts at the ceiling, not at the "
-          "interval the last burst left behind")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from chemchi.tui.app import MonitorApp
-    from chemchi.tui.pacer import FramePacer
-
-    ceiling = 1.0 / FramePacer.CEILING_FPS
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.status_known for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            pane.focus()
-            await pilot.pause(0.1)
-            # A wire that was behind leaves the pacer at its cap.
-            pane.backlog_depth = lambda driver: 6
-            for _ in range(20):
-                pane._pace()
-            check("twenty queued frames leave the pacer at the cap",
-                  abs(pane.pacer.interval() - FramePacer.WIRE_MAX_S) < 1e-9,
-                  f"{pane.pacer.interval():.3f}")
-
-            idles = []
-            original = pane.pacer.backlog
-
-            def record(depth, idle=0.0):
-                idles.append(idle)
-                return original(depth, idle)
-
-            pane.pacer.backlog = record
-            pane._pace()
-            await pilot.pause(FramePacer.IDLE_S + 0.2)
-            pane._pace()
-            pane.pacer.backlog = original
-            check("a paced frame after a gap tells the pacer how long the pane "
-                  "was idle", len(idles) == 2 and idles[1] >= FramePacer.IDLE_S,
-                  f"{[round(i, 2) for i in idles]}")
-            # The interval is the longer of the wire's and the build rule's,
-            # and the pane's own frames feed the build rule: on a slow runner
-            # they took it to its 10 fps floor (0.100 in CI, #249). A window
-            # of fast frames, fed with nothing awaited before the check,
-            # leaves the wire's reset as the only thing this check sees; a
-            # wire left at its cap still answers 0.25 and fails it.
-            for _ in range(FramePacer.WINDOW):
-                pane.pacer.feed(0.001)
-            check("so the first press of the next burst answers the ceiling",
-                  abs(pane.pacer.interval() - ceiling) < 1e-9,
-                  f"{pane.pacer.interval():.3f}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        asyncio.run(drive(root))
-
-
 def test_the_cheap_status_pins_its_documented_exceptions():
     print("\nthe cheap status: where it may differ from a full read, pinned")
     import tempfile
@@ -6465,7 +6401,6 @@ TESTS = [
     "test_a_folder_counts_no_flags",
     "test_a_full_history_names_its_oldest_geometry_kept",
     "test_each_job_opens_in_its_defaults",
-    "test_a_burst_starts_from_the_ceiling_after_an_idle_gap",
     "test_deleting_a_job_removes_its_row_live",
     "test_b_does_not_leave_the_agents_mode_running",
     "test_edit_sets_an_angle",
