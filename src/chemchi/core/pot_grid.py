@@ -345,7 +345,9 @@ def refinement_rows(coarse_rows: list[int], peak_coarse_rows: list[int],
         hi = coarse_rows[min(last_c, cr + 1)]
         for row in range(max(0, lo), min(total_rows - 1, hi) + 1):
             needed.add(row)
-    return sorted(needed)
+    if not needed:
+        return []
+    return list(range(min(needed), max(needed) + 1))
 
 
 def _neighbours(point: tuple, rows: int, columns: int):
@@ -476,13 +478,26 @@ def guesses(energies: list, product: set, *,
     return found
 
 
-def refined_guesses(sub_matrix: list, sub_product: set,
-                    band: tuple[list[int], int], *,
-                    above: Callable[[float], bool] | None = None,
-                    limit: int = GUESSES_PER_GRID) -> list:
-    """Extract fine-grid TS guesses from a Pass 2 ridge-refinement band
-    (`sub_matrix` corresponding to `band = (row_indices, total_rows)`),
-    mapping each guess point and path back to full-grid `(row, column)`."""
+def _contiguous_runs(row_indices: list[int]) -> list[tuple[int, int]]:
+    """Index spans `(start, end)` splitting sorted `row_indices` into
+    contiguous fine-grid bands so paths never jump across uncomputed gaps."""
+    if not row_indices:
+        return []
+    runs: list[tuple[int, int]] = []
+    start = 0
+    for idx in range(1, len(row_indices)):
+        if row_indices[idx] != row_indices[idx - 1] + 1:
+            runs.append((start, idx))
+            start = idx
+    runs.append((start, len(row_indices)))
+    return runs
+
+
+def _band_guesses(sub_matrix: list, sub_product: set,
+                  band: tuple[list[int], int], *,
+                  above: Callable[[float], bool] | None,
+                  limit: int) -> list:
+    """Extract fine-grid TS guesses from one contiguous refinement band."""
     row_indices, total_rows = band
     rows = len(sub_matrix)
     columns = len(sub_matrix[0]) if rows else 0
@@ -524,6 +539,37 @@ def refined_guesses(sub_matrix: list, sub_product: set,
         blocked.add(top)
         blocked.update(_neighbours(top, rows, columns))
     return found
+
+
+def refined_guesses(sub_matrix: list, sub_product: set,
+                    band: tuple[list[int], int], *,
+                    above: Callable[[float], bool] | None = None,
+                    limit: int = GUESSES_PER_GRID) -> list:
+    """Extract fine-grid TS guesses from Pass 2 ridge-refinement band(s)
+    (`sub_matrix` corresponding to `band = (row_indices, total_rows)`),
+    mapping each guess point and path back to full-grid `(row, column)`.
+    Disjoint row bands are solved independently so paths never jump across
+    uncomputed gaps."""
+    row_indices, total_rows = band
+    if not sub_matrix or not row_indices:
+        return []
+    runs = _contiguous_runs(row_indices)
+    if len(runs) == 1:
+        return _band_guesses(sub_matrix, sub_product, band,
+                             above=above, limit=limit)
+    combined: list[dict] = []
+    for start, end in runs:
+        run_matrix = sub_matrix[start:end]
+        run_rows = row_indices[start:end]
+        run_product = {(r - start, c) for r, c in sub_product
+                       if start <= r < end}
+        combined.extend(_band_guesses(
+            run_matrix, run_product, (run_rows, total_rows),
+            above=above, limit=limit))
+    combined.sort(key=lambda g: (
+        g["above_ceiling"],
+        math.inf if g["energy"] is None else g["energy"]))
+    return combined[:limit]
 
 
 def grid_name(start: str, signature: str, drivers: list) -> str:

@@ -20,7 +20,7 @@ from typing import TypeVar
 
 from .errors import UsageError
 from .pot_records import older_step_record
-from .pot_shared import FRESH_FOLDER, STEP_FILE
+from .pot_shared import FRESH_FOLDER, STEP_FILE, atomic_write_text, dir_lock
 
 POT_MANIFEST_FILE = "pot.json"
 # The manifests an older chemchi wrote, which are refused.
@@ -503,34 +503,33 @@ def write_manifest(pot_dir: Path | str, manifest: PotManifest,
         target = directory / filename
     else:
         target = pot_manifest_path(directory)
-    text = render_manifest(manifest)
-    temp = target.with_name(f".{target.name}.tmp")
-    try:
-        temp.write_text(text, encoding="utf-8")
-        os.replace(temp, target)
-    except BaseException:
-        temp.unlink(missing_ok=True)
-        raise
+    atomic_write_text(target, render_manifest(manifest))
     return target
 
 
 def set_pot_target(pot_dir: Path | str,
                         target: Target) -> PotManifest:
     """Atomically store or replace the Target in the manifest."""
-    manifest = read_manifest(pot_dir)
-    manifest.target = target
-    write_manifest(pot_dir, manifest)
-    return manifest
+    if not Path(pot_dir).is_dir():
+        read_manifest(pot_dir)
+    with dir_lock(pot_dir):
+        manifest = read_manifest(pot_dir)
+        manifest.target = target
+        write_manifest(pot_dir, manifest)
+        return manifest
 
 
 def set_pot_conditions(pot_dir: Path | str,
                             conditions: Conditions | None) -> PotManifest:
     """Atomically store, update, or clear `conditions` in the manifest."""
-    manifest = read_manifest(pot_dir)
-    manifest.conditions = (validate_conditions(conditions)
-                           if conditions is not None else None)
-    write_manifest(pot_dir, manifest)
-    return manifest
+    if not Path(pot_dir).is_dir():
+        read_manifest(pot_dir)
+    with dir_lock(pot_dir):
+        manifest = read_manifest(pot_dir)
+        manifest.conditions = (validate_conditions(conditions)
+                               if conditions is not None else None)
+        write_manifest(pot_dir, manifest)
+        return manifest
 
 
 def init_manifest(pot_dir: Path | str,
@@ -540,17 +539,18 @@ def init_manifest(pot_dir: Path | str,
     """Create a new pot directory and its manifest (`pot.json` unless
     `filename` names another), refusing if a `pot.json` already exists."""
     directory = Path(pot_dir)
-    existing = resolve_manifest_path(directory)
-    if existing is not None:
-        raise PotError(f"{existing}: manifest already exists")
-    clean_cond = (validate_conditions(conditions, source=filename)
-                  if conditions is not None else None)
-    chosen_name = (name.strip() if isinstance(name, str) and name.strip()
-                   else directory.resolve().name or "pot")
-    manifest = PotManifest(schema=POT_SCHEMA, name=chosen_name,
-                           conditions=clean_cond)
-    write_manifest(directory, manifest, filename=filename)
-    return manifest
+    with dir_lock(directory, create=True):
+        existing = resolve_manifest_path(directory)
+        if existing is not None:
+            raise PotError(f"{existing}: manifest already exists")
+        clean_cond = (validate_conditions(conditions, source=filename)
+                      if conditions is not None else None)
+        chosen_name = (name.strip() if isinstance(name, str) and name.strip()
+                       else directory.resolve().name or "pot")
+        manifest = PotManifest(schema=POT_SCHEMA, name=chosen_name,
+                               conditions=clean_cond)
+        write_manifest(directory, manifest, filename=filename)
+        return manifest
 
 
 def resolve_user_path(raw: str, root: Path, pot_dir: Path,

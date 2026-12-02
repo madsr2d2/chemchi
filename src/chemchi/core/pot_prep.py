@@ -31,7 +31,7 @@ from .pot_manifest import (
     PotError,
 )
 from .errors import UsageError
-from .pot_shared import REFERENCE_LEVEL, STEP_FILE
+from .pot_shared import REFERENCE_LEVEL, STEP_FILE, atomic_write_text
 from .units import EH_TO_KJ_PER_MOL
 
 R_KJ_PER_MOL_K = 8.314462618 / 1000.0
@@ -244,13 +244,7 @@ def _read_cached_energy(cache_file: Path, spec: str, method: str,
 
 def _write_cached_energy(cache_file: Path, record: dict[str, object]) -> None:
     cache_file.parent.mkdir(parents=True, exist_ok=True)
-    temp = cache_file.with_name(f".{cache_file.name}.tmp")
-    try:
-        temp.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
-        os.replace(temp, cache_file)
-    except BaseException:
-        temp.unlink(missing_ok=True)
-        raise
+    atomic_write_text(cache_file, json.dumps(record, indent=1) + "\n")
 
 
 def _resolve_existing_ref_path(spec: str, pot_dir: Path,

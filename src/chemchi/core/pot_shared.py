@@ -5,10 +5,14 @@ planning and the route need.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
+import os
 import re
+import tempfile
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterator
 
 
@@ -275,3 +279,42 @@ def comment_energy(comment: str) -> float | None:
         return float(match.group(1))
     match = re.search(r"[-+]?\d+\.\d+", comment)
     return float(match.group(0)) if match else None
+
+
+def atomic_write_text(path: Path | str, text: str) -> bool:
+    """Atomically write `text` to `path` via a unique temporary file in the
+    same directory and `os.replace`. Returns True when an existing file was
+    replaced."""
+    target = Path(path)
+    replaced = target.exists()
+    fd, tmp_name = tempfile.mkstemp(
+        dir=target.parent, prefix=f"{target.name}.", suffix=".tmp")
+    os.close(fd)
+    temporary = Path(tmp_name)
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return replaced
+
+
+@contextlib.contextmanager
+def dir_lock(directory: Path | str, *, blocking: bool = True,
+             create: bool = False) -> Iterator[None]:
+    """Hold an advisory exclusive `flock` on `directory`'s own file descriptor
+    so no lockfile is left behind in the folder."""
+    path = Path(directory)
+    if create:
+        path.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        flags = fcntl.LOCK_EX if blocking else (fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, flags)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)

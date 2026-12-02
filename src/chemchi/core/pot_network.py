@@ -14,7 +14,6 @@ from __future__ import annotations
 import heapq
 import json
 import math
-import os
 from pathlib import Path
 
 from . import candidates
@@ -24,7 +23,8 @@ from . import pot_species as exspecies
 from . import pot_status as exstatus
 from . import orca_input, selection
 from .geometry import read_xyz
-from .pot_shared import (REFERENCE_LEVEL, STEP_FILE, StatusRecordError)
+from .pot_shared import (REFERENCE_LEVEL, STEP_FILE, StatusRecordError,
+                         atomic_write_text)
 from .units import EH_TO_KJ_PER_MOL
 
 SPECIES_FILE = "species.json"
@@ -623,17 +623,8 @@ def build_species_summary(tree: Path | str,
 
 def write_species_summary(tree: Path | str, summary: dict) -> bool:
     """Atomically write `species.json` in `tree` without touching `grids/`."""
-    target = species_path(tree)
-    replaced = target.exists()
     text = json.dumps(summary, indent=1, allow_nan=False) + "\n"
-    temporary = target.with_name(f".{target.name}.tmp")
-    try:
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, target)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-    return replaced
+    return atomic_write_text(species_path(tree), text)
 
 
 def read_species_summary(tree: Path | str, *,

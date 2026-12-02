@@ -26,7 +26,7 @@ from pathlib import Path
 from . import chain, pot_pools as expools
 from .candidates import Candidates
 from . import graph as graphs
-from .pot_shared import (child_env, set_signature,
+from .pot_shared import (atomic_write_text, child_env, set_signature,
                          stage_resources)
 from .geometry import read_xyz
 
@@ -613,7 +613,7 @@ def build_start(context: BuildContext, task: Task) -> tuple:
                   for label, index in change["atoms"]]
                  for change in chosen_changes]
     strained = fit.cost > aligned.STRAIN_COST
-    (directory / RECORD).write_text(json.dumps({
+    atomic_write_text(directory / RECORD, json.dumps({
         "schema": RECORD_SCHEMA, "name": name, "signature": signature, "input_hash": inputs,
         "conformers": {"A": task.a.number, "B": task.b.number},
         "image": chosen_image, "fit_cost": fit.cost, "strained": strained,

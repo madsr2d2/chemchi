@@ -24,7 +24,7 @@ from typing import Callable, Iterator
 from . import candidates, chain, consent, envfile, liveness, runner
 from .pot_shared import (PotStepError, Failure, INTERRUPTED, ROUTE_PID,
                              ROUTE_STOPPED, Refused, Stopped, TIMEOUT,
-                             TimedOut, USAGE)
+                             TimedOut, USAGE, dir_lock)
 from .pot_records import (Plan, partner_jobs, read_candidates,
                               write_candidates)
 
@@ -274,29 +274,42 @@ _HELD: dict[Path, list[str]] = {}
 @contextlib.contextmanager
 def folder_lock(tree: Path | str, kind: str) -> Iterator[None]:
     """Hold the folder for a writing tier of `kind` (`plan` or `route`) for
-    the block: refuse when another tier holds it, write this process's
-    record, and clear it on every exit path. A tier nested in one this
-    process already holds (the route inside a `pot ts` that planned) rewrites
-    the record's kind and hands the outer kind back when it leaves, so the
-    folder is never unheld between the two."""
+    the block: acquire an advisory exclusive flock on the folder, refuse when
+    another tier holds it, write this process's record, and clear it on every
+    exit path. A tier nested in one this process already holds (the route
+    inside a `pot ts` that planned) rewrites the record's kind and hands the
+    outer kind back when it leaves, so the folder is never unheld between the
+    two."""
     key = Path(tree).resolve()
     kinds = _HELD.get(key)
-    if kinds is None:
+    if kinds is not None:
+        kinds.append(kind)
+        try:
+            write_route_pid(tree, kind)
+            yield
+        finally:
+            kinds.pop()
+            write_route_pid(tree, kinds[-1])
+        return
+
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(dir_lock(tree, blocking=False))
+        except BlockingIOError:
+            blocked_owner = _folder_owner(tree) or "route"
+            raise PotStepError(f"pot ts: {_owner_text(blocked_owner)} is running on "
+                               f"{tree}; wait for it, or stop it, before "
+                               "running a tier that writes") from None
         owner = _folder_owner(tree)
         if owner is not None:
             raise PotStepError(f"pot ts: {_owner_text(owner)} is running on "
                                f"{tree}; wait for it, or stop it, before "
                                "running a tier that writes")
-        kinds = _HELD[key] = []
-    kinds.append(kind)
-    try:
-        write_route_pid(tree, kind)
-        yield
-    finally:
-        kinds.pop()
-        if kinds:
-            write_route_pid(tree, kinds[-1])
-        else:
+        _HELD[key] = [kind]
+        try:
+            write_route_pid(tree, kind)
+            yield
+        finally:
             del _HELD[key]
             clear_route_pid(tree)
 

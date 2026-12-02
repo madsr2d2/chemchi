@@ -120,6 +120,39 @@ def test_the_plan_and_status_tiers_do_not_import_the_route():
         check(f"{name} imports nothing from pot_step_route", not hits, f"{hits}")
 
 
+def test_folder_lock_uses_flock_and_atomic_write_preserves_target():
+    print("\nruntime: folder_lock enforces flock and atomic_write_text is atomic")
+    import fcntl
+    import os
+    from chemchi.core.pot_shared import atomic_write_text
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                with exruntime.folder_lock(folder, "route"):
+                    refused = False
+            except PotStepError:
+                refused = True
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        check("folder_lock refuses when another fd holds the directory flock",
+              refused, "acquired lock despite held flock")
+
+        target = folder / "state.json"
+        target.write_text('{"ok": true}\n', encoding="utf-8")
+        replaced = atomic_write_text(target, '{"ok": false}\n')
+        check("atomic_write_text reports replacement and writes content",
+              replaced and target.read_text(encoding="utf-8") == '{"ok": false}\n',
+              f"replaced={replaced}")
+        leftovers = [p.name for p in folder.iterdir() if p.name != "state.json"]
+        check("atomic_write_text leaves no temp files behind",
+              not leftovers, f"leftovers={leftovers}")
+
+
 SLOW_TESTS = []
 
 BLACK_BOX_TESTS = []
@@ -129,6 +162,7 @@ TESTS = [
     "test_a_folder_lock_nests_in_its_own_process",
     "test_a_folder_lock_that_cannot_write_holds_nothing",
     "test_the_plan_and_status_tiers_do_not_import_the_route",
+    "test_folder_lock_uses_flock_and_atomic_write_preserves_target",
 ]
 
 

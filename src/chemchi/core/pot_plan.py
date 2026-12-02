@@ -37,65 +37,40 @@ from .pot_folder import ReactionFolder, write_on_stop
 from .geometry import bonds
 
 
-def _plan_binaries(options: PotStepRequest, crest: bool = True) -> dict:
-    """The xtb and, when the plan runs a search, CREST a planning tier runs.
-    It starts no ORCA job, so an ORCA need not be installed for
-    `pot ts --plan-only`; a rigid molecule resolves xtb only, so a host without CREST can
-    plan it."""
+def route_binaries(options: PotStepRequest, crest: bool = True, *,
+                   orca: bool = True) -> dict:
+    """The ORCA (when `orca` is true), xtb and, when the tier runs a search,
+    CREST a tier runs, by flag or by the person's own variables, as `run`
+    resolves them. Planning tiers pass `orca=False` since they start no ORCA
+    job."""
     env_path, env = environment(options)
-    found: dict[str, Path | None]
+    found: dict[str, Path | None] = {}
     try:
-        found = {"xtb": runner.find_program("xtb", explicit=options.xtb, env=env,
-                                            env_file=env_path)}
+        if orca:
+            found["ORCA"] = runner.find_orca(options.orca, env=env,
+                                             env_file=env_path)
+        found["xtb"] = runner.find_program("xtb", explicit=options.xtb,
+                                           env=env, env_file=env_path)
         found["CREST"] = (runner.find_program("crest", explicit=options.crest,
                                               env=env, env_file=env_path)
                           if crest else None)
         return found
     except (runner.RunError, OSError) as exc:
+        if orca:
+            wanted = "ORCA, xtb and CREST" if crest else "ORCA and xtb"
+            raise PotStepError(f"an exploration's chain needs {wanted} ({exc})") from None
         wanted = "xtb and CREST" if crest else "xtb"
         raise PotStepError(f"pot ts needs {wanted} ({exc})") from None
 
 
-def _plan_arm(options: PotStepRequest, binaries: dict):
-    """The arm a planning tier runs with: xtb and CREST named, and no ORCA,
-    since no ORCA job is started."""
-    env = exruntime.step_environment()
-    env["CHEMCHI_XTB"] = str(binaries["xtb"])
-    if binaries.get("CREST") is not None:
-        env["CHEMCHI_CREST"] = str(binaries["CREST"])
-    _env_path, resolved = environment(options)
-    env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
-    return exruntime.Arm(None, env)
-
-
-def route_binaries(options: PotStepRequest, crest: bool = True) -> dict:
-    """The ORCA, xtb and, when the chain runs a search, CREST a chain tier
-    runs, by flag or by the person's own variables, as `run` resolves them. A
-    one-molecule route starts no search, so it needs no CREST."""
-    env_path, env = environment(options)
-    found: dict[str, Path | None]
-    try:
-        found = {
-            "ORCA": runner.find_orca(options.orca, env=env, env_file=env_path),
-            "xtb": runner.find_program("xtb", explicit=options.xtb, env=env,
-                                       env_file=env_path),
-        }
-        found["CREST"] = (runner.find_program("crest", explicit=options.crest,
-                                              env=env, env_file=env_path)
-                          if crest else None)
-        return found
-    except (runner.RunError, OSError) as exc:
-        wanted = "ORCA, xtb and CREST" if crest else "ORCA and xtb"
-        raise PotStepError(f"an exploration's chain needs {wanted} ({exc})") from None
-
-
 def route_arm(options: PotStepRequest, binaries: dict):
-    """The chain's arm: an environment naming the binaries the chain's steps
-    run. `XTBEXE` is resolved in `run`'s order -- the process, else the root's
+    """The tier's arm: an environment naming the resolved binaries. `XTBEXE`
+    is resolved in `run`'s order -- the process, else the root's
     `.chemchi.env`, else the xtb binary -- so a project's wrapper reaches an
     ORCA job's xtb."""
     env = exruntime.step_environment()
-    env["CHEMCHI_ORCA"] = str(binaries["ORCA"])
+    if binaries.get("ORCA") is not None:
+        env["CHEMCHI_ORCA"] = str(binaries["ORCA"])
     env["CHEMCHI_XTB"] = str(binaries["xtb"])
     if binaries.get("CREST") is not None:
         env["CHEMCHI_CREST"] = str(binaries["CREST"])
@@ -263,10 +238,14 @@ def _crest_flag_names(values, flag: str,
     return names
 
 
-def _how_ceiling(options: PotStepRequest) -> str:
+def _how_ceiling(options: PotStepRequest,
+                 prior: float | None = None) -> str | None:
     """How the ceiling this plan applies came to be: supplied when `--ceiling`
-    names it, else the implementation's default."""
-    return consent.SUPPLIED if options.ceiling is not None else consent.DEFAULT
+    names it, None when carried over from an earlier plan, else the
+    implementation's default."""
+    if options.ceiling is not None:
+        return consent.SUPPLIED
+    return None if prior is not None else consent.DEFAULT
 
 
 def _accepted_searches(plan: chain.Plan, folder: Path) -> list[str]:
@@ -705,7 +684,7 @@ def _plan_session(options: PotStepRequest, folder: Path, cores: int,
     with exruntime.interrupt_signals():
         binaries = prepare(state)
         state.binaries = binaries
-        state.arm = _plan_arm(options, binaries)
+        state.arm = route_arm(options, binaries)
         state.env = state.arm.check_env(folder)
         state.job_env = {**state.env, "OMP_NUM_THREADS": str(cores),
                          "MKL_NUM_THREADS": str(cores),
@@ -956,7 +935,8 @@ def _prepare_pools(options: PotStepRequest, folder: Path,
         state.pools = {name: _read_supplied_search(named[name], drafts[name])
                        for name in sorted(named)}
         sources = _pool_sources(drafts, supplied)
-        return _plan_binaries(options, crest="crest" in sources.values())
+        return route_binaries(options, crest="crest" in sources.values(),
+                              orca=False)
     return prepare
 
 
@@ -1077,8 +1057,8 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
     named = _pool_specs(options.pool, len(names))
     core_count = cores(options)
     starts = pool.starts(document, options.starts)
-    solvent_name, solvent_how = plan_solvent(options, document,
-                                             exrecords.read_plan(folder))
+    old_plan = exrecords.read_plan(folder)
+    solvent_name, solvent_how = plan_solvent(options, document, old_plan)
     document.solvent = solvent_name
     # A supplied partner's search is not this plan's to run, whether this
     # call names it or an earlier plan copied it in.
@@ -1094,12 +1074,15 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
         reference = _settle_reference(folder, document, state, result.sources)
         result.reference = reference
         mapped = exrecords.one_consent(document)
+        prior_ceiling = (old_plan.ceiling if old_plan is not None
+                         and old_plan.ceiling is not None else None)
         result.ceiling = None if mapped else (
             options.ceiling if options.ceiling is not None
-            else DEFAULT_CEILING)
+            else (prior_ceiling if prior_ceiling is not None
+                  else DEFAULT_CEILING))
         document.ceiling = result.ceiling
         _record_consent(document, {
-            "ceiling": None if mapped else _how_ceiling(options),
+            "ceiling": None if mapped else _how_ceiling(options, prior_ceiling),
             "solvent": solvent_how},
             _accepted_searches(plan, folder))
         write_candidates(folder, document)

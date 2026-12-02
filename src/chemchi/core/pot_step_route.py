@@ -9,7 +9,6 @@ import math
 import re
 import shutil
 import subprocess
-import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -105,7 +104,7 @@ UNCHANGED_WHY = "shows no change"
 ION_PAIR_WHY = "has an ion-pair end in a run with no solvent"
 
 
-def axis_scan_input(axis: dict, atoms: list, points: int,
+def axis_scan_input(axis: dict, points: int,
                      held: list | None = None) -> str:
     """One axis' xtb `$scan`: the scanned coordinates are the first
     `$constrain` lines, numbered from 1, and each runs from the axis' own
@@ -330,7 +329,6 @@ class RouteInputs:
     plan: Plan
     binaries: dict
     cores: int
-    progress: object = None
     no_irc: bool = False
     no_early_stop: bool = False
 
@@ -356,7 +354,6 @@ class _RouteRun:
         self.plan = plan
         self.binaries = inputs.binaries
         self.cores = inputs.cores
-        self.progress = inputs.progress
         self.no_irc = inputs.no_irc
         self.no_early_stop = inputs.no_early_stop
         self.worker_count = max(1, self.cores)
@@ -387,6 +384,7 @@ class _RouteRun:
         self.merged_into: dict = {}
         self.ran_scans: set = set()
         self.long_donor_done: set = set()
+        self.irc_attempted: set[tuple[str, int]] = set()
         self.early_stopped: dict | None = None
         self.skipped_extra_starts: int = 0
         self.total_extra_starts: int = 0
@@ -693,6 +691,7 @@ class _RouteRun:
     def _run_irc_phase(self) -> None:
         pending = [record for record in self.kept
                    if record.scan is not None
+                   and (record.scan, record.attempt) not in self.irc_attempted
                    and not self._already_verified(self._entry(record.scan))]
         if not pending:
             return
@@ -884,7 +883,7 @@ class _RouteRun:
             (folder / "pose.xyz").write_text(scan_xyz(atoms, label))
         if not (folder / "scan.inp").is_file():
             (folder / "scan.inp").write_text(
-                axis_scan_input(axis, atoms, points, held))
+                axis_scan_input(axis, points, held))
         command = _scan_command(self.binaries["xtb"],
                                self.plan.solvent or None,
                                self.charge, self.mult)
@@ -1278,8 +1277,15 @@ class _RouteRun:
                 self._move_attempt(folder, number)
             tried.append(standing.get("guess"))
             number += 1
+        has_long_donor = any(guess_key(guess)["scan"] == LONG_DONOR
+                             for guess in runnable)
+        own_exhausted = (has_long_donor
+                         and _failed_attempts(folder, 1) >= MAX_FAILED_ATTEMPTS)
         for guess in runnable:
-            if guess_key(guess) not in tried:
+            key = guess_key(guess)
+            if own_exhausted and key["scan"] != LONG_DONOR:
+                continue
+            if key not in tried:
                 queue.append((number, guess))
                 number += 1
         return queue
@@ -1309,9 +1315,16 @@ class _RouteRun:
         standing = record.get("attempt")
         if isinstance(standing, dict):
             tried.append(standing.get("guess"))
+        runnable = [guess for guess in self.guesses.get(name) or []
+                    if not guess.get("above_ceiling")]
+        has_long_donor = any(guess_key(guess)["scan"] == LONG_DONOR
+                             for guess in runnable)
+        own_exhausted = (has_long_donor
+                         and _failed_attempts(folder, 1) >= MAX_FAILED_ATTEMPTS)
         return any(guess_key(guess) not in tried
-                   for guess in self.guesses.get(name) or []
-                   if not guess.get("above_ceiling"))
+                   for guess in runnable
+                   if not (own_exhausted
+                           and guess_key(guess)["scan"] != LONG_DONOR))
 
     def _stageable(self, name: str, guesses: list) -> bool:
         """Whether this grid's first guess can start OptTS, with the note
@@ -1597,9 +1610,21 @@ class _RouteRun:
         name = pass_record.scan
         if name is None:  # a pass record names the scan whose gate it is
             return
+        key = (name, pass_record.attempt)
+        if key in self.irc_attempted:
+            return
         scan = self._entry(name)
         if self._already_verified(scan):
+            self.irc_attempted.add(key)
             return
+        try:
+            self._execute_irc(name, scan, pass_record, stage_threads, budget)
+        finally:
+            if not self.stop.is_set():
+                self.irc_attempted.add(key)
+
+    def _execute_irc(self, name: str, scan: dict, pass_record: Pass,
+                     stage_threads: int, budget: CoreBudget | None) -> None:
         folder = _route_scan_paths(self.tree, scan)
         solvent = self.plan.solvent or None
         irc = folder / "irc"
@@ -1922,8 +1947,7 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
             arm=arm, tree=folder, env=env, document=document,
             plan=plan, binaries=binaries, cores=core_count,
             no_irc=options.no_irc,
-            no_early_stop=options.no_early_stop,
-            progress=lambda text: print(text, file=sys.stderr)))
+            no_early_stop=options.no_early_stop))
         notes = result["notes"]
     except KeyboardInterrupt:
         interrupted = True

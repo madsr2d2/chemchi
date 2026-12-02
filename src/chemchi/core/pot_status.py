@@ -180,7 +180,8 @@ def _group_state(saddles: list) -> str | None:
     return "not connected"
 
 def route_groups(tree: Path | str, document: Candidates | dict, saddles: list,
-                 precomputed: dict | None = None) -> dict:
+                 precomputed: dict | None = None,
+                 states: dict | None = None) -> dict:
     """The saddles split as the status counts them: reactions grouped by their
     condensed graph, unverified saddles, H atom lost, and no change.
     `precomputed` is a render's one marks read per saddle."""
@@ -189,7 +190,8 @@ def route_groups(tree: Path | str, document: Candidates | dict, saddles: list,
     h_lost: list = []
     no_change: list = []
     saddles = [_plain(record) for record in saddles]
-    states = route_states(tree, document, saddles)
+    if states is None:
+        states = route_states(tree, document, saddles)
     for record in saddles:
         if not record.get("verified") or record.get("reaction") is None:
             unverified.append(record)
@@ -238,8 +240,8 @@ def grid_record(tree: Path | str, name: str) -> dict | None:
     return document if scan_ended(document) else None
 
 
-def above_ceiling(tree: Path | str, grids: list, ceiling: float | None,
-                  reference: Reference | None = None) -> set:
+def above_ceiling(tree: Path | str, grids: list,
+                  ceiling: float | None) -> set:
     """The planned grids whose guess lies above the barrier ceiling. A
     ceiling of None judges nothing."""
     found: set[str] = set()
@@ -354,8 +356,9 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         "verified": sum(1 for record in saddles if record.get("verified")),
     }
 
-def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
-                 marks: dict, known: tuple) -> dict:
+def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,  # noqa: PLR0913
+                 marks: dict, known: tuple,
+                 states: dict | None = None) -> dict:
     """The ranked index of a route's saddles, as `pot status` reports its
     `ranked` and the species summary numbers `ts`, read from the records.
     `known` is the plan's scans and the answers its Candidates gave them."""
@@ -367,8 +370,9 @@ def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
     plain = [{**record, "candidate": ranks.get(record.get("scan")),
               "flags": [flag["code"] for flag in saddle_quality(tree, record)]}
              for record in plain]
-    return exranked.project(exranked.entries(
-        plain, marks, route_states(tree, document, plain)))
+    if states is None:
+        states = route_states(tree, document, plain)
+    return exranked.project(exranked.entries(plain, marks, states))
 
 
 def _folded_passes(saddles: list, passes: list) -> dict:
@@ -519,7 +523,8 @@ def _status_crest(tree, plan: Plan | dict, strict: bool = False) -> dict:
 def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0913
                   saddles: list | None = None,
                   marks: dict | None = None,
-                  plan: Plan | dict | None = None) -> None:
+                  plan: Plan | dict | None = None,
+                  states: dict | None = None) -> None:
     """The route's plan, scans, saddles, funnel and reactions on a status
     document. A folder with no plan has had no scan tier planned and
     gains nothing. `plan` is the reader's one read."""
@@ -545,7 +550,8 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["saddles"] = saddles
     counts["funnel"] = route_funnel(tree, document, plan, saddles=saddles)
     counts["reactions"] = len(route_groups(tree, document, saddles,
-                                           precomputed=marks)["reactions"])
+                                           precomputed=marks,
+                                           states=states)["reactions"])
     counts["ts"] = len(saddles)
     counts["searched"] = len({
         grid["answer"] for grid in planned
@@ -824,20 +830,22 @@ def _status_counts(tree: Path, document: Candidates, records: FolderRecords,
             for candidate in document.candidates]
         return counts
     all_scans = plan.grids or []
-    above = above_ceiling(tree, all_scans, plan.ceiling, records.reference)
+    above = above_ceiling(tree, all_scans, plan.ceiling)
     ranks = answer_ranks(document, all_scans, answers)
     members = saddle_members(document, saddles, answers, passes)
     marks = {record.scan: route_marks(
                  tree, document, record, answers,
-                 members.get(record.scan))
+                 members.get(record.scan), reference=records.reference)
              for record in saddles}
-    index = ranked_index(tree, document, saddles, marks, (all_scans, answers))
+    states = route_states(tree, document, saddles, reference=records.reference)
+    index = ranked_index(tree, document, saddles, marks, (all_scans, answers),
+                         states=states)
     counts["ranked"] = index["ranked"]
     counts["unranked"] = {name: index[name]
                           for name, _kind in exranked.EXCLUDED}
     counts["merged"] = merged_passes(saddles, passes)
     _route_counts(tree, document, counts, saddles=saddles, marks=marks,
-                  plan=plan)
+                  plan=plan, states=states)
     counts["crest"] = _status_crest(tree, plan, strict=strict)
     counts["pool"] = _status_pool(tree, plan.pool or {})
     counts["saddles"] = [saddle.as_dict()

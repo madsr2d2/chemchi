@@ -1344,8 +1344,6 @@ def test_the_axis_inputs_are_the_measured_ones():
     print("\ninput: the scanned axis is constraint 1 and a held value is in A")
     from chemchi.core.pot_step_route import axis_scan_input
 
-    atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
-             ("O", 3.0, 0.0, 0.0)]
     outer = {"atoms": [0, 2], "kind": "approach", "begin": 3.0,
              "end": 1.72, "points": 3, "driver": 0}
     inner = {"atoms": [1, 2], "kind": "hydrogen", "begin": 1.91,
@@ -1374,10 +1372,10 @@ $scan
 $end
 """
     written_outer = axis_scan_input(
-        outer, atoms, outer["points"], [{"atoms": [1, 2], "value": None}])
+        outer, outer["points"], [{"atoms": [1, 2], "value": None}])
     written_row = axis_scan_input(
-        inner, atoms, inner["points"], [{"atoms": [0, 2], "value": 1.72}])
-    written_one = axis_scan_input(outer, atoms, outer["points"])
+        inner, inner["points"], [{"atoms": [0, 2], "value": 1.72}])
+    written_one = axis_scan_input(outer, outer["points"])
     check("the outer 2D scan drives its own axis and holds the inner at auto",
           written_outer == outer_scan, written_outer)
     check("a row scan drives the inner axis and holds the outer in A",
@@ -2358,8 +2356,6 @@ def test_a_hydrogen_axis_input_names_both_distances_and_the_held_pair():
     print("\ninput: a hydrogen axis writes a concerted scan of two distances")
     from chemchi.core.pot_step_route import axis_scan_input
 
-    atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
-             ("O", 3.0, 0.0, 0.0)]
     axis = {"atoms": [1, 2], "kind": "hydrogen", "begin": 1.91,
             "end": 0.97, "points": 2, "driver": 1,
             "donor": {"atoms": [0, 1], "begin": 1.09, "end": 1.91}}
@@ -2374,7 +2370,7 @@ $scan
   2: 1.090000, 1.910000, 2
 $end
 """
-    written = axis_scan_input(axis, atoms, 2, [{"atoms": [0, 2], "value": 1.72}])
+    written = axis_scan_input(axis, 2, [{"atoms": [0, 2], "value": 1.72}])
     check("both scanned pairs come first, then the held pair, in one "
           "concerted $scan", written == expected, written)
 
@@ -2567,6 +2563,119 @@ BLACK_BOX_TESTS = [
     "test_story_six_an_unfinished_second_grid_reads_waiting",
 ]
 
+def test_refined_guesses_never_jump_across_disjoint_bands():
+    print("\ngrid: refined_guesses keeps disjoint refinement bands separate")
+    from chemchi.core import pot_grid
+
+    # Two disjoint bands: rows [0, 1, 2] and [6, 7, 8] out of 9 total rows,
+    # with an uncomputed gap [3, 4, 5].
+    sub_matrix = [
+        [0.0, 10.0],   # row 0
+        [5.0, 2.0],    # row 1
+        [1.0, 3.0],    # row 2
+        [1.0, 4.0],    # row 6
+        [2.0, 6.0],    # row 7
+        [0.5, 1.5],    # row 8
+    ]
+    guesses = pot_grid.refined_guesses(
+        sub_matrix, {(5, 0)}, ([0, 1, 2, 6, 7, 8], 9))
+    check("refined_guesses returns guesses from the disjoint bands",
+          bool(guesses), f"guesses={guesses}")
+    jumped = any(
+        abs(a[0] - b[0]) > 1
+        for guess in guesses
+        for a, b in zip(guess["path"], guess["path"][1:])
+    )
+    check("no refined guess path jumps across an uncomputed row gap",
+          not jumped, f"paths={[g['path'] for g in guesses]}")
+
+
+def test_long_donor_queue_skips_exhausted_own_guesses_and_irc_skips_attempted():
+    print("\nroute: long-donor queue skips exhausted own guesses and wave IRC tracks attempts")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records, pot_step_route
+    from chemchi.core.pot_plan import _how_ceiling
+    from chemchi.core.pot_runtime import PotStepRequest
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        folder = tree / "grids" / "g1"
+        folder.mkdir(parents=True)
+        (folder / "attempt-1").mkdir()
+        (folder / "attempt-2").mkdir()
+        own = [
+            {"base": folder, "point": [1, 1], "above_ceiling": False},
+            {"base": folder, "point": [2, 2], "above_ceiling": False},
+            {"base": folder, "point": [3, 3], "above_ceiling": False},
+        ]
+        ld_dir = folder / pot_step_route.LONG_DONOR
+        ld = [{"base": ld_dir, "point": [1, 2], "above_ceiling": False}]
+        pot_records.update_grid(
+            folder,
+            attempts=[
+                {"attempt": 1, "guess": pot_step_route.guess_key(own[0])},
+                {"attempt": 2, "guess": pot_step_route.guess_key(own[1])},
+            ],
+        )
+        run = object.__new__(pot_step_route._RouteRun)
+        run.tree = tree
+        run.guesses = {"g1": [*own, *ld]}
+        run.entries = [{"name": "g1", "folder": "g1"}]
+        run.irc_attempted = set()
+        queue = run._attempt_queue("g1", folder, run.guesses["g1"])
+        check("exhausted own guesses are skipped so long-donor runs next",
+              len(queue) == 1
+              and pot_step_route.guess_key(queue[0][1])["scan"] == pot_step_route.LONG_DONOR,
+              f"queue={queue}")
+        check("_has_next_guess agrees when long-donor is left",
+              run._has_next_guess("g1"), "expected True")
+        # Once the long-donor guess is also tried, _has_next_guess must be False
+        # even though own[2] was never tried.
+        pot_records.update_grid(
+            folder,
+            attempts=[
+                {"attempt": 1, "guess": pot_step_route.guess_key(own[0])},
+                {"attempt": 2, "guess": pot_step_route.guess_key(own[1])},
+                {"attempt": 3, "guess": pot_step_route.guess_key(ld[0])},
+            ],
+        )
+        check("_has_next_guess ignores skipped own guesses after long-donor",
+              not run._has_next_guess("g1"), "expected False")
+
+        # Verify wave IRC records failed attempts so later waves do not re-run them.
+        import threading
+        run.stop = threading.Event()
+        run.plan = pot_records.Plan(
+            candidates=[], solvent=None, ceiling=150.0, starts=1, pool={},
+            poses=[], aligned=[], grids=run.entries, conformers=None, crest={})
+        run.charge = 0
+        run.mult = 1
+        run.cores = 1
+        run.notes = []
+        fake_pass = pot_records.Pass(
+            scan="g1", kind="grid", answer=1, energy_eh=-1.0,
+            imaginary=-500.0, imaginary_modes=[-500.0], pairs=[], attempt=1)
+        run.run_irc(fake_pass)
+        notes_after_first = len(run.notes)
+        run.run_irc(fake_pass)
+        check("failed IRC is recorded in irc_attempted and not re-run",
+              ("g1", 1) in run.irc_attempted and len(run.notes) == notes_after_first,
+              f"irc_attempted={run.irc_attempted}, notes={run.notes}")
+
+        # Verify _how_ceiling preserves prior ceiling on replan.
+        req = PotStepRequest(
+            root=tree, liveness="auto", quiet_after=30.0, no_cache=False,
+            folder=str(tree), status=False, plan_only=True, orca=None,
+            xtb=None, crest=None, cores=1, solvent="water", ceiling=None,
+            starts=None, pool=(), refresh_crest=(), crest_floor=None,
+            no_irc=False, no_early_stop=False, all_rows=False, ts=None,
+            every_candidate=False, crest_ok=False)
+        check("_how_ceiling returns None when carrying over a prior ceiling",
+              _how_ceiling(req, prior=200.0) is None,
+              f"got {_how_ceiling(req, prior=200.0)!r}")
+
+
 SLOW_TESTS = [
     "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
     "test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess",
@@ -2641,6 +2750,8 @@ TESTS = [
     "test_an_unconverged_full_optts_retries_once_from_its_lowest_gradient_geometry",
     "test_a_spent_retry_is_not_run_again",
     "test_the_lowest_gradient_geometry_reads_every_cycle",
+    "test_refined_guesses_never_jump_across_disjoint_bands",
+    "test_long_donor_queue_skips_exhausted_own_guesses_and_irc_skips_attempted",
 ]
 
 

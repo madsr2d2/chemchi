@@ -40,7 +40,8 @@ from .pot_grid import axis_record
 from .pot_shared import (FRESH_FOLDER, GRID_FILE, GRID_SCHEMA, GRIDS, POOLS,
                          REFERENCE_LEVEL, ROUTE_ENERGY,
                          ROUTE_FREQUENCY, STEP_FILE, STEP_SCHEMA,
-                         StatusRecordError, scan_folder_name, set_signature)
+                         StatusRecordError, atomic_write_text,
+                         scan_folder_name, set_signature)
 
 
 @overload
@@ -64,21 +65,12 @@ def as_plan(plan: Plan | dict | None) -> Plan | None:
 
 def _write(path, record) -> bool:
     """Write a record, or a dictionary a caller built, as one JSON document:
-    a temporary file beside the target is replaced over it, so a write that
-    fails leaves the previous document whole. The record is
+    a unique temporary file beside the target is replaced over it, so a write
+    that fails leaves the previous document whole. The record is
     serialised before the file is made, so a value that cannot be written
     never reaches the target."""
-    target = Path(path)
-    replaced = target.exists()
     text = json.dumps(to_json(record), indent=1) + "\n"
-    temporary = target.with_name(f"{target.name}.tmp")
-    try:
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, target)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-    return replaced
+    return atomic_write_text(path, text)
 
 
 # --------------------------------------------------------------------------
@@ -1162,10 +1154,26 @@ def write_saddle(tree: Path | str, scan: dict, record: Saddle | dict,
                 **({} if stamp is None else {"reference": stamp}))
 
 
-def _rank_of_set(document, wanted) -> int | None:
-    document = candidates.as_candidates(document)
+def _changes_key(changes) -> str:
+    return json.dumps(changes, sort_keys=True)
+
+
+def _candidate_rank_index(document: candidates.Candidates) -> dict[str, int]:
+    index: dict[str, int] = {}
+    for candidate in document.candidates:
+        key = _changes_key(candidate.get("changes"))
+        if key not in index:
+            index[key] = candidate["rank"]
+    return index
+
+
+def _rank_of_set(document, wanted,
+                 rank_index: dict[str, int] | None = None) -> int | None:
     if wanted is None:
         return None
+    if rank_index is not None:
+        return rank_index.get(_changes_key(wanted))
+    document = candidates.as_candidates(document)
     for candidate in document.candidates:
         if candidate.get("changes") == wanted:
             return candidate["rank"]
@@ -1173,7 +1181,8 @@ def _rank_of_set(document, wanted) -> int | None:
 
 
 def scan_answer_rank(document: candidates.Candidates | dict, scan: dict,
-                     answers: dict) -> int | None:
+                     answers: dict,
+                     rank_index: dict[str, int] | None = None) -> int | None:
     """The rank a scan answers to in `document` now, or None when its set has
     left the document.
 
@@ -1184,16 +1193,18 @@ def scan_answer_rank(document: candidates.Candidates | dict, scan: dict,
     A scan not yet run answers to the set the plan recorded, else to the rank
     the plan named. `answers` is a render's one read of each grid record's answer."""
     document = candidates.as_candidates(document)
+    index = (_candidate_rank_index(document) if rank_index is None
+             else rank_index)
     name = scan.get("scan") or scan_folder_name(scan)
     recorded = answers.get(name)
     if recorded is not None:
         wanted = recorded.set
         if wanted is not None:
-            return _rank_of_set(document, wanted)
+            return _rank_of_set(document, wanted, index)
         return scan.get("answer")
     wanted = scan.get("set")
     if wanted is not None:
-        found = _rank_of_set(document, wanted)
+        found = _rank_of_set(document, wanted, index)
         if found is not None:
             return found
     return scan.get("answer")
@@ -1203,8 +1214,9 @@ def answer_ranks(document: candidates.Candidates | dict, scans: list,
                  answers: dict) -> dict:
     """Each scan folder's folder name mapped to the rank it answers to now."""
     document = candidates.as_candidates(document)
+    rank_index = _candidate_rank_index(document)
     return {(scan.get("scan") or scan_folder_name(scan)):
-            scan_answer_rank(document, scan, answers)
+            scan_answer_rank(document, scan, answers, rank_index)
             for scan in scans}
 
 
@@ -1214,6 +1226,7 @@ def saddle_members(document: candidates.Candidates | dict, saddles: list,
     saddle: the scan's own answer and every pass within the merge's energy
     and frequency."""
     document = candidates.as_candidates(document)
+    rank_index = _candidate_rank_index(document)
     found = {}
     for saddle in saddles:
         name = (saddle.scan if isinstance(saddle, (Pass, Saddle))
@@ -1221,8 +1234,8 @@ def saddle_members(document: candidates.Candidates | dict, saddles: list,
         answer = (saddle.answer if isinstance(saddle, (Pass, Saddle))
                   else saddle.get("answer"))
         ranks = set()
-        own = scan_answer_rank(document, {"scan": name, "answer": answer},
-                               answers)
+        own = scan_answer_rank(
+            document, {"scan": name, "answer": answer}, answers, rank_index)
         if own is not None:
             ranks.add(own)
         for pass_name, record in passes:
@@ -1231,7 +1244,7 @@ def saddle_members(document: candidates.Candidates | dict, saddles: list,
             answer = answers.get(pass_name)
             if answer is not None:
                 wanted = answer.set
-                rank = (_rank_of_set(document, wanted)
+                rank = (_rank_of_set(document, wanted, rank_index)
                         if wanted is not None else record.answer)
             else:
                 rank = record.answer

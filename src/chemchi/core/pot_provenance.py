@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .pot_shared import STEP_FILE
+from .pot_shared import STEP_FILE, dir_lock
 from . import legacy
 from . import pot_manifest as pmanifest
 from . import pot_records as exrecords
@@ -321,48 +321,51 @@ def add_to_pot(pot_dir: Path | str, root: Path | str,
     atomically. A step is refused: the pot finds it by its step document."""
     pot = Path(pot_dir)
     root_path = Path(root)
-    manifest = pmanifest.read_manifest(pot)
+    if not pot.is_dir():
+        pmanifest.read_manifest(pot)
     if not members and edge is None:
         raise PotError("pot add requires at least one JOB or --edge")
 
-    new_members: list[Member] = []
-    new_edges: list[PrepEdge] = []
-    outside: list[str] = []
-    resolved_args: list[Path] = []
-    for raw in members:
-        resolved = pmanifest.resolve_user_path(raw, root_path, pot)
-        resolved_args.append(resolved)
-        kind = classify_member(resolved)
-        if kind == "step":
-            raise PotError(
-                f"{raw}: a step is not registered: the pot finds every folder "
-                f"under it holding {STEP_FILE}")
-        if walk:
-            found = walk_provenance(pot, root_path, resolved)
-            new_members.extend(m for m in found.members if m.kind != "step")
-            new_edges.extend(found.edges)
-            outside.extend(path for path in found.outside if path not in outside)
-        else:
-            new_members.append(
-                Member(path=pmanifest.relative_path(pot, resolved), kind=kind))
+    with dir_lock(pot):
+        manifest = pmanifest.read_manifest(pot)
+        new_members: list[Member] = []
+        new_edges: list[PrepEdge] = []
+        outside: list[str] = []
+        resolved_args: list[Path] = []
+        for raw in members:
+            resolved = pmanifest.resolve_user_path(raw, root_path, pot)
+            resolved_args.append(resolved)
+            kind = classify_member(resolved)
+            if kind == "step":
+                raise PotError(
+                    f"{raw}: a step is not registered: the pot finds every folder "
+                    f"under it holding {STEP_FILE}")
+            if walk:
+                found = walk_provenance(pot, root_path, resolved)
+                new_members.extend(m for m in found.members if m.kind != "step")
+                new_edges.extend(found.edges)
+                outside.extend(path for path in found.outside if path not in outside)
+            else:
+                new_members.append(
+                    Member(path=pmanifest.relative_path(pot, resolved), kind=kind))
 
-    if edge is not None:
-        default_child = resolved_args[0] if resolved_args else None
-        new_edges.append(_build_explicit_edge(pot, root_path, edge, default_child))
+        if edge is not None:
+            default_child = resolved_args[0] if resolved_args else None
+            new_edges.append(_build_explicit_edge(pot, root_path, edge, default_child))
 
-    added_jobs = _merge_jobs(manifest, new_members)
-    added_edges = _merge_edges(manifest, new_edges)
-    pmanifest.write_manifest(pot, manifest)
-    return {
-        "schema": POT_SCHEMA,
-        "name": manifest.name,
-        "folder": str(pot),
-        "added_jobs": [m.as_dict() for m in added_jobs],
-        "added_edges": [e.as_dict() for e in added_edges],
-        "outside": outside,
-        "total_jobs": len(manifest.jobs),
-        "total_edges": len(manifest.prep_edges),
-    }
+        added_jobs = _merge_jobs(manifest, new_members)
+        added_edges = _merge_edges(manifest, new_edges)
+        pmanifest.write_manifest(pot, manifest)
+        return {
+            "schema": POT_SCHEMA,
+            "name": manifest.name,
+            "folder": str(pot),
+            "added_jobs": [m.as_dict() for m in added_jobs],
+            "added_edges": [e.as_dict() for e in added_edges],
+            "outside": outside,
+            "total_jobs": len(manifest.jobs),
+            "total_edges": len(manifest.prep_edges),
+        }
 
 
 def _status_layers(rows: list[dict]) -> list[dict]:
