@@ -486,7 +486,11 @@ def _cell_final_colour(sr, sg, sb, sum_spec, max_spec, cnt,  # noqa: PLR0913
                 r_arr = np.atleast_1d(row)[dither_mask]
                 c_arr = np.atleast_1d(col)[dither_mask]
                 rgb[dither_mask] *= (1.0 + _BAYER_2X2[r_arr & 1, c_arr & 1] * 0.14)[:, None]
-        q = np.clip(np.rint(rgb), 0, 255).astype(np.int32)
+        if quant_step > 1:
+            step = float(quant_step)
+            q = np.clip(np.rint(rgb / step) * quant_step, 0, 255).astype(np.int32)
+        else:
+            q = np.clip(np.rint(rgb), 0, 255).astype(np.int32)
     if scalar:
         return (int(q[0, 0]), int(q[0, 1]), int(q[0, 2]))
     return q
@@ -1271,7 +1275,9 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     elif not fast:
         _apply_depth_ao(frame.dots, span_depth)
 
-    _resolve_cells(frame, truecolour=frame_tc, quant_step=8, dither=not fast)
+    _resolve_cells(frame, truecolour=frame_tc,
+                   quant_step=32 if fast else (8 if frame_tc else 1),
+                   dither=not fast)
     if frame.dots.min_row is not None and frame.dots.max_row is not None:
         frame.active_rows = (frame.dots.min_row, frame.dots.max_row)
 
