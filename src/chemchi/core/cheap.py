@@ -101,11 +101,18 @@ class CheapStatus:
         liveness = resolved(liveness, job_dir, stem, program)
         if liveness.alive:
             return None
+        stopped = (job_dir / f"{stem}.stopped").is_file()
         if program in ("xtb", "crest") and log_name is None:
             age = newest_program_age(job_dir, stem, program, now, job_stem)
-            return CheapAnswer(no_log_status(liveness, age, quiet_after), False)
+            status = no_log_status(liveness, age, quiet_after)
+            if stopped and not (
+                    status in (Status.FINISHED, Status.QUEUED)
+                    or (status is Status.RUNNING and liveness.alive)):
+                status = Status.STOPPED
+            return CheapAnswer(status, False)
         state = self._tail_state(job_dir, stem, program, log_name, tail_bytes,
                                  job_stem)
+        state.stopped_marker = stopped
         return CheapAnswer(
             compute_status(state, liveness, now, quiet_after), state.has_out)
 
@@ -138,6 +145,7 @@ class CheapStatus:
         if memo is not None and memo[0] == stamp:
             return memo[1]
         data = b""
+        read_ok = True
         try:
             with open(path, "rb") as f:
                 start = max(0, st.st_size - tail_bytes)
@@ -152,6 +160,7 @@ class CheapStatus:
             end = data.rfind(b"\n")
             data = b"" if end == -1 else data[:end + 1]
         except OSError:
+            read_ok = False
             data = b""
         parser = new_parser(job_dir, stem, program, log_name, job_stem)
         state = parser.state
@@ -160,5 +169,6 @@ class CheapStatus:
         state.mtime = st.st_mtime
         if data:
             parser.feed_text(data.decode("utf-8", errors="replace"))
-        self._tails[str(path)] = (stamp, state)
+        if read_ok:
+            self._tails[str(path)] = (stamp, state)
         return state

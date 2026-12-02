@@ -793,7 +793,7 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
         mult = job.input.mult if job.input is not None else None
         if charge is None or mult is None:
             raise UsageError("the source's charge and multiplicity are not known: "
-                             "give --charge and --mult")
+                             "use --like an ORCA job whose * xyz line carries them")
         charge += protomer_delta
         line = (args.keywords or "").strip().lstrip("!").strip()
         source_text = (f"! {line}\n"

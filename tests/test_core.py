@@ -4562,6 +4562,61 @@ def test_job_mutations_serialize_on_lock():
         check("worker completes once job.lock is released", finished.is_set())
 
 
+def test_smaller_bug_polish_regressions():
+    print("\nregression: PID tick guard, CheapStatus .stopped/OSError, scan opt_converged reset, "
+          "vibrations element case, barrier math guards")
+    import math, os, tempfile
+
+    from chemchi.core import barrier, cheap, parser as core_parser, runner, vibrations
+    from chemchi.core.parser import NormalMode
+
+    # #2: _same_process refuses a mismatched start_ticks
+    pid = os.getpid()
+    real_ticks = runner.start_ticks(pid)
+    check("_same_process matches own pid+ticks and rejects recycled ticks",
+          runner._same_process(pid, real_ticks)
+          and (real_ticks is None or not runner._same_process(pid, real_ticks + 1)))
+
+    # #4 & #5: CheapStatus honours .stopped marker and does not cache failed open()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        jdir = root / "j"
+        jdir.mkdir()
+        (jdir / "job.out").write_text("GEOMETRY OPTIMIZATION CYCLE   1\n")
+        (jdir / "job.stopped").write_text("stopped\n")
+        cs = cheap.CheapStatus()
+        ans = cs.answer(jdir, "job", "orca", None, Liveness(None, "mtime"))
+        check("CheapStatus respects .stopped marker under unknown liveness",
+              ans is not None and ans.status is Status.STOPPED, f"{ans}")
+
+    # #14: new scan step resets opt_converged from previous step
+    p = core_parser.Parser(JobState(path=Path("/nonexistent"), stem="s"))
+    p.feed_text("*** THE OPTIMIZATION HAS CONVERGED ***\nRELAXED SURFACE SCAN STEP   2\n")
+    check("new scan step resets opt_converged", p.state.opt_converged is False)
+
+    # #15: vibrations.displacement normalizes non-TitleCase element symbols
+    mode = NormalMode(index=0, cm1=-100.0, vector=[1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    upper = vibrations.displacement([("CL", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)], None, mode, 0.2)
+    title = vibrations.displacement([("Cl", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)], None, mode, 0.2)
+    check("uppercase CL gets same mass-unweighting as Cl", upper == title and upper is not None)
+
+    # #18: barrier guards non-positive T/P and exp overflow
+    check("tst_rate_s returns inf on huge negative barrier instead of OverflowError",
+          math.isinf(barrier.tst_rate_s(-5000.0, 298.15)))
+    for call in (
+        lambda: barrier.standard_state_kj_mol(0.0),
+        lambda: barrier.standard_state_kj_mol(298.15, 0.0),
+        lambda: barrier.wigner_kappa(-100.0, 0.0),
+        lambda: barrier.tst_rate_s(50.0, -10.0),
+    ):
+        raised = False
+        try:
+            call()
+        except ValueError:
+            raised = True
+        check("barrier raises ValueError on non-positive temperature/pressure", raised)
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -4644,6 +4699,7 @@ TESTS = [
     "test_the_pair_session_refuses_every_write_with_one_notice",
     "test_cluster_safety_and_env_trust_regressions",
     "test_job_mutations_serialize_on_lock",
+    "test_smaller_bug_polish_regressions",
 ]
 
 

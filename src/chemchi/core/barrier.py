@@ -31,6 +31,8 @@ def standard_state_kj_mol(temperature_k: float, pressure_atm: float = 1.0) -> fl
     term: each species' G at 1 M is its G at 1 atm plus it, so a free-energy
     difference changes by `dn` times it, `dn` the change in the number of
     species (0 from a one-species complex to its transition state, -1 from separated A + B)."""
+    if temperature_k <= 0.0 or pressure_atm <= 0.0:
+        raise ValueError("temperature and pressure must be positive")
     molar_volume_l = _R_L_ATM_PER_MOL_K * temperature_k / pressure_atm
     return _R_KJ_PER_MOL_K * temperature_k * math.log(molar_volume_l)
 
@@ -48,6 +50,8 @@ def wigner_kappa(frequency_cm1: float, temperature_k: float) -> float:
     `1 + (1/24)(h c nu / k_B T)^2`, with `nu` the magnitude of the mode. The
     symmetric-parabolic-barrier approximation, so it is never below 1 and grows
     as the mode is more imaginary and the temperature lower."""
+    if temperature_k <= 0.0:
+        raise ValueError("temperature must be positive")
     ratio = _H_J_S * _C_CM_PER_S * abs(frequency_cm1) / (_K_B_J_PER_K * temperature_k)
     return 1.0 + ratio * ratio / 24.0
 
@@ -56,5 +60,11 @@ def tst_rate_s(delta_g_kj_mol: float, temperature_k: float) -> float:
     """The classical TST (Eyring) rate constant in s^-1 for a barrier
     `delta_g_kj_mol`: `(k_B T / h) exp(-dG / R T)`. The tunnelling-corrected
     rate is this times the Wigner coefficient."""
+    if temperature_k <= 0.0:
+        raise ValueError("temperature must be positive")
     exponent = -delta_g_kj_mol * 1000.0 / (_R_J_PER_MOL_K * temperature_k)
-    return (_K_B_J_PER_K * temperature_k / _H_J_S) * math.exp(exponent)
+    try:
+        factor = math.exp(exponent)
+    except OverflowError:
+        return math.inf
+    return (_K_B_J_PER_K * temperature_k / _H_J_S) * factor

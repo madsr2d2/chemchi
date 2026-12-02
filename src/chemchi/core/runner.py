@@ -462,6 +462,13 @@ def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],  # 
     return proc.pid, proc.returncode, lines[-10:]
 
 
+def _same_process(pid: int, expected_ticks: int | None) -> bool:
+    """True when `pid` is still alive and has not been recycled by the OS."""
+    if not alive(pid):
+        return False
+    return expected_ticks is None or start_ticks(pid) == expected_ticks
+
+
 def stop_tree(roots: list[int], grace: float) -> tuple[list[int], list[int]]:
     """SIGTERM the roots and their descendants, then SIGKILL whatever is
     still alive after `grace` seconds. Returns `(pids, killed)`; only the
@@ -472,13 +479,14 @@ def stop_tree(roots: list[int], grace: float) -> tuple[list[int], list[int]]:
             pids.add(root)
         pids.update(descendants(root))
     ordered = sorted(pids)
+    ticks = {pid: start_ticks(pid) for pid in ordered}
     for pid in ordered:
         _signal(pid, signal.SIGTERM)
     _wait_gone(ordered, grace)
-    killed = [pid for pid in ordered if alive(pid)]
+    killed = [pid for pid in ordered if _same_process(pid, ticks[pid])]
     for pid in killed:
         _signal(pid, signal.SIGKILL)
-    _wait_gone(ordered, 2.0)
+    _wait_gone(killed, 2.0)
     return ordered, killed
 
 

@@ -324,7 +324,7 @@ def displacement(atoms: list, qm_atom_indices: set, mode: NormalMode,
     indices, printed = mapped
     raw = []
     for j, (x, y, z) in enumerate(printed):
-        mass = ATOMIC_MASSES.get(atoms[indices[j]][0], 1.0)
+        mass = ATOMIC_MASSES.get(atoms[indices[j]][0].capitalize(), 1.0)
         factor = math.sqrt(mass) if mass > 0.0 else 1.0
         raw.append((x / factor, y / factor, z / factor))
     biggest = _largest_norm(raw)

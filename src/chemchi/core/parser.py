@@ -1054,6 +1054,8 @@ class Parser:
         m = _SCAN_STEP_RE.search(line)
         if m:
             self.state.scan.step = int(m.group(1))
+            self.state.opt_converged = False
+            self.state.opt_converged_reason = None
             self._in_scan_banner = True
 
         m = _SCAN_TOTAL_RE.search(line)

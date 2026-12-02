@@ -75,15 +75,13 @@ def read_json(path: Path) -> dict | None:
 
 
 def alive(pid: int) -> bool:
-    """Whether the process `pid` exists. Signal 0 delivers nothing; it only
-    asks the kernel whether the pid does. A process owned by another
-    user is live but unsignallable, hence the PermissionError."""
+    """Whether `pid` is a live process owned by this user. Signal 0 delivers
+    nothing; `PermissionError` means another user owns the recycled PID, so
+    it cannot be this user's TUI."""
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         return False
-    except PermissionError:
-        return True
     return True
 
 
