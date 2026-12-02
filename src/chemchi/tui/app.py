@@ -29,7 +29,7 @@ from ..core.report import (
     STATUS_STYLE, build_report, describe_point, geometry_shown,
     render_summary_markup, status_style_for, summary_lines,
 )
-from ..core.status import Status, may_still_run
+from ..core.status import TERMINAL, Status, may_still_run
 from ..shared import skillcheck
 from . import focus, jobtree, notify, pairview, scan, settings, viewdoc
 from .chart import ConvergencePlot, energy_segment, geometry_energy
@@ -498,9 +498,14 @@ class MonitorApp(App):
         self._signal_handlers: list[tuple[asyncio.AbstractEventLoop, int]] = []
         self.probe = make_probe(liveness, quiet_after=quiet_after)
         self.quiet_after = quiet_after
-        # The cheap status's tail memo: one entry per log, so a
-        # row whose output is unchanged costs a stat per tick.
+        # The cheap status's tail memo: one entry per log, persisted on disk
+        # when `use_cache` is on so warm restarts skip re-reading terminal logs.
         self._cheap = cheap.CheapStatus()
+        if self.use_cache:
+            self._cheap.load_cache(cache.cache_dir() / "cheap-status.json")
+        self._geom_pane: TextGeometry | None = None
+        self._last_terminal_sweep = 0.0
+        self._resolved_dirs: dict[Path, Path] = {}
         # The jobs list owns the Job list, Search, Sort, the folds, the
         # selection and the derived rows; the
         # application is a thin adapter that paints its rows and themes them.
@@ -776,7 +781,8 @@ class MonitorApp(App):
         table.add_column("status", width=STATUS_COL_WIDTH, key="status")
         self._rebuild_rows()
 
-        self.query_one("#geometry").border_title = self._geometry_title()
+        self._geom_pane = self.query_one("#geometry", TextGeometry)
+        self._geom_pane.border_title = self._geometry_title()
         self.query_one("#summary", Static).border_title = "summary"
         self.query_one("#chart", ConvergencePlot).border_title = "convergence"
 
@@ -1491,10 +1497,33 @@ class MonitorApp(App):
         self.push_screen(ThemePicker(), chosen)
 
     def _geometry_animating(self) -> bool:
+        return (self._first_pass_done and self._geom_pane is not None
+                and self._geom_pane.is_animating)
+
+    def _resolved_path(self, path: Path) -> Path:
+        cached = self._resolved_dirs.get(path)
+        if cached is not None:
+            return cached
         try:
-            return self._first_pass_done and self.query_one("#geometry", TextGeometry).is_animating
-        except Exception:
-            return False
+            resolved_p = path.resolve()
+        except OSError:
+            resolved_p = path
+        self._resolved_dirs[path] = resolved_p
+        return resolved_p
+
+    def _scan_subset(self, jobs: list[Job], snapshot: dict, selected: Job | None,  # noqa: PLR0913
+                     beside_label: str | None, held_labels: frozenset[str],
+                     new_labels: set[str]) -> list[Job]:
+        """Jobs to inspect on a fast incremental tick: live, non-terminal,
+        parsed, newly discovered, or currently open/held."""
+        return [
+            job for job in jobs
+            if (job is selected or job.label == beside_label
+                or job.label in held_labels or job.label in new_labels
+                or not job.status_known or job.status not in TERMINAL
+                or job.parsed
+                or (snapshot and self._resolved_path(job.state.path) in snapshot))
+        ]
 
     def refresh_all(self) -> None:
         # Defer periodic scans while the geometry pane is actively animating or
@@ -1534,21 +1563,28 @@ class MonitorApp(App):
         try:
             offsets, jobs = self.call_from_thread(
                 lambda: (self.jobs_list.offsets(), list(self.jobs)))
-            # The per-Job stat drops a Job removed from disk within
-            # a tick, without asking the walk to decide it.
-            gone_now = scan.gone_from_disk(jobs)
-            if gone_now:
-                self.call_from_thread(self._apply_discovery, [], gone_now)
-                jobs = [job for job in jobs if job.label not in gone_now]
             full = scan.discovery_kind(self._listing is not None,
                                        self._force_discover) == "full"
+            sweep_terminal = (
+                full or len(jobs) <= 200
+                or (started - self._last_terminal_sweep >= 30.0)
+            )
+            if sweep_terminal:
+                # The per-Job stat drops a Job removed from disk within
+                # a tick, without asking the walk to decide it.
+                gone_now = scan.gone_from_disk(jobs)
+                if gone_now:
+                    self.call_from_thread(self._apply_discovery, [], gone_now)
+                    jobs = [job for job in jobs if job.label not in gone_now]
             if full:
                 self._force_discover = False
+                self._resolved_dirs.clear()
                 self._listing, refs, discover_s = scan.full_discovery(
                     self.root, self.exclude)
             else:
                 refs = self._listing.refresh()
             new, gone = scan.new_and_gone(jobs, refs, self.root)
+            new_labels = {job.label for job in new}
             if new:
                 self.call_from_thread(self._apply_discovery, new, gone)
             elif gone:
@@ -1557,16 +1593,21 @@ class MonitorApp(App):
              pending_focus, pending_holds) = self.call_from_thread(self._scan_ui_state)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
             now = time.time()
+            held_labels = self._focus_holds(jobs, pending_focus, pending_holds)
+            scan_jobs = (
+                jobs if sweep_terminal
+                else self._scan_subset(jobs, snapshot, selected, beside_label,
+                                       held_labels, new_labels)
+            )
 
             def liveness_of(job) -> object:
+                lookup_dir = self._resolved_path(job.state.path) if snapshot else job.state.path
                 return resolved(
-                    lookup(snapshot, self.probe, job.state.path, job.state.stem,
+                    lookup(snapshot, self.probe, lookup_dir, job.state.stem,
                            program=job.state.program),
                     job.state.path, job.state.stem, job.state.program)
 
-            if not full and self._geometry_animating():
-                return
-            live = {job.label: liveness_of(job) for job in jobs}
+            live = {job.label: liveness_of(job) for job in scan_jobs}
             last_apply = time.monotonic()
             batch = []
             cheap_batch = []
@@ -1580,10 +1621,7 @@ class MonitorApp(App):
                 batch, cheap_batch = [], []
                 last_apply = time.monotonic()
 
-            held_labels = self._focus_holds(jobs, pending_focus, pending_holds)
-            for idx, job in enumerate(scan.read_order(jobs, selected, held_labels)):
-                if not full and (idx & 255) == 0 and self._geometry_animating():
-                    return
+            for job in scan.read_order(scan_jobs, selected, held_labels):
                 liveness = live[job.label]
                 choice = scan.choose(
                     job, liveness, full=full, selected=selected,
@@ -1629,11 +1667,13 @@ class MonitorApp(App):
             # read, and the row shows the cheap status from now on.
             (_, _, selected_label, beside_label,
              pending_focus, pending_holds) = self.call_from_thread(self._scan_ui_state)
-            for job in scan.to_release(jobs, live, selected_label,
+            for job in scan.to_release(scan_jobs, live, selected_label,
                                        beside_label,
                                        self._focus_holds(jobs, pending_focus, pending_holds)):
                 self._release(job, offsets)
                 cheap_batch.append(job.label)
+            if sweep_terminal:
+                self._last_terminal_sweep = started
             if scan.cache_save_due(self.use_cache, self._last_cache_save,
                                    time.monotonic()):
                 self.save_cache(offsets)
@@ -1644,7 +1684,8 @@ class MonitorApp(App):
                 self.save_cache(offsets)
                 self._first_save_done = True
             self._publish_scan(started, full, discover_s, read)
-            self.call_from_thread(self._apply_offsets, dict(offsets))
+            if batch or cheap_batch or full:
+                self.call_from_thread(self._apply_offsets, dict(offsets))
             completed = True
         finally:
             if not completed:
@@ -1926,7 +1967,29 @@ class MonitorApp(App):
                     offsets[job.label] = job.state.offset
             finally:
                 job.lock.release()
+        if self.use_cache:
+            self._cheap.save_cache(cache.cache_dir() / "cheap-status.json")
         self._last_cache_save = time.monotonic()
+
+    def _paint_changed_cells(self, table: JobTree, changed: set[str]) -> None:
+        facts = self.jobs_list.facts()
+        folders = self.jobs_list.folder_facts()
+        palette = theme_palette(self)
+        for key in changed:
+            if jobtree.is_folder_key(key):
+                if key not in folders:
+                    continue  # a fold hides the folder row
+                table.update_cell(key, "status", _folder_cell(folders[key], palette),
+                                  update_width=False)
+                continue
+            fact = facts.get(key)
+            if fact is None:
+                continue  # a fold hides the row, or the Job is not parsed yet
+            text, status_value, _no_flag = fact
+            style = status_style_for(Status(status_value), False)
+            table.update_cell(key, "status",
+                              Text(text, style=themed(style, palette)),
+                              update_width=False)
 
     def _apply_scan(self, batch=(), cheap=(), final: bool = False,  # noqa: C901
                     full: bool = False) -> None:
@@ -1949,41 +2012,23 @@ class MonitorApp(App):
             # The app is closing: the scan worker's last batch crossed the
             # teardown, and there is no table left to paint.
             return
-        # The list records each changed row's fact as it applies the batch --
-        # a job's status, a folder's count -- and hands out the rows to
-        # rewrite. On a tick that changed nothing the set is empty and no cell
-        # is written: every widget update dirties the widget, and a repaint is
-        # the whole cost of a quiet tick over ssh.
-        facts = self.jobs_list.facts()
-        folders = self.jobs_list.folder_facts()
-        palette = theme_palette(self)
-        for key in self.jobs_list.take_changed():
-            if jobtree.is_folder_key(key):
-                if key not in folders:
-                    continue  # a fold hides the folder row
-                table.update_cell(key, "status", _folder_cell(folders[key], palette),
-                                  update_width=False)
-                continue
-            fact = facts.get(key)
-            if fact is None:
-                continue  # a fold hides the row, or the Job is not parsed yet
-            text, status_value, _no_flag = fact
-            style = status_style_for(Status(status_value), False)
-            table.update_cell(key, "status",
-                              Text(text, style=themed(style, palette)),
-                              update_width=False)
+        changed = self.jobs_list.take_changed()
+        if changed:
+            self._paint_changed_cells(table, changed)
         # A job that started and gained its log now names a different file:
         # its row shows a stale name until the tree is rebuilt. Every
         # rebuild repaints every row, so it waits for the pass to end rather
         # than running on each batch of it, which would rebuild the pane
         # several times a second while a scan reads. Outside a
         # pass there is none to wait for, so the check runs at once.
+        has_updates = bool(batch or cheap or changed or full)
         if final or not self._scan_lock.locked():
             recorded = self._tree_files
             if any(job.shown_file != recorded.get(job.label) for job in self.jobs):
                 self._rebuild_rows()
         self._follow_opening()
-        self.update_detail()
+        if has_updates:
+            self.update_detail()
         self._finish_pending_back()
         if final:
             self._finish_scan_apply(full)

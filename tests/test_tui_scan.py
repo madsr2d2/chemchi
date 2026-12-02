@@ -401,6 +401,43 @@ def test_a_point_filled_after_a_publish_leaves_the_snapshot_as_it_was():
               all(a is b for a, b in zip(job.snapshot.state.points, two)), "")
 
 
+def test_cheap_status_disk_cache_and_fast_tail():
+    print("\nCheapStatus uses 4 KB fast tail for terminal logs and persists to disk")
+    from chemchi.core import cheap
+    from chemchi.core.status import Status
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job_dir = root / "done"
+        job_dir.mkdir()
+        (job_dir / "job.inp").write_text("! SP\n* xyz 0 1\nH 0 0 0\n*\n")
+        # > 10 KB log so the 4 KB fast tail path is exercised.
+        (job_dir / "job.out").write_text(
+            ("padding line " * 10 + "\n") * 120 + DONE + "\n")
+        cache_file = root / "cheap-status.json"
+
+        first = cheap.CheapStatus()
+        ans = first.answer(job_dir, "job", "orca", "job.out", _liveness(alive=False))
+        check("4 KB fast tail recognises finished ORCA log",
+              ans is not None and ans.status is Status.FINISHED and ans.has_out,
+              f"{ans}")
+        first.save_cache(cache_file)
+        check("save_cache writes the cheap-status cache file", cache_file.is_file())
+
+        second = cheap.CheapStatus()
+        second.load_cache(cache_file)
+        ans2 = second.answer(job_dir, "job", "orca", "job.out", _liveness(alive=False))
+        check("loaded cache answers without populating _tails (no file read)",
+              ans2 is not None and ans2.status is Status.FINISHED and not second._tails,
+              f"{ans2}, tails={len(second._tails)}")
+
+        # Replacing the log invalidates the persisted stamp.
+        (job_dir / "job.out").write_text("ORCA finished by error termination in SCF\n")
+        ans3 = second.answer(job_dir, "job", "orca", "job.out", _liveness(alive=False))
+        check("a changed log bypasses stale cache and reads FAILED",
+              ans3 is not None and ans3.status is Status.FAILED, f"{ans3}")
+
+
 BLACK_BOX_TESTS = []
 
 TESTS = [
@@ -415,6 +452,7 @@ TESTS = [
     "test_the_scan_cost_document_lists_the_slowest_job_first",
     "test_a_published_snapshot_is_not_changed_by_the_next_read",
     "test_a_point_filled_after_a_publish_leaves_the_snapshot_as_it_was",
+    "test_cheap_status_disk_cache_and_fast_tail",
 ]
 
 SLOW_TESTS = []
