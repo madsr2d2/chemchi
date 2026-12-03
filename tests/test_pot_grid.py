@@ -875,7 +875,8 @@ def test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess():
         with _scan_energies(root, energies):
             with _route_env(root, folder, prepared, modes):
                 code, out, err = pot_step_route(
-                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    root, folder, "--ts", "--no-early-stop",
+                    "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
         held = attempt_section(folder / "grids" / first, 1, "pass") or {}

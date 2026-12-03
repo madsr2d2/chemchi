@@ -6428,6 +6428,221 @@ def test_a_folder_counts_no_flags():
         asyncio.run(drive(t))
 
 
+def test_start1_skipped_when_start0_verifies_below_ceiling_and_runs_when_start0_fails():
+    print("\nroute: start 1+ skipped on verified start 0 below ceiling, runs on failed start 0")
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords
+    from chemchi.core import pot_runtime as exruntime
+    from chemchi.core import pot_status as exstatus
+    from chemchi.core import pot_step_route as exroute
+    from chemchi.core.candidates import as_candidates
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        doc = as_candidates({
+            "schema": 1,
+            "partners": [{"label": "A", "elements": ["C", "O"],
+                          "bonds": [[0, 1]], "smiles": "C=O"}],
+            "candidates": [
+                {"rank": 1, "changes": [], "products": []},
+                {"rank": 2, "changes": [], "products": []},
+            ],
+        })
+        grids = [
+            {"name": f"c{r}_s{s}", "folder": f"c{r}_s{s}", "answer": r,
+             "start": f"s{s}", "axes": [{"points": 5}], "atoms": [0, 1],
+             "changes": [], "consequences": []}
+            for r in (1, 2) for s in (1, 2)
+        ]
+        ref = exrecords.Reference(
+            level="GFN2-xTB", solvent="water", energy_eh=-20.0, partners=[])
+
+        def make_run(no_early_stop: bool) -> tuple[exroute._RouteRun, list[str]]:
+            plan = exrecords.Plan(
+                candidates=[], solvent="water", ceiling=150.0, starts=2,
+                pool={}, poses=[], aligned=[], grids=grids,
+                conformers=None, crest={})
+            run = exroute._RouteRun(exroute.RouteInputs(
+                arm=exruntime.Arm(None, {}), tree=tree, env={},
+                document=doc, plan=plan, binaries={}, cores=2,
+                no_early_stop=no_early_stop))
+            run.entries = list(grids)
+            run.reference = ref
+            ran_grids: list[str] = []
+
+            def fake_grid(entry):
+                name = entry["folder"]
+                ran_grids.append(name)
+                folder = tree / "grids" / name
+                folder.mkdir(parents=True, exist_ok=True)
+                exrecords.update_grid(
+                    folder, name=name, start=entry["start"],
+                    computed=5, not_computed=0, e_stop=None, rows=[],
+                    guess=[0, 2], above_ceiling=False, guesses=[],
+                    failed=False, failure=None)
+                run.grid_data[name] = {
+                    "computed": 5, "not_computed": 0, "e_stop": None,
+                    "guesses": [{"point": [0, 2], "barrier": 80.0,
+                                 "above_ceiling": False}],
+                    "guess": [0, 2], "path": [], "above_ceiling": False,
+                    "failed": False,
+                }
+
+            def fake_phase(names):
+                # c1_s1 verifies a first-class saddle below ceiling; c2_s1 fails.
+                if "c1_s1" in names:
+                    irc = tree / "grids" / "c1_s1" / "irc"
+                    irc.mkdir(parents=True, exist_ok=True)
+                    (irc / "minF.xtbopt.xyz").write_text(
+                        "2\nenergy: -20.0\nC 0 0 0\nO 0 0 1.2\n")
+                    (irc / "minB.xtbopt.xyz").write_text(
+                        "2\nenergy: -20.01\nC 0 0 0\nO 0 0 3.0\n")
+                    exrecords.update_grid(
+                        tree / "grids" / "c1_s1",
+                        saddle={
+                            "scan": "c1_s1", "kind": "grid", "answer": 1,
+                            "job": "grids/c1_s1/full", "energy_eh": -19.97,
+                            "imaginary": -450.0, "imaginary_modes": [-450.0],
+                            "height_kj": 78.8, "verified": True,
+                            "no_irc": False,
+                            "reaction": {"formed": [], "broken": [["C", "O"]]},
+                            "ends": {"rc": "grids/c1_s1/irc/minF.xtbopt",
+                                     "pc": "grids/c1_s1/irc/minB.xtbopt"},
+                            "rc_energy_eh": -20.0, "pc_energy_eh": -20.01,
+                            "barrier_kj": 78.8,
+                        })
+
+            run.run_grid = fake_grid  # type: ignore[method-assign]
+            run._run_phase_for = fake_phase  # type: ignore[method-assign]
+            return run, ran_grids
+
+        run, ran = make_run(no_early_stop=False)
+        run._run_groups(run._driver_groups())
+        run._note_skipped_starts()
+        check("verified start 0 skips start 1 while failed start 0 still launches start 1",
+              set(ran) == {"c1_s1", "c2_s1", "c2_s2"}
+              and run.skipped_extra_starts == 1 and run.total_extra_starts == 2
+              and any("conditional starts: skipped 1 of 2" in n
+                      and "--no-early-stop" in n for n in run.notes),
+              f"ran={ran} skipped={run.skipped_extra_starts}/{run.total_extra_starts} notes={run.notes}")
+
+        facts = {f["name"]: f for f in exstatus.grid_facts(tree, grids, 150.0)}
+        check("pot status marks c1_s2 skipped and c2_s2 not skipped",
+              facts["c1_s2"].get("skipped") is True
+              and "skipped" not in facts["c2_s2"],
+              f"{facts}")
+
+        run_all, ran_all = make_run(no_early_stop=True)
+        run_all._run_groups(run_all._driver_groups())
+        check("--no-early-stop launches start 1 even after verified start 0",
+              set(ran_all) == {"c1_s1", "c1_s2", "c2_s1", "c2_s2"},
+              f"ran_all={ran_all}")
+
+
+def test_full_attempts_capped_at_four_with_long_donor_and_distinct_guesses():
+    print("\nroute: full attempts capped at 4, preserving long-donor and deduplicating guesses")
+    import threading
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords
+    from chemchi.core import pot_shared as exshared
+    from chemchi.core import pot_step_route as exroute
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+
+        # 1) Hydrogen grid: 2 primary attempts reserve attempts 3-4 for long-donor.
+        h_folder = tree / "grids" / "hgrid"
+        h_folder.mkdir(parents=True)
+        (h_folder / "attempt-1" / "irc").mkdir(parents=True)
+        (h_folder / "attempt-2" / "irc").mkdir(parents=True)
+        own = [{"base": h_folder, "point": [0, i], "above_ceiling": False, "barrier": 50.0}
+               for i in range(4)]
+        ld_dir = h_folder / exroute.LONG_DONOR
+        ld = [{"base": ld_dir, "point": [1, i], "above_ceiling": False, "barrier": 60.0}
+              for i in range(3)]
+        exrecords.update_grid(h_folder, attempts=[
+            {"attempt": 1, "guess": exroute.guess_key(own[0])},
+            {"attempt": 2, "guess": exroute.guess_key(own[1])},
+        ])
+        run = object.__new__(exroute._RouteRun)
+        run.tree = tree
+        run.stop = threading.Event()
+        run.notes = []
+        run.passes = []
+        run.merged_into = {}
+        run.long_donor_done = set()
+        run.entries = [{
+            "name": "hgrid", "folder": "hgrid",
+            "axes": [{"begin": 2.4, "end": 1.0, "donor": {"begin": 1.0, "end": 1.8}}],
+        }]
+        run.guesses = {"hgrid": own}
+        # Fresh hydrogen grid with 4 primary guesses queues only attempts 1-2.
+        h_fresh = tree / "grids" / "hfresh"
+        h_fresh.mkdir(parents=True)
+        run.entries.append({
+            "name": "hfresh", "folder": "hfresh",
+            "axes": [{"begin": 2.4, "end": 1.0, "donor": {"begin": 1.0, "end": 1.8}}],
+        })
+        fresh_own = [{"base": h_fresh, "point": [0, i], "above_ceiling": False, "barrier": 50.0}
+                     for i in range(4)]
+        q_fresh = run._attempt_queue("hfresh", h_fresh, fresh_own)
+        check("fresh hydrogen grid queues at most 2 primary guesses before long-donor",
+              [num for num, _ in q_fresh] == [1, 2], f"q_fresh={q_fresh}")
+
+        check("hydrogen grid stops primary guesses after 2 attempts so long-donor fits in cap",
+              not run._has_next_guess("hgrid")
+              and run._attempt_queue("hgrid", h_folder, own) == []
+              and run._wants_long_donor("hgrid"),
+              f"has_next={run._has_next_guess('hgrid')} queue={run._attempt_queue('hgrid', h_folder, own)}")
+
+        run.guesses["hgrid"] = [*own, *ld]
+        q_ld = run._attempt_queue("hgrid", h_folder, run.guesses["hgrid"])
+        check("long-donor gets attempts 3 and 4 only (capped at 4 total)",
+              [num for num, _ in q_ld] == [3, 4]
+              and all(exroute.guess_key(g)["scan"] == exroute.LONG_DONOR for _, g in q_ld),
+              f"q_ld={q_ld}")
+
+        exrecords.update_grid(h_folder, attempts=[
+            {"attempt": 1, "guess": exroute.guess_key(own[0])},
+            {"attempt": 2, "guess": exroute.guess_key(own[1])},
+            {"attempt": 3, "guess": exroute.guess_key(ld[0])},
+            {"attempt": 4, "guess": exroute.guess_key(ld[1])},
+        ])
+        check("at 4 attempts, queue is empty and long-donor will not re-enter",
+              run._attempt_queue("hgrid", h_folder, run.guesses["hgrid"]) == []
+              and not run._has_next_guess("hgrid")
+              and not run._wants_long_donor("hgrid"),
+              f"queue={run._attempt_queue('hgrid', h_folder, run.guesses['hgrid'])}")
+
+        # 2) Non-hydrogen grid: duplicate guesses deduplicated and capped at 4.
+        nh_folder = tree / "grids" / "nhgrid"
+        nh_folder.mkdir(parents=True)
+        run.entries.append({"name": "nhgrid", "folder": "nhgrid", "axes": [{"begin": 2.5, "end": 1.5}]})
+        nh_guesses = [
+            {"base": nh_folder, "point": [0, 0], "above_ceiling": False, "atoms": []},
+            {"base": nh_folder, "point": [0, 0], "above_ceiling": False, "atoms": []},
+            {"base": nh_folder, "point": [0, 1], "above_ceiling": False, "atoms": []},
+            {"base": nh_folder, "point": [0, 2], "above_ceiling": False, "atoms": []},
+            {"base": nh_folder, "point": [0, 3], "above_ceiling": False, "atoms": []},
+            {"base": nh_folder, "point": [0, 4], "above_ceiling": False, "atoms": []},
+        ]
+        q_nh = run._attempt_queue("nhgrid", nh_folder, nh_guesses)
+        check("duplicate guess keys are deduplicated and capped at 4",
+              [num for num, _ in q_nh] == [1, 2, 3, 4]
+              and [g["point"] for _, g in q_nh] == [[0, 0], [0, 1], [0, 2], [0, 3]],
+              f"q_nh={q_nh}")
+
+        # 3) _run_attempt at attempt 4 stops with cap note rather than starting attempt 5.
+        run._full_stage = lambda *_a, **_k: (None, False)  # type: ignore[method-assign]
+        stopped = run._run_attempt(
+            run.entries[1], nh_folder, 4, nh_guesses[4], True, 1,
+            exshared.CoreBudget(1), 1)
+        check("_run_attempt bails at attempt 4 with cap note",
+              stopped is True
+              and any("4 OptTS attempts reached" in n for n in run.notes),
+              f"stopped={stopped} notes={run.notes}")
+
+
 BLACK_BOX_TESTS = [
     'test_a_numerical_hessian_job_reports_progress',
     'test_ls_lists_every_job_boundedly',
@@ -6548,6 +6763,8 @@ TESTS = [
     "test_only_a_first_step_prints_a_partners_height",
     "test_an_irc_end_far_below_partners_is_not_a_first_step",
     "test_a_reaction_and_its_reverse_are_one_group",
+    "test_start1_skipped_when_start0_verifies_below_ceiling_and_runs_when_start0_fails",
+    "test_full_attempts_capped_at_four_with_long_donor_and_distinct_guesses",
     "test_ts_stops_early_after_a_dry_streak_of_driver_sets",
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
     "test_a_merged_ts_stays_readable_in_pot_status",

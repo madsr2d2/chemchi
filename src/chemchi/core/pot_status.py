@@ -254,10 +254,58 @@ def above_ceiling(tree: Path | str, grids: list,
     return found
 
 
+def _verified_first_below_ceiling(saddles: list | None, marks: dict | None,
+                                  states: dict | None,
+                                  ceiling: float | None) -> set[str] | None:
+    """Grid names holding a verified first-class saddle with barrier below
+    `ceiling`. Returns None when status marks/states were not supplied."""
+    if ceiling is None or saddles is None or marks is None or states is None:
+        return None
+    found: set[str] = set()
+    for record in saddles:
+        plain = _plain(record)
+        scan = plain.get("scan")
+        if not scan or not plain.get("verified") or states.get(scan) != "first":
+            continue
+        mark = marks.get(scan) or {}
+        if mark.get("no_change"):
+            continue
+        barrier = mark.get("barrier_kj")
+        if isinstance(barrier, (int, float)) and barrier < ceiling:
+            found.add(scan)
+    return found
+
+
+def _first_verified_below_ceiling(tree: Path | str, first_name: str,
+                                  first_rec: dict, ceiling: float,
+                                  verified_first: set[str] | None) -> bool:
+    """Whether `first_name` (or the saddle its pass merged into) holds a
+    verified first-class saddle below `ceiling`."""
+    held_pass = first_rec.get("pass")
+    target = (str(held_pass["merged_into"])
+              if isinstance(held_pass, dict) and held_pass.get("merged_into")
+              else first_name)
+    if verified_first is not None:
+        return target in verified_first
+    target_rec = (first_rec if target == first_name
+                  else (grid_record(tree, target) or {}))
+    saddle = target_rec.get("saddle")
+    if not isinstance(saddle, dict) or not saddle.get("verified"):
+        return False
+    reaction = saddle.get("reaction")
+    if not isinstance(reaction, dict) or (
+            not reaction.get("formed") and not reaction.get("broken")):
+        return False
+    barrier = saddle.get("barrier_kj")
+    return isinstance(barrier, (int, float)) and barrier < ceiling
+
+
 def skipped_extra_grids(tree: Path | str, grids: list,
-                        ceiling: float | None) -> set[str]:
+                        ceiling: float | None,
+                        verified_first: set[str] | None = None) -> set[str]:
     """Extra-start grids (start 1+) skipped by conditional starts because their
-    Candidate's first start finished cleanly with no peak or above the ceiling.
+    Candidate's first start already verified a first-class saddle below the
+    ceiling, or finished cleanly with no peak or above the ceiling.
     Returns an empty set when `ceiling` is None; any extra start that already
     ran (e.g. under `--no-early-stop`) is never marked skipped."""
     if ceiling is None or not grids:
@@ -276,8 +324,11 @@ def skipped_extra_grids(tree: Path | str, grids: list,
         first_rec = grid_record(tree, first_name)
         if first_rec is None or _scan_failed(tree, first_name):
             continue
+        first_verified = _first_verified_below_ceiling(
+            tree, first_name, first_rec, ceiling, verified_first)
         first_promising = (
-            first_rec.get("guess") is not None
+            not first_verified
+            and first_rec.get("guess") is not None
             and not first_rec.get("above_ceiling")
             and not _stopped_early(tree, first_name)
         )
@@ -292,11 +343,13 @@ def skipped_extra_grids(tree: Path | str, grids: list,
 
 
 def grid_facts(tree: Path | str, grids: list,
-               ceiling: float | None = None) -> list:
+               ceiling: float | None = None,
+               verified_first: set[str] | None = None) -> list:
     """Each grid's computed and not-computed points, its guess, whether the
     guess is above the ceiling and how many attempts it ran, as `pot status`
     reports it."""
-    skipped = skipped_extra_grids(tree, grids, ceiling)
+    skipped = skipped_extra_grids(tree, grids, ceiling,
+                                  verified_first=verified_first)
     facts = []
     for grid in grids:
         name = scan_folder_name(grid)
@@ -544,7 +597,10 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
         "ceiling": plan.ceiling,
         "solvent": plan.solvent,
     }
-    counts["grids"] = grid_facts(tree, plan.grids or [], plan.ceiling)
+    verified_first = _verified_first_below_ceiling(
+        saddles, marks, states, plan.ceiling)
+    counts["grids"] = grid_facts(tree, plan.grids or [], plan.ceiling,
+                                 verified_first=verified_first)
     if saddles is None:
         saddles = read_saddles(tree)
     counts["saddles"] = saddles
@@ -850,7 +906,10 @@ def _status_counts(tree: Path, document: Candidates, records: FolderRecords,
     counts["pool"] = _status_pool(tree, plan.pool or {})
     counts["saddles"] = [saddle.as_dict()
                          for saddle in counts.get("saddles") or []]
-    skipped = skipped_extra_grids(tree, all_scans, plan.ceiling)
+    verified_first = _verified_first_below_ceiling(
+        saddles, marks, states, plan.ceiling)
+    skipped = skipped_extra_grids(tree, all_scans, plan.ceiling,
+                                  verified_first=verified_first)
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,

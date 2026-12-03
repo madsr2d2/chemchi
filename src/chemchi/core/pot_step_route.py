@@ -88,13 +88,17 @@ IRC_SHORT = "irc-short"
 # cycles. An unconverged full OptTS retries once from its own lowest-gradient
 # geometry for RETRY_MAX_ITER cycles with RETRY_RECALC_HESS; the first run
 # steps aside as UNCONVERGED. At most MAX_FAILED_ATTEMPTS failed OptTS/gate
-# attempts run per grid scan; IRC step-asides (NO_CHANGE / ION_PAIR) do not
-# spend that budget.
+# attempts run per scan phase (IRC step-asides do not spend that budget),
+# hydrogen grids reserve room for long-donor by capping primary guesses at
+# MAX_PRIMARY_ATTEMPTS, and no grid runs more than MAX_FULL_ATTEMPTS total
+# full OptTS attempts.
 FULL_MAX_ITER = 300
 FULL_RECALC_HESS = 40
 RETRY_MAX_ITER = 100
 RETRY_RECALC_HESS = 40
 MAX_FAILED_ATTEMPTS = 2
+MAX_PRIMARY_ATTEMPTS = 2
+MAX_FULL_ATTEMPTS = 4
 UNCONVERGED = "full-unconverged"
 
 # A hydrogen grid that ends with no Found saddle is scanned once
@@ -195,6 +199,17 @@ def _failed_attempts(folder: Path, since: int = 1) -> int:
         if index >= since and not (folder / f"attempt-{index}" / "irc").is_dir():
             count += 1
     return count
+
+
+def _attempts_tried(record: dict) -> list:
+    """Every guess key already tried on a grid: moved attempts plus any
+    attempt currently standing in the standard folders."""
+    tried = [attempt.get("guess") for attempt in record.get("attempts") or []
+             if isinstance(attempt, dict)]
+    standing = record.get("attempt")
+    if isinstance(standing, dict):
+        tried.append(standing.get("guess"))
+    return tried
 
 
 def _ts_input(solvent: str | None, charge: int, mult: int, guess: str,  # noqa: PLR0913
@@ -420,16 +435,14 @@ class _RouteRun:
                     self._run_waves(groups)
                     self._note_skipped_starts()
                     return self.result()
-                self._run_group_grids(groups)
-                self._run_stage_phase(sorted(self.guesses))
-                self._fold_passes()
                 if self.no_irc:
+                    self._run_group_grids(groups)
+                    self._run_stage_phase(sorted(self.guesses))
+                    self._fold_passes()
                     self._record_unverified()
                     self._note_skipped_starts()
                     return self.result()
-                self._run_irc_phase()
-                self._run_unchanged_rounds()
-                self._run_long_donor_phase()
+                self._run_groups(groups)
                 self._note_skipped_starts()
                 return self.result()
             finally:
@@ -448,22 +461,55 @@ class _RouteRun:
         return [groups[rank] for rank in order]
 
     def _gate_extra_starts(self) -> bool:
-        """Whether extra starts (start 1+) wait on start 0's scan outcome: on
+        """Whether extra starts (start 1+) wait on start 0's outcome: on
         whenever a ceiling is set and `--no-early-stop` was not requested."""
         return not self.no_early_stop and self.plan.ceiling is not None
 
+    def _start_verified_below_ceiling(self, name: str) -> bool:
+        """Whether `name` (or the saddle it merged into) already holds a
+        verified first-class saddle below the plan ceiling."""
+        target = self.merged_into.get(name)
+        if target is None:
+            folder = _route_scan_paths(self.tree, self._entry(name))
+            held_pass = (read_grid(folder) or {}).get("pass")
+            if isinstance(held_pass, dict) and held_pass.get("merged_into"):
+                target = str(held_pass["merged_into"])
+            else:
+                target = name
+        if grid_saddle(self.tree, target) is None:
+            return False
+        reactants = reactant_species(self.document)
+        return self._low_first_step_graph(target, reactants) is not None
+
     def _extra_start_should_run(self, first: dict, extra: dict) -> bool:
         """Whether an extra start (start 1+) of a Candidate runs after start 0.
-        Runs when start 0 found a guess under the cutoff, when start 0 failed
-        (fallback), or when the extra start already ran in an earlier call."""
+        Skips when start 0 already produced a verified first-class saddle below
+        the ceiling; otherwise runs when start 0 found a guess under the cutoff,
+        when start 0 failed (fallback), or when the extra start already ran."""
         extra_folder = _route_scan_paths(self.tree, extra)
         if (scan_ended(read_grid(extra_folder))
                 or (extra_folder / "scan.inp").is_file()):
             return True
+        if self._start_verified_below_ceiling(first["folder"]):
+            return False
         data = self.grid_data.get(first["folder"])
         if data is None or data.get("failed"):
             return True
         return data.get("guess") is not None and not data.get("above_ceiling")
+
+    def _select_extra_starts(self, groups: list[list[dict]]) -> list[dict]:
+        extras: list[dict] = []
+        for group in groups:
+            if len(group) <= 1:
+                continue
+            first = group[0]
+            for extra in group[1:]:
+                self.total_extra_starts += 1
+                if self._extra_start_should_run(first, extra):
+                    extras.append(extra)
+                else:
+                    self.skipped_extra_starts += 1
+        return extras
 
     def _run_group_grids(self, groups: list[list[dict]]) -> list[dict]:
         """Run the planned grids for `groups`, gating starts 1+ on start 0
@@ -476,28 +522,57 @@ class _RouteRun:
         self._run_grids(firsts)
         if self.stop.is_set():
             return firsts
-        extras: list[dict] = []
-        for group in groups:
-            if len(group) <= 1:
-                continue
-            first = group[0]
-            for extra in group[1:]:
-                self.total_extra_starts += 1
-                if self._extra_start_should_run(first, extra):
-                    extras.append(extra)
-                else:
-                    self.skipped_extra_starts += 1
+        extras = self._select_extra_starts(groups)
         if extras:
             self._run_grids(extras)
         return [*firsts, *extras]
+
+    def _run_phase_for(self, names: list[str]) -> None:
+        if not names or self.stop.is_set():
+            return
+        self._run_stage_phase(names)
+        self._fold_passes()
+        self._run_irc_phase()
+        self._run_unchanged_rounds(set(names))
+        self._run_long_donor_phase(names)
+
+    def _run_groups(self, groups: list[list[dict]]) -> None:
+        """Run scans, OptTS, IRC, unchanged retries and long-donor for
+        `groups`. When conditional starts are active, start 0 finishes through
+        IRC before start 1+ is launched so verified start 0 saddles skip start 1+."""
+        if not self._gate_extra_starts() or all(len(g) <= 1 for g in groups):
+            entries = [entry for group in groups for entry in group]
+            self._run_grids(entries)
+            names = sorted(entry["folder"] for entry in entries
+                           if entry["folder"] in self.guesses)
+            self._run_phase_for(names)
+            return
+        firsts = [group[0] for group in groups if group]
+        self._run_grids(firsts)
+        if self.stop.is_set():
+            return
+        first_names = sorted(entry["folder"] for entry in firsts
+                             if entry["folder"] in self.guesses)
+        self._run_phase_for(first_names)
+        if self.stop.is_set():
+            return
+        extras = self._select_extra_starts(groups)
+        if not extras:
+            return
+        self._run_grids(extras)
+        if self.stop.is_set():
+            return
+        extra_names = sorted(entry["folder"] for entry in extras
+                             if entry["folder"] in self.guesses)
+        self._run_phase_for(extra_names)
 
     def _note_skipped_starts(self) -> None:
         if self.skipped_extra_starts > 0 and not self.stop.is_set():
             self.notes.append(
                 f"conditional starts: skipped {self.skipped_extra_starts} of "
-                f"{self.total_extra_starts} extra-start grids whose first "
-                "start had no peak or lay above the ceiling — rerun with "
-                "--no-early-stop to run them")
+                f"{self.total_extra_starts} extra-start grids (first start "
+                "verified below ceiling, had no peak, or lay above the "
+                "ceiling) — rerun with --no-early-stop to run them")
 
     def _use_early_stop(self, groups: list[list[dict]]) -> bool:
         return (not self.no_early_stop and not self.no_irc
@@ -544,15 +619,7 @@ class _RouteRun:
                 break
 
     def _run_wave(self, wave_entries: list[dict]) -> None:
-        ran_entries = self._run_group_grids(self._driver_groups(wave_entries))
-        wave_names = sorted(entry["folder"] for entry in ran_entries
-                            if entry["folder"] in self.guesses)
-        wave_set = set(wave_names)
-        self._run_stage_phase(wave_names)
-        self._fold_passes()
-        self._run_irc_phase()
-        self._run_unchanged_rounds(wave_set)
-        self._run_long_donor_phase(wave_names)
+        self._run_groups(self._driver_groups(wave_entries))
 
     def _low_first_step_graph(self, name: str, reactants):
         """Return the reaction graph when `name` holds a verified first-step
@@ -798,7 +865,7 @@ class _RouteRun:
         """The grid's axes with each donor end at the start's H...acceptor
         distance, or None when no donor end differs from it."""
         axes, changed = [], False
-        for axis in grid["axes"]:
+        for axis in grid.get("axes") or []:
             donor = axis.get("donor")
             if donor and not math.isclose(donor["end"], axis["begin"],
                                           abs_tol=1e-6):
@@ -813,8 +880,11 @@ class _RouteRun:
         grid = self._entry(name)
         if self._long_donor_axes(grid) is None:
             return False
-        if (_route_scan_paths(self.tree, grid) / LONG_DONOR).is_dir():
+        grid_dir = _route_scan_paths(self.tree, grid)
+        if (grid_dir / LONG_DONOR).is_dir():
             return True  # a rescan an earlier run started resumes
+        if len(_attempts_tried(read_grid(grid_dir) or {})) >= MAX_FULL_ATTEMPTS:
+            return False
         guesses = self.guesses.get(name) or []
         if (not guesses or guesses[0].get("barrier") is None
                 or guesses[0].get("above_ceiling")):
@@ -847,7 +917,9 @@ class _RouteRun:
         own = [guess for guess in self.guesses.get(name, [])
                if guess.get("base") != folder]
         self.guesses[name] = [*own, *recorded]
-        return any(not guess.get("above_ceiling") for guess in recorded)
+        tried = _attempts_tried(read_grid(folder.parent) or {})
+        return any(not guess.get("above_ceiling") and guess_key(guess) not in tried
+                   for guess in recorded)
 
     def _step_aside_scanned(self, name: str) -> None:
         """Move the grid's own last attempt aside, so the long-donor guesses
@@ -1268,14 +1340,29 @@ class _RouteRun:
                                  else 1):
                 return
 
+    def _own_guesses_exhausted(self, name: str, folder: Path, record: dict,
+                               has_long_donor: bool) -> bool:
+        """Whether the grid's own scan guesses have spent their share of the
+        attempt budget: after MAX_FAILED_ATTEMPTS failed OptTS attempts once
+        long-donor is present, or after MAX_PRIMARY_ATTEMPTS own attempts on
+        grids eligible for long-donor so room stays within MAX_FULL_ATTEMPTS."""
+        own_tried = sum(
+            1 for key in _attempts_tried(record)
+            if isinstance(key, dict) and key.get("scan") != LONG_DONOR)
+        if has_long_donor:
+            return (_failed_attempts(folder, 1) >= MAX_FAILED_ATTEMPTS
+                    or own_tried >= MAX_PRIMARY_ATTEMPTS)
+        return (self._long_donor_axes(self._entry(name)) is not None
+                and own_tried >= MAX_PRIMARY_ATTEMPTS)
+
     def _attempt_queue(self, name: str, folder: Path,
                        guesses: list) -> list[tuple[int, dict]]:
         """The attempts left to run, each `(number, guess)`: the attempt that
         stands in the grid's folders first, matched to its guess by point (or
         stepped aside when no runnable guess is that point), then every
-        runnable guess no attempt has tried, numbered on. An
-        attempt is its guess point, never its place in the list, so a guess
-        list that changed since keeps every attempt it ran."""
+        distinct runnable guess no attempt has tried, numbered up to
+        MAX_FULL_ATTEMPTS. An attempt is its guess point, never its place in
+        the list, so a guess list that changed since keeps every attempt it ran."""
         runnable = [guess for guess in guesses
                     if not guess.get("above_ceiling")]
         record = read_grid(folder) or {}
@@ -1288,9 +1375,9 @@ class _RouteRun:
             number = int(standing.get("attempt") or number)
             held = next((guess for guess in runnable
                          if guess_key(guess) == standing.get("guess")), None)
-            if held is not None:
+            if held is not None and number <= MAX_FULL_ATTEMPTS:
                 queue.append((number, held))
-            elif has_standard_attempt(folder):
+            elif held is None and has_standard_attempt(folder):
                 # Its guess is no longer one to run: the attempt steps aside
                 # so the next guess does not start in its folders.
                 self._move_attempt(folder, number)
@@ -1298,14 +1385,25 @@ class _RouteRun:
             number += 1
         has_long_donor = any(guess_key(guess)["scan"] == LONG_DONOR
                              for guess in runnable)
-        own_exhausted = (has_long_donor
-                         and _failed_attempts(folder, 1) >= MAX_FAILED_ATTEMPTS)
+        cap_own = (has_long_donor
+                   or self._long_donor_axes(self._entry(name)) is not None)
+        own_failed_out = (has_long_donor
+                          and _failed_attempts(folder, 1) >= MAX_FAILED_ATTEMPTS)
+        own_count = sum(
+            1 for key in tried
+            if isinstance(key, dict) and key.get("scan") != LONG_DONOR)
         for guess in runnable:
+            if number > MAX_FULL_ATTEMPTS:
+                break
             key = guess_key(guess)
-            if own_exhausted and key["scan"] != LONG_DONOR:
+            if key["scan"] != LONG_DONOR and cap_own and (
+                    own_failed_out or own_count >= MAX_PRIMARY_ATTEMPTS):
                 continue
             if key not in tried:
                 queue.append((number, guess))
+                tried.append(key)
+                if key["scan"] != LONG_DONOR:
+                    own_count += 1
                 number += 1
         return queue
 
@@ -1326,20 +1424,19 @@ class _RouteRun:
         return min(numbers, default=1)
 
     def _has_next_guess(self, name: str) -> bool:
-        """Whether a grid has a runnable guess no attempt has tried yet."""
+        """Whether a grid has a distinct runnable guess no attempt has tried
+        yet within MAX_FULL_ATTEMPTS."""
         folder = _route_scan_paths(self.tree, self._entry(name))
         record = read_grid(folder) or {}
-        tried = [attempt.get("guess") for attempt in record.get("attempts") or []
-                 if isinstance(attempt, dict)]
-        standing = record.get("attempt")
-        if isinstance(standing, dict):
-            tried.append(standing.get("guess"))
+        tried = _attempts_tried(record)
+        if len(tried) >= MAX_FULL_ATTEMPTS:
+            return False
         runnable = [guess for guess in self.guesses.get(name) or []
                     if not guess.get("above_ceiling")]
         has_long_donor = any(guess_key(guess)["scan"] == LONG_DONOR
                              for guess in runnable)
-        own_exhausted = (has_long_donor
-                         and _failed_attempts(folder, 1) >= MAX_FAILED_ATTEMPTS)
+        own_exhausted = self._own_guesses_exhausted(
+            name, folder, record, has_long_donor)
         return any(guess_key(guess) not in tried
                    for guess in runnable
                    if not (own_exhausted
@@ -1383,6 +1480,11 @@ class _RouteRun:
             return True
         if passed is None:
             if more:
+                if attempt >= MAX_FULL_ATTEMPTS:
+                    self.notes.append(
+                        f"{name}: {MAX_FULL_ATTEMPTS} OptTS attempts reached; "
+                        "skipping remaining guesses")
+                    return True
                 failed = _failed_attempts(folder, since) + 1
                 if failed >= MAX_FAILED_ATTEMPTS:
                     self.notes.append(

@@ -166,9 +166,31 @@ def irc_descended(out: Path, ts_energy: float | None,
     return True
 
 
+_XTB_KEYWORDS = frozenset({"xtb", "xtb2", "gfn2-xtb"})
+
+
+def _is_gfn2_xtb(out: Path, state) -> bool:
+    """Whether the ORCA job at `out` ran pure GFN2-xTB (not DFT or QM/XTB)."""
+    from . import orca_input
+
+    inp = out.with_suffix(".inp")
+    if inp.is_file():
+        parsed = orca_input.read_input(inp)
+        if parsed is not None and parsed.keywords:
+            lower = {k.lower() for k in parsed.keywords}
+            return (bool(lower & _XTB_KEYWORDS)
+                    and not any(k.startswith("qm/") for k in lower))
+    return (state.orca.xtbexe_set is not None
+            and state.orca.qm_atom_indices is None
+            and state.orca.basis is None)
+
+
 def _optts_flags(out: Path) -> list[dict]:
     state = _parsed(out)
     if state is None or not state.opt_converged or not state.opt_converged_reason:
+        return []
+    if (state.opt_converged_reason == "gradient overachieved"
+            and _is_gfn2_xtb(out, state)):
         return []
     return [{"code": "ts_relaxed",
              "message": "OptTS converged on ORCA's relaxed rule: "

@@ -363,6 +363,71 @@ def test_quality_and_proximity_edge_cases():
               f"{acid} {hydrate}")
 
 
+def test_ts_relaxed_suppresses_xtb_gradient_overachieved_but_keeps_loose_and_dft():
+    print("\nts_relaxed: suppress GFN2-xTB gradient overachieved, keep energy nearly converged and DFT")
+    from chemchi.core.pot_quality import saddle_quality
+
+    grad_out = (
+        "The gradient convergence is overachieved with\n"
+        "reasonable convergence on the next cycle\n"
+        "***********************HURRAY********************\n"
+        "***        THE OPTIMIZATION HAS CONVERGED     ***\n"
+        "*************************************************\n"
+        "         ****ORCA TERMINATED NORMALLY****\n"
+    )
+    energy_out = (
+        "Everything but the energy has converged. However, the energy\n"
+        "is close enough to convergence\n"
+        "***********************HURRAY********************\n"
+        "***        THE OPTIMIZATION HAS CONVERGED     ***\n"
+        "*************************************************\n"
+        "         ****ORCA TERMINATED NORMALLY****\n"
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        record = {"job": "grids/s/full", "energy_eh": -20.0}
+        full = tree / "grids" / "s" / "full"
+        full.mkdir(parents=True)
+
+        # GFN2-xTB + gradient overachieved -> clean (no ts_relaxed).
+        (full / "job.inp").write_text("! XTB ALPB(water) OptTS Freq\n* xyzfile 0 1 guess.xyz\n")
+        (full / "job.out").write_text(grad_out)
+        flags_xtb_grad = saddle_quality(tree, record)
+        check("GFN2-xTB gradient overachieved raises no ts_relaxed",
+              flags_xtb_grad == [], f"{flags_xtb_grad}")
+
+        # GFN2-xTB + energy nearly converged -> still raises ts_relaxed.
+        (full / "job.out").write_text(energy_out)
+        flags_xtb_energy = saddle_quality(tree, record)
+        check("GFN2-xTB energy nearly converged keeps ts_relaxed",
+              [f["code"] for f in flags_xtb_energy] == ["ts_relaxed"]
+              and "energy nearly converged" in flags_xtb_energy[0]["message"],
+              f"{flags_xtb_energy}")
+
+        # DFT + gradient overachieved -> still raises ts_relaxed.
+        (full / "job.inp").write_text("! r2SCAN-3c OptTS Freq\n* xyzfile 0 1 guess.xyz\n")
+        (full / "job.out").write_text(grad_out)
+        flags_dft_grad = saddle_quality(tree, record)
+        check("DFT gradient overachieved keeps ts_relaxed",
+              [f["code"] for f in flags_dft_grad] == ["ts_relaxed"]
+              and "gradient overachieved" in flags_dft_grad[0]["message"],
+              f"{flags_dft_grad}")
+
+        # QM/XTB + gradient overachieved -> still raises ts_relaxed.
+        (full / "job.inp").write_text("! B3LYP def2-SVP QM/XTB OptTS Freq\n* xyzfile 0 1 guess.xyz\n")
+        flags_qmxtb = saddle_quality(tree, record)
+        check("QM/XTB gradient overachieved keeps ts_relaxed",
+              [f["code"] for f in flags_qmxtb] == ["ts_relaxed"], f"{flags_qmxtb}")
+
+        # GFN2-xTB detected from output banner when job.inp is absent -> clean.
+        (full / "job.inp").unlink()
+        (full / "job.out").write_text("  * xtb version 6.6.1\n" + grad_out)
+        flags_banner = saddle_quality(tree, record)
+        check("GFN2-xTB output banner without job.inp suppresses gradient overachieved",
+              flags_banner == [], f"{flags_banner}")
+
+
 BLACK_BOX_TESTS = [
     "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
 ]
@@ -372,6 +437,7 @@ TESTS = [
     "test_frontier_target_steering_smiles_and_motif",
     "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
     "test_quality_and_proximity_edge_cases",
+    "test_ts_relaxed_suppresses_xtb_gradient_overachieved_but_keeps_loose_and_dft",
 ]
 
 
