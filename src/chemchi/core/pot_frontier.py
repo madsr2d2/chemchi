@@ -46,8 +46,8 @@ class _FrontierContext:
     resolved_motif: object | None
 
 
-def _spectator_map(conditions: Conditions | None,
-                   layers: Mapping[LayerKey, PotLayer]) -> dict[str, str]:
+def spectator_map(conditions: Conditions | None,
+                  layers: Mapping[LayerKey, PotLayer]) -> dict[str, str]:
     """Map canonical SMILES -> display label for spectator species from
     `[conditions].reagents`, `[conditions].solvent`, and layer solvents."""
     from ..build import frontier as bfrontier
@@ -698,7 +698,7 @@ def pot_frontier(
 
     graph.require_one_level_per_composition()
     manifest = graph.manifest
-    spectators = _spectator_map(manifest.conditions, graph.layers)
+    spectators = spectator_map(manifest.conditions, graph.layers)
     branched_ids, branched_frags = _collect_branched(graph, spectators)
     ctx = _FrontierContext(
         graph=graph,

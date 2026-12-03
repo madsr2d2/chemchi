@@ -1042,6 +1042,8 @@ positional arguments:
     status              inspect a pot, or one step's Candidates, grids and saddles
     propose             write a step's Bond-change set or its ranked Candidates
     frontier            list open intermediates, kinetic warnings and pairings
+    branch              extract a verified species as a new step partner and record its
+                        prep edge
     check-prep          score a protonate/deprotonate ensemble at pot pH
     route               query minimax routes across pot layers
     ts                  plan one step when needed and run its TS search

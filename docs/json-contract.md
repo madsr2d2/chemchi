@@ -113,8 +113,15 @@ with the sections `schema`, `name`, `conditions`, `target`, `jobs` (each
 and `note`), in that order. It lists no step: a step is any folder under the
 pot, not inside another step or a hidden folder, that holds a `step.json`.
 `pot init`, `pot conditions`, `pot add`, `pot status POT`, `pot route`, `pot
-frontier`, `pot target` and `pot check-prep` carry that schema, 2, where
-schema 1 was the `pot.toml` manifest that listed its steps. `pot frontier
+frontier`, `pot branch`, `pot target` and `pot check-prep` carry that schema, 2, where
+schema 1 was the `pot.toml` manifest that listed its steps. `pot target --json`
+carries `regenerated` (`true` when the route's origin species already matched
+the Target and the matched species has `match_count <= origin_count`, so
+target-seeded 1-eq regeneration is excluded from `pot status`'s `reached` /
+`best` headline while net stoichiometry gain `match_count > origin_count` counts
+as reached). `pot branch --json` carries `species_id`, `source_geometry`,
+`step`, `partner`, `draft` (`directory`, `input`, `geometry`, `atoms`,
+`formula`, `charge`, `mult`), `stripped`, `edge` and `edge_added`. `pot frontier
 --json` carries `kinetics_advisory` (`null`, or `{temperature_k,
 best_barrier_kj, threshold_kj, half_life_days, message}` when the best minimax
 barrier exceeds the 7-day Eyring threshold at `temperature_k`) and `pairings`

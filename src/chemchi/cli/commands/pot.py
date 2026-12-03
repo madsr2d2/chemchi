@@ -13,6 +13,7 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...core import pot_branch as pbranch
 from ...core import pot_frontier as pfrontier
 from ...core import pot_manifest as pmanifest
 from ...core import pot_prep as pprep
@@ -179,6 +180,28 @@ def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
                          help="show at most N intermediates")
     p_front.add_argument("--sort", choices=("barrier", "target"), default="barrier",
                          help="sort by minimax barrier (default) or Target proximity")
+
+    p_branch = _add_sub(sub, "branch",
+                        "extract a verified species as a new step partner and record its prep edge")
+    p_branch.add_argument("folder", metavar="POT_DIR", help="the pot directory")
+    p_branch.add_argument("species", metavar="SP_ID",
+                          help="verified species id (sp_<16hex>) to branch from")
+    p_branch.add_argument("step", metavar="STEP_DIR",
+                          help="target child step directory inside the pot")
+    p_branch.add_argument("--partner", metavar="NAME", default="A",
+                          help="partner folder name under STEP_DIR/partners/ (default: A)")
+    p_branch.add_argument("--strip-spectators", action="store_true",
+                          help="remove spectator fragments (solvent and reagents) from the extracted geometry")
+    p_branch.add_argument("--charge", type=int, metavar="C",
+                          help="override the extracted partner's charge (default: species charge)")
+    p_branch.add_argument("--mult", type=int, metavar="M",
+                          help="override the extracted partner's multiplicity (default: species multiplicity)")
+    p_branch.add_argument("--keywords", metavar="LINE", default="! XTB Opt",
+                          help='the partner input\'s keywords line (default: "%(default)s")')
+    p_branch.add_argument("--kind", choices=pbranch.BRANCH_EDGE_KINDS, metavar="KIND",
+                          help="prep edge kind (default: drop_fragment when spectators are stripped, else add_partner)")
+    p_branch.add_argument("--reason", metavar="TEXT", default="",
+                          help="optional note on the recorded prep edge")
 
     p_prep = _add_sub(sub, "check-prep", "score a protonate/deprotonate ensemble at pot pH")
     p_prep.add_argument("folder", metavar="POT_DIR", help="the pot directory")
@@ -516,6 +539,25 @@ def _do_frontier(req: PotRequest) -> PotAnswer:
     return PotAnswer(document=doc, lines=_frontier_lines(data))
 
 
+def _do_branch(req: PotRequest) -> PotAnswer:
+    args = req.args
+    options = pbranch.BranchOptions(
+        partner=str(args.partner),
+        strip_spectators=bool(args.strip_spectators),
+        charge=args.charge,
+        mult=args.mult,
+        keywords=str(args.keywords),
+        kind=args.kind,
+        reason=str(args.reason or ""),
+    )
+    result = pbranch.branch_species(
+        req.folder, req.common.root, str(args.species), str(args.step), options)
+    return PotAnswer(
+        document={"action": "branch", **result},
+        lines=pot_lines.branch_lines(result),
+    )
+
+
 def _do_check_prep(req: PotRequest) -> PotAnswer:
     scored = pprep.check_prep_ensemble(
         req.folder, req.common.root, req.args.job,
@@ -700,6 +742,7 @@ def _run_pot(req: PotRequest) -> PotAnswer:
             "status": _do_status,
             "propose": _do_propose,
             "frontier": _do_frontier,
+            "branch": _do_branch,
             "check-prep": _do_check_prep,
             "route": _do_route,
             "prune": _do_prune,

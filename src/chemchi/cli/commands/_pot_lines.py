@@ -138,6 +138,25 @@ def add_lines(doc: dict) -> list[str]:
     return lines + outside_lines(doc["outside"])
 
 
+def branch_lines(doc: dict) -> list[str]:
+    """Text lines for `chemchi pot branch`."""
+    draft_info = doc["draft"]
+    edge = doc["edge"]
+    stripped = doc.get("stripped") or []
+    strip_text = f" (stripped: {', '.join(stripped)})" if stripped else ""
+    lines = [
+        f"pot {doc['name']}: branched {doc['species_id']} -> "
+        f"{draft_info['directory']} ({draft_info['formula']}, "
+        f"{draft_info['atoms']} atoms, charge {draft_info['charge']}, "
+        f"mult {draft_info['mult']}){strip_text}",
+    ]
+    prefix = "+ prep" if doc.get("edge_added") else "prep (exists)"
+    note = f"  ({edge['note']})" if edge.get("note") else ""
+    lines.append(
+        f"  {prefix} {edge['kind']:<13s}  {edge['parent']} -> {edge['child']}{note}")
+    return lines
+
+
 def outside_lines(outside: list[str]) -> list[str]:
     """The recorded ancestors a provenance walk left out, being outside the
     pot directory."""
@@ -232,8 +251,12 @@ def _target_route_badge(row: dict) -> str:
               if row["route_height_kj"] is not None else "connected")
     if row["via_prep"]:
         kinds = ", ".join(row["prep_kinds"])
-        return f"{height} via {kinds}"
-    return height
+        badge = f"{height} via {kinds}"
+    else:
+        badge = height
+    if row.get("regenerated"):
+        return f"{badge} [regenerated (target-seeded)]"
+    return badge
 
 
 def target_lines(doc: dict) -> list[str]:

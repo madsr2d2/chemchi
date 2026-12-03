@@ -324,6 +324,234 @@ def test_target_status_ignores_zero_step_starting_species():
               f"{summary}")
 
 
+def _pg_shifted(atoms, dx):
+    return [(el, x + dx, y, z) for el, x, y, z in atoms]
+
+
+def test_target_distinguishes_regeneration_from_net_autocatalytic_production():
+    print("\ntarget: 1-eq Target regeneration is flagged and excluded from reached/best, "
+          "while 2-eq net autocatalytic production counts as reached")
+    from chemchi.cli.commands._pot_lines import target_lines
+    from chemchi.core import pot_species
+    from chemchi.core.pot_graph import Endpoint, PotGraph, PrepTransition, SpeciesNode
+    from chemchi.core.pot_manifest import PotManifest, PrepEdge, Target
+    from chemchi.core.pot_target import query_pot_target, target_status_summary
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+    h2 = [("H", 0.0, 0.0, 0.0), ("H", 0.74, 0.0, 0.0)]
+    o2 = [("O", 0.0, 0.0, 0.0), ("O", 1.21, 0.0, 0.0)]
+
+    # Layer 1 starts with 1 eq Target (H2O) + H2 -> adduct (0 eq H2O).
+    start_1eq = [*water, *_pg_shifted(h2, 5.0)]
+    adduct_atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
+                    ("H", -0.24, 0.93, 0.0), ("H", 0.0, 0.0, 1.0),
+                    ("H", 0.0, 0.0, -1.0)]
+    sp_start = pot_species.species_id_of_atoms(start_1eq, 0, 1)
+    sp_adduct = pot_species.species_id_of_atoms(adduct_atoms, 0, 1)
+
+    # Layer 2 adds O2 to the adduct, giving:
+    # - regen_1eq (1 eq H2O + O2 + H2, low barrier +52.5 kJ) -> regenerated!
+    # - net_2eq (2 eq H2O + O, higher barrier +131.3 kJ) -> net gain!
+    child_start = [*adduct_atoms, *_pg_shifted(o2, 6.0)]
+    regen_1eq = [*water, *_pg_shifted(h2, 5.0), *_pg_shifted(o2, 10.0)]
+    net_2eq = [*water, *_pg_shifted(water, 5.0), ("O", 10.0, 0.0, 0.0)]
+    sp_child = pot_species.species_id_of_atoms(child_start, 0, 1)
+    sp_regen = pot_species.species_id_of_atoms(regen_1eq, 0, 1)
+    sp_net2 = pot_species.species_id_of_atoms(net_2eq, 0, 1)
+
+    k1 = _pg_key(formula="H4O")
+    k2 = _pg_key(formula="H4O3")
+    l1 = _pg_layer(
+        k1, "s1",
+        [SpeciesNode(sp_start, "H4O", 0, 1, "O.[H][H]", None,
+                     ({"smiles": "O"}, {"smiles": "[H][H]"}), -10.0, "g_start", ("s1",)),
+         SpeciesNode(sp_adduct, "H4O", 0, 1, None, None, (), -10.01, "g_add", ("s1",))],
+        [_pg_edge("s1", "a", (sp_start, sp_adduct), (-9.98, -10.0, -10.01))],
+    )
+    l2_regen_only = _pg_layer(
+        k2, "s2",
+        [SpeciesNode(sp_child, "H4O3", 0, 1, None, None, (), -20.0, "g_child", ("s2",)),
+         SpeciesNode(sp_regen, "H4O3", 0, 1, "O.O=O.[H][H]", None,
+                     ({"smiles": "O"}, {"smiles": "O=O"}, {"smiles": "[H][H]"}),
+                     -20.02, "g_regen", ("s2",))],
+        [_pg_edge("s2", "r", (sp_child, sp_regen), (-19.98, -20.0, -20.02))],
+    )
+    l2_with_net2 = _pg_layer(
+        k2, "s2",
+        [SpeciesNode(sp_child, "H4O3", 0, 1, None, None, (), -20.0, "g_child", ("s2",)),
+         SpeciesNode(sp_regen, "H4O3", 0, 1, "O.O=O.[H][H]", None,
+                     ({"smiles": "O"}, {"smiles": "O=O"}, {"smiles": "[H][H]"}),
+                     -20.02, "g_regen", ("s2",)),
+         SpeciesNode(sp_net2, "H4O3", 0, 1, "O.O.[O]", None,
+                     ({"smiles": "O"}, {"smiles": "O"}, {"smiles": "[O]"}),
+                     -20.05, "g_net2", ("s2",))],
+        [_pg_edge("s2", "r", (sp_child, sp_regen), (-19.98, -20.0, -20.02)),
+         _pg_edge("s2", "n", (sp_child, sp_net2), (-19.95, -20.0, -20.05))],
+    )
+    tr = PrepTransition(
+        PrepEdge(kind="add_partner", parent="g_add", child="s2"),
+        Endpoint("g_add", sp_adduct, "H4O", 0, 1, -10.01),
+        Endpoint("s2", sp_child, "H4O3", 0, 1, -20.0),
+        k1, k2,
+    )
+    atoms_map = {
+        "g_start": start_1eq, "g_add": adduct_atoms,
+        "g_child": child_start, "g_regen": regen_1eq, "g_net2": net_2eq,
+    }
+    target = Target(kind="smiles", value="O", mult=1)
+
+    g_regen = PotGraph.in_memory(
+        PotManifest(schema=2, name="regen", prep_edges=[tr.edge], target=target),
+        [l1, l2_regen_only], [tr], atoms=atoms_map)
+    found_regen = query_pot_target(g_regen)
+    by_id = {r["species_id"]: r for r in found_regen["target_species"]}
+    check("1-eq regeneration row is marked regenerated=True",
+          by_id[sp_regen]["connected"] is True
+          and by_id[sp_regen]["regenerated"] is True
+          and by_id[sp_regen]["match_count"] == 1, by_id[sp_regen])
+    summary_regen = target_status_summary(g_regen)
+    check("1-eq regeneration alone is excluded from reached/best",
+          summary_regen is not None and summary_regen["reached"] is False
+          and summary_regen["best_height_kj"] is None, summary_regen)
+    rendered = "\n".join(target_lines(found_regen))
+    check("pot target text labels the regenerated row",
+          "regenerated (target-seeded)" in rendered, rendered)
+
+    g_net2 = PotGraph.in_memory(
+        PotManifest(schema=2, name="autocat2", prep_edges=[tr.edge], target=target),
+        [l1, l2_with_net2], [tr], atoms=atoms_map)
+    found_net2 = query_pot_target(g_net2)
+    by_id2 = {r["species_id"]: r for r in found_net2["target_species"]}
+    check("2-eq production has regenerated=False and ranks ahead of 1-eq regen",
+          by_id2[sp_net2]["regenerated"] is False
+          and by_id2[sp_net2]["match_count"] == 2
+          and by_id2[sp_regen]["regenerated"] is True
+          and found_net2["target_species"][0]["species_id"] == sp_net2,
+          found_net2["target_species"])
+    summary_net2 = target_status_summary(g_net2)
+    check("2-eq net autocatalytic production counts as reached and sets best",
+          summary_net2 is not None and summary_net2["reached"] is True
+          and summary_net2["best_species_id"] == sp_net2
+          and round(summary_net2["best_height_kj"], 2) == 131.27, summary_net2)
+
+
+def test_pot_branch_strips_spectators_and_records_prep_edge():
+    print("\npot branch: extracts a frontier species, strips spectators, writes a "
+          "partner draft and records the prep edge in pot.json")
+    from chemchi.core.geometry import read_xyz
+    from chemchi.core.pot_graph import PotGraph
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+    peroxide = [("O", 5.0, 0.0, 0.0), ("O", 6.45, 0.0, 0.0),
+                ("H", 4.7, 0.9, 0.0), ("H", 6.75, -0.9, 0.3)]
+    both = [*water, *peroxide]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pot = Path(tmp) / "pot"
+        _pg_explore(pot / "step01", both, -14.0)
+        (pot / "pot.json").write_text(json.dumps({
+            "schema": 2, "name": "branch_test",
+            "conditions": {"solvent": "water", "temperature_k": 298.15,
+                           "medium": "neutral", "ph": 7.0, "reagents": [],
+                           "acid_ref": None, "base_ref": None, "ref_pka": None},
+            "target": None, "jobs": [], "prep_edges": []}))
+        sp_both = next(iter(PotGraph.load(pot).layers.values())).start_species_id
+
+        code, out, err = run_chemchi([
+            "--root", tmp, "pot", "branch", str(pot), sp_both, "step02",
+            "--partner", "A", "--strip-spectators", "--json",
+        ])
+        check("pot branch exits 0", code == 0, (code, out, err))
+        doc = json.loads(out)
+        check("stripped H2O and extracted H2O2 (4 atoms)",
+              doc["stripped"] == ["H2O"]
+              and doc["draft"]["formula"] == "H2O2"
+              and doc["draft"]["atoms"] == 4
+              and doc["edge"]["kind"] == "drop_fragment"
+              and doc["edge"]["child"] == "step02/partners/A"
+              and doc["edge_added"] is True, doc)
+
+        draft_xyz = pot / "step02" / "partners" / "A" / "job.xyz"
+        draft_inp = pot / "step02" / "partners" / "A" / "job.inp"
+        check("partner draft files exist with 4 atoms and provenance header",
+              draft_xyz.is_file() and draft_inp.is_file()
+              and len(read_xyz(draft_xyz)) == 4
+              and "step01/partners/A/job.xyz" in draft_inp.read_text(),
+              (draft_xyz.is_file(), draft_inp.read_text() if draft_inp.is_file() else ""))
+
+        code_s, out_s, err_s = run_chemchi([
+            "--root", tmp, "pot", "status", str(pot), "--json",
+        ])
+        status = json.loads(out_s)
+        check("pot status reports the recorded drop_fragment prep edge",
+              code_s == 0 and len(status["prep_edges"]) == 1
+              and status["prep_edges"][0]["kind"] == "drop_fragment"
+              and status["prep_edges"][0]["child"] == "step02/partners/A",
+              (code_s, status.get("prep_edges"), err_s))
+
+        # Refusing an already-existing partner directory without mutating pot.json
+        code_dup, _out_dup, err_dup = run_chemchi([
+            "--root", tmp, "pot", "branch", str(pot), sp_both, "step02",
+            "--partner", "A", "--strip-spectators",
+        ])
+        check("branching into an existing partner dir is refused",
+              code_dup != 0 and "exists" in err_dup, (code_dup, err_dup))
+
+        # Empty keywords must fail before creating any directory on disk
+        code_kw, _out_kw, err_kw = run_chemchi([
+            "--root", tmp, "pot", "branch", str(pot), sp_both, "step03",
+            "--partner", "A", "--keywords", "   ",
+        ])
+        check("empty keywords is refused without creating step03",
+              code_kw != 0 and "empty" in err_kw and not (pot / "step03").exists(),
+              (code_kw, err_kw, (pot / "step03").exists()))
+
+        # Once step02 has step.json with parent pointing back to step01, pot
+        # status keeps one prep edge rather than duplicating declared + derived.
+        from chemchi.core.geometry import bonds
+        h2o2_atoms = read_xyz(draft_xyz)
+        write_candidates_doc(pot / "step02", {
+            "partners": [{"label": "A", "job": "partners/A",
+                          "elements": [a[0] for a in h2o2_atoms],
+                          "bonds": [list(p) for p in bonds(h2o2_atoms)]}],
+            "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+            "region": None, "source": {"kind": "enumerated"},
+            "solvent": "water", "ceiling": 150.0, "starts": 1,
+            "candidates": [{"rank": 1, "changes": [], "products": []}],
+            "parent": {"step": "../step01", "species": sp_both}})
+        write_plan_doc(pot / "step02", {
+            "solvent": "water", "ceiling": 150.0, "starts": 1,
+            "pool": {}, "poses": [], "aligned": [], "grids": [],
+            "conformers": 1, "crest": {}})
+        write_reference_doc(pot / "step02", {
+            "level": "GFN2-xTB", "solvent": "water",
+            "partners": [{"label": "A", "job": "pools/A",
+                          "source": "etkdg", "energy_eh": -9.0}],
+            "energy_eh": -9.0})
+        code_s2, out_s2, err_s2 = run_chemchi([
+            "--root", tmp, "pot", "status", str(pot), "--json",
+        ])
+        status2 = json.loads(out_s2)
+        check("step02 with parent does not duplicate the recorded prep edge",
+              code_s2 == 0 and len(status2["prep_edges"]) == 1,
+              (code_s2, status2.get("prep_edges"), err_s2))
+
+        # Pure spectator species refused cleanly when --strip-spectators leaves no atoms
+        _pg_explore(pot / "step_water", water, -5.0)
+        sp_water = next(
+            layer.start_species_id
+            for layer in PotGraph.load(pot).layers.values()
+            if "step_water" in layer.folders
+        )
+        code_w, _out_w, err_w = run_chemchi([
+            "--root", tmp, "pot", "branch", str(pot), sp_water, "step_empty",
+            "--partner", "A", "--strip-spectators",
+        ])
+        check("stripping all atoms is refused without creating step_empty",
+              code_w != 0 and "no atoms" in err_w and not (pot / "step_empty").exists(),
+              (code_w, err_w, (pot / "step_empty").exists()))
+
+
 BLACK_BOX_TESTS = []
 SLOW_TESTS = []
 TESTS = [
@@ -333,6 +561,8 @@ TESTS = [
     "test_the_frontier_scores_open_branched_and_unreached_species",
     "test_each_pot_query_reads_each_reaction_folder_once",
     "test_target_status_ignores_zero_step_starting_species",
+    "test_target_distinguishes_regeneration_from_net_autocatalytic_production",
+    "test_pot_branch_strips_spectators_and_records_prep_edge",
 ]
 
 if __name__ == "__main__":

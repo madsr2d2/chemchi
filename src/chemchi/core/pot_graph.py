@@ -884,8 +884,16 @@ class PotGraph:
                 child, c_layer = self.resolve_endpoint(child_ref)
                 placed.append(PrepTransition(edge, parent, child, p_layer, c_layer))
         declared = {tr.edge.key() for tr in placed}
-        placed.extend(tr for tr in self._parent_transitions()
-                      if tr.edge.key() not in declared)
+        linked = {
+            (tr.parent_layer, tr.parent.species_id, tr.child_layer, tr.child.species_id)
+            for tr in placed
+        }
+        placed.extend(
+            tr for tr in self._parent_transitions()
+            if tr.edge.key() not in declared
+            and (tr.parent_layer, tr.parent.species_id,
+                 tr.child_layer, tr.child.species_id) not in linked
+        )
         return tuple(placed)
 
     def _child_refs(self, edge: PrepEdge) -> list[str]:

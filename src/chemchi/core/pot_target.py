@@ -73,13 +73,33 @@ def _route_has_steps(route: dict) -> bool:
     return any(seg.get("steps") for seg in route.get("segments") or [])
 
 
-def _route_summary(graph: PotGraph, lkey: LayerKey,
-                   sp_id: str) -> tuple[bool, float | None, bool, list[str]]:
-    """Reachability and minimax route height for one Target species."""
+def _route_origin_count(route: dict,
+                        match_counts: dict[tuple[LayerKey, str], int]) -> int:
+    """How many copies of the Target the route's origin species already holds."""
+    segs = route.get("segments") or []
+    if not segs:
+        return 0
+    first = segs[0]
+    start_id = first.get("start_species_id")
+    layer_doc = first.get("layer")
+    if not start_id or not isinstance(layer_doc, dict):
+        return 0
+    return match_counts.get((LayerKey.of(layer_doc), str(start_id)), 0)
+
+
+def _route_summary(
+    graph: PotGraph,
+    lkey: LayerKey,
+    sp_id: str,
+    match_count: int,
+    match_counts: dict[tuple[LayerKey, str], int],
+) -> tuple[bool, float | None, bool, list[str], bool]:
+    """Reachability, minimax route height, prep flags and regeneration status
+    for one Target species."""
     routes = [r for r in proute.route_to_species(graph, lkey, sp_id)
               if _route_has_steps(r)]
     if not routes:
-        return False, None, False, []
+        return False, None, False, [], False
     best = routes[0]
     via_prep = bool(best["via_prep"])
     prep_kinds = [str(p["kind"]) for p in best["prep_steps"]]
@@ -88,12 +108,18 @@ def _route_summary(graph: PotGraph, lkey: LayerKey,
     else:
         segs = best["segments"]
         height = segs[-1]["max_height_kj"] if segs else None
-    return True, height, via_prep, prep_kinds
+    origin_count = _route_origin_count(best, match_counts)
+    regenerated = origin_count > 0 and match_count <= origin_count
+    return True, height, via_prep, prep_kinds, regenerated
 
 
-def _target_row(node: SpeciesNode, layer_dict: dict, match_info: dict,
-                route_info: tuple[bool, float | None, bool, list[str]]) -> dict:
-    connected, route_height_kj, via_prep, prep_kinds = route_info
+def _target_row(
+    node: SpeciesNode,
+    layer_dict: dict,
+    match_info: dict,
+    route_info: tuple[bool, float | None, bool, list[str], bool],
+) -> dict:
+    connected, route_height_kj, via_prep, prep_kinds, regenerated = route_info
     matches = match_info["matches"]
     return {
         "species_id": node.id,
@@ -111,6 +137,7 @@ def _target_row(node: SpeciesNode, layer_dict: dict, match_info: dict,
         "matches": matches,
         "match_count": match_info["count"],
         "connected": connected,
+        "regenerated": regenerated,
         "route_height_kj": route_height_kj,
         "via_prep": via_prep,
         "prep_kinds": prep_kinds,
@@ -192,7 +219,8 @@ def _smiles_match(graph: PotGraph, node: SpeciesNode, compiled: dict) -> dict | 
 def _search_species(graph: PotGraph, target: Target,
                     compiled: dict) -> tuple[list[dict], int, list[str]]:
     """Search every verified species node of every layer for `target`."""
-    rows: list[dict] = []
+    matched: list[tuple[LayerKey, SpeciesNode, dict]] = []
+    match_counts: dict[tuple[LayerKey, str], int] = {}
     searched = 0
     not_searched_species: list[str] = []
     for lkey, layer in graph.layers.items():
@@ -207,10 +235,20 @@ def _search_species(graph: PotGraph, target: Target,
             searched += 1
             if match_info is None:
                 continue
-            rows.append(_target_row(node, lkey.as_dict(), match_info,
-                                    _route_summary(graph, lkey, sp_id)))
+            matched.append((lkey, node, match_info))
+            match_counts[(lkey, sp_id)] = int(match_info["count"])
+    rows = [
+        _target_row(
+            node,
+            lkey.as_dict(),
+            match_info,
+            _route_summary(graph, lkey, node.id, int(match_info["count"]), match_counts),
+        )
+        for lkey, node, match_info in matched
+    ]
     rows.sort(key=lambda r: (
         not r["connected"],
+        r["regenerated"],
         r["route_height_kj"] is None,
         r["route_height_kj"] or 0.0,
         r["via_prep"],
@@ -285,7 +323,7 @@ def target_status_summary(graph: PotGraph) -> dict | None:
     except PotError:
         return _unreached(base, 0)
     rows = found["target_species"]
-    reachable = [r for r in rows if r["connected"]]
+    reachable = [r for r in rows if r["connected"] and not r["regenerated"]]
     if not reachable:
         return _unreached(base, len(rows))
     best = reachable[0]

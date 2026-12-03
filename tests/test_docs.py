@@ -46,7 +46,7 @@ _SKILL_PLACEHOLDERS = {
     "TEXT": "B97-3c", "HOST": "cluster", "GUEST": "guest_job",
     "PRODUCT_SMILES": "CCO", "REACTION": "[C:1][O:2]>>[C:1][O:2]",
     "HOLD": "0:2", "A": "first_job", "B": "second_job",
-    "POT": "pot", "STEP": "step1",
+    "POT": "pot", "STEP": "step1", "SP_ID": "sp_000000000000000a",
 }
 
 
