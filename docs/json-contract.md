@@ -114,7 +114,14 @@ and `note`), in that order. It lists no step: a step is any folder under the
 pot, not inside another step or a hidden folder, that holds a `step.json`.
 `pot init`, `pot conditions`, `pot add`, `pot status POT`, `pot route`, `pot
 frontier`, `pot target` and `pot check-prep` carry that schema, 2, where
-schema 1 was the `pot.toml` manifest that listed its steps. `pot status
+schema 1 was the `pot.toml` manifest that listed its steps. `pot frontier
+--json` carries `kinetics_advisory` (`null`, or `{temperature_k,
+best_barrier_kj, threshold_kj, half_life_days, message}` when the best minimax
+barrier exceeds the 7-day Eyring threshold at `temperature_k`) and `pairings`
+(up to 5 untried stable-species × bulk-reagent pairs ranked by intermolecular
+HOMO–LUMO gap and size-normalized local softness, each `{species_id,
+species_formula, species_smiles, reagent, reagent_smiles, gap_ev, softness,
+direction}`, or `[]` when xtb is unavailable). `pot status
 POT`'s `members` row `kind` is `step` for a step found under the pot, where
 schema 1 said `explore`, or the registered job's kind. A step's `parent`
 derives an `add_partner` or `drop_fragment` edge in `pot status`'s

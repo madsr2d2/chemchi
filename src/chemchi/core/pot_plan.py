@@ -21,6 +21,7 @@ from . import pot_records as exrecords
 from . import pot_runtime as exruntime
 from . import pot_shared as exshared
 from . import pot_status as exstatus
+from . import pot_descriptors as exdescriptors
 from . import pot_drivers as exdrivers
 from . import pot_priority as expriority
 from . import pot_grid as exgrid, pot_pools as expools
@@ -409,12 +410,12 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
 
 
 def _gridded(options: PotStepRequest, folder: Path, document: Candidates,
-             state: _PlanState, notes: list) -> tuple[list, dict, dict, dict]:
+             state: _PlanState, notes: list) -> tuple[list, dict, dict, dict, dict | None]:
     """The Candidates this plan grids, what the `driver sets` line says, and
-    the partner bond orders and shared-Driver mapping used to order them: one
-    Candidate per Driver set (ADR 0071), or every Candidate with
-    `--every-candidate`. In gas phase, solvent-only zwitterionic Candidates are
-    skipped before gridding."""
+    the partner bond orders, shared-Driver mapping and optional GFN2-xTB
+    descriptors used to order them: one Candidate per Driver set (ADR 0071),
+    or every Candidate with `--every-candidate`. In gas phase, solvent-only
+    zwitterionic Candidates are skipped before gridding."""
     total = len(document.candidates)
     eligible, skipped = exdrivers.eligible_candidates(document)
     if skipped:
@@ -425,17 +426,31 @@ def _gridded(options: PotStepRequest, folder: Path, document: Candidates,
         return (eligible,
                 {"candidates": total, "gridded": len(eligible),
                  "same_drivers": 0, "images": 0, "every_candidate": True},
-                {}, {})
-    orders, order_notes = exdrivers.bond_orders(
-        state.binaries["xtb"], folder, document, document.solvent, state.env or {})
-    notes.extend(order_notes)
+                {}, {}, None)
+    xtb_bin = state.binaries.get("xtb")
+    xtb_env = (exdescriptors.XtbEnv(
+        binary=Path(xtb_bin), env=dict(state.env or {}))
+        if xtb_bin else None)
+    descriptors = (exdescriptors.partner_descriptors(
+        folder, document, document.solvent, xtb_env)
+        if xtb_env is not None else None)
+    if descriptors is not None:
+        orders = {
+            label: dict(wbo)
+            for label, desc in descriptors.items()
+            if isinstance((wbo := desc.get("wbo")), dict)
+        }
+    else:
+        orders, order_notes = exdrivers.bond_orders(
+            state.binaries["xtb"], folder, document, document.solvent, state.env or {})
+        notes.extend(order_notes)
     kept, shared = exdrivers.gridded(document, orders)
     return (kept,
             {"candidates": total, "gridded": len(kept),
              "same_drivers": len(shared),
              "images": len(eligible) - len(kept) - len(shared),
              "every_candidate": False},
-            orders, shared)
+            orders, shared, descriptors)
 
 
 def _driver_line(info: dict | None) -> list:
@@ -1087,7 +1102,7 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
             "solvent": solvent_how},
             _accepted_searches(plan, folder))
         write_candidates(folder, document)
-        result.kept, result.driver_info, orders, shared = _gridded(
+        result.kept, result.driver_info, orders, shared, descriptors = _gridded(
             options, folder, document, state, notes)
         state.kept = result.kept
         sets = _candidate_sets(folder, document, result.kept, notes)
@@ -1107,11 +1122,13 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
         result.merged, result.fresh = exgrid.replanned_grids(
             old.grids if old else [], grids)
         if not options.every_candidate:
-            sites = expriority.partner_sites(folder, document)
+            sites = {} if descriptors is not None else expriority.partner_sites(
+                folder, document)
             result.merged = expriority.order_grids(
                 document, result.merged,
                 expriority.PriorityContext(orders, shared, sites,
-                                           result.aligned, reference))
+                                           result.aligned, reference,
+                                           descriptors))
         exrecords.write_plan(folder, {
             "candidates": exrecords.candidate_signatures(document),
             "solvent": document.solvent,

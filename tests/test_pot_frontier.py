@@ -428,6 +428,271 @@ def test_ts_relaxed_suppresses_xtb_gradient_overachieved_but_keeps_loose_and_dft
               flags_banner == [], f"{flags_banner}")
 
 
+def _pf_write_xyz(path: Path, atoms: list, energy: float) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"{len(atoms)}\nenergy: {energy:.6f}\n"
+        + "".join(f"{el} {x:.6f} {y:.6f} {z:.6f}\n" for el, x, y, z in atoms),
+        encoding="utf-8",
+    )
+
+
+def _pf_write_step_partners(
+    step_dir: Path,
+    partners: list[tuple[str, str, list, float]],
+) -> None:
+    from support.fixtures import write_candidates_doc
+    from chemchi.core.geometry import bonds
+
+    partner_docs = []
+    for label, smi, atoms, energy in partners:
+        _pf_write_xyz(step_dir / "partners" / label / "job.xyz", atoms, energy)
+        partner_docs.append({
+            "label": label,
+            "job": f"partners/{label}",
+            "smiles": smi,
+            "elements": [a[0] for a in atoms],
+            "bonds": [list(p) for p in bonds(atoms)],
+        })
+    write_candidates_doc(step_dir, {
+        "partners": partner_docs,
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+        "region": None, "source": {"kind": "enumerated"},
+        "solvent": "water", "ceiling": 200.0, "starts": 1,
+        "candidates": [{"rank": 1, "changes": [], "products": []}],
+    })
+
+
+def _pf_h2o2_atoms() -> list:
+    return [
+        ("O", 0.0, 0.0, 0.0), ("O", 1.45, 0.0, 0.0),
+        ("H", -0.3, 0.9, 0.0), ("H", 1.75, -0.9, 0.3),
+    ]
+
+
+def _pf_formaldehyde_atoms() -> list:
+    return [
+        ("C", 0.0, 0.0, 0.0), ("O", 1.21, 0.0, 0.0),
+        ("H", -0.58, 0.94, 0.0), ("H", -0.58, -0.94, 0.0),
+    ]
+
+
+def _pf_methanol_atoms() -> list:
+    return [
+        ("C", 0.0, 0.0, 0.0), ("O", 1.43, 0.0, 0.0),
+        ("H", -0.36, 1.03, 0.0), ("H", -0.36, -0.51, 0.89),
+        ("H", -0.36, -0.51, -0.89), ("H", 1.78, 0.89, 0.0),
+    ]
+
+
+def _pf_layer(barrier_kj: float, start_e: float = -10.0, prod_e: float = -10.05):
+    from chemchi.core.pot_graph import FolderStart, LayerKey, PotLayer, ReactionEdge, SpeciesNode
+    from chemchi.core.units import EH_TO_KJ_PER_MOL
+
+    key = LayerKey("CH4O", 0, 1, "GFN2-xTB", "water")
+    start = SpeciesNode(
+        id="sp_start", formula="CH4O", charge=0, mult=1, smiles="CO",
+        inchikey_fixed_h=None,
+        fragments=({"formula": "CH4O", "smiles": "CO", "atom_count": 6},),
+        energy_eh=start_e, geometry="step01/sp_start.xyz", folders=("step01",),
+    )
+    prod = SpeciesNode(
+        id="sp_ald", formula="CH2O", charge=0, mult=1, smiles="C=O",
+        inchikey_fixed_h=None,
+        fragments=({"formula": "CH2O", "smiles": "C=O", "atom_count": 4},),
+        energy_eh=prod_e, geometry="step01/sp_ald.xyz", folders=("step01",),
+    )
+    edge = ReactionEdge(
+        folder="step01", scan="s1", job=None, ts=0,
+        rc_species="sp_start", pc_species="sp_ald",
+        ts_energy_eh=start_e + barrier_kj / EH_TO_KJ_PER_MOL,
+        rc_energy_eh=start_e, pc_energy_eh=prod_e,
+        imaginary_cm1=-500.0, changes={"formed": [], "broken": []},
+        rc_geometry="step01/sp_start.xyz", pc_geometry="step01/sp_ald.xyz",
+    )
+    return PotLayer(
+        key=key, start_ref="step01", start_species_id="sp_start",
+        start_energy_eh=start_e,
+        nodes={"sp_start": start, "sp_ald": prod},
+        edges=(edge,), folders=("step01",),
+        folder_starts={"step01": FolderStart("sp_start", start_e)},
+    )
+
+
+def test_frontier_kinetics_advisory_flags_slow_barrier_and_respects_temperature():
+    print("\npot frontier: Eyring kinetic advisory fires above 7-day threshold and clears below")
+    from chemchi.cli.commands import pot as pot_cmd
+    from chemchi.core.pot_frontier import eyring_threshold_kj, pot_frontier
+    from chemchi.core.pot_graph import PotGraph
+    from chemchi.core.pot_manifest import Conditions, PotManifest
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pot = Path(tmp) / "pot"
+        pot.mkdir()
+        layer = _pf_layer(barrier_kj=130.0)
+        atoms_map = {
+            "step01/sp_start.xyz": _pf_methanol_atoms(),
+            "step01/sp_ald.xyz": _pf_formaldehyde_atoms(),
+        }
+
+        thresh_298 = eyring_threshold_kj(298.15)
+        check("7-day Eyring threshold at 298.15 K is ~106.9 kJ/mol",
+              104.0 < thresh_298 < 110.0, f"{thresh_298}")
+
+        old_xtb = os.environ.get("CHEMCHI_XTB")
+        os.environ["CHEMCHI_XTB"] = str(Path(tmp) / "no_xtb")
+        try:
+            manifest_298 = PotManifest(
+                schema=2, name="kin",
+                conditions=Conditions(solvent="water", temperature_k=298.15),
+            )
+            graph_298 = PotGraph.in_memory(
+                manifest_298, [layer], atoms=atoms_map, pot_dir=pot)
+            doc = pot_frontier(graph_298)
+            adv = doc["kinetics_advisory"]
+            check("kinetics_advisory fires for 130 kJ/mol barrier at 298.15 K",
+                  isinstance(adv, dict)
+                  and adv["best_barrier_kj"] == 130.0
+                  and adv["temperature_k"] == 298.15
+                  and "130.0 kJ/mol" in str(adv["message"]),
+                  f"{adv}")
+            lines = pot_cmd._frontier_lines(doc)
+            check("text output prints 1-line kinetics: warning",
+                  any(line.startswith("kinetics:") and "130.0 kJ/mol" in line
+                      for line in lines),
+                  f"{lines}")
+
+            manifest_500 = PotManifest(
+                schema=2, name="kin",
+                conditions=Conditions(solvent="water", temperature_k=500.0),
+            )
+            graph_500 = PotGraph.in_memory(
+                manifest_500, [layer], atoms=atoms_map, pot_dir=pot)
+            doc_hot = pot_frontier(graph_500)
+            check("kinetics_advisory is None at 500 K where 130 kJ/mol is fast",
+                  doc_hot["kinetics_advisory"] is None,
+                  f"{doc_hot['kinetics_advisory']}")
+            check("no kinetics: line when advisory is None",
+                  not any(line.startswith("kinetics:")
+                          for line in pot_cmd._frontier_lines(doc_hot)))
+        finally:
+            if old_xtb is None:
+                os.environ.pop("CHEMCHI_XTB", None)
+            else:
+                os.environ["CHEMCHI_XTB"] = old_xtb
+
+
+def test_frontier_pairings_rank_untried_pairs_and_fallback_without_xtb():
+    print("\npot frontier: untried pairings rank by HOMO-LUMO gap + softness and degrade without xtb")
+    import json
+    import stat
+
+    from chemchi.cli.commands import pot as pot_cmd
+    from chemchi.core.pot_frontier import pot_frontier
+    from chemchi.core.pot_graph import PotGraph
+    from chemchi.core.pot_manifest import Conditions, PotManifest, Reagent
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pot = Path(tmp) / "pot"
+        # Parented child step named alphabetically BEFORE root step ("a_child" < "step01")
+        # must not be mistaken for the initial step's bulk reagents.
+        _pf_write_step_partners(
+            pot / "a_child",
+            [("A", "C=O", _pf_formaldehyde_atoms(), -6.0),
+             ("B", "OO", _pf_h2o2_atoms(), -4.0)],
+        )
+        child_step = pot / "a_child" / "step.json"
+        child_doc = json.loads(child_step.read_text(encoding="utf-8"))
+        child_doc["parent"] = {"step": "../step01", "species": "sp_ald"}
+        child_step.write_text(json.dumps(child_doc), encoding="utf-8")
+        _pf_write_step_partners(
+            pot / "step01",
+            [("A", "CO", _pf_methanol_atoms(), -6.0),
+             ("B", "OO", _pf_h2o2_atoms(), -4.0)],
+        )
+        # Also test a @JOB reagent with smiles=None.
+        nh3_atoms = [
+            ("N", 0.0, 0.0, 0.0), ("H", 1.01, 0.0, 0.0),
+            ("H", -0.34, 0.95, 0.0), ("H", -0.34, -0.48, 0.82),
+        ]
+        _pf_write_xyz(pot / "reagents" / "nh3" / "job.xyz", nh3_atoms, -5.0)
+        layer = _pf_layer(barrier_kj=70.0)
+        atoms_map = {
+            "step01/sp_start.xyz": _pf_methanol_atoms(),
+            "step01/sp_ald.xyz": _pf_formaldehyde_atoms(),
+        }
+        manifest = PotManifest(
+            schema=2, name="pairpot",
+            conditions=Conditions(
+                solvent="water", temperature_k=298.15,
+                reagents=(Reagent(name="ammonia", smiles=None,
+                                  job="reagents/nh3", role="reagent"),),
+            ),
+        )
+        graph = PotGraph.in_memory(manifest, [layer], atoms=atoms_map, pot_dir=pot)
+
+        fake_xtb = Path(tmp) / "fake_xtb.py"
+        fake_xtb.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "from pathlib import Path\n"
+            "if '--version' in sys.argv:\n"
+            "    print('xtb version 6.7.1')\n"
+            "    sys.exit(0)\n"
+            "xyz = Path(sys.argv[1]).read_text().splitlines()\n"
+            "n = int(xyz[0].strip())\n"
+            "els = [line.split()[0] for line in xyz[2:2+n]]\n"
+            "if 'N' in els:\n"
+            "    homo, lumo = -8.0, -1.0\n"
+            "elif 'C' in els and n == 4:\n"
+            "    homo, lumo = -10.5, -6.5\n"
+            "elif 'C' in els:\n"
+            "    homo, lumo = -9.5, -2.0\n"
+            "else:\n"
+            "    homo, lumo = -11.5, 2.0\n"
+            "Path('charges').write_text(''.join('0.0\\n' for _ in range(n)))\n"
+            "Path('wbo').write_text('')\n"
+            "print(f'  1 2.0 -0.3 {homo:.4f} (HOMO)')\n"
+            "print(f'  2     0.1 {lumo:.4f} (LUMO)')\n"
+            "print('Fukui functions:')\n"
+            "print('  # f(+) f(-) f(0)')\n"
+            "for i, el in enumerate(els, 1):\n"
+            "    val = 0.600 if i == 1 else 0.100\n"
+            "    print(f'  {i}{el} {val:.3f} {val:.3f} {val:.3f}')\n",
+            encoding="utf-8",
+        )
+        fake_xtb.chmod(fake_xtb.stat().st_mode | stat.S_IXUSR)
+
+        old_xtb = os.environ.get("CHEMCHI_XTB")
+        os.environ["CHEMCHI_XTB"] = str(fake_xtb)
+        try:
+            doc = pot_frontier(graph)
+            pairings = doc["pairings"]
+            check("pairings excludes already-tried C=O + OO",
+                  isinstance(pairings, list)
+                  and all(p["reagent_smiles"] != "OO" for p in pairings),
+                  f"{pairings}")
+            check("pairings ranks smallest intermolecular HOMO-LUMO gap first (NH3 < CO < H2O)",
+                  isinstance(pairings, list)
+                  and [p["reagent_smiles"] for p in pairings[:3]] == ["N", "CO", "O"]
+                  and pairings[0]["gap_ev"] == 1.5,
+                  f"{pairings}")
+            lines = pot_cmd._frontier_lines(doc)
+            check("text output prints pairings: section with top entries",
+                  "pairings:" in lines and any("ammonia" in line for line in lines),
+                  f"{lines}")
+
+            os.environ["CHEMCHI_XTB"] = str(Path(tmp) / "missing_xtb")
+            doc_no_xtb = pot_frontier(graph)
+            check("unavailable xtb returns empty pairings list without error",
+                  doc_no_xtb["pairings"] == [], f"{doc_no_xtb['pairings']}")
+        finally:
+            if old_xtb is None:
+                os.environ.pop("CHEMCHI_XTB", None)
+            else:
+                os.environ["CHEMCHI_XTB"] = old_xtb
+
+
 BLACK_BOX_TESTS = [
     "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
 ]
@@ -438,6 +703,8 @@ TESTS = [
     "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
     "test_quality_and_proximity_edge_cases",
     "test_ts_relaxed_suppresses_xtb_gradient_overachieved_but_keeps_loose_and_dft",
+    "test_frontier_kinetics_advisory_flags_slow_barrier_and_respects_temperature",
+    "test_frontier_pairings_rank_untried_pairs_and_fallback_without_xtb",
 ]
 
 

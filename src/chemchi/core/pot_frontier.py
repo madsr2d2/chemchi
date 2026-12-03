@@ -13,15 +13,26 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import math
 from pathlib import Path
 
+from . import geometry as cgeom
+from . import pot_descriptors as pdesc
+from . import pot_manifest as pmanifest
+from . import pot_records as exrecords
 from . import pot_route as proute
 from . import pot_target as ptarget
 from .pot_graph import LayerKey, PotGraph, PotLayer, SpeciesNode
-from .pot_manifest import POT_SCHEMA, Conditions, PotError, Target
+from .pot_manifest import DEFAULT_TEMPERATURE_K, POT_SCHEMA, Conditions, PotError, Target
 from .units import EH_TO_KJ_PER_MOL
 
 SORT_CHOICES = ("barrier", "target")
+
+_KB_J_PER_K = 1.380649e-23
+_H_J_S = 6.62607015e-34
+_R_KJ_PER_MOL_K = 8.314462618e-3
+_SEVEN_DAYS_S = 7.0 * 86400.0
+_MAX_PAIRINGS_JSON = 5
 
 
 @dataclass(frozen=True)
@@ -314,6 +325,361 @@ def _resolved_motif(target: Target | None) -> object | None:
         return None
 
 
+def eyring_threshold_kj(
+    temperature_k: float,
+    half_life_s: float = _SEVEN_DAYS_S,
+) -> float:
+    """Eyring barrier (kJ/mol) corresponding to `half_life_s` at `temperature_k`."""
+    prefactor = (_KB_J_PER_K * temperature_k) / _H_J_S
+    return (_R_KJ_PER_MOL_K * temperature_k) * math.log(
+        prefactor * half_life_s / math.log(2.0)
+    )
+
+
+def _kinetics_advisory(
+    all_rows: list[dict[str, object]],
+    temperature_k: float,
+) -> dict[str, object] | None:
+    if temperature_k <= 0.0:
+        return None
+    barriers = [
+        float(r["height_kj"])
+        for r in all_rows
+        if not r["is_start"] and r["reachable"]
+        and isinstance(r["height_kj"], (int, float))
+    ]
+    if not barriers:
+        return None
+    best_kj = min(barriers)
+    threshold_kj = eyring_threshold_kj(temperature_k)
+    if best_kj <= threshold_kj:
+        return None
+    exponent = best_kj / (_R_KJ_PER_MOL_K * temperature_k)
+    prefactor = (_KB_J_PER_K * temperature_k) / _H_J_S
+    half_life_days = (
+        round((math.log(2.0) / prefactor) * math.exp(exponent) / 86400.0, 1)
+        if exponent < 650.0 else None
+    )
+    return {
+        "temperature_k": temperature_k,
+        "best_barrier_kj": round(best_kj, 1),
+        "threshold_kj": round(threshold_kj, 1),
+        "half_life_days": half_life_days,
+        "message": (
+            f"best barrier {best_kj:.1f} kJ/mol at {temperature_k:g} K "
+            f"exceeds 7-day Eyring threshold ({threshold_kj:.1f} kJ/mol); "
+            "look for catalyzed, solvent-assisted, or secondary-reagent pathways"
+        ),
+    }
+
+
+@dataclass(frozen=True)
+class _ReagentSpec:
+    name: str
+    smiles: str
+    atoms: list | None = None
+    charge: int = 0
+    unpaired: int = 0
+
+
+@dataclass(frozen=True)
+class _FrontierCandidate:
+    species_id: str
+    formula: str
+    smiles: str
+    atoms: list | None = None
+    charge: int = 0
+    unpaired: int = 0
+
+
+def _load_species_from_path(
+    job_path: Path | None,
+    raw_smiles: str | None,
+) -> tuple[str | None, list | None, tuple[int, int]]:
+    from ..build import frontier as bfrontier
+    from ..build import species as chemistry
+    from ..build import structure
+
+    atoms: list | None = None
+    job_dir: Path | None = None
+    if job_path is not None:
+        xyz_file = job_path if job_path.is_file() else job_path / "job.xyz"
+        job_dir = job_path.parent if job_path.is_file() else job_path
+        atoms = cgeom.read_xyz(xyz_file) if xyz_file.is_file() else None
+    charge, unpaired = (
+        pdesc.partner_state(job_dir, raw_smiles or "")
+        if job_dir is not None else (0, 0)
+    )
+    can = bfrontier.canonical_smiles(raw_smiles)
+    if can is None and atoms:
+        try:
+            doc = structure.constitution(atoms, charge).document
+            can = bfrontier.canonical_smiles(doc.get("smiles"))
+        except Exception:
+            can = None
+    if job_dir is None and can is not None:
+        state = chemistry.stated_state(can)
+        if state is not None:
+            charge, unpaired = state
+    return can, atoms, (charge, unpaired)
+
+
+def _conditions_reagents(
+    pot_dir: Path,
+    conditions: Conditions | None,
+) -> dict[str, _ReagentSpec]:
+    from ..build import frontier as bfrontier
+
+    reagents: dict[str, _ReagentSpec] = {}
+    if conditions is None:
+        return reagents
+    for reg in conditions.reagents:
+        job_path: Path | None = None
+        if reg.job:
+            rel_job, _pt = pmanifest.split_ref(reg.job)
+            job_path = pot_dir / rel_job
+        can, atoms, (charge, unpaired) = _load_species_from_path(job_path, reg.smiles)
+        if can is None:
+            continue
+        reagents.setdefault(
+            can, _ReagentSpec(reg.name, can, atoms, charge, unpaired))
+    solv_smi = bfrontier.solvent_smiles(conditions.solvent)
+    if solv_smi is not None and conditions.solvent:
+        reagents.setdefault(
+            solv_smi, _ReagentSpec(conditions.solvent, solv_smi))
+    return reagents
+
+
+def _add_initial_partners(
+    reagents: dict[str, _ReagentSpec],
+    partners: list[dict],
+    resolved: list[tuple[str | None, list | None, tuple[int, int]]],
+) -> None:
+    for partner, (can, atoms, (charge, unpaired)) in zip(partners, resolved):
+        if can is None:
+            continue
+        label = (Path(partner["job"]).name
+                 if partner.get("job") else str(partner["label"]))
+        if can not in reagents or reagents[can].atoms is None:
+            reagents[can] = _ReagentSpec(label, can, atoms, charge, unpaired)
+
+
+def _collect_reagents_and_tried(
+    graph: PotGraph,
+) -> tuple[dict[str, _ReagentSpec], set[tuple[str, str]]]:
+    reagents = _conditions_reagents(graph.pot_dir, graph.manifest.conditions)
+    tried: set[tuple[str, str]] = set()
+    first_step: tuple[list[dict], list[tuple[str | None, list | None, tuple[int, int]]]] | None = None
+    root_step: tuple[list[dict], list[tuple[str | None, list | None, tuple[int, int]]]] | None = None
+    for rel in pmanifest.discover_steps(graph.pot_dir):
+        step_dir = graph.pot_dir / rel
+        doc = exrecords.read_candidates(step_dir)
+        if doc is None or not doc.partners:
+            continue
+        resolved = [
+            _load_species_from_path(
+                step_dir / (p.get("job") or f"partners/{p['label']}"),
+                p.get("smiles"),
+            )
+            for p in doc.partners
+        ]
+        if len(resolved) == 2 and resolved[0][0] and resolved[1][0]:
+            a_smi, b_smi = resolved[0][0], resolved[1][0]
+            tried.add((min(a_smi, b_smi), max(a_smi, b_smi)))
+        if first_step is None:
+            first_step = (doc.partners, resolved)
+        if root_step is None and exrecords.read_parent(step_dir) is None:
+            root_step = (doc.partners, resolved)
+    chosen = root_step if root_step is not None else first_step
+    if chosen is not None:
+        _add_initial_partners(reagents, chosen[0], chosen[1])
+    return reagents, tried
+
+
+def _row_state(row: dict[str, object], can: str, single_fragment: bool) -> tuple[int, int]:
+    from ..build import species as chemistry
+
+    if single_fragment:
+        charge = row.get("charge")
+        mult = row.get("mult")
+        if isinstance(charge, int) and isinstance(mult, int):
+            return charge, max(0, mult - 1)
+    state = chemistry.stated_state(can)
+    return state if state is not None else (0, 0)
+
+
+def _stable_frontier_candidates(
+    all_rows: list[dict[str, object]],
+    graph: PotGraph,
+    spectator_smiles: dict[str, str],
+    reagent_smiles: set[str],
+) -> list[_FrontierCandidate]:
+    from ..build import frontier as bfrontier
+
+    seen: dict[str, _FrontierCandidate] = {}
+    stable = [
+        r for r in all_rows
+        if r["status"] == "open"
+        and isinstance(r["delta_e_kj"], (int, float))
+        and float(r["delta_e_kj"]) <= 0.0
+    ]
+    stable.sort(key=lambda r: _sort_key(r, "barrier"))
+    for row in stable:
+        sp_id = str(row["species_id"])
+        frags = row.get("fragments")
+        frag_list = frags if isinstance(frags, list) else []
+        geom = row.get("geometry")
+        single_atoms = (
+            graph.atoms(str(geom))
+            if isinstance(geom, str) and len(frag_list) <= 1 else None
+        )
+        items: list[tuple[str, str | None]] = [
+            (str(f.get("formula") or ""), bfrontier.canonical_smiles(f.get("smiles")))
+            for f in frag_list if isinstance(f, dict)
+        ]
+        if not items and isinstance(row.get("smiles"), str):
+            items = [(str(row.get("formula") or ""),
+                      bfrontier.canonical_smiles(str(row["smiles"])))]
+        single_frag = len(items) == 1
+        for formula, can in items:
+            if can is None or can in seen:
+                continue
+            if can in spectator_smiles or can in reagent_smiles:
+                continue
+            charge, unpaired = _row_state(row, can, single_frag)
+            seen[can] = _FrontierCandidate(
+                species_id=sp_id,
+                formula=formula,
+                smiles=can,
+                atoms=single_atoms if single_frag else None,
+                charge=charge,
+                unpaired=unpaired,
+            )
+    return list(seen.values())
+
+
+def _molecule_descriptors(
+    smiles: str,
+    atoms: list | None,
+    state: tuple[int, int],
+    solvent: str | None,
+    xtb_env: pdesc.XtbEnv,
+) -> dict[str, object] | None:
+    from ..build import species as chemistry
+
+    charge, unpaired = state
+    coords = atoms
+    if not coords:
+        forms = chemistry.species_forms(smiles, charge, unpaired)
+        coords = list(forms[0].atoms) if forms else None
+    if not coords:
+        return None
+    return pdesc.vfukui_descriptors(coords, charge, unpaired, solvent, xtb_env)
+
+
+def _pair_fmo_score(
+    desc_a: dict[str, object],
+    desc_b: dict[str, object],
+) -> tuple[float, float, str] | None:
+    homo_a, lumo_a = desc_a.get("homo_ev"), desc_a.get("lumo_ev")
+    homo_b, lumo_b = desc_b.get("homo_ev"), desc_b.get("lumo_ev")
+    fp_a, fm_a = desc_a.get("fp"), desc_a.get("fm")
+    fp_b, fm_b = desc_b.get("fp"), desc_b.get("fm")
+    if (not isinstance(homo_a, (int, float)) or not isinstance(lumo_a, (int, float))
+            or not isinstance(homo_b, (int, float)) or not isinstance(lumo_b, (int, float))
+            or not isinstance(fp_a, list) or not isinstance(fm_a, list)
+            or not isinstance(fp_b, list) or not isinstance(fm_b, list)
+            or not fp_a or not fp_b):
+        return None
+    gap_ab = float(lumo_b) - float(homo_a)
+    gap_ba = float(lumo_a) - float(homo_b)
+    soft_a = 1.0 / max(float(lumo_a) - float(homo_a), 0.1)
+    soft_b = 1.0 / max(float(lumo_b) - float(homo_b), 0.1)
+    if gap_ab <= gap_ba:
+        gap_ev = gap_ab
+        softness = (soft_a * max(fm_a) * len(fm_a)) * (soft_b * max(fp_b) * len(fp_b))
+        direction = "species->reagent"
+    else:
+        gap_ev = gap_ba
+        softness = (soft_b * max(fm_b) * len(fm_b)) * (soft_a * max(fp_a) * len(fp_a))
+        direction = "reagent->species"
+    return gap_ev, softness, direction
+
+
+def _frontier_solvent(graph: PotGraph) -> str | None:
+    conditions = graph.manifest.conditions
+    if conditions is not None and conditions.solvent:
+        return conditions.solvent
+    for layer in graph.layers.values():
+        if layer.key.solvent:
+            return layer.key.solvent
+    return None
+
+
+def _score_candidate_pairings(
+    candidates: list[_FrontierCandidate],
+    reagents: dict[str, _ReagentSpec],
+    tried: set[tuple[str, str]],
+    desc_by_smi: dict[str, dict[str, object] | None],
+) -> list[dict[str, object]]:
+    scored: list[tuple[float, float, dict[str, object]]] = []
+    for sp in candidates:
+        d_sp = desc_by_smi.get(sp.smiles)
+        if d_sp is None:
+            continue
+        for rg in reagents.values():
+            if (min(sp.smiles, rg.smiles), max(sp.smiles, rg.smiles)) in tried:
+                continue
+            d_rg = desc_by_smi.get(rg.smiles)
+            fmo = _pair_fmo_score(d_sp, d_rg) if d_rg is not None else None
+            if fmo is None:
+                continue
+            gap_ev, softness, direction = fmo
+            scored.append((round(gap_ev, 2), -softness, {
+                "species_id": sp.species_id,
+                "species_formula": sp.formula,
+                "species_smiles": sp.smiles,
+                "reagent": rg.name,
+                "reagent_smiles": rg.smiles,
+                "gap_ev": round(gap_ev, 2),
+                "softness": round(softness, 3),
+                "direction": direction,
+            }))
+    scored.sort(key=lambda item: (
+        item[0], item[1],
+        str(item[2]["species_smiles"]), str(item[2]["reagent_smiles"]),
+    ))
+    return [item[2] for item in scored[:_MAX_PAIRINGS_JSON]]
+
+
+def _untried_pairings(
+    all_rows: list[dict[str, object]],
+    graph: PotGraph,
+    spectator_smiles: dict[str, str],
+) -> list[dict[str, object]]:
+    reagents, tried = _collect_reagents_and_tried(graph)
+    if not reagents:
+        return []
+    candidates = _stable_frontier_candidates(
+        all_rows, graph, spectator_smiles, set(reagents))
+    if not candidates:
+        return []
+    xtb_env = pdesc.resolve_xtb(root=graph.pot_dir)
+    if xtb_env.binary is None:
+        return []
+    solvent = _frontier_solvent(graph)
+    desc_by_smi: dict[str, dict[str, object] | None] = {
+        rg.smiles: _molecule_descriptors(
+            rg.smiles, rg.atoms, (rg.charge, rg.unpaired), solvent, xtb_env)
+        for rg in reagents.values()
+    }
+    for sp in candidates:
+        if sp.smiles not in desc_by_smi:
+            desc_by_smi[sp.smiles] = _molecule_descriptors(
+                sp.smiles, sp.atoms, (sp.charge, sp.unpaired), solvent, xtb_env)
+    return _score_candidate_pairings(candidates, reagents, tried, desc_by_smi)
+
+
 def pot_frontier(
     graph: PotGraph,
     *,
@@ -353,6 +719,13 @@ def pot_frontier(
     branched_count = sum(1 for r in all_rows if r["status"] == "branched")
     unreached_count = sum(1 for r in all_rows if r["status"] == "unreached")
 
+    temperature_k = (
+        manifest.conditions.temperature_k
+        if manifest.conditions is not None else DEFAULT_TEMPERATURE_K
+    )
+    kinetics_advisory = _kinetics_advisory(all_rows, temperature_k)
+    pairings = _untried_pairings(all_rows, graph, spectators)
+
     filtered = [r for r in all_rows if show_all or r["status"] == "open"]
     if ceiling is not None:
         filtered = [
@@ -372,6 +745,8 @@ def pot_frontier(
         "show_all": show_all,
         "ceiling": ceiling,
         "target": target_summary,
+        "kinetics_advisory": kinetics_advisory,
+        "pairings": pairings,
         "counts": {
             "open": open_count,
             "branched": branched_count,

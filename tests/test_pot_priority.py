@@ -371,6 +371,164 @@ def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides
               f"{ran_all}")
 
 
+def test_vfukui_descriptors_parse_cache_and_fallback():
+    print("\ndescriptors: parse xtb --vfukui, cache by geometry hash, fallback to None")
+    import stat
+    import tempfile
+
+    from chemchi.core import pot_descriptors as pdesc
+
+    sample_stdout = (
+        "         4        2.0000           -0.4356516             -11.8547 (HOMO)\n"
+        "         5                          0.1215137               3.3066 (LUMO)\n"
+        "Fukui index Calculation\n"
+        "Fukui functions:\n"
+        "     #        f(+)     f(-)     f(0)\n"
+        "     1O       0.092    0.595    0.344\n"
+        "     2H       0.454    0.202    0.328\n"
+        "     3H       0.454    0.202    0.328\n"
+    )
+    charges_text = "-0.600\n0.300\n0.300\n"
+    parsed = pdesc.parse_vfukui(sample_stdout, charges_text, {(0, 1): 0.92, (0, 2): 0.92}, 3)
+    check("parse_vfukui extracts homo/lumo, fp/fm/f0, charges, and wbo",
+          parsed is not None
+          and parsed["homo_ev"] == -11.8547
+          and parsed["lumo_ev"] == 3.3066
+          and parsed["fp"] == [0.092, 0.454, 0.454]
+          and parsed["fm"] == [0.595, 0.202, 0.202]
+          and parsed["charges"] == [-0.6, 0.3, 0.3]
+          and parsed["wbo"] == {(0, 1): 0.92, (0, 2): 0.92},
+          f"{parsed}")
+    check("parse_vfukui returns None on wrong atom count",
+          pdesc.parse_vfukui(sample_stdout, charges_text, {}, 2) is None)
+
+    atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.757, 0.586, 0.0), ("H", -0.757, 0.586, 0.0)]
+    no_xtb = pdesc.XtbEnv(binary=None, env={})
+    check("vfukui_descriptors returns None gracefully when xtb is unavailable",
+          pdesc.vfukui_descriptors(atoms, 0, 0, "water", no_xtb) is None)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        counter = Path(tmp) / "calls.txt"
+        fake_xtb = Path(tmp) / "fake_xtb.py"
+        fake_xtb.write_text(
+            f"#!{sys.executable}\n"
+            "from pathlib import Path\n"
+            f"c = Path({str(counter)!r})\n"
+            "c.write_text((c.read_text() if c.exists() else '') + '1\\n')\n"
+            "Path('charges').write_text('-0.6\\n0.3\\n0.3\\n')\n"
+            "Path('wbo').write_text('1 2 0.92\\n1 3 0.92\\n')\n"
+            f"print({sample_stdout!r})\n",
+            encoding="utf-8",
+        )
+        fake_xtb.chmod(fake_xtb.stat().st_mode | stat.S_IXUSR)
+        xtb_env = pdesc.XtbEnv(binary=fake_xtb, env={})
+        first = pdesc.vfukui_descriptors(atoms, 0, 0, "water", xtb_env)
+        second = pdesc.vfukui_descriptors(atoms, 0, 0, "water", xtb_env)
+        calls = len(counter.read_text().splitlines()) if counter.exists() else 0
+        check("vfukui_descriptors caches by geometry hash and runs xtb once",
+              first is not None and first == second and calls == 1,
+              f"calls={calls}, first={first}")
+
+        failing_xtb = Path(tmp) / "fail_xtb.py"
+        failing_xtb.write_text(f"#!{sys.executable}\nimport sys; sys.exit(1)\n",
+                               encoding="utf-8")
+        failing_xtb.chmod(failing_xtb.stat().st_mode | stat.S_IXUSR)
+        check("vfukui_descriptors returns None gracefully when xtb fails",
+              pdesc.vfukui_descriptors(atoms, 0, 0, None,
+                                       pdesc.XtbEnv(binary=failing_xtb, env={})) is None)
+
+        # partner_descriptors reads job.inp charge/mult and returns None if any partner fails.
+        step_dir = Path(tmp) / "step"
+        p_a = step_dir / "partners" / "A"
+        p_a.mkdir(parents=True)
+        (p_a / "job.xyz").write_text("3\n\nO 0 0 0\nH 0.76 0.59 0\nH -0.76 0.59 0\n")
+        (p_a / "job.inp").write_text("! XTB Opt\n* xyzfile 1 2 job.xyz\n")
+        args_log = Path(tmp) / "args.txt"
+        recording_xtb = Path(tmp) / "rec_xtb.py"
+        recording_xtb.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "from pathlib import Path\n"
+            f"Path({str(args_log)!r}).write_text(' '.join(sys.argv[1:]))\n"
+            "Path('charges').write_text('-0.6\\n0.3\\n0.3\\n')\n"
+            "Path('wbo').write_text('1 2 0.92\\n1 3 0.92\\n')\n"
+            f"print({sample_stdout!r})\n",
+            encoding="utf-8",
+        )
+        recording_xtb.chmod(recording_xtb.stat().st_mode | stat.S_IXUSR)
+        doc_p = as_candidates({
+            "schema": 1,
+            "partners": [{"label": "A", "job": "partners/A", "smiles": "",
+                          "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]}],
+            "candidates": [],
+        })
+        p_descs = pdesc.partner_descriptors(
+            step_dir, doc_p, "water", pdesc.XtbEnv(binary=recording_xtb, env={}))
+        recorded = args_log.read_text() if args_log.exists() else ""
+        check("partner_descriptors passes job.inp charge/uhf (--chrg 1 --uhf 1) to xtb",
+              p_descs is not None and "A" in p_descs
+              and "--chrg 1" in recorded and "--uhf 1" in recorded,
+              f"recorded={recorded!r} descs={p_descs}")
+        check("partner_descriptors returns None when xtb fails",
+              pdesc.partner_descriptors(
+                  step_dir, doc_p, "water",
+                  pdesc.XtbEnv(binary=failing_xtb, env={})) is None)
+
+
+def test_klopman_salem_scoring_and_role_matcher_fallback():
+    print("\npriority: Klopman-Salem descriptors score forming pairs and fall back to _RoleMatcher")
+    doc = as_candidates({
+        "schema": 1,
+        "partners": [
+            {"label": "A", "elements": ["C", "O", "C"],
+             "bonds": [[0, 1], [0, 2]], "smiles": "CC=O"},
+            {"label": "B", "elements": ["O", "H", "C", "C"],
+             "bonds": [[0, 1], [0, 2], [2, 3]], "smiles": "CCO"},
+        ],
+        "candidates": [
+            # c1 and c2 have identical prep cost (1.0) and neutrality (neutral), differing only in forming pair
+            {"rank": 1,
+             "changes": [{"atoms": [["A", 0], ["B", 0]], "kind": "formed"},
+                         {"atoms": [["A", 0], ["A", 2]], "kind": "broken"}],
+             "products": [{"smiles": "CO", "charge": 0, "unpaired": 0}]},
+            {"rank": 2,
+             "changes": [{"atoms": [["A", 2], ["B", 3]], "kind": "formed"},
+                         {"atoms": [["B", 2], ["B", 3]], "kind": "broken"}],
+             "products": [{"smiles": "CC", "charge": 0, "unpaired": 0}]},
+        ],
+    })
+    orders = {"A": {(0, 2): 1.0}, "B": {(2, 3): 1.0}}
+    descriptors = {
+        "A": {
+            "charges": [0.45, -0.45, 0.10],
+            "fp": [0.55, 0.35, 0.10],
+            "fm": [0.10, 0.80, 0.10],
+            "f0": [0.32, 0.58, 0.10],
+        },
+        "B": {
+            "charges": [-0.55, 0.35, 0.10, 0.10],
+            "fp": [0.10, 0.60, 0.15, 0.15],
+            "fm": [0.65, 0.10, 0.15, 0.10],
+            "f0": [0.38, 0.35, 0.15, 0.12],
+        },
+    }
+    # With descriptors present and sites={}, Klopman-Salem alone separates c1 > c2.
+    ks_scores = expriority.priority_scores(
+        doc, [1, 2],
+        expriority.PriorityContext(orders=orders, shared={}, sites={},
+                                   descriptors=descriptors))
+    check("Klopman-Salem ranks high-Fukui opposite-charge c1 above c2 with empty sites",
+          ks_scores[1] > ks_scores[2], f"{ks_scores}")
+
+    # With descriptors=None and sites={}, both tie (fallback to _RoleMatcher).
+    fb_tie = expriority.priority_scores(
+        doc, [1, 2],
+        expriority.PriorityContext(orders=orders, shared={}, sites={},
+                                   descriptors=None))
+    check("without descriptors and without sites, c1 and c2 tie under _RoleMatcher fallback",
+          abs(fb_tie[1] - fb_tie[2]) < 1e-9, f"{fb_tie}")
+
+
 def suite_tmpdir_path() -> str:
     return os.environ.get("TMPDIR", "/tmp")
 
@@ -382,6 +540,8 @@ TESTS = [
     "test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop",
     "test_wave_scopes_long_donor_and_sizes_waves_for_cores",
     "test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides",
+    "test_vfukui_descriptors_parse_cache_and_fallback",
+    "test_klopman_salem_scoring_and_role_matcher_fallback",
 ]
 SLOW_TESTS: list[str] = []
 BLACK_BOX_TESTS: list[str] = []

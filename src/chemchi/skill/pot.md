@@ -78,7 +78,9 @@ A `prune:` line on `pot status FOLDER` or `pot status POT` means finished steps 
 
 ## The outer loop
 
-`chemchi pot frontier POT` lists open reachable intermediates with barrier, `ΔE_kj`, spectators, `describe` hints and geometry (`--all`, `--ceiling N`, `--top N`; `--sort target` ranks by Target MCS/`Δformula` or motif atoms). Offer the next xtb step from the best row: new step folder, `chemchi new FILE --charge C --mult M --draft partners/A`, then the step sequence. Wait for the person's yes before each branch. `chemchi pot status POT` lists every step, layer and prep edge.
+`chemchi pot frontier POT` lists open reachable intermediates with barrier, `ΔE_kj`, spectators, `describe` hints and geometry (`--all`, `--ceiling N`, `--top N`; `--sort target` ranks by Target MCS/`Δformula` or motif atoms). When the best minimax barrier exceeds the 7-day Eyring threshold at the pot's `temperature_k`, it prints a `kinetics:` warning; when xtb is available, it also ranks untried `(stable frontier species, bulk reagent)` pairs under `pairings:` by intermolecular HOMO–LUMO gap and local softness.
+
+**No-target / exploratory runs:** inspect `kinetics:` and `pairings:` before stopping. A `kinetics:` warning means the direct pathway is too slow at `temperature_k` — offer a follow-up step from the top `pairings:` entry (or a solvent-/reagent-assisted or autocatalytic branch) rather than stopping at a high-barrier direct TS. Offer the next xtb step from the best row or pairing: new step folder, `chemchi new FILE --charge C --mult M --draft partners/A`, then the step sequence. Wait for the person's yes before each branch. `chemchi pot status POT` lists every step, layer and prep edge.
 
 ## Conditions, Target and preparation
 

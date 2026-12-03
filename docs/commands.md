@@ -1041,7 +1041,7 @@ positional arguments:
     add                 register state or supplied jobs, or prep edges
     status              inspect a pot, or one step's Candidates, grids and saddles
     propose             write a step's Bond-change set or its ranked Candidates
-    frontier            list open reachable intermediates across layers
+    frontier            list open intermediates, kinetic warnings and pairings
     check-prep          score a protonate/deprotonate ensemble at pot pH
     route               query minimax routes across pot layers
     ts                  plan one step when needed and run its TS search

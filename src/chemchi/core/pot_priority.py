@@ -4,17 +4,19 @@ Each gridded Driver set is ranked before `pot ts` runs so the lowest-barrier
 pathways are searched first and adaptive early stopping can exit once
 discoveries dry up.
 
-Step 1 (electronic and topological, before Aligned ECs) averages three
-equal-weight percentile ranks across the plan's Driver sets:
+Step 1 (electronic and topological, before Aligned ECs) averages equal-weight
+percentile ranks across the plan's Driver sets:
 - `prep_cost`: cheapest broken-bond reorganization among Candidates sharing
   the Driver set (distinguishing multiple-bond reduction, strained 3- and
   4-membered ring cleavage and weak heteroatom bonds from unstrained C-C
   sigma cleavage);
 - `has_neutral_product`: whether any Candidate sharing the Driver set yields
   all neutral closed-shell products;
-- `roles_share`: fraction of the Driver set's Drivers whose site roles match
-  (nucleophile/lone-pair against electrophile for a formed heavy bond;
-  H donor against H acceptor for a transferred hydrogen).
+- when GFN2-xTB `--vfukui` descriptors are available, Klopman-Salem frontier
+  overlap (`p_fukui`) and electrostatic complementarity (`p_elec` from
+  `-q_i * q_j`) over the Driver set's forming interactions (4-way average);
+- otherwise, `roles_share` from perceived functional-group site roles as a
+  no-xTB fallback (3-way average).
 
 Step 2 (steric clash hinge, from built Aligned ECs) subtracts a soft penalty
 when every start of a Driver set sits above `CLASH_THRESHOLD_KJ` relative to
@@ -254,15 +256,96 @@ def _steric_penalty(aligned: list, ref_eh: float | None) -> float:
     return min(CLASH_CAP, CLASH_SLOPE * excess) + (STRAINED_PENALTY if strained else 0.0)
 
 
+def _driver_pair(item: tuple) -> tuple[tuple[str, int], tuple[str, int]] | None:
+    kind = item[0]
+    if kind == "H":
+        return item[1], item[2]
+    if kind == "formed":
+        return item[1], item[2]
+    return None
+
+
+def _klopman_salem(key: tuple, descriptors: dict[str, dict]) -> tuple[float, float]:
+    """Mean Klopman-Salem Fukui overlap and electrostatic complementarity
+    (`-q_i * q_j`) over a Driver set's forming interactions."""
+    if not key:
+        return 0.0, 0.0
+    fukui_sum = 0.0
+    elec_sum = 0.0
+    for item in key:
+        pair = _driver_pair(item)
+        if pair is None:
+            continue
+        (la, ia), (lb, ib) = pair
+        da, db = descriptors.get(la), descriptors.get(lb)
+        if da is None or db is None:
+            continue
+        fp_a, fm_a, q_a = da.get("fp"), da.get("fm"), da.get("charges")
+        fp_b, fm_b, q_b = db.get("fp"), db.get("fm"), db.get("charges")
+        if (fp_a is None or fm_a is None or q_a is None
+                or fp_b is None or fm_b is None or q_b is None):
+            continue
+        if ia >= len(fp_a) or ib >= len(fp_b):
+            continue
+        fukui_sum += max(fm_a[ia] * fp_b[ib], fp_a[ia] * fm_b[ib])
+        elec_sum += -(q_a[ia] * q_b[ib])
+    return fukui_sum / len(key), elec_sum / len(key)
+
+
 @dataclass(frozen=True)
 class PriorityContext:
-    """Partner bond orders, Driver-set membership, perceived sites and built
-    starts that priority scoring reads."""
+    """Partner bond orders, Driver-set membership, perceived sites, optional
+    GFN2-xTB descriptors and built starts that priority scoring reads."""
     orders: dict
     shared: dict[int, int]
     sites: dict[str, list]
     aligned: list | None = None
     reference: Reference | None = None
+    descriptors: dict[str, dict] | None = None
+
+
+def _base_scores(document: Candidates, members: dict[int, list[dict]],
+                 by_rank: dict[int, dict],
+                 context: PriorityContext) -> dict[int, float]:
+    elements = {p["label"]: p["elements"] for p in document.partners or []}
+    strained = {p["label"]: _small_ring_bonds(p.get("bonds") or [])
+                for p in document.partners or []}
+    baseline = baseline_charge_separation(document)
+    prep_vals: dict[int, float] = {}
+    neut_vals: dict[int, float] = {}
+    keys: dict[int, tuple] = {}
+    for rank, group in members.items():
+        prep_vals[rank] = min(
+            _candidate_prep(cand, elements, context.orders, strained)
+            for cand in group)
+        neut_vals[rank] = (1.0 if any(_is_neutral(cand, baseline)
+                                      for cand in group) else 0.0)
+        keys[rank] = exdrivers.driver_key(document, by_rank[rank])
+
+    p_prep = _percentile_ranks(prep_vals, higher_is_better=False)
+    p_neut = _percentile_ranks(neut_vals, higher_is_better=True)
+
+    if context.descriptors is not None:
+        fukui_vals: dict[int, float] = {}
+        elec_vals: dict[int, float] = {}
+        for rank, key in keys.items():
+            f_val, e_val = _klopman_salem(key, context.descriptors)
+            fukui_vals[rank] = f_val
+            elec_vals[rank] = e_val
+        p_fukui = _percentile_ranks(fukui_vals, higher_is_better=True)
+        p_elec = _percentile_ranks(elec_vals, higher_is_better=True)
+        return {
+            rank: (p_prep[rank] + p_neut[rank] + p_fukui[rank] + p_elec[rank]) / 4.0
+            for rank in members
+        }
+
+    matcher = _RoleMatcher(document, context.sites)
+    role_vals = {rank: matcher.share(key) for rank, key in keys.items()}
+    p_role = _percentile_ranks(role_vals, higher_is_better=True)
+    return {
+        rank: (p_prep[rank] + p_neut[rank] + p_role[rank]) / 3.0
+        for rank in members
+    }
 
 
 def priority_scores(document: Candidates | dict, ranks: list[int],
@@ -276,35 +359,15 @@ def priority_scores(document: Candidates | dict, ranks: list[int],
     for other, holder in context.shared.items():
         if holder in members and other in by_rank:
             members[holder].append(by_rank[other])
-    elements = {p["label"]: p["elements"] for p in document.partners or []}
-    strained = {p["label"]: _small_ring_bonds(p.get("bonds") or [])
-                for p in document.partners or []}
-    matcher = _RoleMatcher(document, context.sites)
 
-    baseline = baseline_charge_separation(document)
-    prep_vals: dict[int, float] = {}
-    neut_vals: dict[int, float] = {}
-    role_vals: dict[int, float] = {}
-    for rank, group in members.items():
-        prep_vals[rank] = min(
-            _candidate_prep(cand, elements, context.orders, strained)
-            for cand in group)
-        neut_vals[rank] = (1.0 if any(_is_neutral(cand, baseline)
-                                      for cand in group) else 0.0)
-        role_vals[rank] = matcher.share(exdrivers.driver_key(document, by_rank[rank]))
-
-    p_prep = _percentile_ranks(prep_vals, higher_is_better=False)
-    p_neut = _percentile_ranks(neut_vals, higher_is_better=True)
-    p_role = _percentile_ranks(role_vals, higher_is_better=True)
-
+    base = _base_scores(document, members, by_rank, context)
     aligned_by_rank: dict[int, list] = collections.defaultdict(list)
     for entry in context.aligned or []:
         aligned_by_rank[entry["answer"]].append(entry)
     ref_eh = None if context.reference is None else context.reference.energy_eh
 
     return {
-        rank: ((p_prep[rank] + p_neut[rank] + p_role[rank]) / 3.0
-               - _steric_penalty(aligned_by_rank.get(rank, []), ref_eh))
+        rank: base[rank] - _steric_penalty(aligned_by_rank.get(rank, []), ref_eh)
         for rank in members
     }
 

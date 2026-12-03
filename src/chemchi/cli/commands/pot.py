@@ -169,7 +169,7 @@ def _add_manifest_subparsers(sub: argparse._SubParsersAction) -> None:
 
 
 def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
-    p_front = _add_sub(sub, "frontier", "list open reachable intermediates across layers")
+    p_front = _add_sub(sub, "frontier", "list open intermediates, kinetic warnings and pairings")
     p_front.add_argument("folder", metavar="POT_DIR", help="the pot directory")
     p_front.add_argument("--all", action="store_true",
                          help="include already-branched and unreached species")
@@ -479,14 +479,28 @@ def _frontier_lines(doc: dict[str, object]) -> list[str]:
         f"{counts['branched']} branched \u00b7 {counts['unreached']} unreached "
         f"(sort: {doc['sort']})"
     ]
+    advisory = doc.get("kinetics_advisory")
+    if isinstance(advisory, dict) and advisory.get("message"):
+        lines.append(f"kinetics: {advisory['message']}")
     rows = doc["frontier"]
     assert isinstance(rows, list)
     if not rows:
         lines.append("no open reachable intermediates")
-        return lines
-    for row in rows:
-        assert isinstance(row, dict)
-        lines.extend(_frontier_row_lines(row))
+    else:
+        for row in rows:
+            assert isinstance(row, dict)
+            lines.extend(_frontier_row_lines(row))
+    pairings = doc.get("pairings")
+    if isinstance(pairings, list) and pairings:
+        lines.append("pairings:")
+        for pair in pairings[:3]:
+            if not isinstance(pair, dict):
+                continue
+            lines.append(
+                f"  {pair['species_smiles']} + {pair['reagent']} "
+                f"({pair['reagent_smiles']})  gap {pair['gap_ev']:.2f} eV  "
+                f"soft {pair['softness']:.2f}  from {pair['species_id']}"
+            )
     return lines
 
 
