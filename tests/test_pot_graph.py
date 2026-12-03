@@ -304,6 +304,26 @@ def test_each_pot_query_reads_each_reaction_folder_once():
             ReactionFolder.species = original
 
 
+def test_target_status_ignores_zero_step_starting_species():
+    print("\ntarget: a step starting from the Target does not count as reached at 0.0 kJ")
+    from chemchi.core.pot_graph import PotGraph
+    from chemchi.core.pot_target import target_status_summary
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        pot = Path(tmp) / "pot"
+        _pg_explore(pot / "s1", water, -5.0)
+        (pot / "pot.json").write_text(json.dumps({
+            "schema": 2, "name": "autocat", "conditions": None,
+            "target": {"kind": "smiles", "value": "O", "mult": 1},
+            "jobs": [], "prep_edges": []}))
+        summary = target_status_summary(PotGraph.load(pot))
+        check("starting from the Target is not reported as reached at 0.0 kJ",
+              summary is not None and not summary["reached"]
+              and summary["best_height_kj"] is None,
+              f"{summary}")
+
+
 BLACK_BOX_TESTS = []
 SLOW_TESTS = []
 TESTS = [
@@ -312,6 +332,7 @@ TESTS = [
     "test_a_smiles_target_is_found_and_ranked_by_its_route",
     "test_the_frontier_scores_open_branched_and_unreached_species",
     "test_each_pot_query_reads_each_reaction_folder_once",
+    "test_target_status_ignores_zero_step_starting_species",
 ]
 
 if __name__ == "__main__":

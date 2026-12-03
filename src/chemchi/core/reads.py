@@ -878,7 +878,10 @@ def _temperatures(job: Job) -> list:
 
 
 def _thermo_entry(job: Job, temperature: float):
-    for entry in job.state.thermochemistry.entries:
+    # Read from the end: an OptTS Freq job with Calc_Hess true prints a
+    # thermochemistry block for the initial Hessian and another for the final
+    # converged geometry, and the final block is the job's result.
+    for entry in reversed(job.state.thermochemistry.entries):
         if entry.temperature is not None and abs(entry.temperature - temperature) <= _THERMO_TOL_K:
             return entry
     return None

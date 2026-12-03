@@ -34,7 +34,8 @@ from .pot_runtime import (PotStepRequest, cores, environment,
                               plan_solvent)
 from .pot_shared import DEFAULT_CEILING, POOLS, PotStepError, pool_job
 from .pot_folder import ReactionFolder, write_on_stop
-from .geometry import bonds
+from .geometry import bonds, read_xyz
+from .orca_input import parse_input
 
 
 def route_binaries(options: PotStepRequest, crest: bool = True, *,
@@ -1236,16 +1237,45 @@ class _ReferenceNotReady(Exception):
     call tries again."""
 
 
+def _draft_partner_form(item: dict, partner_dir: Path | None, chemistry):
+    """Fallback single form from a partner's drafted `job.xyz`/`job.inp` when
+    it carries no embeddable SMILES (e.g. a docked multi-fragment adduct)."""
+    if partner_dir is None:
+        return None
+    inp = partner_dir / "job.inp"
+    try:
+        parsed = (parse_input(inp.read_text(encoding="utf-8", errors="replace"))
+                  if inp.is_file() else None)
+        charge = parsed.charge if parsed and parsed.charge is not None else 0
+        mult = parsed.mult if parsed and parsed.mult is not None else 1
+        if parsed and parsed.coords_atoms:
+            atoms: list | None = list(parsed.coords_atoms)
+        else:
+            xyz = partner_dir / ((parsed and parsed.coords_file) or "job.xyz")
+            atoms = read_xyz(xyz) if xyz.is_file() else None
+    except (OSError, ValueError):
+        return None
+    if not atoms:
+        return None
+    return chemistry.Species(
+        item.get("smiles") or item["label"], charge, max(0, mult - 1),
+        list(atoms), set(bonds(atoms)))
+
+
 def _rigid_energy(item: dict, binaries: dict, solvent: str | None,
-                 env: dict) -> float:
+                 env: dict, partner_dir: Path | None = None) -> float:
     """A rigid partner's own energy: its lowest converged xtb optimisation,
-    run in a temporary folder."""
+    run in a temporary folder. Falls back to the partner's drafted geometry
+    when it carries no embeddable SMILES."""
     from ..build import species as chemistry
 
     try:
         forms = partner_forms(item, chemistry)
     except PotStepError as exc:
-        raise _ReferenceNotReady(str(exc)) from None
+        fallback = _draft_partner_form(item, partner_dir, chemistry)
+        if fallback is None:
+            raise _ReferenceNotReady(str(exc)) from None
+        forms = [fallback]
     results = [optimise(binaries["xtb"], found, solvent, env)
                for found in forms]
     kept = [result for result in results
@@ -1278,7 +1308,8 @@ def _make_reference(folder: Path, document: Candidates | dict, binaries: dict,
             partners.append({"label": label, "job": jobs[name],
                              "source": "xtb", "identity": identities.get(label),
                              "energy_eh": _rigid_energy(
-                                 item, binaries, document.solvent, env)})
+                                 item, binaries, document.solvent, env,
+                                 folder / jobs[name])})
             continue
         record = exrecords.read_pool_record(folder, name)
         if record is None or record.lowest_eh is None:

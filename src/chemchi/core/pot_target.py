@@ -65,10 +65,19 @@ def _parse_query(motif: str | None, smiles: str | None,
     }
 
 
+def _route_has_steps(route: dict) -> bool:
+    """Whether a route crosses at least one reaction step or prep step: a
+    0-step match on a step's own starting species is not a reached Target."""
+    if route.get("prep_steps"):
+        return True
+    return any(seg.get("steps") for seg in route.get("segments") or [])
+
+
 def _route_summary(graph: PotGraph, lkey: LayerKey,
                    sp_id: str) -> tuple[bool, float | None, bool, list[str]]:
     """Reachability and minimax route height for one Target species."""
-    routes = proute.route_to_species(graph, lkey, sp_id)
+    routes = [r for r in proute.route_to_species(graph, lkey, sp_id)
+              if _route_has_steps(r)]
     if not routes:
         return False, None, False, []
     best = routes[0]

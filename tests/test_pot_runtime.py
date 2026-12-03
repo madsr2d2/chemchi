@@ -153,6 +153,44 @@ def test_folder_lock_uses_flock_and_atomic_write_preserves_target():
               not leftovers, f"leftovers={leftovers}")
 
 
+def test_thermo_entry_uses_last_block_and_rigid_partner_falls_back_to_draft():
+    print("\nruntime: _thermo_entry picks the final block and rigid partner falls back to draft")
+    from chemchi.core.job import Job
+    from chemchi.core.parser import Thermochemistry
+    from chemchi.core.pot_plan import _draft_partner_form
+    from chemchi.core.reads import _thermo_entry
+    from chemchi.build import species as chemistry
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = Job(root, "job", root, label="ts")
+        job.state.thermochemistry.entries = [
+            Thermochemistry(temperature=298.15, enthalpy=-53.967964, free_energy=-54.020),
+            Thermochemistry(temperature=298.15, enthalpy=-53.985009, free_energy=-54.040),
+        ]
+        chosen = _thermo_entry(job, 298.15)
+        check("_thermo_entry returns the last thermochemistry block at 298.15 K",
+              chosen is not None and chosen.enthalpy == -53.985009,
+              f"got {chosen}")
+
+        partner_dir = root / "partners" / "B"
+        partner_dir.mkdir(parents=True)
+        (partner_dir / "job.xyz").write_text(
+            "3\nwater\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n",
+            encoding="utf-8",
+        )
+        (partner_dir / "job.inp").write_text(
+            "! XTB Opt ALPB(water)\n* xyzfile -1 2 job.xyz\n",
+            encoding="utf-8",
+        )
+        form = _draft_partner_form(
+            {"label": "B", "smiles": None}, partner_dir, chemistry)
+        check("_draft_partner_form reads geometry, charge, and spin from draft",
+              form is not None and len(form.atoms) == 3
+              and form.charge == -1 and form.unpaired == 1,
+              f"got {form}")
+
+
 SLOW_TESTS = []
 
 BLACK_BOX_TESTS = []
@@ -163,6 +201,7 @@ TESTS = [
     "test_a_folder_lock_that_cannot_write_holds_nothing",
     "test_the_plan_and_status_tiers_do_not_import_the_route",
     "test_folder_lock_uses_flock_and_atomic_write_preserves_target",
+    "test_thermo_entry_uses_last_block_and_rigid_partner_falls_back_to_draft",
 ]
 
 
