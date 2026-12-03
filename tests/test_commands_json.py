@@ -486,7 +486,8 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
          },
          ('status', '{tmp}/pot_dir'): {
              '': (('action', 'conditions', 'folder', 'layers', 'members',
-                   'mismatches', 'name', 'prep_edges', 'schema', 'target'),),
+                   'mismatches', 'name', 'prep_edges', 'prune', 'schema',
+                   'target'),),
              'conditions': (('acid_ref', 'base_ref', 'medium', 'ph',
                              'reagents', 'ref_pka', 'solvent', 'temperature_k'),),
              'layers[]': (('charge', 'formula', 'members', 'method',

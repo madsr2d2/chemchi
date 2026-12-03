@@ -1944,9 +1944,9 @@ def test_the_skill_describes_like_and_levels():
           all(term in new_jobs for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in new_jobs))
     skill_md = (root / "src" / "chemchi" / "skill" / "SKILL.md").read_text(encoding="utf-8")
-    check("SKILL.md explains the group line and --help",
-          "`group` line" in skill_md and "chemchi CMD --help" in skill_md,
-          "the group line or the --help row is missing")
+    check("SKILL.md explains the selection line and --help",
+          "`selection`" in skill_md and "chemchi CMD --help" in skill_md,
+          "the selection line or the --help row is missing")
     scenario = json.loads((root / "docs" / "skill-evals" / "derive_like.json").read_text(encoding="utf-8"))
     keys = ["skills", "query", "setup", "files", "expected_behavior"]
     check("the derive_like scenario parses",
