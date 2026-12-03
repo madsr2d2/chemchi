@@ -132,20 +132,17 @@ ends; end your turn, and check again when the person next writes.
 A person may be watching the same jobs in `chemchi tui`, usually in the pane
 beside yours. When they say "this", "these atoms", "the bond I picked" or
 "what I'm looking at", run `chemchi view` first. It says which job and which
-geometry their TUI shows and how many atoms that geometry has, the atoms they
-picked — ORCA's 0-based numbers, as the TUI labels them — with their elements
-and the distance, angle or dihedral between them, and two ready commands:
-`as measure` for the picked atoms and `as XYZ` for the geometry. A geometry
-`view` calls `provisional (not a result)` is a conformer of a CREST search
-that is still running: it comes with no command, because nothing can address
-it until the run ends, so say that instead of measuring or editing it. `view`'s
-`group` line is the set the person gathered with `g`, and `as select` names
-it. When they say they "selected the atoms for the QM region" of a job that
-is not multilayer, that group is the region they mean, and `selection none`
-beside it is normal. When the picked atoms can be edited, `view` also gives
-an `as edit` line; when they
-cannot (an angle whose middle atom is not bonded to both others, two atoms of
-one fragment that are not bonded), a `note` says why. Their
+geometry their TUI shows and how many atoms that geometry has, their ordered
+`selection` — ORCA's 0-based atom numbers, as the TUI labels them — with their
+elements and the distance, angle or dihedral between 2–4 selected atoms, and
+ready commands: `as measure` for 2–4 selected atoms, `as select` for the
+selected atom set (including a proposed QM region on a non-multilayer job), and
+`as XYZ` for the geometry. A geometry `view` calls `provisional (not a result)`
+is a conformer of a CREST search that is still running: it comes with no
+command, because nothing can address it until the run ends, so say that instead
+of measuring or editing it. When the selection can be edited, `view` also gives
+an `as edit` line; when it cannot (an angle whose middle atom is not bonded to
+both others, two atoms of one fragment that are not bonded), a `note` says why. Their
 job list is a tree whose rows name the file each job is read from (`job.out`,
 `job.inp`, `job.toml`) and whose closed folders still count what needs a look,
 and `?` shows them every key; neither changes what `chemchi view` reports.
@@ -255,6 +252,9 @@ Before changing anything:
   unsure, offer to move rather than delete. That yes is for the person's own
   job files: a draft you have just written and not run is yours and holds no
   result, so replacing or removing it needs no confirmation.
+- Jobs launched beside a pot (`chemchi run`, CREST, direct xtb) count against
+  the same `--cores` budget the person stated; never oversubscribe the machine
+  or start a job without asking.
 - `chemchi` warns on stderr when the installed skill differs from the running
   chemchi (the TUI at start); `CHEMCHI_NO_SKILL_CHECK=1` silences it, `chemchi skill --check` is the detailed form.
 - Name a method in full when you report it: GFN2-xTB, not "GFN2", "XTB2"

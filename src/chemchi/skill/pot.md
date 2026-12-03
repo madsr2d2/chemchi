@@ -22,15 +22,27 @@ and not a complete search; a reaction not found is not ruled out.
 
 ## Rules
 
-- Every question is the person's: the agent proposes the structures,
+- **Ask for the core count first, and never omit `--cores N`.** If the person
+  has not stated a core count, ask before starting the first job; pass
+  `--cores N` to every `pot ts` (including `--plan-only`) and keep any jobs
+  launched beside the pot (`chemchi run`, CREST, direct xtb) within the same
+  budget. Never replace the person's count with `nproc` or `lscpu`.
+- **Run at most one `pot ts` at a time.** Each `pot ts` uses the full
+  `--cores N` budget; never launch concurrent `pot ts` processes.
+- **One step per turn, and no tier starts unapproved.** Propose structures,
   bounds, Search region and solvent through the ask-user widget with a
-  recommendation, the person confirms or changes them, and no tier starts
-  unapproved (`## Unattended` aside).
-- Use the core count the person states with `--cores N`; never replace it
-  with `nproc` or `lscpu`.
+  recommendation, and wait for confirmation (`## Unattended` applies only to
+  non-interactive scripts with no human present). After a step finishes, report
+  `chemchi pot status FOLDER` and `chemchi pot frontier POT` and end your turn
+  to get the person's yes before branching.
+- **Offer `pot prune` when `pot status` prints a `prune:` line.** At the end of
+  a finished step or at the end of the investigation, offer
+  `chemchi pot prune FOLDER` (or `chemchi pot prune POT` for all finished steps)
+  and quote the `frees` size from `pot status` — never prune unasked, because a
+  pruned step is final.
 - Read a step with `chemchi pot status FOLDER` (`--json` for every key)
-  and `chemchi pot species FOLDER`, never by printing the folder's files. The flags below are the ones a step needs; do not walk
-  `--help` for them.
+  and `chemchi pot species FOLDER`, never by printing the folder's files. The
+  flags below are the ones a step needs; do not walk `--help` for them.
 - `pot ts`, with or without `--plan-only`, takes minutes to hours: run it in
   the background, where the shell wakes you when it exits, and report then.
 - **Target not reached → inspect `chemchi pot frontier POT --sort target` and
@@ -113,9 +125,12 @@ ts`. A pot with one step takes it by default (`chemchi pot ts POT`).
 
 ## Unattended
 
-With no person present this is the one path: the caller supplies the solvent
-and the Search region, `--crest-ok all` accepts the conformer searches, every
-other input takes its default, and nothing asks.
+**Non-interactive scripts and harnesses only (no human present).** Never copy
+`--crest-ok all` into an interactive session with a person: in interactive
+work, always stop at the conformer-search consent point and ask before passing
+`--crest-ok`. With no person present this is the one path: the caller supplies
+the solvent and the Search region, `--crest-ok all` accepts the conformer
+searches, every other input takes its default, and nothing asks.
 ```sh sequence
 chemchi pot init POT --solvent NAME
 mkdir -p POT/STEP/partners && cd POT/STEP
@@ -146,9 +161,12 @@ each way, and one that barely leaves the TS runs once more with tight
 thresholds before the verdict. A `first step` starts from the partners, a
 `later step` from another step's product. A `!` line flags a TS to read
 before building on it: `irc_not_converged`, `irc_short` or `ts_relaxed`.
-A `prune:` line means the step is finished: on the person's yes, `chemchi
-pot prune FOLDER` keeps each saddle in `ts-NN/` and deletes the grids (old
-paths still resolve). A pruned step is final: widen in a new step folder.
+A `prune:` line on `pot status FOLDER` or `pot status POT` means finished steps
+are ready to prune: offer `chemchi pot prune FOLDER` (or `chemchi pot prune POT`
+for every finished step in the pot), quoting the `frees` size, and run it only
+on the person's yes. Pruning keeps each saddle in `ts-NN/` (without ORCA
+scratch), folds timings into `step.json`, and deletes the grids (old paths
+still resolve). A pruned step is final: widen in a new step folder.
 
 ## The outer loop
 
