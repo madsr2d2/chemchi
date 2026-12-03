@@ -108,7 +108,7 @@ def _grid_bucket(grid: dict, saddle_scans: set, merged_scans: set) -> str:
     if grid.get("above_ceiling"):
         return "above ceiling"
     if grid.get("guess") is not None:
-        return "no saddle"
+        return "no saddle" if (grid.get("attempts") or 0) > 0 else "waiting"
     if grid.get("computed", 0) == 0 and grid.get("not_computed", 0) == 0:
         return "waiting"
     return "no peak"
@@ -116,10 +116,8 @@ def _grid_bucket(grid: dict, saddle_scans: set, merged_scans: set) -> str:
 
 def _grid_summary_line(grids: list, counts: dict) -> str:
     """One-line summary of a step's grids for default `pot status` output."""
-    saddle_scans = {s["scan"] for s in counts.get("saddles") or []
-                    if isinstance(s, dict) and s.get("scan")}
-    merged_scans = {m["scan"] for m in counts.get("merged") or []
-                    if isinstance(m, dict) and m.get("scan")}
+    saddle_scans = {s["scan"] for s in counts.get("saddles") or [] if s.get("scan")}
+    merged_scans = {m["scan"] for m in counts.get("merged") or [] if m.get("scan")}
     buckets = Counter(_grid_bucket(g, saddle_scans, merged_scans) for g in grids)
     order = ("saddles", "merged", "no saddle", "no peak", "above ceiling",
              "skipped", "waiting")
@@ -132,14 +130,12 @@ def _grid_summary_line(grids: list, counts: dict) -> str:
 
 
 def _grid_lines(counts: dict, detail: bool) -> list[str]:
-    """Grid lines for `pot status`: one line per grid when `detail`, else a
-    single summary line."""
+    """Grid lines for `pot status`: per-grid detail or a 1-line summary."""
     grids = counts.get("grids") or []
     if not grids:
         return []
-    if detail:
-        return [_grid_status_line(grid) for grid in grids]
-    return [_grid_summary_line(grids, counts)]
+    return ([_grid_status_line(grid) for grid in grids] if detail
+            else [_grid_summary_line(grids, counts)])
 
 
 def size_text(count: int) -> str:

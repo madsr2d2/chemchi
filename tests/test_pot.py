@@ -424,20 +424,21 @@ def test_pot_status_prints_a_steps_candidates():
         from chemchi.cli.commands._pot_step import _grid_summary_line
         summary = _grid_summary_line(
             [
-                {"name": "g1", "computed": 10, "not_computed": 0, "guess": [1], "above_ceiling": False},
-                {"name": "g2", "computed": 10, "not_computed": 0, "guess": [2], "above_ceiling": False},
-                {"name": "g3", "computed": 10, "not_computed": 0, "guess": [3], "above_ceiling": False},
-                {"name": "g4", "computed": 10, "not_computed": 0, "guess": None, "above_ceiling": False},
-                {"name": "g5", "computed": 10, "not_computed": 0, "guess": [4], "above_ceiling": True},
-                {"name": "g6", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False, "skipped": True},
-                {"name": "g7", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False},
+                {"name": "g1", "computed": 10, "not_computed": 0, "guess": [1], "above_ceiling": False, "attempts": 1},
+                {"name": "g2", "computed": 10, "not_computed": 0, "guess": [2], "above_ceiling": False, "attempts": 1},
+                {"name": "g3", "computed": 10, "not_computed": 0, "guess": [3], "above_ceiling": False, "attempts": 1},
+                {"name": "g4", "computed": 10, "not_computed": 0, "guess": None, "above_ceiling": False, "attempts": 0},
+                {"name": "g5", "computed": 10, "not_computed": 0, "guess": [4], "above_ceiling": True, "attempts": 0},
+                {"name": "g6", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False, "skipped": True, "attempts": 0},
+                {"name": "g7", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False, "attempts": 0},
+                {"name": "g8", "computed": 10, "not_computed": 0, "guess": [5], "above_ceiling": False, "attempts": 0},
             ],
             {"saddles": [{"scan": "g1"}], "merged": [{"scan": "g2"}]},
         )
         check("_grid_summary_line counts every grid bucket accurately",
               summary == (
-                  "grids: 7 (1 saddle, 1 merged, 1 no saddle, 1 no peak, "
-                  "1 above ceiling, 1 skipped, 1 waiting) \u2014 "
+                  "grids: 8 (1 saddle, 1 merged, 1 no saddle, 1 no peak, "
+                  "1 above ceiling, 1 skipped, 2 waiting) \u2014 "
                   "pass --grids for per-grid detail"
               ),
               summary)
