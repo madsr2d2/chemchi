@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import pot_route as proute
 from . import pot_target as ptarget
@@ -179,12 +180,29 @@ def _target_proximity(
     return None
 
 
+def _step_ts_label(step: dict) -> str | None:
+    """The pruned `ts-NN` folder name when the step's saddle was pruned, else None."""
+    job = step.get("job")
+    if isinstance(job, str):
+        parts = Path(job).parts
+        if len(parts) >= 2 and parts[-1] == "full" and parts[-2].startswith("ts-"):
+            return parts[-2]
+    return None
+
+
 def _route_step_flags(route: dict) -> list[dict]:
-    """The quality flags of every TS on a route, each naming its scan, so a
-    row reached only through an unconverged or barely-moving IRC says so."""
-    return [{**flag, "scan": step.get("scan"), "folder": step.get("folder")}
-            for step in route.get("steps") or ()
-            for flag in step.get("quality") or ()]
+    """The quality flags of every TS on a route, each naming its scan (and
+    pruned `ts-NN` when pruned), so a row reached only through an unconverged
+    or barely-moving IRC says so."""
+    flags: list[dict] = []
+    for step in route.get("steps") or ():
+        ts_label = _step_ts_label(step)
+        for flag in step.get("quality") or ():
+            item = {**flag, "scan": step.get("scan"), "folder": step.get("folder")}
+            if ts_label is not None:
+                item["ts"] = ts_label
+            flags.append(item)
+    return flags
 
 
 def _reach(sp_id: str, layer: PotLayer) -> tuple[bool, float | None, list[dict]]:

@@ -319,6 +319,134 @@ def test_prune_refuses_a_running_route_and_an_unfinished_search():
               f"{code} {out[-300:]} {err[-300:]}")
 
 
+def test_prune_cleans_orca_scratch_and_folds_timings():
+    print("\npot prune: cleans ORCA scratch inside ts-NN/{full,irc}/ and folds "
+          "per-phase timings into step.json['pruned']['timings']")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _prune_step(root)
+        full = folder / "grids" / "p1-1-6" / "full"
+        irc = folder / "grids" / "p1-1-6" / "irc"
+        for name in ("job.property.txt", "job.001.hess", "job.002.hess",
+                     "job.gbw", "job.opt", "job.engrad", "job.xtbrestart",
+                     "job.bibtex", "job.orca.pid", "job_D00001.gbw", "job.tmp"):
+            _write(full / name, "x" * 200)
+        for name in ("job.inp", "job.hess", "guess.xyz", "job.vibspectrum"):
+            _write(full / name, "keep\n")
+        for name in ("job.property.txt", "job.gbw", "job.orca.pid"):
+            _write(irc / name, "y" * 200)
+        for name in ("job.inp", "job_IRC_F_trj.xyz", "job_IRC_B_trj.xyz"):
+            _write(irc / name, "keep\n")
+        timings_rows = [
+            {"kind": "scan", "scan": "p1-0-5", "start": 10.0, "end": 12.0},
+            {"kind": "scan", "scan": "p1-1-6", "start": 12.0, "end": 18.0},
+            {"kind": "full", "scan": "p1-1-6", "start": 20.0, "end": 35.0},
+            {"kind": "irc", "scan": "p1-1-6", "start": 40.0, "end": 45.5},
+            {"kind": "end", "scan": "p1-1-6", "start": 46.0, "end": 46.5},
+        ]
+        _write(folder / "timings.jsonl",
+               "\n".join(json.dumps(r) for r in timings_rows) + "\n")
+
+        code_s, status_doc, _ = run_json(["--root", str(root), "pot", "status",
+                                          str(folder)])
+        code_p, prune_doc, err = run_json(["--root", str(root), "pot", "prune",
+                                           str(folder)])
+        check("pot prune succeeds and frees matches status estimate",
+              code_s == 0 and code_p == 0
+              and status_doc["prune"]["frees_bytes"] == prune_doc["freed_bytes"],
+              f"{code_s} {code_p} {status_doc} {prune_doc} {err[-300:]}")
+        full_kept = sorted(p.name for p in (folder / "ts-00" / "full").iterdir())
+        irc_kept = sorted(p.name for p in (folder / "ts-00" / "irc").iterdir())
+        check("ts-00/full removes ORCA scratch and keeps essential files",
+              full_kept == ["guess.xyz", "job.hess", "job.inp", "job.out",
+                            "job.vibspectrum", "ts.xyz"],
+              f"{full_kept}")
+        check("ts-00/irc removes ORCA scratch and keeps essential files",
+              "job.property.txt" not in irc_kept and "job.gbw" not in irc_kept
+              and "job.orca.pid" not in irc_kept
+              and {"job.inp", "job.out", "job_IRC_F_trj.xyz",
+                   "job_IRC_B_trj.xyz", "minF.xtbopt.xyz", "minB.xtbopt.xyz"}
+              .issubset(set(irc_kept)),
+              f"{irc_kept}")
+        timings = (step_doc(folder).get("pruned") or {}).get("timings") or {}
+        check("timings.jsonl is deleted and per-phase summary is folded into step.json",
+              not (folder / "timings.jsonl").exists()
+              and timings == {
+                  "scan": {"count": 2, "sum_s": 8.0, "median_s": 4.0, "max_s": 6.0},
+                  "full": {"count": 1, "sum_s": 15.0, "median_s": 15.0, "max_s": 15.0},
+                  "irc": {"count": 1, "sum_s": 5.5, "median_s": 5.5, "max_s": 5.5},
+                  "end": {"count": 1, "sum_s": 0.5, "median_s": 0.5, "max_s": 0.5},
+              },
+              f"{timings}")
+
+
+def test_whole_pot_prune_status_hint_and_frontier_ts_label():
+    print("\npot prune POT: prunes all finished steps, skips unfinished/pruned, "
+          "pot status shows prune: hint, and pot frontier shows ts-NN in flags")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run_chemchi(["--root", str(root), "pot", "init", str(root)])
+        s1 = _prune_step(root / "step1")
+        s2 = _prune_step(root / "step2")
+        s3 = _prune_step(root / "step3")
+        # Make step3 unfinished (one grid waiting).
+        (s3 / "grids" / "p1-3-8" / "grid.json").write_text(
+            '{"schema": 2, "name": "p1-3-8"}\n')
+
+        code_st, st_txt, _ = run_chemchi(["--root", str(root), "pot", "status",
+                                          str(root)])
+        code_sj, st_doc, _ = run_json(["--root", str(root), "pot", "status",
+                                       str(root)])
+        pot_prune_offer = (st_doc or {}).get("prune") or {}
+        check("pot status POT surfaces pot-level prune: hint for the 2 finished steps",
+              code_st == 0 and code_sj == 0
+              and pot_prune_offer.get("state") == "ready"
+              and sorted(pot_prune_offer.get("steps") or [])
+              == ["step1/reaction", "step2/reaction"]
+              and pot_prune_offer.get("saddles") == 4
+              and any(line.startswith("prune: ") and "2 finished steps" in line
+                      and "frees" in line for line in st_txt.splitlines()),
+              f"{pot_prune_offer}\n{st_txt}")
+
+        code_p, p_txt, err_p = run_chemchi(["--root", str(root), "pot", "prune",
+                                            str(root)])
+        check("pot prune POT prunes the 2 finished steps and skips the unfinished one",
+              code_p == 0 and "pruned 2 steps" in p_txt
+              and "skipped step3/reaction" in p_txt
+              and (s1 / "ts-00").is_dir() and (s2 / "ts-00").is_dir()
+              and (s3 / "grids").is_dir(),
+              f"{code_p} {p_txt!r} {err_p!r}")
+
+        code_p2, p2_doc, _ = run_json(["--root", str(root), "pot", "prune",
+                                       str(root)])
+        code_sj2, st_doc2, _ = run_json(["--root", str(root), "pot", "status",
+                                         str(root)])
+        check("a second pot prune POT skips all steps and pot status drops prune hint",
+              code_p2 == 0 and p2_doc["pruned"] == []
+              and len(p2_doc["skipped"]) == 3
+              and code_sj2 == 0 and st_doc2.get("prune") is None,
+              f"{p2_doc} {st_doc2.get('prune')}")
+
+        code_f, f_txt, err_f = run_chemchi(["--root", str(root), "pot",
+                                            "frontier", str(root)])
+        code_fj, f_doc, _ = run_json(["--root", str(root), "pot",
+                                      "frontier", str(root)])
+        flagged = [flag for row in (f_doc or {}).get("frontier") or []
+                   for flag in row.get("quality") or []]
+        check("pot frontier resolves pruned saddle quality flags to ts-NN",
+              code_f == 0 and code_fj == 0
+              and "! irc_short (ts-00):" in f_txt
+              and any(f.get("ts") == "ts-00" for f in flagged),
+              f"{code_f} {flagged}\n{f_txt}\n{err_f}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -331,6 +459,8 @@ TESTS = [
     "test_a_pruned_step_is_final_and_still_read",
     "test_a_path_named_before_the_prune_resolves_through_the_rename_map",
     "test_prune_refuses_a_running_route_and_an_unfinished_search",
+    "test_prune_cleans_orca_scratch_and_folds_timings",
+    "test_whole_pot_prune_status_hint_and_frontier_ts_label",
 ]
 
 

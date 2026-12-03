@@ -17,10 +17,12 @@ from ...core import pot_frontier as pfrontier
 from ...core import pot_manifest as pmanifest
 from ...core import pot_prep as pprep
 from ...core import pot_provenance as pprov
+from ...core import pot_prune as pprune
 from ...core import pot_records
 from ...core.pot_shared import STEP_FILE
 from ...core import pot_route as proute
 from ...core import pot_target as ptarget
+from ...core.pot_folder import ReactionFolder
 from ...core.pot_graph import PotGraph
 from ...core.pot_runtime import PotStepRequest
 from . import _pot_lines as pot_lines
@@ -223,11 +225,13 @@ def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
                       help="the step's Reaction folder (default: the pot's only step)")
 
     p_prune = _add_sub(sub, "prune",
-                       "finish a step: keep its saddles as ts-NN, delete the rest")
+                       "finish a step (or every finished step in a pot): keep "
+                       "saddles as ts-NN, delete the rest")
     p_prune.add_argument("folder", metavar="POT_DIR",
                          help="the pot directory, or a Reaction folder")
     p_prune.add_argument("step", nargs="?", metavar="STEP_DIR",
-                         help="the step's Reaction folder (default: the pot's only step)")
+                         help="one step to prune (omit with POT_DIR to prune "
+                              "every finished step)")
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -640,9 +644,25 @@ def _do_status(req: PotRequest) -> PotAnswer:
     graph = PotGraph.load(req.folder)
     status = pprov.pot_status(graph)
     status["target"] = ptarget.target_status_summary(graph)
+    status["prune"] = pprune.pot_offer(req.folder)
     return PotAnswer(
         document={"action": "status", **status},
         lines=pot_lines.status_lines(status),
+    )
+
+
+def _do_prune(req: PotRequest) -> PotAnswer:
+    folder = Path(req.folder)
+    if req.args.step is not None or pmanifest.resolve_manifest_path(folder) is None:
+        return _do_step(req)
+    result = pprune.prune_pot(
+        folder,
+        on_pruned=lambda step_dir, doc: ReactionFolder.open(step_dir, doc).write_species(),
+    )
+    return PotAnswer(
+        document=result,
+        lines=pot_lines.prune_pot_lines(result),
+        uncapped=True,
     )
 
 
@@ -656,7 +676,7 @@ def _do_propose(req: PotRequest) -> PotAnswer:
 
 def _run_pot(req: PotRequest) -> PotAnswer:
     try:
-        if req.action in ("ts", "species", "prune"):
+        if req.action in ("ts", "species"):
             return _do_step(req)
         dispatch = {
             "init": _do_init,
@@ -668,6 +688,7 @@ def _run_pot(req: PotRequest) -> PotAnswer:
             "frontier": _do_frontier,
             "check-prep": _do_check_prep,
             "route": _do_route,
+            "prune": _do_prune,
         }
         return dispatch[req.action](req)
     except pmanifest.PotError as exc:

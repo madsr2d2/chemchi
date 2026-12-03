@@ -17,14 +17,20 @@ refuses a step whose route is running or whose search is not finished.
 from __future__ import annotations
 
 import copy
+import json
 import os
+import re
 import shutil
+import statistics
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import pot_manifest as pmanifest
 from . import pot_records as exrecords
 from . import pot_status as exstatus
 from .candidates import Candidates
+from .inventory import scratch_files
 from .pot_aligned import START_FOLDER
 from .pot_quality import saddle_quality
 from .pot_ranked import ts_name
@@ -43,6 +49,23 @@ UNFINISHED = ("running", "stopped", "grids waiting")
 
 # The folders of one attempt a kept saddle keeps.
 KEPT_PARTS = ("full", "irc")
+
+# Additional ORCA/xtb scratch inside a kept `ts-NN/{full,irc}/` beyond
+# `inventory.scratch_files`: intermediate Hessians (`job.001.hess`) and
+# restart/scratch files not needed to read or derive from an XTB saddle.
+_PART_SCRATCH_NAMES = frozenset({
+    "job.gbw",
+    "job.property.txt",
+    "job.opt",
+    "job.engrad",
+    "job.xtbrestart",
+    "job.bibtex",
+    "job.orca.pid",
+    "job.densities",
+    "job.densitiesinfo",
+})
+_INTERMEDIATE_HESS_RE = re.compile(r"^job\.\d+\.hess$")
+_TIMING_PHASE_ORDER = ("scan", "full", "irc", "end")
 
 
 @dataclass(frozen=True)
@@ -116,15 +139,77 @@ def _size(path: Path) -> int:
     return total
 
 
+def _part_scratch(part_dir: Path) -> list[Path]:
+    """Scratch files inside one kept `full/` or `irc/` folder: `clean --scratch`
+    families plus ORCA/xtb scratch files and intermediate numbered Hessians."""
+    if not part_dir.is_dir():
+        return []
+    found = {p.name: p for p in scratch_files(part_dir, "job")}
+    with os.scandir(part_dir) as entries:
+        for entry in entries:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            name = entry.name
+            if name in _PART_SCRATCH_NAMES or _INTERMEDIATE_HESS_RE.match(name):
+                found.setdefault(name, Path(entry.path))
+    return [found[name] for name in sorted(found)]
+
+
+def _timing_summary(tree: Path) -> dict | None:
+    """Compact per-phase timing summary folded from `timings.jsonl` before it
+    is deleted, or None when absent or holding no valid timing rows."""
+    path = tree / "timings.jsonl"
+    if not path.is_file():
+        return None
+    by_phase: dict[str, list[float]] = {}
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        kind, start, end = row.get("kind"), row.get("start"), row.get("end")
+        if (isinstance(kind, str) and kind
+                and isinstance(start, (int, float))
+                and isinstance(end, (int, float))):
+            by_phase.setdefault(kind, []).append(max(0.0, float(end) - float(start)))
+    if not by_phase:
+        return None
+    ordered = [p for p in _TIMING_PHASE_ORDER if p in by_phase]
+    ordered += sorted(p for p in by_phase if p not in _TIMING_PHASE_ORDER)
+    return {
+        phase: {
+            "count": len(durs),
+            "sum_s": round(sum(durs), 2),
+            "median_s": round(statistics.median(durs), 2),
+            "max_s": round(max(durs), 2),
+        }
+        for phase in ordered
+        for durs in (by_phase[phase],)
+    }
+
+
 def frees_bytes(tree: Path | str, plan: Layout) -> int:
-    """The bytes a prune deletes: the grids, the starts and the scratch
-    files, less the kept saddles' `full/` and `irc/`."""
+    """The bytes a prune deletes: the grids, the starts, the scratch files,
+    and the ORCA scratch inside kept saddles' `full/` and `irc/`."""
     tree = Path(tree)
     deleted = sum(_size(tree / name) for name in (GRIDS, START_FOLDER, *SCRATCH)
                   if (tree / name).exists())
-    kept = sum(_size(exrecords.grid_folder(tree, scan) / part)
-               for _name, scan in plan.saddles for part in KEPT_PARTS
-               if (exrecords.grid_folder(tree, scan) / part).is_dir())
+    kept = 0
+    for _name, scan in plan.saddles:
+        for part in KEPT_PARTS:
+            part_dir = exrecords.grid_folder(tree, scan) / part
+            if part_dir.is_dir():
+                scratch = sum(_size(p) for p in _part_scratch(part_dir))
+                kept += _size(part_dir) - scratch
     return deleted - kept
 
 
@@ -207,13 +292,95 @@ def prune(tree: Path | str, document: Candidates) -> dict:
             for part in KEPT_PARTS:
                 source = exrecords.grid_folder(tree, scan) / part
                 if source.is_dir():
-                    source.rename(tree / name / part)
+                    dest = tree / name / part
+                    source.rename(dest)
+                    for junk in _part_scratch(dest):
+                        junk.unlink(missing_ok=True)
         saddles = [{"ts": name, "grid": scan,
                     "flags": [flag["code"] for flag
                               in grids[scan]["files"].get("quality") or []]}
                    for name, scan in plan.saddles]
-        exrecords.update_step(tree, pruned={"renames": plan.renames,
-                                            "saddles": saddles,
-                                            "grids": grids})
+        pruned_doc: dict = {"renames": plan.renames,
+                            "saddles": saddles,
+                            "grids": grids}
+        timings = _timing_summary(tree)
+        if timings is not None:
+            pruned_doc["timings"] = timings
+        exrecords.update_step(tree, pruned=pruned_doc)
         _delete(tree)
     return {"saddles": saddles, "renames": plan.renames, "freed_bytes": freed}
+
+
+def _read_step_document(step_dir: Path) -> Candidates | None:
+    try:
+        return exrecords.read_candidates(step_dir)
+    except Exception:
+        return None
+
+
+def pot_offer(pot_dir: Path | str) -> dict | None:
+    """Pot-level prune summary for `pot status POT`: the finished, unpruned
+    steps ready to prune, their kept saddle count, and total freeable bytes;
+    None when no step is ready."""
+    pot = Path(pot_dir)
+    ready: list[dict] = []
+    for rel in pmanifest.discover_steps(pot):
+        step_dir = pot / rel
+        if is_pruned(step_dir):
+            continue
+        document = _read_step_document(step_dir)
+        if document is None:
+            continue
+        try:
+            records = exrecords.read_folder_records(step_dir)
+            counts = exstatus.read_status(step_dir, document, records=records)
+            step_offer = offer(step_dir, counts)
+        except Exception:
+            continue
+        if step_offer and step_offer.get("state") == "ready":
+            ready.append({"step": rel, "saddles": step_offer["saddles"],
+                          "frees_bytes": step_offer["frees_bytes"]})
+    if not ready:
+        return None
+    return {
+        "state": "ready",
+        "steps": [item["step"] for item in ready],
+        "saddles": sum(item["saddles"] for item in ready),
+        "frees_bytes": sum(item["frees_bytes"] for item in ready),
+    }
+
+
+def prune_pot(pot_dir: Path | str,
+              on_pruned: Callable[[Path, Candidates], object] | None = None) -> dict:
+    """Prune every finished, unpruned step under `pot_dir`, skipping already-
+    pruned, running, or unfinished steps. Calls `on_pruned(step_dir, document)`
+    after each pruned step and returns the pruned list, skipped list, and total
+    bytes freed."""
+    pot = Path(pot_dir)
+    pruned_steps: list[dict] = []
+    skipped: list[dict] = []
+    for rel in pmanifest.discover_steps(pot):
+        step_dir = pot / rel
+        if is_pruned(step_dir):
+            skipped.append({"step": rel, "reason": "already pruned"})
+            continue
+        document = _read_step_document(step_dir)
+        if document is None:
+            skipped.append({"step": rel, "reason": "step.json unreadable"})
+            continue
+        try:
+            result = prune(step_dir, document)
+        except PotStepError as exc:
+            reason = str(exc).removeprefix("pot prune: ")
+            skipped.append({"step": rel, "reason": reason})
+            continue
+        if on_pruned is not None:
+            on_pruned(step_dir, document)
+        pruned_steps.append({"step": rel, **result})
+    return {
+        "folder": str(pot),
+        "tier": "prune",
+        "pruned": pruned_steps,
+        "skipped": skipped,
+        "freed_bytes": sum(item["freed_bytes"] for item in pruned_steps),
+    }

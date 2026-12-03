@@ -220,12 +220,12 @@ def _species_lines(summary: dict) -> list[str]:
 
 
 def quality_lines(flags: object) -> list[str]:
-    """One `! code (scan): message` line per quality flag of a TS on a
-    species' route, so a verdict resting on a short or unconverged IRC, or a
-    relaxed OptTS, is read beside the species it reaches."""
+    """One `! code (label): message` line per quality flag of a TS on a
+    species' route, using `ts-NN` after pruning and the scan name otherwise."""
     if not isinstance(flags, list):
         return []
-    return [f"    ! {flag['code']} ({flag.get('scan') or '?'}): {flag['message']}"
+    return [f"    ! {flag['code']} "
+            f"({flag.get('ts') or flag.get('scan') or '?'}): {flag['message']}"
             for flag in flags if isinstance(flag, dict)]
 
 

@@ -3,6 +3,8 @@ the status, an add, a route and a Target query, each from the document its
 core function returns."""
 from __future__ import annotations
 
+from . import _pot_step as pot_step
+
 
 def _status_target_line(target: dict | None) -> str | None:
     if target is None:
@@ -89,6 +91,36 @@ def status_lines(doc: dict) -> list[str]:
             f"  warning: level/solvent mismatch in {mismatch['formula']} "
             f"(charge {mismatch['charge']}, mult {mismatch['mult']}): "
             + " vs ".join(parts))
+    prune = doc.get("prune")
+    if isinstance(prune, dict) and prune.get("state") == "ready":
+        count = len(prune["steps"])
+        plural = "" if count == 1 else "s"
+        lines.append(
+            f"prune: `chemchi pot prune {doc['folder']}` prunes {count} "
+            f"finished step{plural} ({prune['saddles']} saddles) and frees "
+            f"{pot_step.size_text(prune['frees_bytes'])}")
+    return lines
+
+
+def prune_pot_lines(doc: dict) -> list[str]:
+    """Text lines for whole-pot `chemchi pot prune POT`."""
+    pruned = doc.get("pruned") or []
+    skipped = doc.get("skipped") or []
+    if pruned:
+        saddles = sum(len(item["saddles"]) for item in pruned)
+        plural = "" if len(pruned) == 1 else "s"
+        lines = [
+            f"pruned {len(pruned)} step{plural} in {doc['folder']}: "
+            f"kept {saddles} saddles, freed {pot_step.size_text(doc['freed_bytes'])}"
+        ]
+        for item in pruned:
+            lines.append(
+                f"  {item['step']}: kept {len(item['saddles'])} saddles, "
+                f"freed {pot_step.size_text(item['freed_bytes'])}")
+    else:
+        lines = [f"pot prune {doc['folder']}: nothing to prune"]
+    for item in skipped:
+        lines.append(f"  skipped {item['step']}: {item['reason']}")
     return lines
 
 
