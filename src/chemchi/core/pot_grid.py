@@ -43,6 +43,11 @@ GUESS_MARGIN = 100.0
 # against a 94 kJ/mol saddle.
 E_STOP_MARGIN = 50.0
 
+# A 2D grid pre-screen checks three 1D paths (both boundary legs and the
+# concerted diagonal) before filling interior rows. If the lowest peak across
+# all three exceeds the ceiling plus this margin, the grid stops early.
+PRESCREEN_MARGIN_KJ = 150.0
+
 # A returned geometry counts as sitting on a driver's axis end when it is this
 # close: a relaxed scan point can miss the value it was held at by a few
 # hundredths of an Angstrom. The measured O-insertion run reached 1.744 A at
@@ -314,6 +319,24 @@ def should_use_coarse(axes: list) -> bool:
     """Whether a grid qualifies for two-pass coarse-to-fine scanning: a 2D
     grid whose axes are both longer than `COARSE_MIN_POINTS`."""
     return len(axes) == 2 and all(axis["points"] > COARSE_MIN_POINTS for axis in axes)
+
+
+def should_prescreen(axes: list) -> bool:
+    """Whether a 2D grid has interior rows that a 1D boundary and diagonal
+    pre-screen can skip before filling the full matrix."""
+    return len(axes) == 2 and all(axis["points"] >= 3 for axis in axes)
+
+
+def prescreen_exceeds(paths: list[list[float | None]],
+                      above: Callable[[float], bool]) -> bool:
+    """Whether every pre-screen 1D path has at least one computed point above
+    the pre-screen threshold, meaning the lowest peak across all paths exceeds
+    it. A path with no computed point or with every point within the threshold
+    lets the grid proceed."""
+    if not paths:
+        return False
+    return all(any(energy is not None and above(energy) for energy in path)
+               for path in paths)
 
 
 def coarse_indices(points: int) -> list[int]:

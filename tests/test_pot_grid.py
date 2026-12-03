@@ -1234,12 +1234,13 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
         rows = _row_folders(folder, name)
         record = json.loads((folder / "grids" / name / "grid.json").read_text())
         full = math.prod(axis["points"] for axis in grid["axes"])
+        last = grid["axes"][0]["points"] - 1
         print("computed", record["computed"], "of", full, "points in the full grid")
-        check("only the rows before the stopping row ran",
-              rows == ["row-0", "row-1"], f"{rows}")
+        check("only the rows before the stopping row (plus the pre-screened boundary row) ran",
+              rows == ["row-0", "row-1", f"row-{last}"], f"{rows}")
         inner = grid["axes"][1]["points"]
         check("grid.json reports the computed and not-computed points",
-              record["computed"] == 2 * inner and record["not_computed"] >= inner,
+              record["computed"] == 3 * inner and record["not_computed"] >= inner,
               f"{record['computed']} {record['not_computed']}")
         check("the early stop computed fewer points than the full grid",
               record["computed"] < full,
@@ -1249,7 +1250,7 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
              "pot", "status", str(folder)])
         facts = (doc or {}).get("grids") or []
         check("--status reports the same counts",
-              code == 0 and facts and facts[0]["computed"] == 2 * inner
+              code == 0 and facts and facts[0]["computed"] == 3 * inner
               and facts[0]["not_computed"] >= inner,
               f"{code} {facts} {err[-200:]}")
 
@@ -1298,7 +1299,7 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
         check("raising the ceiling runs only the rows that were not computed",
               code == 0 and set(new_rows) == {
                   f"row-{index}"
-                  for index in range(2, grid["axes"][0]["points"])}
+                  for index in range(2, grid["axes"][0]["points"] - 1)}
               and len(after) - len(before) == len(new_rows),
               f"{rows_before} -> {rows_after} {len(before)}->{len(after)} "
               f"{(out + err)[-400:]}")
@@ -1916,11 +1917,12 @@ def test_the_stopping_row_is_the_third_row():
         rows = sorted(path.name for path in
                       (folder / "grids" / name).glob("row-*"))
         record = json.loads((folder / "grids" / name / "grid.json").read_text())
-        check("rows 0, 1 and the stopping row 2 ran, and no later row",
-              code == 0 and rows == ["row-0", "row-1", "row-2"],
+        last = plan["grids"][0]["axes"][0]["points"] - 1
+        check("rows 0, 1 and the stopping row 2 (plus pre-screened boundary row) ran, and no later interior row",
+              code == 0 and rows == ["row-0", "row-1", "row-2", f"row-{last}"],
               f"{code} {rows} {(out + err)[-300:]}")
         check("the counts report the stopped rows",
-              record["computed"] == 3 * plan["grids"][0]["axes"][1]["points"]
+              record["computed"] == 4 * plan["grids"][0]["axes"][1]["points"]
               and record["not_computed"] > 0,
               f"{record['computed']} {record['not_computed']}")
 
@@ -2677,6 +2679,269 @@ def test_long_donor_queue_skips_exhausted_own_guesses_and_irc_skips_attempted():
               f"got {_how_ceiling(req, prior=200.0)!r}")
 
 
+def test_prescreen_rejects_early_when_all_three_paths_exceed_margin():
+    print("\nprescreen: rejects early when all three 1D paths exceed ceiling + 150")
+    import tempfile
+    from pathlib import Path
+
+    check("PRESCREEN_MARGIN_KJ is 150.0",
+          pot_grid.PRESCREEN_MARGIN_KJ == 150.0,
+          f"{pot_grid.PRESCREEN_MARGIN_KJ}")
+    check("should_prescreen requires a 2D grid with >= 3 points per axis",
+          not pot_grid.should_prescreen([{"points": 7}])
+          and not pot_grid.should_prescreen([{"points": 7}, {"points": 2}])
+          and pot_grid.should_prescreen([{"points": 7}, {"points": 7}]),
+          "")
+    check("prescreen_exceeds is True only when every path has a point above cutoff",
+          pot_grid.prescreen_exceeds([[0.0, 5.0], [4.0, 0.0], [0.0, 6.0]],
+                                     lambda e: e > 3.0)
+          and not pot_grid.prescreen_exceeds([[0.0, 5.0], [1.0, 2.0], [0.0, 6.0]],
+                                             lambda e: e > 3.0)
+          and not pot_grid.prescreen_exceeds([[None, None], [5.0], [5.0]],
+                                             lambda e: e > 3.0),
+          "")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        last = grid["axes"][0]["points"] - 1
+        inner_pts = grid["axes"][1]["points"]
+        # One high spike (> ceiling + 150) on each boundary leg and diagonal,
+        # while other points stay low so row-wise E_stop alone would not stop.
+        spike = [-20.001] * inner_pts
+        spike[inner_pts // 2] = -19.8
+        diag_pts = max(grid["axes"][0]["points"], inner_pts)
+        diag_spike = [-20.001] * diag_pts
+        diag_spike[diag_pts // 2] = -19.8
+        energies = {
+            name: [-20.001] * grid["axes"][0]["points"],
+            f"{name}/row-0": spike,
+            f"{name}/row-{last}": spike,
+            f"{name}/prescreen-diag": diag_spike,
+        }
+        with _scan_energies(root, energies):
+            with _route_env(root, folder, root / "prepared", {}):
+                code, out, err = pot_step_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        rows = _row_folders(folder, name)
+        record = json.loads((folder / "grids" / name / "grid.json").read_text())
+        check("only boundary rows ran and interior rows were skipped",
+              code == 0 and rows == ["row-0", f"row-{last}"]
+              and (folder / "grids" / name / "prescreen-diag").is_dir(),
+              f"{code} rows={rows} {(out + err)[-300:]}")
+        check("grid.json records above_ceiling=True and stopped_early=True",
+              record.get("above_ceiling") is True
+              and record.get("stopped_early") is True
+              and record.get("guess") is None
+              and record.get("not_computed", 0) > 0,
+              f"{record}")
+        code_s, status, err_s = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "pot", "status", str(folder)])
+        stage = (status or {}).get("candidates", [{}])[0].get("stage")
+        check("--status reads above the ceiling for a pre-screened grid",
+              code_s == 0 and stage == "above the ceiling",
+              f"{code_s} {stage} {(err_s or '')[-200:]}")
+
+
+def test_prescreen_reuses_boundary_rows_when_any_path_stays_under_margin():
+    print("\nprescreen: proceeds and reuses boundary rows when a 1D path stays under cutoff")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        n_rows = grid["axes"][0]["points"]
+        last = n_rows - 1
+        inner_pts = grid["axes"][1]["points"]
+        # Both boundary legs exceed ceiling + 150, while the concerted diagonal
+        # stays below it -> grid must proceed and reuse row-0 and row-{last}
+        # with zero duplicate xtb runs.
+        spike = [-20.001] * inner_pts
+        spike[inner_pts // 2] = -19.8
+        diag_pts = max(n_rows, inner_pts)
+        energies = {
+            name: [-20.001] * n_rows,
+            f"{name}/row-0": spike,
+            f"{name}/row-{last}": spike,
+            f"{name}/prescreen-diag": [-20.001] * diag_pts,
+        }
+        calls_log = root / "route-xtb-calls.log"
+        with _scan_energies(root, energies):
+            with _route_env(root, folder, root / "prepared", {}):
+                code, out, err = pot_step_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        rows = _row_folders(folder, name)
+        record = json.loads((folder / "grids" / name / "grid.json").read_text())
+        lines = calls_log.read_text().splitlines() if calls_log.is_file() else []
+        row0_calls = [ln for ln in lines if ln.endswith(f"/grids/{name}/row-0")]
+        last_calls = [ln for ln in lines if ln.endswith(f"/grids/{name}/row-{last}")]
+        check("all rows ran when diagonal stayed below threshold",
+              code == 0 and len(rows) == n_rows
+              and record.get("stopped_early") is not True
+              and record["not_computed"] == 0,
+              f"{code} rows={rows} stopped_early={record.get('stopped_early')} "
+              f"not_computed={record.get('not_computed')} {(out + err)[-300:]}")
+        check("pre-screened boundary rows row-0 and row-last ran exactly once",
+              len(row0_calls) == 1 and len(last_calls) == 1,
+              f"row-0 calls={len(row0_calls)}, row-{last} calls={len(last_calls)}")
+
+
+def test_no_early_stop_bypasses_1d_prescreen():
+    print("\nprescreen: --no-early-stop bypasses 1D pre-screen and evaluates all rows")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        n_rows = grid["axes"][0]["points"]
+        last = n_rows - 1
+        inner_pts = grid["axes"][1]["points"]
+        spike = [-20.001] * inner_pts
+        spike[inner_pts // 2] = -19.8
+        diag_pts = max(n_rows, inner_pts)
+        diag_spike = [-20.001] * diag_pts
+        diag_spike[diag_pts // 2] = -19.8
+        energies = {
+            name: [-20.001] * n_rows,
+            f"{name}/row-0": spike,
+            f"{name}/row-{last}": spike,
+            f"{name}/prescreen-diag": diag_spike,
+        }
+        with _scan_energies(root, energies):
+            with _route_env(root, folder, root / "prepared", {}):
+                code, out, err = pot_step_route(
+                    root, folder, "--ts", "--no-early-stop",
+                    "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        rows = _row_folders(folder, name)
+        record = json.loads((folder / "grids" / name / "grid.json").read_text())
+        grid_dir = folder / "grids" / name
+        check("--no-early-stop skips prescreen folders and computes every row",
+              code == 0 and len(rows) == n_rows
+              and not (grid_dir / "prescreen-col").exists()
+              and not (grid_dir / "prescreen-diag").exists()
+              and record.get("stopped_early") is not True
+              and record["not_computed"] == 0,
+              f"{code} rows={rows} record={record} {(out + err)[-300:]}")
+
+
+def test_prescreen_coarse_rejection_and_leg2_column_pass():
+    print("\nprescreen: coarse-to-fine rejects early, and leg-2 column pass skips diagonal")
+    import tempfile
+    from pathlib import Path
+
+    # (a) Coarse-to-fine (> 7x7) rejects early when all 3 coarse 1D paths exceed cutoff.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = _heavy_pair_atoms(4.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+        grid = plan["grids"][0]
+        doc = plan_doc(folder)
+        for axis in doc["grids"][0]["axes"]:
+            axis["points"] = 9
+        write_plan_doc(folder, doc)
+        grid = doc["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        c_rows = pot_grid.coarse_indices(grid["axes"][0]["points"])
+        c_inner_pts = len(pot_grid.coarse_indices(grid["axes"][1]["points"]))
+        spike = [-20.001] * c_inner_pts
+        spike[c_inner_pts // 2] = -19.8
+        diag_pts = max(len(c_rows), c_inner_pts)
+        diag_spike = [-20.001] * diag_pts
+        diag_spike[diag_pts // 2] = -19.8
+        energies = {
+            name: [-20.001] * grid["axes"][0]["points"],
+            f"{name}/coarse-row-0": spike,
+            f"{name}/coarse-row-{c_rows[-1]}": spike,
+            f"{name}/prescreen-diag": diag_spike,
+        }
+        with _scan_energies(root, energies):
+            with _route_env(root, folder, root / "prepared", {}):
+                code, out, err = pot_step_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        grid_dir = folder / "grids" / name
+        coarse_folders = sorted(p.name for p in grid_dir.glob("coarse-row-*"))
+        record = json.loads((grid_dir / "grid.json").read_text())
+        check("coarse-to-fine grid rejects early with only coarse boundary rows",
+              code == 0 and coarse_folders == ["coarse-row-0", f"coarse-row-{c_rows[-1]}"]
+              and record.get("coarse_to_fine") is True
+              and record.get("above_ceiling") is True
+              and record.get("stopped_early") is True
+              and record.get("refined_rows") == [],
+              f"{code} folders={coarse_folders} record={record} {(out + err)[-300:]}")
+
+    # (b) Leg 1 fails (row-last high), Leg 2 passes (row-0 + prescreen-col low)
+    # -> skips prescreen-diag and proceeds with full 2D grid.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        n_rows = grid["axes"][0]["points"]
+        inner_pts = grid["axes"][1]["points"]
+        spike = [-20.001] * inner_pts
+        spike[inner_pts // 2] = -19.8
+        energies = {
+            name: [-20.001] * n_rows,
+            f"{name}/row-{n_rows - 1}": spike,
+            f"{name}/row-0": [-20.001] * inner_pts,
+            f"{name}/prescreen-col": [-20.001] * n_rows,
+        }
+        with _scan_energies(root, energies):
+            with _route_env(root, folder, root / "prepared", {}):
+                code, out, err = pot_step_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        grid_dir = folder / "grids" / name
+        rows = _row_folders(folder, name)
+        check("leg-2 column pass short-circuits before prescreen-diag and runs all rows",
+              code == 0 and len(rows) == n_rows
+              and (grid_dir / "prescreen-col").is_dir()
+              and not (grid_dir / "prescreen-diag").exists(),
+              f"{code} rows={rows} col={(grid_dir / 'prescreen-col').exists()} "
+              f"diag={(grid_dir / 'prescreen-diag').exists()} {(out + err)[-300:]}")
+
+
 SLOW_TESTS = [
     "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
     "test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess",
@@ -2753,6 +3018,10 @@ TESTS = [
     "test_the_lowest_gradient_geometry_reads_every_cycle",
     "test_refined_guesses_never_jump_across_disjoint_bands",
     "test_long_donor_queue_skips_exhausted_own_guesses_and_irc_skips_attempted",
+    "test_prescreen_rejects_early_when_all_three_paths_exceed_margin",
+    "test_prescreen_reuses_boundary_rows_when_any_path_stays_under_margin",
+    "test_no_early_stop_bypasses_1d_prescreen",
+    "test_prescreen_coarse_rejection_and_leg2_column_pass",
 ]
 
 

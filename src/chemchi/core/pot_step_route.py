@@ -144,6 +144,25 @@ def axis_scan_input(axis: dict, points: int,
     lines.append("$end")
     return "\n".join(lines) + "\n"
 
+
+def diagonal_scan_input(outer: dict, inner: dict, points: int) -> str:
+    """Concerted 1D xtb `$scan` driving both axes (and any hydrogen donor
+    pairs) simultaneously from `(0, 0)` to `(max_i, max_j)` in `points`."""
+    lines = ["$constrain", "  force constant=1.0"]
+    ends: list[tuple[float, float]] = []
+    for axis in (outer, inner):
+        for first, second in pot_grid.axis_pairs(axis):
+            lines.append(f"  distance: {first + 1}, {second + 1}, auto")
+        ends.append((axis["begin"], axis["end"]))
+        if axis.get("donor"):
+            ends.append((axis["donor"]["begin"], axis["donor"]["end"]))
+    lines.append("$scan")
+    lines.append("  mode=concerted")
+    for number, (begin, end) in enumerate(ends, 1):
+        lines.append(f"  {number}: {begin:.6f}, {end:.6f}, {points}")
+    lines.append("$end")
+    return "\n".join(lines) + "\n"
+
 def _held_pairs(axis: dict, frame: list | None) -> list:
     """The pairs of `axis` a scan along the other axis holds: at their
     distance in `frame`, or `auto` (the scan's own start) with no frame."""
@@ -964,17 +983,16 @@ class _RouteRun:
         return False
 
     # -- one grid and one guess -------------------------------------------
-    def _run_axis(self, folder: Path, axis: dict, atoms: list, points: int,  # noqa: PLR0913
-                  held: list | None, label: str) -> tuple[list, str | None]:
-        """Run one axis' 1D `$scan` from `atoms`, or read the frames a
+    def _run_scan_folder(self, folder: Path, atoms: list, label: str,
+                         scan_input: str) -> tuple[list, str | None]:
+        """Run one xtb `$scan` in `folder` from `atoms`, or read the frames a
         finished one left. Returns `(energy, atoms)` frames and why the scan
         is unusable, or None: xtb ended in error, or wrote no frame."""
         folder.mkdir(parents=True, exist_ok=True)
         if not (folder / "pose.xyz").is_file():
             (folder / "pose.xyz").write_text(scan_xyz(atoms, label))
         if not (folder / "scan.inp").is_file():
-            (folder / "scan.inp").write_text(
-                axis_scan_input(axis, points, held))
+            (folder / "scan.inp").write_text(scan_input)
         command = _scan_command(self.binaries["xtb"],
                                self.plan.solvent or None,
                                self.charge, self.mult)
@@ -999,6 +1017,21 @@ class _RouteRun:
         if not profile:
             return profile, "the scan wrote no frames"
         return profile, None
+
+    def _run_axis(self, folder: Path, axis: dict, atoms: list, points: int,  # noqa: PLR0913
+                  held: list | None, label: str) -> tuple[list, str | None]:
+        """Run one axis' 1D `$scan` from `atoms`, or read the frames a
+        finished one left."""
+        return self._run_scan_folder(
+            folder, atoms, label, axis_scan_input(axis, points, held))
+
+    def _run_diagonal(self, folder: Path, axes: tuple[dict, dict],
+                      atoms: list, points: int) -> tuple[list, str | None]:
+        """Run a concerted 1D `$scan` along the diagonal of `axes`."""
+        outer, inner = axes
+        return self._run_scan_folder(
+            folder, atoms, "prescreen diag",
+            diagonal_scan_input(outer, inner, points))
 
     def _energies(self, profile: list, points: int) -> list:
         values = [energy for energy, _atoms in profile[:points]]
@@ -1056,7 +1089,7 @@ class _RouteRun:
             "e_stop": document["e_stop"], "guesses": recorded,
             "guess": None if first is None else first["point"],
             "path": [] if first is None else first["path"],
-            "above_ceiling": bool(first is not None and first["above_ceiling"]),
+            "above_ceiling": bool(document["above_ceiling"]),
             "failed": bool(document.get("failed")),
         }
 
@@ -1083,21 +1116,22 @@ class _RouteRun:
             pose.label)
         outer_energies = self._energies(outer_profile, outer["points"])
         extra_meta: dict = {}
-        if (inner is not None and failure is None
-                and pot_grid.should_use_coarse(axes)):
+        if inner is not None and failure is None:
             ctx = {"folder": folder, "pose": pose, "outer": outer,
                    "outer_profile": outer_profile,
                    "outer_energies": outer_energies, "above": above}
-            coarse = self._scan_coarse_to_fine(ctx, axes, cutoff)
-            if coarse is None:
+            result = (self._scan_coarse_to_fine(ctx, axes, cutoff)
+                      if pot_grid.should_use_coarse(axes)
+                      else self._scan_uniform_2d(ctx, axes, cutoff))
+            if result is None:
                 return None
-            recorded, rows, computed, not_computed, failure, extra_meta = coarse
+            recorded, rows, computed, not_computed, failure, extra_meta = result
         else:
             if inner is None:
                 matrix = [outer_energies]
                 geometries = [self._geometries(outer_profile, outer["points"])]
                 rows = [{"index": 0, "outer": None, "energies": outer_energies}]
-            elif failure is not None:
+            else:
                 # An outer scan with no usable frame gives the rows nothing to
                 # start from, so none runs.
                 matrix = [[None] * inner["points"]
@@ -1107,11 +1141,6 @@ class _RouteRun:
                 rows = [{"index": index, "outer": outer_energies[index],
                          "energies": matrix[index]}
                         for index in range(outer["points"])]
-            else:
-                matrix, geometries, rows, row_failure = self._run_rows(
-                    folder, pose, outer, inner, outer_profile, outer_energies,
-                    above)
-                failure = failure or row_failure
             if self.stop.is_set():
                 # A stopped grid writes no record, so it reads as not ended and
                 # the next `pot ts` resumes it rather than reading an interrupted
@@ -1145,7 +1174,9 @@ class _RouteRun:
                 "axes": [pot_grid.axis_record(axis) for axis in axes],
                 **document})
         else:
-            update_grid(folder, **document,
+            extra_drop = ({} if "stopped_early" in document
+                          else {"stopped_early": DROP})
+            update_grid(folder, **document, **extra_drop,
                         reference=reference_stamp(self.reference))
         return recorded, document
 
@@ -1175,29 +1206,181 @@ class _RouteRun:
             })
         return recorded
 
+    def _prescreen_cutoff(self) -> float | None:
+        if (self.no_early_stop or self.plan.ceiling is None
+                or self.reference is None):
+            return None
+        return self.plan.ceiling + pot_grid.PRESCREEN_MARGIN_KJ
+
+    def _prescreen_row(self, ctx: dict, index: int, inner: dict,
+                       prefix: str) -> tuple[list, list, str | None] | None:
+        outer_profile = ctx["outer_profile"]
+        frame = (outer_profile[index][1]
+                 if index < len(outer_profile) else ctx["pose"].atoms)
+        held = _held_pairs(ctx["outer"], frame)
+        profile, row_failure = self._run_axis(
+            ctx["folder"] / f"{prefix}-{index}", inner, frame,
+            inner["points"], held, f"{prefix} {index}")
+        if self.stop.is_set():
+            return None
+        return (self._energies(profile, inner["points"]),
+                self._geometries(profile, inner["points"]), row_failure)
+
+    def _prescreen_leg_passes(self, ctx: dict, row_res: tuple,
+                              axes: tuple[dict, dict],
+                              over: Callable[[float], bool]) -> bool | None:
+        """Finish boundary leg 2 `(0, j) -> (i, max_j)` from row 0's result.
+        Returns True if the leg stays within threshold (or failed), False if
+        it exceeds the threshold, or None when stopped."""
+        outer_axis, inner_axis = axes
+        energies, geoms, row_failure = row_res
+        if row_failure is not None:
+            return True
+        if pot_grid.prescreen_exceeds([energies], over):
+            return False
+        end_frame = geoms[-1] if geoms else None
+        if end_frame is None:
+            return True
+        col_profile, col_fail = self._run_axis(
+            ctx["folder"] / "prescreen-col", outer_axis, end_frame,
+            outer_axis["points"], _held_pairs(inner_axis, end_frame),
+            "prescreen col")
+        if self.stop.is_set():
+            return None
+        col_energies = self._energies(col_profile, outer_axis["points"])
+        return (col_fail is not None
+                or not pot_grid.prescreen_exceeds([col_energies], over))
+
+    def _prescreen_diag_passes(self, ctx: dict, axes: tuple[dict, dict],
+                               over: Callable[[float], bool]) -> bool | None:
+        """Run the concerted diagonal `(i, j(i))` and report whether it stays
+        within threshold (or failed), or None when stopped."""
+        outer_axis, inner_axis = axes
+        diag_points = max(outer_axis["points"], inner_axis["points"])
+        diag_profile, diag_fail = self._run_diagonal(
+            ctx["folder"] / "prescreen-diag", axes, ctx["pose"].atoms,
+            diag_points)
+        if self.stop.is_set():
+            return None
+        diag_energies = self._energies(diag_profile, diag_points)
+        return (diag_fail is not None
+                or not pot_grid.prescreen_exceeds([diag_energies], over))
+
+    def _prescreen_2d(self, ctx: dict, row_indices: list[int],
+                      axes: tuple[dict, dict], prefix: str):
+        """Evaluate the two boundary legs and concerted diagonal before filling
+        interior 2D rows. Short-circuits as soon as any 1D path stays at or
+        below `ceiling + PRESCREEN_MARGIN_KJ`, returning computed boundary rows
+        for reuse in the 2D matrix."""
+        outer_axis, inner_axis = axes
+        over = self._over_ceiling_fn(self._prescreen_cutoff())
+        if over is None or not pot_grid.should_prescreen([outer_axis, inner_axis]):
+            return False, {}
+        precomputed: dict[int, tuple[list, list, str | None]] = {}
+        outer_leg = [ctx["outer_energies"][r] for r in row_indices]
+        if not pot_grid.prescreen_exceeds([outer_leg], over):
+            last_idx = row_indices[-1]
+            if last_idx >= len(ctx["outer_profile"]):
+                return False, precomputed
+            last_res = self._prescreen_row(ctx, last_idx, inner_axis, prefix)
+            if last_res is None:
+                return None
+            precomputed[last_idx] = last_res
+            if (last_res[2] is not None
+                    or not pot_grid.prescreen_exceeds([last_res[0]], over)):
+                return False, precomputed
+        first_idx = row_indices[0]
+        first_res = self._prescreen_row(ctx, first_idx, inner_axis, prefix)
+        if first_res is None:
+            return None
+        precomputed[first_idx] = first_res
+        leg2 = self._prescreen_leg_passes(ctx, first_res, axes, over)
+        if leg2 is None:
+            return None
+        if leg2:
+            return False, precomputed
+        diag = self._prescreen_diag_passes(ctx, axes, over)
+        if diag is None:
+            return None
+        return (not diag), precomputed
+
+    def _prescreen_matrix(self, row_indices: list[int], points: int,
+                          precomputed: dict) -> list:
+        return [precomputed[r][0] if r in precomputed else [None] * points
+                for r in row_indices]
+
+    def _scan_uniform_2d(self, ctx: dict, axes: list, cutoff: float | None):
+        """Uniform 0.15 A 2D grid scan with optional 1D boundary/diagonal
+        pre-screen and row-wise E_stop pruning."""
+        outer, inner = axes[0], axes[1]
+        row_indices = list(range(outer["points"]))
+        pre = self._prescreen_2d(ctx, row_indices, (outer, inner), "row")
+        if pre is None:
+            return None
+        rejected, precomputed = pre
+        if rejected:
+            matrix = self._prescreen_matrix(
+                row_indices, inner["points"], precomputed)
+            computed, not_computed = self._count_points(matrix)
+            rows = [{"index": index, "outer": ctx["outer_energies"][index],
+                     "energies": matrix[index]} for index in row_indices]
+            return ([], rows, computed, not_computed, None,
+                    {"above_ceiling": True, "stopped_early": True})
+        matrix, geometries, failure = self._run_selected_rows(
+            ctx, row_indices, inner, "row", precomputed=precomputed)
+        if self.stop.is_set():
+            return None
+        rows = [{"index": index, "outer": ctx["outer_energies"][index],
+                 "energies": matrix[index]} for index in row_indices]
+        computed, not_computed = self._count_points(matrix)
+        elements = [atom[0] for atom in ctx["pose"].atoms]
+        product = (set() if failure is not None else
+                   set(pot_grid.product_region(axes, geometries, elements)))
+        recorded = self._record_guesses(
+            pot_grid.guesses(
+                matrix, product, above=self._over_ceiling_fn(cutoff)),
+            geometries, cutoff, ctx["folder"])
+        return recorded, rows, computed, not_computed, failure, {}
+
     def _scan_coarse_to_fine(self, ctx: dict, axes: list,
                              cutoff: float | None):
         """Two-pass 2D grid scan: Pass 1 runs a coarse 0.30 A mesh with
-        E_stop pruning; Pass 2 refines at 0.15 A only in the ±1 coarse-cell
-        band around viable coarse peaks."""
+        1D pre-screen and E_stop pruning; Pass 2 refines at 0.15 A only in
+        the ±1 coarse-cell band around viable coarse peaks."""
         outer, inner = axes[0], axes[1]
         folder = ctx["folder"]
         elements = [atom[0] for atom in ctx["pose"].atoms]
         over = self._over_ceiling_fn(cutoff)
 
         c_rows = pot_grid.coarse_indices(outer["points"])
+        c_outer = pot_grid.coarse_axis(outer)
         c_inner = pot_grid.coarse_axis(inner)
+        full_total = outer["points"] * inner["points"]
+        pre = self._prescreen_2d(ctx, c_rows, (c_outer, c_inner), "coarse-row")
+        if pre is None:
+            return None
+        rejected, precomputed = pre
+        if rejected:
+            c_matrix = self._prescreen_matrix(
+                c_rows, c_inner["points"], precomputed)
+            c_comp, _ = self._count_points(c_matrix)
+            rows = [{"index": r, "outer": ctx["outer_energies"][r],
+                     "energies": c_matrix[pos]}
+                    for pos, r in enumerate(c_rows)]
+            return ([], rows, c_comp, max(0, full_total - c_comp), None,
+                    {"coarse_to_fine": True, "coarse_rows": c_rows,
+                     "refined_rows": [], "above_ceiling": True,
+                     "stopped_early": True})
         c_matrix, c_geoms, c_failure = self._run_selected_rows(
-            ctx, c_rows, c_inner, "coarse-row")
+            ctx, c_rows, c_inner, "coarse-row", precomputed=precomputed)
         if self.stop.is_set():
             return None
-        coarse_axes = [pot_grid.coarse_axis(outer), c_inner]
+        coarse_axes = [c_outer, c_inner]
         c_product = (set() if c_failure is not None else
                      set(pot_grid.product_region(coarse_axes, c_geoms, elements)))
         c_found = pot_grid.guesses(c_matrix, c_product, above=over)
         viable = [g for g in c_found if not g["above_ceiling"]]
         c_comp, _ = self._count_points(c_matrix)
-        full_total = outer["points"] * inner["points"]
 
         if not viable:
             recorded = self._record_guesses(c_found, c_geoms, cutoff, folder)
@@ -1237,24 +1420,41 @@ class _RouteRun:
                 {"coarse_to_fine": True, "coarse_rows": c_rows,
                  "refined_rows": fine_rows})
 
-    def _run_selected_rows(self, ctx: dict, row_indices: list[int],
-                           inner: dict, prefix: str) -> tuple[list, list, str | None]:
-        """Run `row_indices` in outer-axis order across `self.scan_workers`,
-        stopping early once a finished row lies wholly above `E_stop`."""
-        points = inner["points"]
+    def _seed_rows(self, row_indices: list[int], points: int, prefix: str,
+                   precomputed: dict | None) -> tuple[list, list, str | None]:
         count = len(row_indices)
         matrix = [[None] * points for _ in range(count)]
         geometries = [[None] * points for _ in range(count)]
         failure = None
+        for pos, index in enumerate(row_indices):
+            if precomputed and index in precomputed:
+                matrix[pos], geometries[pos], row_failure = precomputed[index]
+                if row_failure is not None and failure is None:
+                    failure = f"{prefix} {index}: {row_failure}"
+        return matrix, geometries, failure
+
+    @staticmethod
+    def _row_trips(energies: list, above: Callable[[float], bool]) -> bool:
+        return bool(energies) and all(
+            energy is not None and above(energy) for energy in energies)
+
+    def _run_selected_rows(self, ctx: dict, row_indices: list[int],
+                           inner: dict, prefix: str,
+                           *, precomputed: dict | None = None
+                           ) -> tuple[list, list, str | None]:
+        """Run `row_indices` in outer-axis order across `self.scan_workers`,
+        reusing any `precomputed` rows and stopping early once a finished row
+        lies wholly above `E_stop`."""
+        points = inner["points"]
+        count = len(row_indices)
+        cached = precomputed or {}
+        matrix, geometries, failure = self._seed_rows(
+            row_indices, points, prefix, cached)
         stopped = False
         above = ctx["above"]
         outer_energies = ctx["outer_energies"]
         outer_profile = ctx["outer_profile"]
         folder = ctx["folder"]
-
-        def trips(energies) -> bool:
-            return bool(energies) and all(
-                energy is not None and above(energy) for energy in energies)
 
         with ThreadPoolExecutor(max_workers=self.scan_workers) as pool:
             pending: dict = {}
@@ -1265,11 +1465,15 @@ class _RouteRun:
                 while (not stopped and not self.stop.is_set()
                        and len(pending) < self.scan_workers
                        and next_pos < count):
-                    pos = next_pos
-                    index = row_indices[pos]
+                    pos, index = next_pos, row_indices[next_pos]
+                    if index in cached:
+                        next_pos += 1
+                        if self._row_trips(matrix[pos], above):
+                            stopped, next_pos = True, count
+                            return
+                        continue
                     if above(outer_energies[index]):
-                        stopped = True
-                        next_pos = count
+                        stopped, next_pos = True, count
                         return
                     frame = (outer_profile[index][1]
                              if index < len(outer_profile) else ctx["pose"].atoms)
@@ -1290,28 +1494,10 @@ class _RouteRun:
                         failure = f"{prefix} {index}: {row_failure}"
                     matrix[pos] = self._energies(profile, points)
                     geometries[pos] = self._geometries(profile, points)
-                    if trips(matrix[pos]):
-                        stopped = True
-                        next_pos = count
+                    if self._row_trips(matrix[pos], above):
+                        stopped, next_pos = True, count
                 submit()
         return matrix, geometries, failure
-
-    def _run_rows(self, folder: Path, pose, outer: dict, inner: dict,  # noqa: PLR0913
-                  outer_profile: list, outer_energies: list,
-                  above) -> tuple[list, list, list, str | None]:
-        """A 2D grid's rows: submitted in outer-axis order, at most the
-        route's workers in flight, and none once a finished row lies wholly
-        above `E_stop` or the route is stopped. Returns the energy matrix,
-        the geometry matrix, the rows and the first row's failure."""
-        count = outer["points"]
-        ctx = {"folder": folder, "pose": pose, "outer": outer,
-               "outer_profile": outer_profile,
-               "outer_energies": outer_energies, "above": above}
-        matrix, geometries, failure = self._run_selected_rows(
-            ctx, list(range(count)), inner, "row")
-        rows = [{"index": index, "outer": outer_energies[index],
-                 "energies": matrix[index]} for index in range(count)]
-        return matrix, geometries, rows, failure
 
     def _count_points(self, matrix: list) -> tuple[int, int]:
         computed = sum(1 for row in matrix for energy in row
