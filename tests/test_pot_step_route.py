@@ -3993,7 +3993,8 @@ def test_a_retry_that_stalls_again_is_not_retried_twice():
               (record.get("reaction") or {}) == {"formed": [], "broken": []},
               f"{record}")
         check("the IRC that stands still reads as stalled",
-              "MaxIter 500" in (scan / "irc" / "job.inp").read_text()
+              "MaxIter 100" in (scan / "irc" / "job.inp").read_text()
+              and "DE_Init_Displ 2.0" in (scan / "irc" / "job.inp").read_text()
               and "MAXIMUM NUMBER" in (scan / "irc" / "job.out").read_text(),
               f"{record}")
 
@@ -4073,9 +4074,10 @@ def test_a_short_irc_is_retried_once_with_tight_thresholds():
                   if (scan / "irc-short" / "job.out").is_file() else "")
               and len(irc_runs) == 2,
               f"{code} {irc_runs} {(out + err)[-400:]}")
-        check("the retry runs 500 cycles with the tight gradient thresholds",
-              "MaxIter 500" in lines and "TolMaxG 1e-4" in lines
-              and "TolRMSG 3e-5" in lines, retry)
+        check("the retry runs 100 cycles with tight thresholds and larger kick",
+              "MaxIter 100" in lines and "TolMaxG 1e-4" in lines
+              and "TolRMSG 3e-5" in lines and "Direction Both" in lines
+              and "DE_Init_Displ 2.0" in lines, retry)
         record = record_section(scan, "saddle") or {}
         check("the verdict is the retry's: verified, breaking the C-C bond",
               record.get("verified") is True
@@ -4088,6 +4090,104 @@ def test_a_short_irc_is_retried_once_with_tight_thresholds():
         again = (root / "orca-calls.log").read_text().splitlines()
         check("a second --ts starts no third IRC", code == 0 and again == calls,
               f"{code} {again[len(calls):]}")
+
+
+def test_a_one_sided_short_irc_retries_only_that_direction():
+    print("\nan IRC with only one short direction retries that direction alone "
+          "and keeps the resolved side's end from irc-short")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core.pot_quality import saddle_quality
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
+                 for scan in plan["grids"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        # First IRC: forward stalls (< 4 kJ/mol), backward descends cleanly (~26 kJ/mol).
+        banner = ("         *************************************************************\n"
+                  "         *                          {} IRC                      *\n"
+                  "         *************************************************************\n\n"
+                  "Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)\n"
+                  "Convergence thresholds                0.002000  0.000500\n")
+        short_rows = "    0     -74.998020   -0.010000    0.010000  0.001000\n"
+        deep_rows = "    0     -75.008000   -6.275000    0.000100  0.000020\n"
+        first = bench_irc10(prepared, f"grids/{name}/irc-first", (1.80,) * 7)
+        (first / "job.out").write_text(
+            banner.format("FORWARD") + short_rows + "\n"
+            + banner.format("BACKWARD") + deep_rows + "\n"
+            "                             ****ORCA TERMINATED NORMALLY****\n"
+            "TOTAL RUN TIME: 0 days 0 hours 0 minutes 0 seconds 0 msec\n")
+        # Keep the dissociated B end on irc-first and remove B end from the
+        # retry's prepared irc so the route must take B from irc-short.
+        for side_file in ("job_IRC_B.xyz", "job_IRC_B_trj.xyz"):
+            src = prepared / "grids" / name / "irc" / side_file
+            if src.is_file():
+                (first / side_file).write_text(src.read_text())
+                src.unlink()
+        (prepared / "grids" / name / "irc" / "job.out").write_text(
+            banner.format("FORWARD") + deep_rows + "\n"
+            "                             ****ORCA TERMINATED NORMALLY****\n"
+            "TOTAL RUN TIME: 0 days 0 hours 0 minutes 0 seconds 0 msec\n")
+
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        scan = folder / "grids" / name
+        retry_lines = [line.strip() for line in (scan / "irc" / "job.inp").read_text().splitlines()]
+        record = record_section(scan, "saddle") or {}
+        flags = saddle_quality(folder, record)
+        check("the retry requests only Direction Forward",
+              code == 0 and "Direction Forward" in retry_lines
+              and "MaxIter 100" in retry_lines and "DE_Init_Displ 2.0" in retry_lines,
+              f"{code} {retry_lines} {(out + err)[-400:]}")
+        check("the verdict combines F from irc and B from irc-short with no quality flags",
+              record.get("verified") is True
+              and (record.get("reaction") or {}).get("broken") == [["C", "C"]]
+              and flags == [],
+              f"{record} {flags}")
+
+
+def test_wait_orca_job_stops_early_when_should_stop_triggers():
+    print("\n_wait_orca_job polls in chunks and issues Stop once should_stop triggers")
+    from types import SimpleNamespace
+    from pathlib import Path
+    from chemchi.core import chain
+    from chemchi.core.pot_shared import TIMEOUT
+    from chemchi.core.pot_step_route import _wait_orca_job
+
+    steps = []
+    checks = 0
+    original = chain.execute
+
+    def fake_execute(arm, tree, env, step):
+        steps.append(step)
+        if isinstance(step, chain.Wait):
+            return SimpleNamespace(returncode=TIMEOUT, stdout="", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def should_stop():
+        nonlocal checks
+        checks += 1
+        return checks >= 2
+
+    chain.execute = fake_execute
+    try:
+        failure = _wait_orca_job(None, Path("."), {}, "grids/s/irc", should_stop)
+    finally:
+        chain.execute = original
+    check("two Wait chunks ran, then Stop ended the job cleanly with failure=None",
+          failure is None and len(steps) == 3
+          and isinstance(steps[0], chain.Wait)
+          and isinstance(steps[1], chain.Wait)
+          and isinstance(steps[2], chain.Stop)
+          and steps[2].job == "grids/s/irc",
+          f"{failure} {steps}")
 
 
 def test_only_a_first_step_prints_a_partners_height():
@@ -6441,6 +6541,8 @@ TESTS = [
     "test_ts_then_no_irc_keeps_the_verified_saddle",
     "test_a_saddle_with_two_imaginary_modes_is_not_verified",
     "test_a_short_irc_is_retried_once_with_tight_thresholds",
+    "test_a_one_sided_short_irc_retries_only_that_direction",
+    "test_wait_orca_job_stops_early_when_should_stop_triggers",
     "test_an_irc_at_its_step_cap_far_below_the_ts_is_not_retried",
     "test_a_retry_that_stalls_again_is_not_retried_twice",
     "test_only_a_first_step_prints_a_partners_height",

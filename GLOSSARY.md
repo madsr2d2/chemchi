@@ -540,12 +540,13 @@ A saddle with one imaginary mode whose IRC ran with both ends minimised and
 identified; a second imaginary mode, however soft, leaves it unverified. It
 says nothing about which reaction it is; the IRC ends do. The route's IRC
 stops at a 10-step cap, its ends minimised from there; one that barely left
-the TS runs once more with tight thresholds before the verdict, which is the
-retry's. Nor does the verdict say the IRC that stands was sound: a retry that
-hit its MaxIter before a minimum (`irc_not_converged`), an IRC that still
-barely left the TS (`irc_short`), and an OptTS converged on ORCA's relaxed
-rule (`ts_relaxed`) leave the saddle verified and are flagged on the species
-its route reaches.
+the TS runs once more on its short direction(s) with tight thresholds and a
+larger initial displacement before the verdict, which combines the retry's
+direction(s) with any direction already resolved. Nor does the verdict say
+the IRC that stands was sound: a retry that hit its MaxIter while still short
+(`irc_not_converged`), an IRC that still barely left the TS (`irc_short`),
+and an OptTS converged on ORCA's relaxed rule (`ts_relaxed`) leave the saddle
+verified and are flagged on the species its route reaches.
 _Avoid_: confirmed, validated
 
 **Hit**:

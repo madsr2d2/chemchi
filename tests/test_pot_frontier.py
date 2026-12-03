@@ -333,6 +333,26 @@ def test_quality_and_proximity_edge_cases():
               and flags[0]["message"] == "IRC backward printed no points",
               f"{flags}")
 
+        # A capped tight retry that descended >= 4 kJ/mol on both sides raises no flags.
+        from chemchi.core.pot_quality import irc_descended
+        (tree / "grids" / "s" / "irc-short").mkdir(parents=True)
+        (irc / "job.out").write_text(
+            "         *                          FORWARD IRC                      *\n\n"
+            "Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)\n"
+            "    0     -20.010000   -6.275000    0.010000  0.001000\n\n"
+            "         *  MAXIMUM NUMBER OF ITERATIONS REACHED - STOPPING IRC RUN  *\n\n"
+            "         *                          BACKWARD IRC                     *\n\n"
+            "Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)\n"
+            "    0     -20.010000   -6.275000    0.010000  0.001000\n\n"
+            "         *  MAXIMUM NUMBER OF ITERATIONS REACHED - STOPPING IRC RUN  *\n\n"
+            "                             ****ORCA TERMINATED NORMALLY****\n")
+        clean_retry_flags = saddle_quality(tree, record)
+        check("a capped tight retry that descended cleanly raises no irc_not_converged",
+              clean_retry_flags == []
+              and irc_descended(irc / "job.out", -20.0, ("forward", "backward"), 20.0)
+              and not irc_descended(irc / "job.out", -20.0, ("forward", "backward"), 30.0),
+              f"{clean_retry_flags}")
+
     acid = smiles_target_proximity("CC(=O)O", 0, "CC(=O)[O-]")
     hydrate = smiles_target_proximity("OC(O)c1ccccc1.CC(C)(O)O", 0, "O=Cc1ccccc1")
     check("a one-fragment species keeps its charge in the delta; a fragment's delta is its own",

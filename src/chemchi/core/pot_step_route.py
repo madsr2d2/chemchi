@@ -22,7 +22,7 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import pot_records as exrecords
 from . import pot_shared as shared
-from .pot_shared import (CoreBudget, PotStepError, INTERRUPTED,
+from .pot_shared import (CoreBudget, PotStepError, INTERRUPTED, TIMEOUT,
                              USAGE, child_env, comment_energy,
                              end_matches_reference_energy, scan_xyz,
                              stage_resources)
@@ -31,7 +31,7 @@ from . import pot_grid
 from .pot_folder import ReactionFolder, write_on_stop
 from .pot_plan import route_arm, route_binaries, run_plan
 from .pot_pools import pool_poses
-from .pot_quality import irc_short
+from .pot_quality import irc_descended, irc_directions, short_irc_directions
 from .candidates import Candidates, as_candidates
 from .pot_records import (ATTEMPT_PARTS, DROP, Answer, Pass, Plan, Reference,
                               as_plan, attempt_indices, grid_folder,
@@ -67,14 +67,20 @@ def guess_key(guess: dict) -> dict:
 # rest being paths that ran on into further chemistry.
 IRC_MAX_ITER = 10
 
-# An IRC that barely leaves the TS (`pot_quality.irc_short`) runs once
-# more with these: ORCA's default gradient thresholds stop it on flat
-# GFN2-xTB surfaces, and these connected the short saddles they were measured
-# on. Reaching the step cap is no reason to retry. The first run steps aside
-# as IRC_SHORT, and its presence spends the one retry.
-IRC_RETRY_MAX_ITER = 500
+# An IRC that barely leaves the TS (`pot_quality.short_irc_directions`) runs
+# once more with these: ORCA's default gradient thresholds stop it on flat
+# GFN2-xTB surfaces, and a larger initial displacement clears flat ridges in
+# fewer steps. When only one direction was short, only that direction reruns;
+# the retry stops early once its requested directions descend past
+# IRC_RETRY_STOP_KJ. The first run steps aside as IRC_SHORT, and its presence
+# spends the one retry.
+IRC_RETRY_MAX_ITER = 100
 IRC_RETRY_TOL_MAXG = "1e-4"
 IRC_RETRY_TOL_RMSG = "3e-5"
+IRC_DE_INIT_DISPL = "0.1"
+IRC_RETRY_DE_INIT_DISPL = "2.0"
+IRC_RETRY_STOP_KJ = 20.0
+IRC_RETRY_POLL_S = 10
 IRC_SHORT = "irc-short"
 
 # Full OptTS runs directly from the grid's guess (ADR 0074): up to
@@ -209,11 +215,23 @@ def _ts_input(solvent: str | None, charge: int, mult: int, guess: str,  # noqa: 
     lines.append(f"* xyzfile {charge} {mult} {guess}")
     return "\n".join(lines) + "\n"
 
+def _retry_direction(short: list[str]) -> str:
+    """The ORCA `%irc Direction` value for the short directions of an IRC."""
+    if short == ["forward"]:
+        return "Forward"
+    if short == ["backward"]:
+        return "Backward"
+    return "Both"
+
+
 def _irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: PLR0913
-              geometry: str, threads: int, tight: bool = False) -> str:
+               geometry: str, threads: int, tight: bool = False,
+               direction: str = "Both") -> str:
     """The pinned IRC input: IRC_MAX_ITER steps both ways, the full OptTS's
-    Hessian and a 0.1 initial displacement. `tight` is the short IRC's retry:
-    IRC_RETRY_MAX_ITER cycles and the IRC_RETRY_TOL_* gradient thresholds."""
+    Hessian and IRC_DE_INIT_DISPL initial displacement. `tight` is the short
+    IRC's retry: IRC_RETRY_MAX_ITER cycles, IRC_RETRY_TOL_* gradient
+    thresholds, IRC_RETRY_DE_INIT_DISPL initial displacement, and `direction`
+    (`Forward`, `Backward`, or `Both`)."""
     lines = []
     if threads > 1:
         lines.append(f"%pal nprocs {threads} end")
@@ -225,10 +243,11 @@ def _irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: 
         lines.append(f"  TolRMSG {IRC_RETRY_TOL_RMSG}")
     else:
         lines.append(f"  MaxIter {IRC_MAX_ITER}")
-    lines.append("  Direction Both")
+    lines.append(f"  Direction {direction}")
     lines.append("  InitHess Read")
     lines.append(f'  Hess_Filename "{hess}"')
-    lines.append("  DE_Init_Displ 0.1")
+    displ = IRC_RETRY_DE_INIT_DISPL if tight else IRC_DE_INIT_DISPL
+    lines.append(f"  DE_Init_Displ {displ}")
     lines.append("end")
     lines.append(f"* xyzfile {charge} {mult} {geometry}")
     return "\n".join(lines) + "\n"
@@ -1596,12 +1615,12 @@ class _RouteRun:
         return bool(held.get("verified"))
 
     def _write_irc_input(self, irc: Path, solvent, threads: int,
-                         tight: bool = False) -> None:
+                         tight: bool = False, direction: str = "Both") -> None:
         irc.mkdir(parents=True, exist_ok=True)
         if not (irc / "job.inp").is_file():
             (irc / "job.inp").write_text(_irc_input(
                 solvent, self.charge, self.mult, "../full/job.hess",
-                "../full/ts.xyz", threads, tight=tight))
+                "../full/ts.xyz", threads, tight=tight, direction=direction))
 
     def run_irc(self, pass_record: Pass, stage_threads: int = 1,
                 budget: CoreBudget | None = None) -> None:
@@ -1628,17 +1647,23 @@ class _RouteRun:
         folder = _route_scan_paths(self.tree, scan)
         solvent = self.plan.solvent or None
         irc = folder / "irc"
+        prev = folder / IRC_SHORT
+        retried = prev.is_dir()
         # A run cut between the short IRC's step-aside and its retry's
-        # input still writes the retry's tight one.
+        # input still writes the retry's tight one for the short direction(s).
+        direction = (_retry_direction(short_irc_directions(
+            prev / "job.out", pass_record.energy_eh))
+            if retried and not (irc / "job.inp").is_file() else "Both")
         self._write_irc_input(irc, solvent, stage_threads,
-                              tight=(folder / IRC_SHORT).is_dir())
+                              tight=retried, direction=direction)
         hess = folder / "full" / "job.hess"
         geometry = folder / "full" / "ts.xyz"
         if not geometry.is_file():
             self.notes.append(f"{name}: no full OptTS geometry for the IRC")
             return
         active_budget = budget or CoreBudget(self.cores)
-        failure = self._run_irc_job(name, irc, stage_threads, active_budget)
+        failure = self._run_irc_job(pass_record, irc, stage_threads,
+                                    active_budget)
         if not failure and not self.stop.is_set():
             failure = self._retry_short_irc(name, folder, pass_record,
                                               stage_threads, active_budget)
@@ -1659,17 +1684,34 @@ class _RouteRun:
         record = self._irc_record(scan, pass_record, ends, reaction)
         write_saddle(self.tree, scan, record, self.reference)
 
-    def _run_irc_job(self, name: str, irc: Path, stage_threads: int,
+    def _irc_early_stop(self, irc: Path,
+                        ts_energy: float | None) -> Callable[[], bool]:
+        directions = irc_directions(irc / "job.inp")
+        sides = tuple("F" if d == "forward" else "B" for d in directions)
+
+        def reached() -> bool:
+            return (irc_descended(irc / "job.out", ts_energy, directions,
+                                  IRC_RETRY_STOP_KJ)
+                    and all(_irc_end(irc, side) is not None for side in sides))
+
+        return reached
+
+    def _run_irc_job(self, pass_record: Pass, irc: Path, stage_threads: int,
                      budget: CoreBudget) -> str | None:
         """Run (or resume, or retry after a failure) the IRC in `irc` under
-        `budget` and time it; its failure, or None."""
+        `budget` and time it; its failure, or None. Tight retries (where
+        IRC_SHORT stands beside `irc`) poll for early stop."""
+        name = pass_record.scan or irc.parent.name
         job_threads = _preserved_threads(irc / "job.inp") or stage_threads
         job_env = child_env(self.env, 1)
+        stop_check = (self._irc_early_stop(irc, pass_record.energy_eh)
+                      if (irc.parent / IRC_SHORT).is_dir() else None)
         with budget.reserve(job_threads):
             start = time.time()
             failure, started = _run_orca_job(
                 self.arm, self.tree, job_env, irc.relative_to(self.tree),
-                retry=(irc / "job.out").is_file(), on_start=self.remember)
+                retry=(irc / "job.out").is_file(), on_start=self.remember,
+                should_stop=stop_check)
             if started:
                 self.timing("irc", name, start, time.time(),
                             _job_span(self.arm, self.tree,
@@ -1681,25 +1723,38 @@ class _RouteRun:
                            budget: CoreBudget) -> str | None:
         """Run a finished IRC that is short once more with tight thresholds:
         the first run steps aside as IRC_SHORT, so the retry stands in `irc/`
-        for every reader, and its presence spends the one retry. The retry's
-        failure, or None, also when no retry was due."""
+        for every reader, and its presence spends the one retry. When only one
+        direction was short, only that direction reruns. The retry's failure,
+        or None, also when no retry was due."""
         irc = folder / "irc"
-        if (folder / IRC_SHORT).is_dir() or not irc_short(
-                irc / "job.out", pass_record.energy_eh):
+        if (folder / IRC_SHORT).is_dir():
             return None
+        short = short_irc_directions(irc / "job.out", pass_record.energy_eh)
+        if not short:
+            return None
+        direction = _retry_direction(short)
         shutil.move(str(irc), str(folder / IRC_SHORT))
         self._write_irc_input(irc, self.plan.solvent or None, stage_threads,
-                              tight=True)
-        self.notes.append(f"{name}: the IRC barely left the TS, so it runs "
-                          "once more with tight thresholds")
-        return self._run_irc_job(name, irc, stage_threads, budget)
+                              tight=True, direction=direction)
+        if direction == "Both":
+            self.notes.append(f"{name}: the IRC barely left the TS, so it runs "
+                              "once more with tight thresholds")
+        else:
+            self.notes.append(
+                f"{name}: the IRC barely left the TS ({direction.lower()}), "
+                "so it runs that direction once more with tight thresholds")
+        return self._run_irc_job(pass_record, irc, stage_threads, budget)
 
     def _irc_ends(self, name: str, irc: Path, solvent, threads: int,
                   budget: CoreBudget):
         ends = {}
         end_env = child_env(self.env, threads)
-        for side in ("F", "B"):
-            atoms = _irc_end(irc, side)
+        requested = set(irc_directions(irc / "job.inp"))
+        prev = irc.parent / IRC_SHORT
+        for side, direction in (("F", "forward"), ("B", "backward")):
+            source = (irc if direction in requested or not prev.is_dir()
+                      else prev)
+            atoms = _irc_end(source, side)
             if atoms is None:
                 self.notes.append(f"{name} irc: no {side} end")
                 return None
@@ -1856,9 +1911,44 @@ def _job_span(arm: Arm, tree: Path | str,
     end = time.time() - age
     return end - wall, end
 
+def _wait_orca_job(arm: Arm, tree: Path, env: dict, job: str,
+                   should_stop: Callable[[], bool] | None) -> str | None:
+    """Wait for a running route job, stopping it early and returning None if
+    `should_stop` becomes True between polling chunks."""
+    if should_stop is None:
+        wait = chain.execute(
+            arm, tree, env,
+            chain.Wait(job, str(shared.STEP_TIMEOUT_S), interval=1))
+        if wait is None or wait.returncode < 0 or wait.returncode == INTERRUPTED:
+            return "stopped"
+    else:
+        deadline = time.monotonic() + shared.STEP_TIMEOUT_S
+        wait = None
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            chunk = max(1, min(IRC_RETRY_POLL_S, int(math.ceil(remaining))))
+            wait = chain.execute(
+                arm, tree, env, chain.Wait(job, str(chunk), interval=1))
+            if wait is None or wait.returncode < 0 or wait.returncode == INTERRUPTED:
+                return "stopped"
+            if wait.returncode != TIMEOUT:
+                break
+            if should_stop():
+                chain.execute(arm, tree, env, chain.Stop(job))
+                return None
+    status = chain.View(chain.Reader(arm, tree)).status(str(job))
+    if status == "finished":
+        return None
+    text = (wait.stdout + wait.stderr).strip()[-300:] if wait is not None else ""
+    return f"failed: {text or status}"
+
+
 def _run_orca_job(arm: Arm, tree: Path | str, env: dict, job: str | Path,  # noqa: C901, PLR0913
                   retry: bool = False,
-                  on_start: Callable[[str], None] | None = None
+                  on_start: Callable[[str], None] | None = None,
+                  should_stop: Callable[[], bool] | None = None
                   ) -> tuple[str | None, bool]:
     """Start and wait for one route job through the arm's own `chemchi`.
     `(None, started)` when it finished, `(note, started)` when it was refused,
@@ -1870,6 +1960,8 @@ def _run_orca_job(arm: Arm, tree: Path | str, env: dict, job: str | Path,  # noq
     view = chain.View(chain.Reader(arm, tree))
     end = chain.job_end(view, job)
     if end.kind == "finished":
+        return None, False
+    if end.kind == "killed" and should_stop is not None and should_stop():
         return None, False
     # A job that stopped without an answer is resumed; one that failed is
     # this guess's answer and starts again only when the caller asks (an
@@ -1898,18 +1990,7 @@ def _run_orca_job(arm: Arm, tree: Path | str, env: dict, job: str | Path,  # noq
         if done.returncode == USAGE:
             return f"refused: {text or 'refused'}", False
         return f"failed: {text or 'failed'}", True
-    wait = chain.execute(
-        arm, tree, env,
-        chain.Wait(job, str(shared.STEP_TIMEOUT_S), interval=1))
-    if wait is None:
-        return "stopped", True
-    if wait.returncode < 0 or wait.returncode == INTERRUPTED:
-        return "stopped", True
-    status = view.status(str(job))
-    if status == "finished":
-        return None, True
-    text = (wait.stdout + wait.stderr).strip()[-300:]
-    return f"failed: {text or status}", True
+    return _wait_orca_job(arm, tree, env, job, should_stop), True
 
 
 # --------------------------------------------------------------------------

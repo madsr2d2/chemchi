@@ -13,6 +13,7 @@ leads to.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .pot_records import grid_files, grid_folder
@@ -27,6 +28,25 @@ QUALITY_CODES = ("irc_not_converged", "irc_short", "ts_relaxed")
 IRC_SHORT_KJ = 4.0
 
 _DIRECTIONS = ("forward", "backward")
+_DIRECTION_RE = re.compile(r"^\s*Direction\s+(Forward|Backward|Both)\b",
+                           re.IGNORECASE | re.MULTILINE)
+
+
+def irc_directions(inp: Path) -> tuple[str, ...]:
+    """The IRC directions requested by `inp`, or both when absent/unreadable."""
+    try:
+        text = Path(inp).read_text(errors="replace")
+    except OSError:
+        return _DIRECTIONS
+    match = _DIRECTION_RE.search(text)
+    if not match:
+        return _DIRECTIONS
+    kind = match.group(1).lower()
+    if kind == "forward":
+        return ("forward",)
+    if kind == "backward":
+        return ("backward",)
+    return _DIRECTIONS
 
 
 def _parsed(out: Path):
@@ -42,53 +62,108 @@ def _parsed(out: Path):
     return parser.state
 
 
-def _short_directions(irc, ts_energy: float | None) -> list[str]:
-    """Each direction of the parsed IRC `irc` that printed no points or
-    descended less than IRC_SHORT_KJ below the TS, said in words."""
+def _top_energy(irc, ts_energy: float | None) -> float | None:
     energies = [row.energy for rows in irc.rows.values() for row in rows]
     if ts_energy is not None:
         energies.append(ts_energy)
-    if not energies:
-        return []
-    top = max(energies)
-    short: list[str] = []
+    return max(energies) if energies else None
+
+
+def _direction_short(irc, direction: str, top: float) -> str | None:
+    """One direction's short-IRC reason, or None when it descended at least
+    IRC_SHORT_KJ below `top`."""
+    rows = irc.rows.get(direction) or []
+    if not rows:
+        return f"{direction} printed no points"
+    descent = (top - min(row.energy for row in rows)) * EH_TO_KJ_PER_MOL
+    if descent < IRC_SHORT_KJ:
+        return f"{direction} descended {descent:.1f} kJ/mol in {len(rows)} points"
+    return None
+
+
+def _short_map(irc, ts_energy: float | None,
+               requested: tuple[str, ...] = _DIRECTIONS,
+               prev_irc=None) -> dict[str, str]:
+    """Each direction that printed no points or descended less than
+    IRC_SHORT_KJ below the TS, mapped to its description. A single-direction
+    retry checks its own direction in `irc` and the kept direction in
+    `prev_irc`."""
+    top = _top_energy(irc, ts_energy)
+    prev_top = _top_energy(prev_irc, ts_energy) if prev_irc is not None else None
+    if top is None and prev_top is None:
+        return {}
+    short: dict[str, str] = {}
     for direction in _DIRECTIONS:
-        rows = irc.rows.get(direction) or []
-        if not rows:
-            short.append(f"{direction} printed no points")
-            continue
-        descent = (top - min(row.energy for row in rows)) * EH_TO_KJ_PER_MOL
-        if descent < IRC_SHORT_KJ:
-            short.append(f"{direction} descended {descent:.1f} kJ/mol "
-                         f"in {len(rows)} points")
+        if direction in requested or prev_irc is None:
+            if top is None:
+                continue
+            reason = _direction_short(irc, direction, top)
+        else:
+            if prev_top is None:
+                continue
+            reason = _direction_short(prev_irc, direction, prev_top)
+        if reason is not None:
+            short[direction] = reason
     return short
 
 
-def _irc_flags(out: Path, ts_energy: float | None, retried: bool) -> list[dict]:
+def _irc_flags(out: Path, ts_energy: float | None, retried: bool,
+               prev_out: Path | None = None) -> list[dict]:
     """The flags of the IRC that stands in `out`. Its step cap is the
-    route's design, so MaxIter is a fault only on the tight retry
-    (`retried`), which runs to its own minimum."""
+    route's design, so MaxIter is a fault only on a tight retry (`retried`)
+    whose direction is still short of IRC_SHORT_KJ."""
     state = _parsed(out)
     if state is None:
         return []
     irc = state.irc
+    prev_state = _parsed(prev_out) if retried and prev_out is not None else None
+    requested = irc_directions(out.parent / "job.inp") if retried else _DIRECTIONS
+    short_by_dir = _short_map(
+        irc, ts_energy, requested=requested,
+        prev_irc=prev_state.irc if prev_state is not None else None)
     flags: list[dict] = []
-    if retried and irc.maxiter:
+    stalled = [direction for direction in irc.maxiter
+               if direction in short_by_dir]
+    if retried and stalled:
         flags.append({"code": "irc_not_converged",
-                      "message": f"IRC {' and '.join(irc.maxiter)} hit MaxIter "
+                      "message": f"IRC {' and '.join(stalled)} hit MaxIter "
                                  "on its tight retry before a minimum"})
-    short = _short_directions(irc, ts_energy)
-    if short:
-        flags.append({"code": "irc_short", "message": "IRC " + "; ".join(short)})
+    if short_by_dir:
+        reasons = [short_by_dir[d] for d in _DIRECTIONS if d in short_by_dir]
+        flags.append({"code": "irc_short", "message": "IRC " + "; ".join(reasons)})
     return flags
 
 
-def irc_short(out: Path, ts_energy: float | None) -> bool:
-    """Whether the IRC output `out` left a direction short of IRC_SHORT_KJ
-    below the TS (or printed none): what `irc_short` flags, and what the
-    route answers with one retry at tight thresholds."""
+def short_irc_directions(out: Path, ts_energy: float | None) -> list[str]:
+    """The directions of `out` that fell short of IRC_SHORT_KJ below the TS
+    (or printed no points): what `irc_short` flags, and what the route answers
+    with one retry at tight thresholds."""
     state = _parsed(Path(out))
-    return state is not None and bool(_short_directions(state.irc, ts_energy))
+    if state is None:
+        return []
+    short_by_dir = _short_map(state.irc, ts_energy)
+    return [d for d in _DIRECTIONS if d in short_by_dir]
+
+
+def irc_descended(out: Path, ts_energy: float | None,
+                  directions: tuple[str, ...], threshold_kj: float) -> bool:
+    """Whether every direction in `directions` has printed points in `out` and
+    descended at least `threshold_kj` below the TS."""
+    state = _parsed(Path(out))
+    if state is None:
+        return False
+    irc = state.irc
+    top = _top_energy(irc, ts_energy)
+    if top is None:
+        return False
+    for direction in directions:
+        rows = irc.rows.get(direction) or []
+        if not rows:
+            return False
+        descent = (top - min(row.energy for row in rows)) * EH_TO_KJ_PER_MOL
+        if descent < threshold_kj:
+            return False
+    return True
 
 
 def _optts_flags(out: Path) -> list[dict]:
@@ -115,7 +190,10 @@ def saddle_quality(tree: Path | str, record: dict) -> list[dict]:
     full = Path(tree) / job
     energy = record.get("energy_eh")
     ts_energy = float(energy) if isinstance(energy, (int, float)) else None
+    prev = full.parent / "irc-short"
+    retried = prev.is_dir()
     flags = _irc_flags(full.parent / "irc" / "job.out", ts_energy,
-                       retried=(full.parent / "irc-short").is_dir())
+                       retried=retried,
+                       prev_out=prev / "job.out" if retried else None)
     flags.extend(_optts_flags(full / "job.out"))
     return sorted(flags, key=lambda flag: QUALITY_CODES.index(flag["code"]))
