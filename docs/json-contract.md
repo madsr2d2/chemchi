@@ -113,8 +113,15 @@ with the sections `schema`, `name`, `conditions`, `target`, `jobs` (each
 and `note`), in that order. It lists no step: a step is any folder under the
 pot, not inside another step or a hidden folder, that holds a `step.json`.
 `pot init`, `pot conditions`, `pot add`, `pot status POT`, `pot route`, `pot
-frontier`, `pot branch`, `pot target` and `pot check-prep` carry that schema, 2, where
-schema 1 was the `pot.toml` manifest that listed its steps. `pot target --json`
+frontier`, `pot branch`, `pot target`, `pot check-prep` and `pot thermo` carry that schema, 2, where
+schema 1 was the `pot.toml` manifest that listed its steps. `pot thermo --json`
+carries `temperature_k`, `steps` (each `step`, `solvent`, `temperature_k`,
+`molecularity`, `standard_state_kj`, `partners`, `reactions` with `ts`, `scan`,
+`job`, `candidate`, `rc_species`, `pc_species`, `rc_smiles`, `pc_smiles`,
+`same_graph`, `molecularity`, `delta_e_kj`, `delta_g_corr_kj`,
+`delta_g_1atm_kj`, `standard_state_kj`, `delta_g_1m_kj`, `imag_count`,
+`ts_hash`, `partner_hashes`, `cached`, and `errors`), `skipped`, `computed` and
+`cached`. `pot target --json`
 carries `regenerated` (`true` when the route's origin species already matched
 the Target and the matched species has `match_count <= origin_count`, so
 target-seeded 1-eq regeneration is excluded from `pot status`'s `reached` /
@@ -137,7 +144,9 @@ as an edge's child without a point stands for each of its frames a step
 starts from (`JOB:POINT`). 
 A step holds one document, `step.json`, schema 1, with the sections
 `schema`, `partners`, `candidates`, `consent`, `pools`, `plan`, `reference`,
-`parent` and `pruned`, in that order. `pruned` is
+`parent` and `pruned`, in that order (plus an optional `thermo` section written
+by `pot thermo` and preserved across `pot prune`, holding `temperature_k`,
+`solvent`, `entries` keyed by geometry hash and `reactions`). `pruned` is
 null until `pot prune` finishes the step, then `renames` (each old
 `grids/<name>/full` or `irc` to its `ts-NN/full` or `irc`; a pass the merge
 folded into a kept saddle maps its `full` to that saddle's), `saddles` (each

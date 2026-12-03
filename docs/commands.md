@@ -1050,6 +1050,7 @@ positional arguments:
     species             list one step's verified species
     prune               finish a step (or every finished step in a pot): keep saddles as
                         ts-NN, delete the rest
+    thermo              compute quasi-RRHO free-energy barriers on lowest unique saddles
 
 options:
   -h, --help            show this help message and exit

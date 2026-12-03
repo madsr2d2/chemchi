@@ -75,6 +75,7 @@ Report the plan's `consent:` line and verified saddles only. A changed solvent o
 
 `chemchi pot status FOLDER` (or `chemchi pot status POT STEP`) prints plan, pool, a 1-line grid summary, funnel (`Candidates → coordinates → grids → guesses under the ceiling → OptTS → IRC saddles → verified`), and Candidate findings (`--grids` per-grid detail, `--all` all rows and grids, `--json` all keys). `chemchi pot species FOLDER` lists verified species and edges. Heights are E(TS) − E(separated partners) with intrinsic barriers beside them; saddles are numbered `ts-00` up by height. A verified saddle has one imaginary mode and minimised IRC ends (10-step IRC; short directions retry once with tight thresholds). `!` flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) must be read before building on a TS.
 A `prune:` line on `pot status FOLDER` or `pot status POT` means finished steps can be pruned: offer `chemchi pot prune FOLDER` (or `chemchi pot prune POT`), quoting `frees`, and run only on the person's yes. Pruning keeps `ts-NN/` (without ORCA scratch), folds timings into `step.json`, and deletes grids (old paths still resolve); a pruned step is final.
+Post-step free energies: run `chemchi pot thermo POT --cores N` (or `--step STEP`) to compute quasi-RRHO `ΔG‡(1 atm)` and solution `ΔG‡(1 M)` on the lowest verified saddle per unique reaction, cached in `step.json` across `pot prune`.
 
 ## The outer loop
 

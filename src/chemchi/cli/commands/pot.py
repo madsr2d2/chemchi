@@ -23,9 +23,11 @@ from ...core import pot_records
 from ...core.pot_shared import STEP_FILE
 from ...core import pot_route as proute
 from ...core import pot_target as ptarget
+from ...core import pot_thermo as pthermo
 from ...core.pot_folder import ReactionFolder
 from ...core.pot_graph import PotGraph
 from ...core.pot_runtime import PotStepRequest
+from ...core.pot_shared import PotStepError
 from . import _pot_lines as pot_lines
 from . import _pot_propose as pot_propose
 from . import _pot_step as pot_step
@@ -258,6 +260,17 @@ def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
     p_prune.add_argument("step", nargs="?", metavar="STEP_DIR",
                          help="one step to prune (omit with POT_DIR to prune "
                               "every finished step)")
+
+    p_thermo = _add_sub(sub, "thermo",
+                        "compute quasi-RRHO free-energy barriers on lowest "
+                        "unique saddles")
+    p_thermo.add_argument("folder", metavar="POT_DIR",
+                          help="the pot directory, or a Reaction folder")
+    p_thermo.add_argument("--step", metavar="STEP",
+                          help="evaluate only this step of the pot")
+    p_thermo.add_argument("--cores", type=int, default=1, metavar="N",
+                          help="parallel single-core xtb --hess workers (default: 1)")
+    p_thermo.add_argument("--xtb", metavar="PATH", help="the xtb binary")
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -727,6 +740,25 @@ def _do_prune(req: PotRequest) -> PotAnswer:
     )
 
 
+def _do_thermo(req: PotRequest) -> PotAnswer:
+    args = req.args
+    try:
+        data = pthermo.pot_thermo(
+            req.folder,
+            req.common.root,
+            step=args.step,
+            cores=int(args.cores),
+            xtb=args.xtb,
+        )
+    except PotStepError as exc:
+        raise UsageError(f"pot thermo: {exc}") from None
+    return PotAnswer(
+        document={"action": "thermo", **data},
+        lines=pot_lines.thermo_lines(data),
+        uncapped=True,
+    )
+
+
 def _do_propose(req: PotRequest) -> PotAnswer:
     """Write the set or the Candidates; a step's Candidates written inside a
     pot make it one of the pot's steps, with nothing registered."""
@@ -751,6 +783,7 @@ def _run_pot(req: PotRequest) -> PotAnswer:
             "check-prep": _do_check_prep,
             "route": _do_route,
             "prune": _do_prune,
+            "thermo": _do_thermo,
         }
         return dispatch[req.action](req)
     except pmanifest.PotError as exc:

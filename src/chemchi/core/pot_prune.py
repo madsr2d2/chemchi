@@ -255,6 +255,19 @@ def _check_targets(tree: Path, plan: Layout) -> None:
                                "move it aside before pruning")
 
 
+def _renamed_thermo(tree: Path, renames: dict) -> dict | None:
+    thermo = exrecords.read_thermo(tree)
+    if not isinstance(thermo, dict):
+        return None
+    updated = copy.deepcopy(thermo)
+    for rxn in updated.get("reactions") or []:
+        if isinstance(rxn, dict) and isinstance(rxn.get("job"), str):
+            moved = exrecords.renamed(renames, rxn["job"])
+            if moved is not None:
+                rxn["job"] = moved
+    return updated
+
+
 def _delete(tree: Path) -> None:
     for name in (GRIDS, START_FOLDER):
         if (tree / name).is_dir():
@@ -306,7 +319,11 @@ def prune(tree: Path | str, document: Candidates) -> dict:
         timings = _timing_summary(tree)
         if timings is not None:
             pruned_doc["timings"] = timings
-        exrecords.update_step(tree, pruned=pruned_doc)
+        updates: dict[str, object] = {"pruned": pruned_doc}
+        updated_thermo = _renamed_thermo(tree, plan.renames)
+        if updated_thermo is not None:
+            updates["thermo"] = updated_thermo
+        exrecords.update_step(tree, **updates)
         _delete(tree)
     return {"saddles": saddles, "renames": plan.renames, "freed_bytes": freed}
 

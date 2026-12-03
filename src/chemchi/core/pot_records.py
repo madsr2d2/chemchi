@@ -78,6 +78,9 @@ def _write(path, record) -> bool:
 # --------------------------------------------------------------------------
 SECTIONS = ("schema", "partners", "candidates", "consent", "pools", "plan",
             "reference", "parent", "pruned")
+# Optional sections written only when present (kept across updates such as
+# `pot prune`, without adding null keys to steps that never wrote them).
+OPTIONAL_SECTIONS = ("thermo",)
 
 # The roles a partner takes in a step.
 SUBSTRATE = "substrate"
@@ -172,7 +175,7 @@ def update_step(tree: Path | str, **sections: object) -> bool:
     route record), as for every other record. `tree` is a step folder or a
     step document's path."""
     path = document_path(tree)
-    unknown = sorted(set(sections) - set(SECTIONS[1:]))
+    unknown = sorted(set(sections) - (set(SECTIONS[1:]) | set(OPTIONAL_SECTIONS)))
     if unknown:
         raise ValueError(f"the step document has no section {unknown[0]}")
     held = _load_step(tree)
@@ -181,8 +184,12 @@ def update_step(tree: Path | str, **sections: object) -> bool:
                 "reference": None, "parent": None, "pruned": None,
                 **(held or {}),
                 **{name: to_json(value) for name, value in sections.items()}}
+    ordered = {name: document[name] for name in SECTIONS}
+    for name in OPTIONAL_SECTIONS:
+        if document.get(name) is not None:
+            ordered[name] = document[name]
     try:
-        _write(path, {name: document[name] for name in SECTIONS})
+        _write(path, ordered)
     except OSError as exc:
         raise StepFileError(f"{path}: the step document cannot be "
                             f"written ({exc})") from None
@@ -429,6 +436,12 @@ def read_pruned(tree: Path | str) -> dict | None:
     prune folded it (`grids`), which readers take in place of the deleted
     `grids/` folder."""
     document = _section(tree, "pruned", False)
+    return document if isinstance(document, dict) else None
+
+
+def read_thermo(tree: Path | str) -> dict | None:
+    """The step's cached `thermo` section, or None when absent."""
+    document = _section(tree, "thermo", False)
     return document if isinstance(document, dict) else None
 
 

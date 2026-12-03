@@ -298,3 +298,57 @@ def target_lines(doc: dict) -> list[str]:
         f"searched {doc['searched']} species ({doc['not_searched']} not searched) "
         f"across {members} step{m_plural}")
     return lines
+
+
+def _molecularity_word(n: int) -> str:
+    return {1: "unimolecular", 2: "bimolecular", 3: "termolecular"}.get(
+        n, f"{n}-molecular"
+    )
+
+
+def _thermo_reaction_line(row: dict) -> str:
+    ts_num = row.get("ts")
+    head = f"ts-{ts_num:02d}" if isinstance(ts_num, int) else str(row.get("job") or "ts")
+    parts = [
+        f"  {head:<6s}",
+        f"\u0394E\u2021 {row['delta_e_kj']:+7.2f}",
+        f"\u0394G\u2021(1 atm) {row['delta_g_1atm_kj']:+7.2f}",
+    ]
+    if row.get("delta_g_1m_kj") is not None:
+        parts.append(f"\u0394G\u2021(1 M) {row['delta_g_1m_kj']:+7.2f}")
+    parts.append("kJ/mol")
+    rc = row.get("rc_smiles") or row.get("rc_species") or "?"
+    pc = row.get("pc_smiles") or row.get("pc_species") or "?"
+    parts.append(f"{rc} -> {pc}")
+    if row.get("same_graph"):
+        parts.append("[same-graph]")
+    return "  ".join(parts)
+
+
+def thermo_lines(doc: dict) -> list[str]:
+    steps = doc.get("steps") or []
+    skipped = doc.get("skipped") or []
+    n_steps = len(steps)
+    plural = "" if n_steps == 1 else "s"
+    lines = [
+        f"pot {doc['name']}: thermo \u00b7 T={doc['temperature_k']:g} K \u00b7 "
+        f"{n_steps} step{plural} "
+        f"({doc['computed']} computed, {doc['cached']} cached)"
+    ]
+    for step in steps:
+        solvent = step.get("solvent") or "gas"
+        mol = _molecularity_word(int(step.get("molecularity") or 1))
+        std = step.get("standard_state_kj")
+        std_note = (f", 1 atm -> 1 M: {std:+.2f} kJ/mol"
+                    if isinstance(std, (int, float)) else "")
+        lines.append(f"{step['step']} ({solvent}, {mol}{std_note}):")
+        rxns = step.get("reactions") or []
+        if not rxns:
+            lines.append("  (no verified first-step saddles)")
+        for row in rxns:
+            lines.append(_thermo_reaction_line(row))
+        for err in step.get("errors") or []:
+            lines.append(f"  ! {err}")
+    for item in skipped:
+        lines.append(f"skipped {item['step']}: {item['reason']}")
+    return lines
