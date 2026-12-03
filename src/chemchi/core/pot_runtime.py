@@ -57,6 +57,7 @@ class PotStepRequest:
     no_early_stop: bool = False
     species: bool = False
     prune: bool = False
+    show_grids: bool = False
 
 
 def environment(options: PotStepRequest) -> tuple[Path, dict[str, str]]:

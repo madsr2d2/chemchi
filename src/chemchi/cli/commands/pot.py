@@ -161,8 +161,11 @@ def _add_manifest_subparsers(sub: argparse._SubParsersAction) -> None:
     p_status.add_argument("step", nargs="?", metavar="STEP_DIR",
                           help="a step of the pot: print its Candidates' outcomes")
     p_status.add_argument("--all", action="store_true",
-                          help="with a step: print every Candidate's row, not "
-                               "only the findings")
+                          help="with a step: print every Candidate's row and "
+                               "every grid's line")
+    p_status.add_argument("--grids", action="store_true",
+                          help="with a step: print one line per grid instead "
+                               "of the one-line summary")
 
     p_prop = _add_sub(sub, "propose",
                       "write a step's Bond-change set or its ranked Candidates")
@@ -651,6 +654,7 @@ def _explore_request(req: PotRequest, folder: Path, solvent: str | None,
         folder=str(folder),
         status=req.action == "status",
         all_rows=bool(getattr(args, "all", False)),
+        show_grids=bool(getattr(args, "grids", False)),
         plan_only=bool(getattr(args, "plan_only", False)),
         ts=req.action == "ts",
         species=req.action == "species",
@@ -694,8 +698,9 @@ def _do_status(req: PotRequest) -> PotAnswer:
     folder = Path(req.folder)
     if req.args.step is not None or pmanifest.resolve_manifest_path(folder) is None:
         return _do_step(req)
-    if req.args.all:
-        raise UsageError("pot status: --all applies to a step's Candidates: "
+    if req.args.all or req.args.grids:
+        flag = "--all" if req.args.all else "--grids"
+        raise UsageError(f"pot status: {flag} applies to a step: "
                          "pass STEP_DIR")
     graph = PotGraph.load(req.folder)
     status = pprov.pot_status(graph)

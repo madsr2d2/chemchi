@@ -383,17 +383,64 @@ def test_pot_status_prints_a_steps_candidates():
         check("pot status REACTION_FOLDER reads the same step document",
               code_b == 0 and b_doc == s_doc, f"{code_b} {err_b!r}")
 
+        code_d, d_text, err_d = run_chemchi(
+            ["--root", str(root), "pot", "status", str(root), rxn.name])
+        d_lines = d_text.splitlines()
+        check("default pot status STEP prints 1-line grid summary and no per-grid dump",
+              code_d == 0
+              and any(line.startswith("grids: ") and "--grids" in line
+                      for line in d_lines)
+              and not any(line.startswith("grid ") for line in d_lines),
+              f"{code_d} {d_text!r} {err_d!r}")
+
+        code_g, g_text, err_g = run_chemchi(
+            ["--root", str(root), "pot", "status", str(root), rxn.name, "--grids"])
+        g_lines = g_text.splitlines()
+        check("pot status STEP --grids prints per-grid lines",
+              code_g == 0
+              and any(line.startswith("grid ") for line in g_lines)
+              and not any(line.startswith("grids: ") for line in g_lines),
+              f"{code_g} {g_text!r} {err_g!r}")
+
         code_t, text, err_t = run_chemchi(
             ["--root", str(root), "pot", "status", str(root), rxn.name, "--all"])
-        check("pot status STEP --all prints every Candidate's row",
+        t_lines = text.splitlines()
+        check("pot status STEP --all prints every Candidate's row and per-grid lines",
               code_t == 0 and "plan: " in text
-              and any(line.startswith("c1  ") for line in text.splitlines()),
+              and any(line.startswith("c1  ") for line in t_lines)
+              and any(line.startswith("grid ") for line in t_lines),
               f"{code_t} {text!r} {err_t!r}")
 
         code_a, _out_a, err_a = run_chemchi(
             ["--root", str(root), "pot", "status", str(root), "--all"])
         check("pot status POT --all without a step exits 2",
               code_a == 2 and "STEP_DIR" in err_a, f"{code_a} {err_a!r}")
+
+        code_pg, _out_pg, err_pg = run_chemchi(
+            ["--root", str(root), "pot", "status", str(root), "--grids"])
+        check("pot status POT --grids without a step exits 2",
+              code_pg == 2 and "STEP_DIR" in err_pg, f"{code_pg} {err_pg!r}")
+
+        from chemchi.cli.commands._pot_step import _grid_summary_line
+        summary = _grid_summary_line(
+            [
+                {"name": "g1", "computed": 10, "not_computed": 0, "guess": [1], "above_ceiling": False},
+                {"name": "g2", "computed": 10, "not_computed": 0, "guess": [2], "above_ceiling": False},
+                {"name": "g3", "computed": 10, "not_computed": 0, "guess": [3], "above_ceiling": False},
+                {"name": "g4", "computed": 10, "not_computed": 0, "guess": None, "above_ceiling": False},
+                {"name": "g5", "computed": 10, "not_computed": 0, "guess": [4], "above_ceiling": True},
+                {"name": "g6", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False, "skipped": True},
+                {"name": "g7", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False},
+            ],
+            {"saddles": [{"scan": "g1"}], "merged": [{"scan": "g2"}]},
+        )
+        check("_grid_summary_line counts every grid bucket accurately",
+              summary == (
+                  "grids: 7 (1 saddle, 1 merged, 1 no saddle, 1 no peak, "
+                  "1 above ceiling, 1 skipped, 1 waiting) \u2014 "
+                  "pass --grids for per-grid detail"
+              ),
+              summary)
 
 
 BLACK_BOX_TESTS = [

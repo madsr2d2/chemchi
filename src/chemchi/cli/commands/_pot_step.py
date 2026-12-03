@@ -19,6 +19,7 @@ report.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,6 +96,52 @@ def _grid_status_line(grid: dict) -> str:
             f"{above}{attempts}")
 
 
+def _grid_bucket(grid: dict, saddle_scans: set, merged_scans: set) -> str:
+    """Classify one grid fact into its summary bucket."""
+    name = grid.get("name")
+    if grid.get("skipped"):
+        return "skipped"
+    if name in saddle_scans:
+        return "saddles"
+    if name in merged_scans:
+        return "merged"
+    if grid.get("above_ceiling"):
+        return "above ceiling"
+    if grid.get("guess") is not None:
+        return "no saddle"
+    if grid.get("computed", 0) == 0 and grid.get("not_computed", 0) == 0:
+        return "waiting"
+    return "no peak"
+
+
+def _grid_summary_line(grids: list, counts: dict) -> str:
+    """One-line summary of a step's grids for default `pot status` output."""
+    saddle_scans = {s["scan"] for s in counts.get("saddles") or []
+                    if isinstance(s, dict) and s.get("scan")}
+    merged_scans = {m["scan"] for m in counts.get("merged") or []
+                    if isinstance(m, dict) and m.get("scan")}
+    buckets = Counter(_grid_bucket(g, saddle_scans, merged_scans) for g in grids)
+    order = ("saddles", "merged", "no saddle", "no peak", "above ceiling",
+             "skipped", "waiting")
+    parts = [
+        f"{buckets[key]} {'saddle' if key == 'saddles' and buckets[key] == 1 else key}"
+        for key in order if buckets.get(key)
+    ]
+    detail = f" ({', '.join(parts)})" if parts else ""
+    return f"grids: {len(grids)}{detail} \u2014 pass --grids for per-grid detail"
+
+
+def _grid_lines(counts: dict, detail: bool) -> list[str]:
+    """Grid lines for `pot status`: one line per grid when `detail`, else a
+    single summary line."""
+    grids = counts.get("grids") or []
+    if not grids:
+        return []
+    if detail:
+        return [_grid_status_line(grid) for grid in grids]
+    return [_grid_summary_line(grids, counts)]
+
+
 def size_text(count: int) -> str:
     """A byte count as a person reads it: `512 B`, `12.3 kB`, `1.7 GB`."""
     value = float(count)
@@ -117,7 +164,8 @@ def _prune_line(folder: str, prune: dict | None) -> list:
 
 
 def _status_lines(document: Candidates | dict, report: StatusReport,
-                  show_all: bool = False, folder: str = "STEP") -> list:
+                  show_all: bool = False, folder: str = "STEP",
+                  show_grids: bool = False) -> list:
     document = as_candidates(document)
     counts = report.counts
     lines = [f"candidates: {len(counts['candidates'])}"]
@@ -157,8 +205,7 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
         lines += report.crest_lines()
         lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
                      f"reactions: {counts.get('reactions', 0)}")
-        for grid in counts.get("grids") or []:
-            lines.append(_grid_status_line(grid))
+        lines += _grid_lines(counts, show_grids or show_all)
         funnel = counts.get("funnel") or {}
         if funnel:
             lines.append(
@@ -255,7 +302,7 @@ def _species_answer(folder: Path, document: Candidates) -> PotStepAnswer:
 
 
 def _status_answer(folder: Path, document: Candidates,
-                   show_all: bool) -> PotStepAnswer:
+                   show_all: bool, show_grids: bool = False) -> PotStepAnswer:
     """Read-only step `pot status` answer for one Reaction folder."""
     try:
         report = ReactionFolder.open(folder, document, strict=True).status()
@@ -266,7 +313,7 @@ def _status_answer(folder: Path, document: Candidates,
                                    "ceiling": _ceiling_kj(document),
                                    **report.counts},
                          lines=_status_lines(document, report, show_all,
-                                             str(folder)),
+                                             str(folder), show_grids),
                          uncapped=False)
 
 
@@ -316,7 +363,8 @@ def run_step(flags: PotStepRequest) -> PotStepAnswer:
         if flags.species:
             return _species_answer(Path(flags.folder), document)
         if flags.status:
-            return _status_answer(Path(flags.folder), document, flags.all_rows)
+            return _status_answer(Path(flags.folder), document, flags.all_rows,
+                                  flags.show_grids)
         _refuse_search_flags(flags)
         # The lock covers the `--starts` write too, so a second tier never
         # rewrites the step document under a running one; the route takes the

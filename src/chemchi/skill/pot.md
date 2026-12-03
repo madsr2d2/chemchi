@@ -15,7 +15,7 @@
 
 ## Rules
 
-- **Ask for the core count first; never omit `--cores N`.** Ask before the first job if unstated; pass `--cores N` to every `pot ts` (and `--plan-only`), and keep beside-pot jobs (`chemchi run`, CREST, xtb) inside the same budget. Never use `nproc` or `lscpu`.
+- **Ask for the core count first; never omit `--cores N`.** Ask before the first job if unstated; pass `--cores N` to every `pot ts` (and `--plan-only`), and keep beside-pot jobs (`chemchi run`, CREST, xtb) inside the same budget. Never use `nproc` or `lscpu`. In the same Turn 1 setup, you may also request standing consent for fast `--quick` CREST on small partners (≤ 25 atoms); once confirmed, you may pass `--crest-ok` on `--plan-only` for partners ≤ 25 atoms, while always stopping at the conformer-search consent point for partners > 25 atoms or non-quick CREST, and always stopping at the plan's counts before `pot ts`.
 - **At most one `pot ts` at a time.** Each uses the full `--cores N` budget.
 - **One step per turn; no tier starts unapproved.** The agent proposes structures, bounds, Search region and solvent through the ask-user widget with a recommendation, and the person confirms or changes them (`## Unattended` is non-interactive only). After a step finishes, report `chemchi pot status FOLDER` and `chemchi pot frontier POT` and end your turn for the person's yes before branching.
 - **Offer `pot prune` on a `prune:` line.** After a finished step or at the end, offer `chemchi pot prune FOLDER` (or `chemchi pot prune POT`), quoting the `frees` size from `pot status`; never prune unasked (pruning is final).
@@ -55,12 +55,12 @@ Show drafts with `chemchi focus partners/PARTNER_A --beside partners/PARTNER_B` 
 ## The consent points
 
 1. **Bounds, Search region and solvent** (no default solvent: ALPB name or `none`), before `pot propose` and planning.
-2. **Conformer search**, only when `pot ts` stops for it: name each flexible partner, atom count, GFN2 on GFN-FF quick mode and solvent; warn large searches take hours. Acceptance is `--crest-ok A` (`B`, `all`), asked once.
+2. **Conformer search**, when `pot ts` stops for it (or pre-approved in Turn 1 for fast `--quick` CREST on partners ≤ 25 atoms): name each flexible partner, atom count, GFN2 on GFN-FF quick mode and solvent; warn large searches take hours. Always stop here for partners > 25 atoms or non-quick CREST. Acceptance is `--crest-ok A` (`B`, `all`), asked once.
 3. **The plan's counts**, after `pot ts --plan-only`: starts (and strained ones), Coordinate grids, worst-case points and new grids, plus pool conformers/energies and `ceiling:` reference energy; read those lines, not `step.json`.
 
 ## Unattended
 
-**Non-interactive scripts/harnesses only (no human present).** Never copy `--crest-ok all` into an interactive session; always stop at the conformer-search consent point when a person is present. With no person present, the caller supplies solvent and Search region, `--crest-ok all` accepts searches, and nothing asks:
+**Non-interactive scripts/harnesses only (no human present).** Never copy `--crest-ok all` unapproved into an interactive session; without standing consent for small partners (≤ 25 atoms), always stop at the conformer-search consent point when a person is present. With no person present, the caller supplies solvent and Search region, `--crest-ok all` accepts searches, and nothing asks:
 ```sh sequence
 chemchi pot init POT --solvent NAME
 mkdir -p POT/STEP/partners && cd POT/STEP
@@ -73,7 +73,7 @@ Report the plan's `consent:` line and verified saddles only. A changed solvent o
 
 ## Reading a step
 
-`chemchi pot status FOLDER` (or `chemchi pot status POT STEP`) prints plan, pool, funnel (`Candidates → coordinates → grids → guesses under the ceiling → OptTS → IRC saddles → verified`), grids, and Candidate findings (`--all` all rows, `--json` all keys). `chemchi pot species FOLDER` lists verified species and edges. Heights are E(TS) − E(separated partners) with intrinsic barriers beside them; saddles are numbered `ts-00` up by height. A verified saddle has one imaginary mode and minimised IRC ends (10-step IRC; short directions retry once with tight thresholds). `!` flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) must be read before building on a TS.
+`chemchi pot status FOLDER` (or `chemchi pot status POT STEP`) prints plan, pool, a 1-line grid summary, funnel (`Candidates → coordinates → grids → guesses under the ceiling → OptTS → IRC saddles → verified`), and Candidate findings (`--grids` per-grid detail, `--all` all rows and grids, `--json` all keys). `chemchi pot species FOLDER` lists verified species and edges. Heights are E(TS) − E(separated partners) with intrinsic barriers beside them; saddles are numbered `ts-00` up by height. A verified saddle has one imaginary mode and minimised IRC ends (10-step IRC; short directions retry once with tight thresholds). `!` flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) must be read before building on a TS.
 A `prune:` line on `pot status FOLDER` or `pot status POT` means finished steps can be pruned: offer `chemchi pot prune FOLDER` (or `chemchi pot prune POT`), quoting `frees`, and run only on the person's yes. Pruning keeps `ts-NN/` (without ORCA scratch), folds timings into `step.json`, and deletes grids (old paths still resolve); a pruned step is final.
 
 ## The outer loop

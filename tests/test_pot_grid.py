@@ -1102,8 +1102,8 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
         check("--status --json counts the attempts",
               code_s == 0 and facts[0].get("attempts") == 2,
               f"{code_s} {facts[0]} {(err_s or '')[-200:]}")
-        code_t, text, err_t = pot_step_route(root, folder, "--status")
-        check("the status text names the grid that needed two attempts",
+        code_t, text, err_t = pot_step_route(root, folder, "--status", "--grids")
+        check("the status --grids text names the grid that needed two attempts",
               code_t == 0 and "2 attempts" in text,
               f"{code_t} {text[-500:]} {(err_t or '')[-200:]}")
 
