@@ -96,6 +96,8 @@ chemchi files opt
 the background with a timeout past the job's own, or use `--report` for one
 poll. `stop` ends only that job's process tree. `clean` removes only scratch
 after a `--dry-run` and a `--yes`. `files` counts a directory's files by kind.
+When running `chemchi pot ts --cores N` on a hybrid CPU, keep `N` within the
+fast physical core count (or its SMT threads) so jobs stay off slower E-cores.
 
 The detail — the environment file, `stop`'s grace period, what `clean` keeps,
 and a job SLURM runs — is in `new-jobs.md`; waiting and reading a running job

@@ -16,7 +16,7 @@
 ## Rules
 
 - **Ask for the core count first; never omit `--cores N`.** Ask before the first job if unstated; pass `--cores N` to every `pot ts` (and `--plan-only`), and keep beside-pot jobs (`chemchi run`, CREST, xtb) inside the same budget. Never use `nproc` or `lscpu`. In the same Turn 1 setup, you may also request standing consent for fast `--quick` CREST on small partners (≤ 25 atoms); once confirmed, you may pass `--crest-ok` on `--plan-only` for partners ≤ 25 atoms, while always stopping at the conformer-search consent point for partners > 25 atoms or non-quick CREST, and always stopping at the plan's counts before `pot ts`.
-- **At most one `pot ts` at a time.** Each uses the full `--cores N` budget.
+- **At most one `pot ts` at a time.** Each uses the full `--cores N` budget (on hybrid CPUs, keep `N` within fast P-cores or their SMT threads).
 - **One step per turn; no tier starts unapproved.** The agent proposes structures, bounds, Search region and solvent through the ask-user widget with a recommendation, and the person confirms or changes them (`## Unattended` is non-interactive only). After a step finishes, report `chemchi pot status FOLDER` and `chemchi pot frontier POT` and end your turn for the person's yes before branching.
 - **Offer `pot prune` on a `prune:` line.** After a finished step or at the end, offer `chemchi pot prune FOLDER` (or `chemchi pot prune POT`), quoting the `frees` size from `pot status`; never prune unasked (pruning is final).
 - Read a step with `chemchi pot status FOLDER` (`--json` for all keys) and `chemchi pot species FOLDER`, never raw files; do not walk `--help`.

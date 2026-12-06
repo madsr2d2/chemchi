@@ -105,7 +105,7 @@ def _add_explore_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--xtb", metavar="PATH", help="the xtb binary")
     p.add_argument("--crest", metavar="PATH", help="the CREST binary")
     p.add_argument("--cores", type=int, metavar="N",
-                   help="physical cores to divide between single-core xtb processes")
+                   help="single-core xtb workers (on hybrid CPUs, stay within fast P-cores or their SMT threads)")
 
 
 def _add_manifest_subparsers(sub: argparse._SubParsersAction) -> None:

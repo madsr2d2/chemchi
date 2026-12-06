@@ -112,8 +112,8 @@ def test_order_grids_groups_starts_of_each_driver_set_in_priority_order():
           f"{[g['name'] for g in ordered]}")
 
 
-def test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop():
-    print("\nearly stop: stops after dry streak, resets on new low basin, resumes cleanly")
+def test_one_batch_runs_all_driver_sets_without_wave_slicing():
+    print("\n#655: one wide batch runs every Driver set without per-wave slicing")
     n_sets = 30
     doc = as_candidates({
         "schema": 1,
@@ -126,70 +126,38 @@ def test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop()
     plan = Plan(candidates=[], solvent=None, ceiling=150.0, starts=1, pool={},
                 poses=[], aligned=[], grids=grids, conformers=None, crest={})
     arm = exruntime.Arm(None, {})
+    tree = Path(suite_tmpdir_path())
+    run = exroute._RouteRun(exroute.RouteInputs(
+        arm=arm, tree=tree, env={}, document=doc, plan=plan,
+        binaries={}, cores=4, no_early_stop=False))
+    batches: list[int] = []
 
-    def _run_synthetic(no_early_stop: bool, hit_at: set[int]) -> exroute._RouteRun:
-        tree = Path(suite_tmpdir_path())
-        inputs = exroute.RouteInputs(
-            arm=arm, tree=tree, env={}, document=doc, plan=plan,
-            binaries={}, cores=4, no_early_stop=no_early_stop)
-        run = exroute._RouteRun(inputs)
+    def fake_prepare():
         run.entries = list(grids)
-        ran_waves: list[list[str]] = []
 
-        def fake_wave(wave_entries):
-            ran_waves.append([e["folder"] for e in wave_entries])
-            for e in wave_entries:
-                run.ran_scans.add(e["folder"])
+    def fake_run_grids(entries):
+        batches.append(len(entries))
+        for e in entries:
+            run.ran_scans.add(e["folder"])
 
-        def fake_new_basins(wave_entries, seen_basins, reactants):
-            hits = 0
-            for e in wave_entries:
-                if e["answer"] in hit_at and e["answer"] not in seen_basins:
-                    seen_basins.append(e["answer"])
-                    hits += 1
-            return hits
-
-        run._run_wave = fake_wave  # type: ignore[method-assign]
-        run._new_low_basins = fake_new_basins  # type: ignore[method-assign]
-        groups = run._driver_groups()
-        if run._use_early_stop(groups):
-            run._run_waves(groups)
-        else:
-            for e in run.entries:
-                run.ran_scans.add(e["folder"])
-        return run
-
-    # Case 1: no hits at all -> floor=10, patience=20, wave=8 -> stops after 3 waves (24 of 30)
-    run_dry = _run_synthetic(no_early_stop=False, hit_at=set())
-    check("stops early at 24 of 30 Driver sets on a dry streak",
-          run_dry.early_stopped is not None
-          and run_dry.early_stopped["ran"] == 24
-          and len(run_dry.ran_scans) == 24,
-          f"{run_dry.early_stopped}, ran={len(run_dry.ran_scans)}")
-    check("records an early-stop note naming --no-early-stop",
-          any("--no-early-stop" in note for note in run_dry.notes),
-          f"{run_dry.notes}")
-
-    # Case 2: a hit in wave 2 (set #12) resets patience -> runs all 30 Driver sets
-    run_hit = _run_synthetic(no_early_stop=False, hit_at={12})
-    check("a new low basin in wave 2 resets patience so remaining waves run",
-          run_hit.early_stopped is None and len(run_hit.ran_scans) == 30,
-          f"{run_hit.early_stopped}, ran={len(run_hit.ran_scans)}")
-
-    # Case 3: --no-early-stop disables wave stopping and runs all 30 Driver sets
-    run_full = _run_synthetic(no_early_stop=True, hit_at=set())
-    check("--no-early-stop runs every planned Driver set",
-          run_full.early_stopped is None and len(run_full.ran_scans) == 30,
-          f"{run_full.early_stopped}, ran={len(run_full.ran_scans)}")
+    run._prepare = fake_prepare  # type: ignore[method-assign]
+    run._finish = lambda: None  # type: ignore[method-assign]
+    run._run_grids = fake_run_grids  # type: ignore[method-assign]
+    run._run_phase_for = lambda *_a: None  # type: ignore[method-assign]
+    result = run.run()
+    check("run() executes all 30 Driver sets in one batch with no wave early stop",
+          batches == [30] and "early_stopped" not in result
+          and len(run.ran_scans) == 30,
+          f"batches={batches}, keys={list(result)}, ran={len(run.ran_scans)}")
 
 
-def test_wave_scopes_long_donor_and_sizes_waves_for_cores():
-    print("\nwaves: long-donor never re-runs across waves and wave size scales with cores")
+def test_long_donor_is_scoped_and_idempotent_in_one_batch():
+    print("\n#655: long-donor is scoped and idempotent in one-batch scheduling")
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        n_sets = 100
+        n_sets = 10
         doc = as_candidates({
             "schema": 1,
             "partners": [{"label": "A", "elements": ["C", "O"], "bonds": [[0, 1]], "smiles": "C=O"}],
@@ -208,22 +176,6 @@ def test_wave_scopes_long_donor_and_sizes_waves_for_cores():
         run.entries = list(grids)
         run.starts = {"s1": exroute._Begin((("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)), "s1")}
 
-        # Wave size on 8 cores with patience=20 caps at patience=20 (3*8=24 -> min(20,24)=20).
-        seen_sizes: list[int] = []
-        orig_wave = run._run_wave
-
-        def record_wave(wave_entries):
-            seen_sizes.append(len(wave_entries))
-
-        run._run_wave = record_wave  # type: ignore[method-assign]
-        run._new_low_basins = lambda *_a: 0  # type: ignore[method-assign]
-        run._run_waves(run._driver_groups())
-        check("wave size scales with cores*3 capped at patience (20 on 8 cores, 100 sets)",
-              seen_sizes and seen_sizes[0] == 20, f"{seen_sizes}")
-
-        # Scoping + idempotency: running long-donor on wave 1 then wave 2 must not
-        # re-enter wave 1's grid or duplicate its long-donor guesses.
-        run._run_wave = orig_wave  # type: ignore[method-assign]
         ld_calls: list[str] = []
 
         def fake_scan(grid, folder, axes, pose):
@@ -243,10 +195,10 @@ def test_wave_scopes_long_donor_and_sizes_waves_for_cores():
                               "base": tree / "grids" / "g2"}]
 
         run._run_long_donor_phase(["g1"])
-        run._run_long_donor_phase(["g2"])
+        run._run_long_donor_phase(["g1", "g2"])
         # Even calling _long_donor_scan directly a second time on g1 is idempotent.
         run._long_donor_scan("g1")
-        check("wave 2 does not re-enter wave 1's long-donor grid",
+        check("subsequent long-donor call does not re-enter an already-done grid",
               ld_calls[:2] == ["g1", "g2"], f"{ld_calls}")
         check("_long_donor_scan replaces prior long-donor guesses without duplicating",
               len(run.guesses["g1"]) == 2, f"{len(run.guesses['g1'])}")
@@ -537,8 +489,8 @@ TESTS = [
     "test_priority_scores_rank_pi_neutral_role_match_above_cc_zwitterion",
     "test_steric_hinge_ignores_benign_ec_and_penalises_clashing_ec",
     "test_order_grids_groups_starts_of_each_driver_set_in_priority_order",
-    "test_wave_early_stop_halts_after_dry_streak_and_resumes_with_no_early_stop",
-    "test_wave_scopes_long_donor_and_sizes_waves_for_cores",
+    "test_one_batch_runs_all_driver_sets_without_wave_slicing",
+    "test_long_donor_is_scoped_and_idempotent_in_one_batch",
     "test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides",
     "test_vfukui_descriptors_parse_cache_and_fallback",
     "test_klopman_salem_scoring_and_role_matcher_fallback",

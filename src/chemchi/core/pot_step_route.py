@@ -44,7 +44,7 @@ from .pot_records import (ATTEMPT_PARTS, DROP, Answer, Pass, Plan, Reference,
 from .pot_runtime import (Arm, PotStepRequest, clear_route_stopped, cores,
                               folder_lock, normal_termination, pair_charge_mult,
                               signal_handlers, stop_jobs, write_route_stopped)
-from .pot_species import (graph_mapping, reactant_species,
+from .pot_species import (reactant_species,
                               reaction_between, record_reaction, same_species)
 
 
@@ -357,24 +357,12 @@ class _Begin:
     label: str
 
 
-# Adaptive early stopping over priority-ordered Driver sets: run at least
-# `EARLY_STOP_FLOOR_FRAC` (and `EARLY_STOP_MIN_FLOOR`) Driver sets, then stop
-# once `EARLY_STOP_PATIENCE_FRAC` (and `EARLY_STOP_MIN_PATIENCE`) consecutive
-# sets find no new verified first-step basin under the ceiling.
-EARLY_STOP_FLOOR_FRAC = 0.20
-EARLY_STOP_MIN_FLOOR = 10
-EARLY_STOP_PATIENCE_FRAC = 0.20
-EARLY_STOP_MIN_PATIENCE = 20
-EARLY_STOP_MIN_WAVE = 8
-EARLY_STOP_WAVE_MULTIPLIER = 3
-
-
 @dataclass(frozen=True)
 class RouteInputs:
     """Everything one route run needs, as one value: the arm and the tree,
     the environment, the standing document and plan, the binaries and the
-    core count, and whether the run stops at the merge or disables adaptive
-    early stopping."""
+    core count, and whether the run stops at the merge or disables
+    conditional extra starts and the 1D grid pre-screen."""
     arm: Arm
     tree: Path | str
     env: dict
@@ -438,7 +426,6 @@ class _RouteRun:
         self.ran_scans: set = set()
         self.long_donor_done: set = set()
         self.irc_attempted: set[tuple[str, int]] = set()
-        self.early_stopped: dict | None = None
         self.skipped_extra_starts: int = 0
         self.total_extra_starts: int = 0
 
@@ -450,10 +437,6 @@ class _RouteRun:
             try:
                 self._prepare()
                 groups = self._driver_groups()
-                if self._use_early_stop(groups):
-                    self._run_waves(groups)
-                    self._note_skipped_starts()
-                    return self.result()
                 if self.no_irc:
                     self._run_group_grids(groups)
                     self._run_stage_phase(sorted(self.guesses))
@@ -593,53 +576,6 @@ class _RouteRun:
                 "verified below ceiling, had no peak, or lay above the "
                 "ceiling) — rerun with --no-early-stop to run them")
 
-    def _use_early_stop(self, groups: list[list[dict]]) -> bool:
-        return (not self.no_early_stop and not self.no_irc
-                and self.plan.ceiling is not None
-                and len(groups) > EARLY_STOP_MIN_PATIENCE)
-
-    def _run_waves(self, groups: list[list[dict]]) -> None:
-        """Run priority-ordered Driver sets in parallel waves, stopping once a
-        dry streak of `patience` consecutive Driver sets yields no new verified
-        first-step basin under the ceiling."""
-        total = len(groups)
-        min_sets = max(EARLY_STOP_MIN_FLOOR,
-                       math.ceil(EARLY_STOP_FLOOR_FRAC * total))
-        patience = max(EARLY_STOP_MIN_PATIENCE,
-                       math.ceil(EARLY_STOP_PATIENCE_FRAC * total))
-        wave_size = min(
-            patience,
-            max(self.worker_count * EARLY_STOP_WAVE_MULTIPLIER,
-                EARLY_STOP_MIN_WAVE))
-        reactants = reactant_species(self.document)
-        seen_basins: list = []
-        done_sets = 0
-        dry_sets = 0
-        for offset in range(0, total, wave_size):
-            if self.stop.is_set():
-                break
-            batch = groups[offset:offset + wave_size]
-            wave_entries = [entry for group in batch for entry in group]
-            self._run_wave(wave_entries)
-            new_hits = self._new_low_basins(wave_entries, seen_basins,
-                                            reactants)
-            done_sets += len(batch)
-            dry_sets = 0 if new_hits > 0 else dry_sets + len(batch)
-            if (done_sets >= min_sets and dry_sets >= patience
-                    and done_sets < total):
-                self.early_stopped = {
-                    "ran": done_sets, "total": total,
-                    "basins": len(seen_basins), "dry": dry_sets}
-                self.notes.append(
-                    f"early stop: ran {done_sets} of {total} Driver sets "
-                    f"({len(seen_basins)} low first-step basins; {dry_sets} "
-                    "consecutive sets without a new one) — rerun with "
-                    "--no-early-stop to finish the rest")
-                break
-
-    def _run_wave(self, wave_entries: list[dict]) -> None:
-        self._run_groups(self._driver_groups(wave_entries))
-
     def _low_first_step_graph(self, name: str, reactants):
         """Return the reaction graph when `name` holds a verified first-step
         saddle with partner-side barrier below the ceiling, else None."""
@@ -667,21 +603,6 @@ class _RouteRun:
         if barrier is None or ceiling is None or barrier >= ceiling:
             return None
         return reaction["graph"]
-
-    def _new_low_basins(self, wave_entries: list[dict], seen_basins: list,
-                        reactants) -> int:
-        found = 0
-        for entry in wave_entries:
-            name = entry["folder"]
-            target = self.merged_into.get(name, name)
-            graph = self._low_first_step_graph(target, reactants)
-            if graph is None:
-                continue
-            if any(graph_mapping(graph, old) is not None for old in seen_basins):
-                continue
-            seen_basins.append(graph)
-            found += 1
-        return found
 
     def _prepare(self) -> None:
         self.starts = self._read_starts()
@@ -2148,8 +2069,7 @@ class _RouteRun:
     def result(self) -> dict:
         return {"saddles": read_saddles(self.tree),
                 "guesses": len(self.guesses),
-                "scans": len(self.ran_scans), "notes": self.notes,
-                "early_stopped": self.early_stopped}
+                "scans": len(self.ran_scans), "notes": self.notes}
 
     def _finish(self) -> None:
         if self.stop.is_set():
@@ -2339,8 +2259,6 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
     lines += [f"note: {note}" for note in notes]
     extra: dict = {"scans": scans, "guesses": guesses,
                    "saddles": saddles, "verified": verified, "notes": notes}
-    if result.get("early_stopped") is not None:
-        extra["early_stopped"] = result["early_stopped"]
     return lines, extra
 
 
