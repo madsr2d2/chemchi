@@ -73,18 +73,38 @@ def _route_has_steps(route: dict) -> bool:
     return any(seg.get("steps") for seg in route.get("segments") or [])
 
 
+def _seg_species_count(
+    seg: dict,
+    field: str,
+    match_counts: dict[tuple[LayerKey, str], int],
+) -> int:
+    sp_id = seg.get(field)
+    layer_doc = seg.get("layer")
+    if not sp_id or not isinstance(layer_doc, dict):
+        return 0
+    return match_counts.get((LayerKey.of(layer_doc), str(sp_id)), 0)
+
+
 def _route_origin_count(route: dict,
                         match_counts: dict[tuple[LayerKey, str], int]) -> int:
-    """How many copies of the Target the route's origin species already holds."""
+    """Net copies of the Target already supplied along the route before the
+    final reaction: starts from `segs[0]`'s start, adds copies introduced by
+    `add_partner`, and subtracts copies removed by `drop_fragment`."""
     segs = route.get("segments") or []
     if not segs:
         return 0
-    first = segs[0]
-    start_id = first.get("start_species_id")
-    layer_doc = first.get("layer")
-    if not start_id or not isinstance(layer_doc, dict):
-        return 0
-    return match_counts.get((LayerKey.of(layer_doc), str(start_id)), 0)
+    invested = _seg_species_count(segs[0], "start_species_id", match_counts)
+    for idx, prep in enumerate(route.get("prep_steps") or []):
+        if idx + 1 >= len(segs):
+            break
+        kind = prep.get("kind")
+        before = _seg_species_count(segs[idx], "end_species_id", match_counts)
+        after = _seg_species_count(segs[idx + 1], "start_species_id", match_counts)
+        if kind == "add_partner":
+            invested += max(0, after - before)
+        elif kind == "drop_fragment":
+            invested = max(0, invested - max(0, before - after))
+    return invested
 
 
 def _route_summary(
@@ -145,12 +165,13 @@ def _target_row(
 
 
 def _fragment_charge_agrees(node: SpeciesNode, compiled: dict) -> bool:
-    """Whether a connectivity match carries the Target's charge: the
-    fragment's perceived SMILES equal to the Target's settles it; without
-    one, the species must carry the Target's net charge."""
-    perceived = {frag.get("smiles") for frag in node.fragments}
-    if compiled["canonical_smiles"] in perceived:
-        return True
+    """Whether a connectivity match carries the Target's charge: when any
+    fragment has perceived SMILES, require the Target's canonical SMILES to
+    appear there; only fall back to whole-species net charge when no fragment
+    has perceived SMILES."""
+    perceived = {frag.get("smiles") for frag in node.fragments if frag.get("smiles")}
+    if perceived:
+        return compiled["canonical_smiles"] in perceived
     return node.charge == compiled["charge"]
 
 
@@ -163,15 +184,20 @@ def _smiles_fragment_match(graph: PotGraph, node: SpeciesNode,
     from .geometry import bonds
 
     key = compiled.get("molecule_key")
-    if key is None or node.mult != compiled["mult"]:
+    if key is None:
+        return None
+    if node.mult is not None and node.mult < compiled["mult"]:
         return None
     atoms = graph.atoms(node.geometry)
     if not atoms:
         return None
     elements = [atom[0] for atom in atoms]
     pairs = bonds(atoms)
+    components = exspecies.component_atoms(elements, pairs)
+    if len(components) == 1 and node.mult is not None and node.mult != compiled["mult"]:
+        return None
     labels = sorted(key[0])
-    hits = [component for component in exspecies.component_atoms(elements, pairs)
+    hits = [component for component in components
             if sorted(elements[atom] for atom in component) == labels
             and exspecies.canonical_molecule_key(
                 *exspecies.component_molecule(elements, pairs, component)) == key]

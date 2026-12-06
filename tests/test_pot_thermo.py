@@ -546,6 +546,50 @@ def test_thermo_skips_xtb_on_finished_step_with_no_verified_saddles():
         )
 
 
+def test_thermo_preserves_species_json_freshness():
+    print("\npot thermo: skips step.json rewrite on cache hit and refreshes species.json on write")
+    from chemchi.core import pot_network as exnetwork
+    from chemchi.core.pot_folder import ReactionFolder
+    from chemchi.core.pot_records import read_candidates
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pot = root / "pot"
+        run_chemchi([
+            "--root", str(root), "pot", "init", str(pot),
+            "--solvent", "water", "--temperature", "298.15",
+        ])
+        step = pot / "step01"
+        _th_build_step(step, solvent="water", include_duplicate=False)
+        ReactionFolder.open(step, read_candidates(step)).write_species()
+        check("species.json is fresh before pot thermo",
+              exnetwork.stored_species_summary(step) is not None, "stale")
+
+        log_path = root / "xtb_fresh.jsonl"
+        fake_xtb = _th_fake_xtb(root, log_path)
+
+        # First run writes step.json['thermo'] and must refresh species.json
+        code1, _doc1, err1 = run_json([
+            "--root", str(root), "pot", "thermo", str(pot),
+            "--xtb", str(fake_xtb),
+        ])
+        check("first pot thermo refreshes species.json so it stays fresh",
+              code1 == 0 and exnetwork.stored_species_summary(step) is not None,
+              err1)
+
+        # Second run is a cache hit and must not touch step.json at all
+        step_mtime_before = (step / "step.json").stat().st_mtime_ns
+        code2, doc2, err2 = run_json([
+            "--root", str(root), "pot", "thermo", str(pot),
+            "--xtb", str(fake_xtb),
+        ])
+        check("cache-hit pot thermo leaves step.json mtime unchanged and species.json fresh",
+              code2 == 0 and doc2["computed"] == 0
+              and (step / "step.json").stat().st_mtime_ns == step_mtime_before
+              and exnetwork.stored_species_summary(step) is not None,
+              err2)
+
+
 BLACK_BOX_TESTS = []
 SLOW_TESTS = []
 TESTS = [
@@ -555,6 +599,7 @@ TESTS = [
     "test_thermo_cli_caches_in_step_json_and_survives_pot_prune",
     "test_thermo_gas_phase_omits_1m_and_temperature_invalidates_cache",
     "test_thermo_skips_xtb_on_finished_step_with_no_verified_saddles",
+    "test_thermo_preserves_species_json_freshness",
 ]
 
 

@@ -46,19 +46,9 @@ def _partner_charge_mult(tree: Path, job: str,
                          label: str) -> tuple[int | None, int | None]:
     """Read one partner's `(charge, mult)` from its `.inp` file, falling back
     to a supplied pool's record when available."""
-    folder = tree / job
-    inp = folder / "job.inp"
-    if not inp.is_file() and folder.is_dir():
-        candidates_inp = sorted(folder.glob("*.inp"))
-        inp = candidates_inp[0] if candidates_inp else inp
-    if inp.is_file():
-        try:
-            parsed = orca_input.parse_input(inp.read_text(errors="replace"))
-            charge, mult = orca_input.whole_system_charge(parsed)
-            if charge is not None or mult is not None:
-                return charge, mult
-        except OSError:
-            pass
+    charge, mult = orca_input.folder_charge_mult(tree / job)
+    if charge is not None or mult is not None:
+        return charge, mult
     record = exrecords.read_pool_record(tree, label)
     if record is not None and isinstance(record.charge, int):
         return record.charge, (record.mult if isinstance(record.mult, int) else 1)

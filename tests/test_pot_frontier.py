@@ -682,15 +682,73 @@ def test_frontier_pairings_rank_untried_pairs_and_fallback_without_xtb():
                   "pairings:" in lines and any("ammonia" in line for line in lines),
                   f"{lines}")
 
+            cache_dir = pot / "refs" / "vfukui"
+            check("vfukui descriptors persisted under refs/vfukui/",
+                  cache_dir.is_dir() and any(cache_dir.glob("*.json")),
+                  f"{list(cache_dir.glob('*')) if cache_dir.is_dir() else 'missing'}")
+
             os.environ["CHEMCHI_XTB"] = str(Path(tmp) / "missing_xtb")
+            doc_cached = pot_frontier(graph)
+            check("second call reuses refs/vfukui/ cache even without xtb",
+                  doc_cached["pairings"] == pairings,
+                  f"{doc_cached['pairings']}")
+
+            import shutil
+            shutil.rmtree(cache_dir)
             doc_no_xtb = pot_frontier(graph)
-            check("unavailable xtb returns empty pairings list without error",
+            check("unavailable xtb with no cache returns empty pairings list without error",
                   doc_no_xtb["pairings"] == [], f"{doc_no_xtb['pairings']}")
         finally:
             if old_xtb is None:
                 os.environ.pop("CHEMCHI_XTB", None)
             else:
                 os.environ["CHEMCHI_XTB"] = old_xtb
+
+
+def test_frontier_reagent_point_and_job_toml_ionic_charge():
+    print("\npot frontier: @JOB:POINT reagent reads frame index and job.toml ionic charge")
+    from chemchi.core.pot_frontier import _conditions_reagents
+    from chemchi.core.pot_manifest import Conditions, Reagent
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pot = Path(tmp) / "pot"
+        state_job = pot / "prot_job"
+        state_job.mkdir(parents=True)
+        # CREST protonate job: neutral input (chrg = 0), protonated ensemble (+1)
+        (state_job / "job.toml").write_text(
+            'input = "job.xyz"\n'
+            'runtype = "protonate"\n'
+            '[[calculation.level]]\n'
+            'method = "gfn2"\n'
+            'chrg = 0\n'
+            'uhf = 0\n',
+            encoding="utf-8",
+        )
+        # Frame 1: H3O+, Frame 2: NH4+
+        h3o = [("O", 0.0, 0.0, 0.0), ("H", 0.98, 0.0, 0.0),
+               ("H", -0.49, 0.85, 0.0), ("H", -0.49, -0.85, 0.0)]
+        nh4 = [("N", 0.0, 0.0, 0.0), ("H", 1.02, 0.0, 0.0),
+               ("H", -0.34, 0.96, 0.0), ("H", -0.34, -0.48, 0.83),
+               ("H", -0.34, -0.48, -0.83)]
+        blocks = []
+        for energy, atoms in ((-5.0, h3o), (-6.0, nh4)):
+            body = "".join(f"{el} {x:.6f} {y:.6f} {z:.6f}\n" for el, x, y, z in atoms)
+            blocks.append(f"{len(atoms)}\n{energy:.6f}\n{body}")
+        (state_job / "protonated.xyz").write_text("".join(blocks), encoding="utf-8")
+
+        cond = Conditions(
+            reagents=(Reagent(name="ammonium", smiles=None,
+                              job="prot_job:2", role="reagent"),),
+        )
+        reagents = _conditions_reagents(pot, cond)
+        check("loaded frame 2 (NH4+) with +1 charge from job.toml + protonate delta",
+              len(reagents) == 1
+              and "[NH4+]" in reagents
+              and reagents["[NH4+]"].charge == 1
+              and reagents["[NH4+]"].unpaired == 0
+              and reagents["[NH4+]"].atoms is not None
+              and len(reagents["[NH4+]"].atoms) == 5,
+              repr(reagents))
 
 
 BLACK_BOX_TESTS = [
@@ -705,6 +763,7 @@ TESTS = [
     "test_ts_relaxed_suppresses_xtb_gradient_overachieved_but_keeps_loose_and_dft",
     "test_frontier_kinetics_advisory_flags_slow_barrier_and_respects_temperature",
     "test_frontier_pairings_rank_untried_pairs_and_fallback_without_xtb",
+    "test_frontier_reagent_point_and_job_toml_ionic_charge",
 ]
 
 

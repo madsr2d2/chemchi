@@ -53,43 +53,71 @@ def _find_species(graph: PotGraph, species_id: str) -> tuple[LayerKey, SpeciesNo
         f"{species_id}: species id not found in any step layer of this pot")
 
 
-def _spectator_keys(spectator_smiles: dict[str, str]) -> set[tuple]:
-    """Canonical connectivity keys for each spectator species."""
+def _spectator_keys(spectator_smiles: dict[str, str]) -> dict[tuple, int | None]:
+    """Map canonical connectivity key -> formal charge (`None` if ambiguous)
+    for each spectator species."""
     from ..build import structure
 
-    keys: set[tuple] = set()
+    keys: dict[tuple, int | None] = {}
     for smi in spectator_smiles:
         try:
-            elements, bonds, _charge, _mult, _canonical = structure.smiles_species(smi)
+            elements, bonds, charge, _mult, _canonical = structure.smiles_species(smi)
         except BuildError:
             continue
         sp = exspecies.species_of(elements, bonds)
         if sp is not None and len(sp.molecules) == 1:
-            keys.add(exspecies.canonical_molecule_key(*sp.molecules[0]))
+            key = exspecies.canonical_molecule_key(*sp.molecules[0])
+            if key not in keys:
+                keys[key] = charge
+            elif keys[key] != charge:
+                keys[key] = None
     return keys
 
 
 def _strip_spectator_atoms(
     atoms: list,
-    spectator_keys: set[tuple],
+    spectator_keys: dict[tuple, int | None],
     species_id: str,
-) -> tuple[list, list[str]]:
-    """Remove connected components matching `spectator_keys` from `atoms`."""
+) -> tuple[list, list[str], int | None]:
+    """Remove connected components matching `spectator_keys` from `atoms`.
+    Returns `(kept_atoms, stripped_formulas, stripped_charge)` where
+    `stripped_charge` is `None` if any stripped spectator's charge is ambiguous."""
     elements = [atom[0] for atom in atoms]
     pairs = geometry.bonds(atoms)
     kept_indices: list[int] = []
     stripped: list[str] = []
+    stripped_charge: int | None = 0
     for component in exspecies.component_atoms(elements, pairs):
         key = exspecies.canonical_molecule_key(
             *exspecies.component_molecule(elements, pairs, component))
         if key in spectator_keys:
             stripped.append(selection.formula(atoms, component))
+            comp_charge = spectator_keys[key]
+            if comp_charge is None:
+                stripped_charge = None
+            elif stripped_charge is not None:
+                stripped_charge += comp_charge
         else:
             kept_indices.extend(component)
     if not kept_indices:
         raise PotError(f"{species_id}: stripping spectators leaves no atoms")
     kept_indices.sort()
-    return [atoms[idx] for idx in kept_indices], stripped
+    return [atoms[idx] for idx in kept_indices], stripped, stripped_charge
+
+
+def _resolve_branch_charge(
+    options: BranchOptions,
+    node: SpeciesNode,
+    stripped: list[str],
+    stripped_charge: int | None,
+) -> int:
+    if options.charge is not None:
+        return options.charge
+    if stripped and stripped_charge is None:
+        raise PotError(
+            f"{node.id}: stripped spectator charge is ambiguous; pass --charge")
+    base_charge = node.charge if node.charge is not None else 0
+    return base_charge - (stripped_charge or 0)
 
 
 def _record_branch_edge(pot_path: Path, edge: PrepEdge) -> tuple[str, bool]:
@@ -132,13 +160,12 @@ def branch_species(
 
     if options.strip_spectators:
         spec_map = pfrontier.spectator_map(graph.manifest.conditions, graph.layers)
-        extracted_atoms, stripped = _strip_spectator_atoms(
+        extracted_atoms, stripped, stripped_charge = _strip_spectator_atoms(
             atoms, _spectator_keys(spec_map), node.id)
     else:
-        extracted_atoms, stripped = list(atoms), []
+        extracted_atoms, stripped, stripped_charge = list(atoms), [], 0
 
-    charge = (options.charge if options.charge is not None
-              else (node.charge if node.charge is not None else 0))
+    charge = _resolve_branch_charge(options, node, stripped, stripped_charge)
     mult = (options.mult if options.mult is not None
             else (node.mult if node.mult is not None else 1))
     if mult < 1:

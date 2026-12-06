@@ -83,7 +83,7 @@ def job_xyz(folder: Path) -> Path | None:
 
 def job_inp(folder: Path) -> Path | None:
     """A job folder's ORCA input: `job.inp`, else its first `*.inp`."""
-    return _first_of(folder, "job.inp", "*.inp")
+    return orca_input.folder_inp(folder)
 
 
 def crest_job_level(doc: dict) -> tuple[str, str | None, int, int]:
@@ -108,9 +108,8 @@ def crest_job_level(doc: dict) -> tuple[str, str | None, int, int]:
 def orca_job_level(inp: Path) -> tuple[str | None, str | None, int | None, int | None]:
     """`(method, solvent, charge, mult)` of an ORCA input, xtb named as the
     reference level."""
-    try:
-        parsed = orca_input.parse_input(inp.read_text(encoding="utf-8", errors="replace"))
-    except OSError:
+    parsed = orca_input.read_input(inp)
+    if parsed is None:
         return None, None, None, None
     charge, mult = orca_input.whole_system_charge(parsed)
     method = parsed.method or None
@@ -852,7 +851,10 @@ class PotGraph:
         enclosing: LayerKey | None = None
         for folder, key in self.folder_to_layer.items():
             f_resolved = (self.pot_dir / folder).resolve()
-            if point is None and resolved == f_resolved:
+            partners_dir = f_resolved / "partners"
+            if point is None and (resolved == f_resolved
+                                  or resolved == partners_dir
+                                  or partners_dir in resolved.parents):
                 return _summary_endpoint(ref, self.step_summaries[folder]), key
             if enclosing is None and (resolved == f_resolved
                                       or f_resolved in resolved.parents):
@@ -905,18 +907,25 @@ class PotGraph:
         folder = self.pot_dir / path_part
         if point is not None or edge.kind not in STATE_JOB_KINDS or not folder.is_dir():
             return [edge.child]
+        frames = _ensemble_frames(folder, edge.kind)
+        if not frames:
+            return [edge.child]
+        toml_path = folder / "job.toml"
+        toml_doc = cresttoml.read(toml_path) if toml_path.is_file() else None
+        if toml_doc is not None:
+            _m, _s, base_charge, mult = crest_job_level(toml_doc)
+            charge: int | None = base_charge + STATE_CHARGE_DELTA[edge.kind]
+            frame_mult: int | None = mult
+        else:
+            charge, frame_mult = _enclosing_context(
+                folder / STATE_ENSEMBLE_FILE[edge.kind], self._summaries_by_folder)
         starts = {start.species_id for layer in self.layers.values()
                   for start in layer.folder_starts.values()}
-        refs = []
-        for number in range(1, len(_ensemble_frames(folder, edge.kind)) + 1):
-            ref = f"{edge.child}:{number}"
-            try:
-                species = inspect_endpoint(self.pot_dir, ref,
-                                           self._summaries_by_folder).species_id
-            except PotError:
-                continue
-            if species in starts:
-                refs.append(ref)
+        refs = [
+            f"{edge.child}:{number}"
+            for number, (atoms, _energy) in enumerate(frames, 1)
+            if exspecies.species_id_of_atoms(atoms, charge, frame_mult) in starts
+        ]
         return refs or [edge.child]
 
     def _parent_transitions(self) -> list[PrepTransition]:

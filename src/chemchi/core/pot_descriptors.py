@@ -9,6 +9,7 @@ at most once per planning or frontier call. Returns `None` gracefully whenever
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -37,6 +38,7 @@ class XtbEnv:
     binary: Path | None
     env: dict[str, str]
     cache: dict[str, dict[str, object] | None] = field(default_factory=dict)
+    cache_dir: Path | None = None
 
 
 def _norm_solvent(solvent: str | None) -> str | None:
@@ -50,20 +52,21 @@ def resolve_xtb(
     root: Path | str | None = None,
     explicit: Path | str | None = None,
     env: dict[str, str] | None = None,
+    cache_dir: Path | None = None,
 ) -> XtbEnv:
     """Resolve the xtb binary and environment once; `binary` is `None` if
     xtb cannot be found."""
     base_env = dict(os.environ if env is None else env)
     if explicit is not None:
-        return XtbEnv(binary=Path(explicit), env=base_env)
+        return XtbEnv(binary=Path(explicit), env=base_env, cache_dir=cache_dir)
     env_path: Path | None = None
     if root is not None:
         env_path, base_env = envfile.root_environment(Path(root), base_env)
     try:
         binary = runner.find_program("xtb", env=base_env, env_file=env_path)
     except (UsageError, runner.RunError):
-        return XtbEnv(binary=None, env=base_env)
-    return XtbEnv(binary=binary, env=base_env)
+        return XtbEnv(binary=None, env=base_env, cache_dir=cache_dir)
+    return XtbEnv(binary=binary, env=base_env, cache_dir=cache_dir)
 
 
 def geometry_hash(
@@ -206,6 +209,57 @@ def _run_vfukui(
         return parse_vfukui(done.stdout, charges_text, wbo, len(atoms))
 
 
+def read_cached_vfukui(cache_dir: Path, key: str) -> dict[str, object] | None:
+    """Read persisted `--vfukui` descriptors for `key` from `cache_dir`."""
+    path = cache_dir / f"{key}.json"
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(raw, dict)
+            or not isinstance(raw.get("fp"), list)
+            or not isinstance(raw.get("fm"), list)):
+        return None
+    wbo_raw = raw.get("wbo")
+    wbo: dict[tuple[int, int], float] = {}
+    if isinstance(wbo_raw, list):
+        for item in wbo_raw:
+            if isinstance(item, list) and len(item) == 3:
+                try:
+                    wbo[(int(item[0]), int(item[1]))] = float(item[2])
+                except (TypeError, ValueError):
+                    continue
+    return {**raw, "wbo": wbo}
+
+
+def _write_cached_vfukui(cache_dir: Path, key: str, result: dict[str, object]) -> None:
+    """Atomically persist `--vfukui` descriptors under `cache_dir`."""
+    wbo_map = result.get("wbo")
+    wbo_list = (
+        [[i, j, float(v)] for (i, j), v in sorted(wbo_map.items())]
+        if isinstance(wbo_map, dict) else []
+    )
+    payload = json.dumps({**result, "wbo": wbo_list}, sort_keys=True)
+    tmp_path: Path | None = None
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=cache_dir, prefix=f".{key[:12]}.", suffix=".tmp",
+        )
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, cache_dir / f"{key}.json")
+    except OSError:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def vfukui_descriptors(
     atoms: list,
     charge: int = 0,
@@ -218,30 +272,31 @@ def vfukui_descriptors(
     if not atoms:
         return None
     resolved = resolve_xtb() if xtb_env is None else xtb_env
-    if resolved.binary is None:
-        return None
     key = geometry_hash(atoms, charge, unpaired, solvent)
     if key in resolved.cache:
         return resolved.cache[key]
+    if resolved.cache_dir is not None:
+        cached = read_cached_vfukui(resolved.cache_dir, key)
+        if cached is not None:
+            resolved.cache[key] = cached
+            return cached
+    if resolved.binary is None:
+        return None
     result = _run_vfukui(resolved, atoms, charge, unpaired, solvent)
     resolved.cache[key] = result
+    if result is not None and resolved.cache_dir is not None:
+        _write_cached_vfukui(resolved.cache_dir, key, result)
     return result
 
 
 def partner_state(partner_dir: Path, smiles: str) -> tuple[int, int]:
-    """`(charge, unpaired)` for a partner directory: reads `job.inp` when
-    present, else falls back to `smiles` via `stated_state`."""
+    """`(charge, unpaired)` for a partner directory: reads `job.inp` (or first
+    `*.inp`) when present, else falls back to `smiles` via `stated_state`."""
     from ..build import species as chemistry
 
-    inp = partner_dir / "job.inp"
-    if inp.is_file():
-        try:
-            parsed = orca_input.parse_input(inp.read_text(encoding="utf-8", errors="replace"))
-            charge, mult = orca_input.whole_system_charge(parsed)
-            if charge is not None and mult is not None:
-                return int(charge), max(0, int(mult) - 1)
-        except OSError:
-            pass
+    charge, mult = orca_input.folder_charge_mult(partner_dir)
+    if charge is not None and mult is not None:
+        return int(charge), max(0, int(mult) - 1)
     state = chemistry.stated_state(smiles) if smiles else None
     return state if state is not None else (0, 0)
 

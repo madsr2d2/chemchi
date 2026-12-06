@@ -143,6 +143,23 @@ def read_input(path: Path) -> JobInput | None:
     return parse_input(text)
 
 
+def folder_inp(folder: Path) -> Path | None:
+    """A job folder's ORCA input: `job.inp`, else its first `*.inp`."""
+    direct = folder / "job.inp"
+    if direct.is_file():
+        return direct
+    if not folder.is_dir():
+        return None
+    found = sorted(folder.glob("*.inp"))
+    return found[0] if found else None
+
+
+def folder_charge_mult(folder: Path) -> tuple[int | None, int | None]:
+    """Read `(charge, mult)` from a folder's ORCA input (`job.inp` or first `*.inp`)."""
+    inp = folder_inp(folder)
+    return whole_system_charge(read_input(inp)) if inp is not None else (None, None)
+
+
 def whole_system_charge(document: JobInput | None) -> tuple[int | None, int | None]:
     """A parsed input document's whole-system `(charge, mult)`.
 

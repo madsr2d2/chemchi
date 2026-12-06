@@ -157,12 +157,28 @@ def _build_segment(layer: PotLayer, start: tuple[str, str, float | None],
     }
 
 
-def _minimax_dijkstra_path(adj: Adjacency, start_id: str,
-                           target_id: str) -> list[Step] | None:
-    """Exact minimax path from `start_id` to `target_id` minimizing the maximum
-    `ts_energy_eh` along the path."""
-    if start_id == target_id:
-        return []
+def _reconstruct_path(
+    parent: dict[str, tuple[str, ReactionEdge]],
+    start_id: str,
+    target_id: str,
+) -> list[Step]:
+    seq: list[Step] = []
+    cur = target_id
+    while cur != start_id:
+        prev, edge = parent[cur]
+        seq.append((prev, cur, edge))
+        cur = prev
+    seq.reverse()
+    return seq
+
+
+def _minimax_dijkstra_tree(
+    adj: Adjacency,
+    start_id: str,
+    target_id: str | None = None,
+) -> dict[str, tuple[str, ReactionEdge]]:
+    """Single-source minimax Dijkstra parent tree minimizing the maximum
+    `ts_energy_eh` along each path (stops early when `target_id` is popped)."""
     heap: list[tuple[float, int, str]] = [(-float("inf"), 0, start_id)]
     best_cost: dict[str, tuple[float, int]] = {start_id: (-float("inf"), 0)}
     parent: dict[str, tuple[str, ReactionEdge]] = {}
@@ -170,15 +186,8 @@ def _minimax_dijkstra_path(adj: Adjacency, start_id: str,
         cost, length, here = heapq.heappop(heap)
         if (cost, length) > best_cost.get(here, (float("inf"), 10**9)):
             continue
-        if here == target_id:
-            seq: list[Step] = []
-            cur = target_id
-            while cur != start_id:
-                prev, edge = parent[cur]
-                seq.append((prev, cur, edge))
-                cur = prev
-            seq.reverse()
-            return seq
+        if target_id is not None and here == target_id:
+            break
         for nxt, edge in adj.get(here, ()):
             ts_e = edge.ts_energy_eh
             weight = float(ts_e) if ts_e is not None else float("inf")
@@ -188,7 +197,35 @@ def _minimax_dijkstra_path(adj: Adjacency, start_id: str,
                 best_cost[nxt] = cand_key
                 parent[nxt] = (here, edge)
                 heapq.heappush(heap, (cand_cost, length + 1, nxt))
-    return None
+    return parent
+
+
+def _minimax_dijkstra_path(adj: Adjacency, start_id: str,
+                           target_id: str) -> list[Step] | None:
+    """Exact minimax path from `start_id` to `target_id` minimizing the maximum
+    `ts_energy_eh` along the path."""
+    if start_id == target_id:
+        return []
+    parent = _minimax_dijkstra_tree(adj, start_id, target_id=target_id)
+    if target_id not in parent:
+        return None
+    return _reconstruct_path(parent, start_id, target_id)
+
+
+def minimax_layer_routes(
+    layer: PotLayer,
+    start: tuple[str, str, float | None],
+) -> dict[str, dict]:
+    """Single-source minimax route segment from `start` to every reachable
+    species in `layer`, keyed by species id."""
+    _start_ref, start_id, _start_energy = start
+    adj = _layer_adjacency(_best_pair_edges(layer.edges))
+    parent = _minimax_dijkstra_tree(adj, start_id)
+    routes: dict[str, dict] = {start_id: _build_segment(layer, start, start_id, [])}
+    for sp_id in parent:
+        seq = _reconstruct_path(parent, start_id, sp_id)
+        routes[sp_id] = _build_segment(layer, start, sp_id, seq)
+    return routes
 
 
 def _enumerate_simple_paths(adj: Adjacency, start_id: str, target_id: str,
@@ -247,6 +284,8 @@ def find_layer_routes(layer: PotLayer, start: tuple[str, str, float | None],
     optimal = _minimax_dijkstra_path(adj, start_id, target_id)
     if optimal is None:
         return []
+    if max_routes == 1:
+        return [_build_segment(layer, start, target_id, optimal)]
     raw_paths = _enumerate_simple_paths(adj, start_id, target_id,
                                         limit=max_routes * 5)
     seen: set[tuple[str, ...]] = set()

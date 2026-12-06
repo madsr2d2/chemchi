@@ -21,6 +21,7 @@ from . import barrier as barriermath
 from . import orca_input
 from . import pot_descriptors as pdesc
 from . import pot_manifest as pmanifest
+from . import pot_network as exnetwork
 from . import pot_prune as pprune
 from . import pot_records as precords
 from . import pot_runtime as pruntime
@@ -248,17 +249,7 @@ def _read_xyz_safe(path: Path) -> list | None:
 
 
 def _read_inp_state(folder: Path) -> tuple[int, int] | None:
-    inp = folder / "job.inp"
-    if not inp.is_file() and folder.is_dir():
-        found = sorted(folder.glob("*.inp"))
-        inp = found[0] if found else inp
-    if not inp.is_file():
-        return None
-    try:
-        parsed = orca_input.parse_input(inp.read_text(encoding="utf-8", errors="replace"))
-        charge, mult = orca_input.whole_system_charge(parsed)
-    except OSError:
-        return None
+    charge, mult = orca_input.folder_charge_mult(folder)
     if charge is None or mult is None:
         return None
     return int(charge), max(0, int(mult) - 1)
@@ -510,7 +501,7 @@ def _write_step_thermo(
     solvent: str | None,
     entries: dict[str, dict],
     reactions: list[dict[str, object]],
-) -> None:
+) -> bool:
     with pruntime.folder_lock(step_path, "thermo"):
         stored = precords.read_thermo(step_path) or {}
         merged = {
@@ -518,15 +509,20 @@ def _write_step_thermo(
             if isinstance(v, dict) and v.get("g_corr_eh") is not None
         }
         merged.update(entries)
-        precords.update_step(
-            step_path,
-            thermo={
-                "temperature_k": temperature_k,
-                "solvent": solvent,
-                "entries": merged,
-                "reactions": reactions,
-            },
-        )
+        persisted_reactions = [
+            {k: v for k, v in row.items() if k != "cached"}
+            for row in reactions
+        ]
+        payload = {
+            "temperature_k": temperature_k,
+            "solvent": solvent,
+            "entries": merged,
+            "reactions": persisted_reactions,
+        }
+        if stored == payload:
+            return False
+        precords.update_step(step_path, thermo=payload)
+        return True
 
 
 def compute_step_thermo(
@@ -608,7 +604,10 @@ def compute_step_thermo(
             if row is not None:
                 reactions.append(row)
 
-    _write_step_thermo(step_path, opts.temperature_k, solvent, entries, reactions)
+    had_fresh_species = exnetwork.stored_species_summary(step_path) is not None
+    if _write_step_thermo(step_path, opts.temperature_k, solvent, entries, reactions):
+        if had_fresh_species:
+            ReactionFolder.open(step_path, document).write_species()
     report: dict[str, object] = {
         "step": step_label,
         "solvent": solvent,

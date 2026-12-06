@@ -552,6 +552,302 @@ def test_pot_branch_strips_spectators_and_records_prep_edge():
               (code_w, err_w, (pot / "step_empty").exists()))
 
 
+def test_pot_branch_adjusts_charge_for_charged_spectators_and_refuses_ambiguous():
+    print("\npot branch: stripping charged spectators adjusts charge and refuses ambiguous charge")
+    from chemchi.core.pot_branch import BranchOptions, branch_species
+    from chemchi.core.pot_graph import PotGraph
+    from chemchi.core.pot_manifest import PotError
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pot = Path(tmp) / "pot"
+        run_chemchi(["--root", tmp, "pot", "init", str(pot), "--solvent", "water"])
+        run_chemchi([
+            "--root", tmp, "pot", "conditions", str(pot),
+            "--reagent", "chloride=[Cl-]",
+        ])
+        # Neutral ion pair: NH4+ + Cl- (total charge 0, mult 1)
+        nh4 = [("N", 0.0, 0.0, 0.0), ("H", 1.02, 0.0, 0.0),
+               ("H", -0.34, 0.96, 0.0), ("H", -0.34, -0.48, 0.83),
+               ("H", -0.34, -0.48, -0.83)]
+        cl_anion = [("Cl", 6.0, 0.0, 0.0)]
+        ion_pair = [*nh4, *cl_anion]
+        _pg_explore(pot / "step01", ion_pair, -15.0)
+        graph = PotGraph.load(pot)
+        sp_pair = next(iter(graph.layers.values())).start_species_id
+
+        res = branch_species(
+            pot, tmp, sp_pair, "step02",
+            BranchOptions(partner="A", strip_spectators=True),
+        )
+        check("stripping [Cl-] from neutral NH4+·Cl- yields charge +1 draft",
+              res["stripped"] == ["Cl"] and res["draft"]["charge"] == 1
+              and res["draft"]["mult"] == 1 and res["draft"]["atoms"] == 5,
+              res)
+
+        # Adding a second spectator with same connectivity but opposite charge makes it ambiguous
+        run_chemchi([
+            "--root", tmp, "pot", "conditions", str(pot),
+            "--reagent", "chloronium=[Cl+]",
+        ])
+        err_msg = ""
+        try:
+            branch_species(
+                pot, tmp, sp_pair, "step03",
+                BranchOptions(partner="A", strip_spectators=True),
+            )
+        except PotError as exc:
+            err_msg = str(exc)
+        check("ambiguous stripped spectator charge raises PotError asking for --charge",
+              "--charge" in err_msg and not (pot / "step03").exists(),
+              err_msg)
+
+        # Explicit --charge overrides ambiguity
+        res_explicit = branch_species(
+            pot, tmp, sp_pair, "step03",
+            BranchOptions(partner="A", strip_spectators=True, charge=1),
+        )
+        check("explicit --charge succeeds despite ambiguous spectator charge",
+              res_explicit["draft"]["charge"] == 1, res_explicit)
+
+
+def test_pot_branch_bimolecular_partner_edge_routes_and_deduplicates():
+    print("\npot branch: step/partners/A edge resolves to bimolecular step start without duplicate")
+    from chemchi.core.geometry import bonds
+    from chemchi.core.pot_branch import BranchOptions, branch_species
+    from chemchi.core.pot_graph import PotGraph
+    from chemchi.core.pot_route import find_pot_routes
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pot = Path(tmp) / "pot"
+        run_chemchi(["--root", tmp, "pot", "init", str(pot), "--solvent", "water"])
+        h2 = [("H", 0.0, 0.0, 0.0), ("H", 0.74, 0.0, 0.0)]
+        o2 = [("O", 0.0, 0.0, 0.0), ("O", 1.21, 0.0, 0.0)]
+        h2o2 = [("O", 0.0, 0.0, 0.0), ("O", 1.45, 0.0, 0.0),
+                ("H", -0.3, 0.9, 0.0), ("H", 1.75, -0.9, 0.0)]
+        _pg_explore(pot / "step01", h2, -1.0)
+        sp_h2 = next(iter(PotGraph.load(pot).layers.values())).start_species_id
+
+        # Branch BEFORE step02 has step.json -> records child="step02/partners/A"
+        branch_species(pot, tmp, sp_h2, "step02", BranchOptions(partner="A"))
+        # Add partner B (O2) and finish step02 as bimolecular (H2 + O2 -> H2O2)
+        b_dir = pot / "step02" / "partners" / "B"
+        b_dir.mkdir(parents=True, exist_ok=True)
+        _pg_write_xyz(b_dir / "job.xyz", o2, -5.0)
+        (b_dir / "job.inp").write_text("! XTB\n* xyzfile 0 1 job.xyz\n", encoding="utf-8")
+        pair_atoms = [*h2, *_pg_shifted(o2, 5.0)]
+        write_candidates_doc(pot / "step02", {
+            "partners": [
+                {"label": "A", "job": "partners/A", "formula": "H2",
+                 "elements": [a[0] for a in h2], "bonds": [list(p) for p in bonds(h2)]},
+                {"label": "B", "job": "partners/B", "formula": "O2",
+                 "elements": [a[0] for a in o2], "bonds": [list(p) for p in bonds(o2)]},
+            ],
+            "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
+            "region": None, "source": {"kind": "enumerated"},
+            "solvent": "water", "ceiling": 150.0, "starts": 1,
+            "candidates": [{"rank": 1, "changes": [], "products": []}],
+            "parent": {"step": "../step01", "species": sp_h2},
+        })
+        write_plan_doc(pot / "step02", {
+            "solvent": "water", "ceiling": 150.0, "starts": 1,
+            "pool": {}, "poses": [], "aligned": [], "grids": [],
+            "conformers": 1, "crest": {},
+        })
+        write_reference_doc(pot / "step02", {
+            "level": "GFN2-xTB", "solvent": "water",
+            "partners": [
+                {"label": "A", "job": "pools/A", "source": "etkdg", "energy_eh": -1.0},
+                {"label": "B", "job": "pools/B", "source": "etkdg", "energy_eh": -5.0},
+            ],
+            "energy_eh": -6.0,
+        })
+        # Add a verified saddle H2 + O2 -> H2O2 in step02
+        _pg_write_xyz(pot / "step02" / "rc.xyz", pair_atoms, -6.0)
+        _pg_write_xyz(pot / "step02" / "pc.xyz", h2o2, -6.05)
+        from chemchi.core.pot_species import species_id_of_atoms
+        sp_pair = species_id_of_atoms(pair_atoms, 0, 1)
+        sp_prod = species_id_of_atoms(h2o2, 0, 1)
+        (pot / "step02" / "species.json").write_text(json.dumps({
+            "schema": 2,
+            "layer": {"formula": "H2O2", "charge": 0, "mult": 1,
+                      "method": "GFN2-xTB", "solvent": "water"},
+            "start": {"species_id": sp_pair, "energy_eh": -6.0, "ref": "step02"},
+            "species": [
+                {"id": sp_pair, "formula": "H2O2", "charge": 0, "mult": 1,
+                 "smiles": "[H][H].O=O", "inchikey_fixed_h": None,
+                 "energy_eh": -6.0, "geometry": "rc.xyz",
+                 "fragments": [{"smiles": "[H][H]"}, {"smiles": "O=O"}], "quality": []},
+                {"id": sp_prod, "formula": "H2O2", "charge": 0, "mult": 1,
+                 "smiles": "OO", "inchikey_fixed_h": None,
+                 "energy_eh": -6.05, "geometry": "pc.xyz",
+                 "fragments": [{"smiles": "OO"}], "quality": []},
+            ],
+            "edges": [
+                {"scan": "s0", "job": "s0/full", "ts": 1,
+                 "rc_species": sp_pair, "pc_species": sp_prod,
+                 "ts_energy_eh": -5.97, "rc_energy_eh": -6.0, "pc_energy_eh": -6.05,
+                 "imaginary_cm1": -300.0,
+                 "changes": {"formed": [], "broken": []}, "quality": []},
+            ],
+        }), encoding="utf-8")
+
+        graph = PotGraph.load(pot)
+        check("bimolecular step02 has exactly 1 deduplicated prep transition",
+              len(graph.transitions) == 1
+              and graph.transitions[0].child.species_id == sp_pair,
+              graph.transitions)
+        routed = find_pot_routes(graph, tmp, sp_prod)
+        check("pot route reaches bimolecular product from step01 through partners/A edge",
+              routed["connected"] is True and len(routed["routes"]) >= 1
+              and routed["routes"][0]["via_prep"] is True,
+              routed)
+
+
+def test_target_regeneration_across_add_partner_and_drop_fragment():
+    print("\ntarget: regeneration tracks add_partner (regeneration) and drop_fragment (net synthesis)")
+    from chemchi.core import pot_species
+    from chemchi.core.pot_graph import Endpoint, PotGraph, PrepTransition, SpeciesNode
+    from chemchi.core.pot_manifest import PotManifest, PrepEdge, Target
+    from chemchi.core.pot_target import query_pot_target
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+    h2 = [("H", 0.0, 0.0, 0.0), ("H", 0.74, 0.0, 0.0)]
+    o2 = [("O", 0.0, 0.0, 0.0), ("O", 1.21, 0.0, 0.0)]
+    h2o2 = [("O", 0.0, 0.0, 0.0), ("O", 1.45, 0.0, 0.0),
+            ("H", -0.3, 0.9, 0.0), ("H", 1.75, -0.9, 0.0)]
+
+    # Case 1: Target (H2O) added via add_partner, then carried through reaction -> regenerated=True
+    s1_a = h2
+    s1_b = [*h2]
+    s2_start = [*h2, *_pg_shifted(water, 5.0)]
+    s2_prod = [*h2, *_pg_shifted(water, 6.0)]
+    # Distinct connectivity for s2_prod that still holds 1 H2O: H2O + O2 (after adding O2+H2O)
+    s2_start = [*h2, *_pg_shifted(water, 5.0), *_pg_shifted(o2, 10.0)]
+    s2_prod = [*h2o2, *_pg_shifted(water, 6.0)]
+    sp_s1 = pot_species.species_id_of_atoms(s1_a, 0, 1)
+    sp_s2_start = pot_species.species_id_of_atoms(s2_start, 0, 1)
+    sp_s2_prod = pot_species.species_id_of_atoms(s2_prod, 0, 1)
+
+    k1 = _pg_key(formula="H2")
+    k2 = _pg_key(formula="H4O3")
+    l1 = _pg_layer(k1, "s1", [SpeciesNode(sp_s1, "H2", 0, 1, "[H][H]", None,
+                                          ({"smiles": "[H][H]"},), -1.0, "g1", ("s1",))], [])
+    l2 = _pg_layer(
+        k2, "s2",
+        [SpeciesNode(sp_s2_start, "H4O3", 0, 1, "[H][H].O.O=O", None,
+                     ({"smiles": "[H][H]"}, {"smiles": "O"}, {"smiles": "O=O"}),
+                     -10.0, "g2s", ("s2",)),
+         SpeciesNode(sp_s2_prod, "H4O3", 0, 1, "OO.O", None,
+                     ({"smiles": "OO"}, {"smiles": "O"}),
+                     -10.05, "g2p", ("s2",))],
+        [_pg_edge("s2", "a", (sp_s2_start, sp_s2_prod), (-9.97, -10.0, -10.05))],
+    )
+    tr_add = PrepTransition(
+        PrepEdge(kind="add_partner", parent="g1", child="s2"),
+        Endpoint("g1", sp_s1, "H2", 0, 1, -1.0),
+        Endpoint("s2", sp_s2_start, "H4O3", 0, 1, -10.0),
+        k1, k2,
+    )
+    g_add = PotGraph.in_memory(
+        PotManifest(schema=2, name="addt", prep_edges=[tr_add.edge],
+                    target=Target(kind="smiles", value="O", mult=1)),
+        [l1, l2], [tr_add],
+        atoms={"g1": s1_b, "g2s": s2_start, "g2p": s2_prod},
+    )
+    rows_add = {r["species_id"]: r for r in query_pot_target(g_add)["target_species"]}
+    check("Target added via add_partner and carried through reaction is regenerated=True",
+          rows_add[sp_s2_prod]["connected"] is True
+          and rows_add[sp_s2_prod]["regenerated"] is True,
+          rows_add[sp_s2_prod])
+
+    # Case 2: Target (H2O) present in s1, dropped via drop_fragment, then synthesized in s2 -> regenerated=False
+    d1_start = [*h2o2, *_pg_shifted(water, 6.0)]
+    d2_start = h2o2
+    d2_prod = [*water, ("O", 5.0, 0.0, 0.0)]
+    sp_d1 = pot_species.species_id_of_atoms(d1_start, 0, 1)
+    sp_d2_s = pot_species.species_id_of_atoms(d2_start, 0, 1)
+    sp_d2_p = pot_species.species_id_of_atoms(d2_prod, 0, 1)
+
+    kd1 = _pg_key(formula="H4O3")
+    kd2 = _pg_key(formula="H2O2")
+    ld1 = _pg_layer(kd1, "d1", [
+        SpeciesNode(sp_d1, "H4O3", 0, 1, "OO.O", None,
+                    ({"smiles": "OO"}, {"smiles": "O"}), -10.0, "gd1", ("d1",)),
+    ], [])
+    ld2 = _pg_layer(kd2, "d2", [
+        SpeciesNode(sp_d2_s, "H2O2", 0, 1, "OO", None,
+                    ({"smiles": "OO"},), -6.0, "gd2s", ("d2",)),
+        SpeciesNode(sp_d2_p, "H2O2", 0, 1, "O.[O]", None,
+                    ({"smiles": "O"}, {"smiles": "[O]"}), -6.02, "gd2p", ("d2",)),
+    ], [_pg_edge("d2", "b", (sp_d2_s, sp_d2_p), (-5.97, -6.0, -6.02))])
+    tr_drop = PrepTransition(
+        PrepEdge(kind="drop_fragment", parent="gd1", child="d2"),
+        Endpoint("gd1", sp_d1, "H4O3", 0, 1, -10.0),
+        Endpoint("d2", sp_d2_s, "H2O2", 0, 1, -6.0),
+        kd1, kd2,
+    )
+    g_drop = PotGraph.in_memory(
+        PotManifest(schema=2, name="dropt", prep_edges=[tr_drop.edge],
+                    target=Target(kind="smiles", value="O", mult=1)),
+        [ld1, ld2], [tr_drop],
+        atoms={"gd1": d1_start, "gd2s": d2_start, "gd2p": d2_prod},
+    )
+    rows_drop = {r["species_id"]: r for r in query_pot_target(g_drop)["target_species"]}
+    check("Target dropped via drop_fragment then synthesized in s2 is regenerated=False",
+          rows_drop[sp_d2_p]["connected"] is True
+          and rows_drop[sp_d2_p]["regenerated"] is False,
+          rows_drop[sp_d2_p])
+
+
+def test_smiles_fragment_matching_on_radical_layers_and_ion_pairs():
+    print("\ntarget: SMILES fragment matching works on radical layers and rejects wrong-charge ion pairs")
+    from chemchi.core import pot_species
+    from chemchi.core.pot_graph import LayerKey, PotGraph, SpeciesNode
+    from chemchi.core.pot_manifest import PotManifest, Target
+    from chemchi.core.pot_target import query_pot_target
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+    h_rad = [("H", 5.0, 0.0, 0.0)]
+    rad_pair = [*water, *h_rad]
+    sp_rad = pot_species.species_id_of_atoms(rad_pair, 0, 2)
+
+    kr = LayerKey("H3O", 0, 2, "GFN2-xTB", "water")
+    lr = _pg_layer(kr, "s_rad", [
+        SpeciesNode(sp_rad, "H3O", 0, 2, "O.[H]", None,
+                    ({"smiles": "O"}, {"smiles": "[H]"}), -10.0, "g_rad", ("s_rad",)),
+    ], [])
+    g_rad = PotGraph.in_memory(
+        PotManifest(schema=2, name="radpot",
+                    target=Target(kind="smiles", value="O", mult=1)),
+        [lr], [], atoms={"g_rad": rad_pair},
+    )
+    found_rad = query_pot_target(g_rad)
+    check("singlet H2O fragment matches inside doublet (mult=2) radical layer",
+          len(found_rad["target_species"]) == 1
+          and found_rad["target_species"][0]["species_id"] == sp_rad
+          and found_rad["target_species"][0]["fragment"] == "O",
+          found_rad["target_species"])
+
+    # Ion pair [Cl+].[Cl-] (net charge 0, perceived SMILES present) must NOT match neutral [Cl]
+    ion_atoms = [("Cl", 0.0, 0.0, 0.0), ("Cl", 5.0, 0.0, 0.0)]
+    sp_ion = pot_species.species_id_of_atoms(ion_atoms, 0, 1)
+    ki = LayerKey("Cl2", 0, 1, "GFN2-xTB", "water")
+    li = _pg_layer(ki, "s_ion", [
+        SpeciesNode(sp_ion, "Cl2", 0, 1, "[Cl+].[Cl-]", None,
+                    ({"smiles": "[Cl+]"}, {"smiles": "[Cl-]"}),
+                    -20.0, "g_ion", ("s_ion",)),
+    ], [])
+    g_ion = PotGraph.in_memory(
+        PotManifest(schema=2, name="ionpot",
+                    target=Target(kind="smiles", value="[Cl]", mult=2)),
+        [li], [], atoms={"g_ion": ion_atoms},
+    )
+    found_ion = query_pot_target(g_ion)
+    check("ion pair [Cl+].[Cl-] with perceived SMILES does not false-match neutral [Cl]",
+          found_ion["target_species"] == [],
+          found_ion["target_species"])
+
+
 BLACK_BOX_TESTS = []
 SLOW_TESTS = []
 TESTS = [
@@ -563,6 +859,10 @@ TESTS = [
     "test_target_status_ignores_zero_step_starting_species",
     "test_target_distinguishes_regeneration_from_net_autocatalytic_production",
     "test_pot_branch_strips_spectators_and_records_prep_edge",
+    "test_pot_branch_adjusts_charge_for_charged_spectators_and_refuses_ambiguous",
+    "test_pot_branch_bimolecular_partner_edge_routes_and_deduplicates",
+    "test_target_regeneration_across_add_partner_and_drop_fragment",
+    "test_smiles_fragment_matching_on_radical_layers_and_ion_pairs",
 ]
 
 if __name__ == "__main__":

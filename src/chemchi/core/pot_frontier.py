@@ -12,12 +12,16 @@ on the row's best route.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import math
+import os
 from pathlib import Path
 
+from . import cresttoml
 from . import geometry as cgeom
 from . import pot_descriptors as pdesc
+from . import pot_graph as pgraph
 from . import pot_manifest as pmanifest
 from . import pot_records as exrecords
 from . import pot_route as proute
@@ -33,6 +37,8 @@ _H_J_S = 6.62607015e-34
 _R_KJ_PER_MOL_K = 8.314462618e-3
 _SEVEN_DAYS_S = 7.0 * 86400.0
 _MAX_PAIRINGS_JSON = 5
+_MAX_PAIRING_CANDIDATES = 15
+_MAX_VFUKUI_WORKERS = 8
 
 
 @dataclass(frozen=True)
@@ -216,16 +222,20 @@ def _route_step_flags(route: dict) -> list[dict]:
     return flags
 
 
-def _reach(sp_id: str, layer: PotLayer) -> tuple[bool, float | None, list[dict]]:
+def _reach(
+    sp_id: str,
+    layer: PotLayer,
+    layer_routes: Mapping[str, dict],
+) -> tuple[bool, float | None, list[dict]]:
     """`(reachable, height_kj, quality)` of a species from its layer's start."""
     if sp_id == layer.start_species_id:
         return True, 0.0, []
-    routes = proute.find_layer_routes(layer, layer.start, sp_id, max_routes=1)
-    if not routes:
+    seg = layer_routes.get(sp_id)
+    if seg is None:
         return False, None, []
-    height = routes[0]["max_height_kj"]
+    height = seg["max_height_kj"]
     return (True, round(float(height), 1) if height is not None else None,
-            _route_step_flags(routes[0]))
+            _route_step_flags(seg))
 
 
 def _status(is_start: bool, reachable: bool, branched: bool) -> str:
@@ -241,11 +251,12 @@ def _build_row(
     node: SpeciesNode,
     layer: PotLayer,
     ctx: _FrontierContext,
+    layer_routes: Mapping[str, dict],
 ) -> dict[str, object]:
     from ..build import frontier as bfrontier
 
     is_start = sp_id == layer.start_species_id
-    reachable, height_kj, quality = _reach(sp_id, layer)
+    reachable, height_kj, quality = _reach(sp_id, layer, layer_routes)
     start_e = layer.start_energy_eh
     node_e = node.energy_eh
     delta_e_kj = (round((float(node_e) - float(start_e)) * EH_TO_KJ_PER_MOL, 1)
@@ -392,24 +403,63 @@ class _FrontierCandidate:
     unpaired: int = 0
 
 
+def _read_xyz_frame(xyz_file: Path | None, point: int | None) -> list | None:
+    if xyz_file is None or not xyz_file.is_file():
+        return None
+    try:
+        if point is not None:
+            frames = cgeom.read_xyz_frames(xyz_file)
+            return frames[point - 1][1] if 1 <= point <= len(frames) else None
+        return cgeom.read_xyz(xyz_file)
+    except (OSError, ValueError):
+        return None
+
+
+def _resolve_job_source(
+    job_path: Path,
+    point: int | None,
+    raw_smiles: str,
+) -> tuple[list | None, tuple[int, int]]:
+    job_dir = job_path.parent if job_path.is_file() else job_path
+    toml_path = job_dir / "job.toml"
+    toml_doc = cresttoml.read(toml_path) if toml_path.is_file() else None
+    xyz_file: Path | None = job_path if job_path.is_file() else None
+    state: tuple[int, int] | None = None
+    if toml_doc is not None:
+        _m, _s, chrg, mult = pgraph.crest_job_level(toml_doc)
+        runtype = str(toml_doc.get("runtype") or "").strip().lower()
+        ensemble_name = pgraph.STATE_ENSEMBLE_FILE.get(runtype)
+        if xyz_file is None:
+            if ensemble_name and (job_dir / ensemble_name).is_file():
+                xyz_file = job_dir / ensemble_name
+            elif point is not None and (job_dir / "crest_conformers.xyz").is_file():
+                xyz_file = job_dir / "crest_conformers.xyz"
+            else:
+                xyz_file = pgraph.job_xyz(job_dir)
+        if xyz_file is not None and ensemble_name and xyz_file.name == ensemble_name:
+            chrg += pgraph.STATE_CHARGE_DELTA[runtype]
+        state = (chrg, max(0, mult - 1))
+    else:
+        if xyz_file is None:
+            xyz_file = pgraph.job_xyz(job_dir)
+        state = pdesc.partner_state(job_dir, raw_smiles)
+    return _read_xyz_frame(xyz_file, point), state
+
+
 def _load_species_from_path(
     job_path: Path | None,
     raw_smiles: str | None,
+    *,
+    point: int | None = None,
 ) -> tuple[str | None, list | None, tuple[int, int]]:
     from ..build import frontier as bfrontier
     from ..build import species as chemistry
     from ..build import structure
 
-    atoms: list | None = None
-    job_dir: Path | None = None
     if job_path is not None:
-        xyz_file = job_path if job_path.is_file() else job_path / "job.xyz"
-        job_dir = job_path.parent if job_path.is_file() else job_path
-        atoms = cgeom.read_xyz(xyz_file) if xyz_file.is_file() else None
-    charge, unpaired = (
-        pdesc.partner_state(job_dir, raw_smiles or "")
-        if job_dir is not None else (0, 0)
-    )
+        atoms, (charge, unpaired) = _resolve_job_source(job_path, point, raw_smiles or "")
+    else:
+        atoms, charge, unpaired = None, 0, 0
     can = bfrontier.canonical_smiles(raw_smiles)
     if can is None and atoms:
         try:
@@ -417,7 +467,7 @@ def _load_species_from_path(
             can = bfrontier.canonical_smiles(doc.get("smiles"))
         except Exception:
             can = None
-    if job_dir is None and can is not None:
+    if job_path is None and can is not None:
         state = chemistry.stated_state(can)
         if state is not None:
             charge, unpaired = state
@@ -435,10 +485,12 @@ def _conditions_reagents(
         return reagents
     for reg in conditions.reagents:
         job_path: Path | None = None
+        pt: int | None = None
         if reg.job:
-            rel_job, _pt = pmanifest.split_ref(reg.job)
+            rel_job, pt = pmanifest.split_ref(reg.job)
             job_path = pot_dir / rel_job
-        can, atoms, (charge, unpaired) = _load_species_from_path(job_path, reg.smiles)
+        can, atoms, (charge, unpaired) = _load_species_from_path(
+            job_path, reg.smiles, point=pt)
         if can is None:
             continue
         reagents.setdefault(
@@ -555,26 +607,23 @@ def _stable_frontier_candidates(
                 charge=charge,
                 unpaired=unpaired,
             )
+            if len(seen) >= _MAX_PAIRING_CANDIDATES:
+                return list(seen.values())
     return list(seen.values())
 
 
-def _molecule_descriptors(
+def _resolve_coords(
     smiles: str,
     atoms: list | None,
     state: tuple[int, int],
-    solvent: str | None,
-    xtb_env: pdesc.XtbEnv,
-) -> dict[str, object] | None:
+) -> list | None:
     from ..build import species as chemistry
 
+    if atoms:
+        return atoms
     charge, unpaired = state
-    coords = atoms
-    if not coords:
-        forms = chemistry.species_forms(smiles, charge, unpaired)
-        coords = list(forms[0].atoms) if forms else None
-    if not coords:
-        return None
-    return pdesc.vfukui_descriptors(coords, charge, unpaired, solvent, xtb_env)
+    forms = chemistry.species_forms(smiles, charge, unpaired)
+    return list(forms[0].atoms) if forms else None
 
 
 def _pair_fmo_score(
@@ -652,6 +701,59 @@ def _score_candidate_pairings(
     return [item[2] for item in scored[:_MAX_PAIRINGS_JSON]]
 
 
+def _compute_vfukui_batch(
+    specs: list[tuple[str, list | None, tuple[int, int]]],
+    solvent: str | None,
+    cache_dir: Path,
+    pot_dir: Path,
+) -> dict[str, dict[str, object] | None]:
+    desc_by_smi: dict[str, dict[str, object] | None] = {}
+    missing_by_key: dict[str, tuple[list, int, int]] = {}
+    smi_to_key: dict[str, str] = {}
+    for smi, atoms, (charge, unpaired) in specs:
+        if smi in desc_by_smi or smi in smi_to_key:
+            continue
+        coords = _resolve_coords(smi, atoms, (charge, unpaired))
+        if not coords:
+            desc_by_smi[smi] = None
+            continue
+        key = pdesc.geometry_hash(coords, charge, unpaired, solvent)
+        cached = pdesc.read_cached_vfukui(cache_dir, key)
+        if cached is not None:
+            desc_by_smi[smi] = cached
+            continue
+        smi_to_key[smi] = key
+        missing_by_key.setdefault(key, (coords, charge, unpaired))
+
+    if missing_by_key:
+        xtb_env = pdesc.resolve_xtb(root=pot_dir, cache_dir=cache_dir)
+        if xtb_env.binary is not None:
+            computed = _run_missing_vfukui(missing_by_key, solvent, xtb_env)
+            for smi, key in smi_to_key.items():
+                desc_by_smi[smi] = computed.get(key)
+    return desc_by_smi
+
+
+def _run_missing_vfukui(
+    missing_by_key: dict[str, tuple[list, int, int]],
+    solvent: str | None,
+    xtb_env: pdesc.XtbEnv,
+) -> dict[str, dict[str, object] | None]:
+    items = list(missing_by_key.items())
+    if len(items) == 1:
+        key, (coords, charge, unpaired) = items[0]
+        return {key: pdesc.vfukui_descriptors(coords, charge, unpaired, solvent, xtb_env)}
+    workers = max(1, min(len(items), os.cpu_count() or 1, _MAX_VFUKUI_WORKERS))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            key: pool.submit(
+                pdesc.vfukui_descriptors, coords, charge, unpaired, solvent, xtb_env,
+            )
+            for key, (coords, charge, unpaired) in items
+        }
+        return {key: fut.result() for key, fut in futures.items()}
+
+
 def _untried_pairings(
     all_rows: list[dict[str, object]],
     graph: PotGraph,
@@ -664,19 +766,13 @@ def _untried_pairings(
         all_rows, graph, spectator_smiles, set(reagents))
     if not candidates:
         return []
-    xtb_env = pdesc.resolve_xtb(root=graph.pot_dir)
-    if xtb_env.binary is None:
-        return []
     solvent = _frontier_solvent(graph)
-    desc_by_smi: dict[str, dict[str, object] | None] = {
-        rg.smiles: _molecule_descriptors(
-            rg.smiles, rg.atoms, (rg.charge, rg.unpaired), solvent, xtb_env)
-        for rg in reagents.values()
-    }
-    for sp in candidates:
-        if sp.smiles not in desc_by_smi:
-            desc_by_smi[sp.smiles] = _molecule_descriptors(
-                sp.smiles, sp.atoms, (sp.charge, sp.unpaired), solvent, xtb_env)
+    cache_dir = graph.pot_dir / "refs" / "vfukui"
+    specs = [
+        *((rg.smiles, rg.atoms, (rg.charge, rg.unpaired)) for rg in reagents.values()),
+        *((sp.smiles, sp.atoms, (sp.charge, sp.unpaired)) for sp in candidates),
+    ]
+    desc_by_smi = _compute_vfukui_batch(specs, solvent, cache_dir, graph.pot_dir)
     return _score_candidate_pairings(candidates, reagents, tried, desc_by_smi)
 
 
@@ -711,9 +807,13 @@ def pot_frontier(
     )
     target_summary = ptarget.target_status_summary(graph)
 
-    all_rows = [_build_row(sp_id, node, layer, ctx)
-                for layer in graph.layers.values()
-                for sp_id, node in layer.nodes.items()]
+    all_rows: list[dict[str, object]] = []
+    for layer in graph.layers.values():
+        layer_routes = proute.minimax_layer_routes(layer, layer.start)
+        all_rows.extend(
+            _build_row(sp_id, node, layer, ctx, layer_routes)
+            for sp_id, node in layer.nodes.items()
+        )
 
     open_count = sum(1 for r in all_rows if r["status"] == "open")
     branched_count = sum(1 for r in all_rows if r["status"] == "branched")
