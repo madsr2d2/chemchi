@@ -34,6 +34,33 @@ from .units import EH_TO_KJ_PER_MOL
 DEFAULT_TEMPERATURE_K = 298.15
 HESS_TIMEOUT_S = 300.0
 _POOL_SOURCES = frozenset({"crest", "supplied", "etkdg"})
+_R_KJ_PER_MOL_K = 8.314462618e-3
+
+# Neat-liquid molarities (rho / M_w, mol/L at ~298 K) for common ALPB solvents.
+NEAT_SOLVENT_MOLARITY: dict[str, float] = {
+    "water": 55.5,
+    "h2o": 55.5,
+    "methanol": 24.7,
+    "meoh": 24.7,
+    "acetonitrile": 19.1,
+    "mecn": 19.1,
+    "ch3cn": 19.1,
+    "ethanol": 17.1,
+    "etoh": 17.1,
+    "dmso": 14.1,
+    "thf": 12.3,
+    "acetone": 13.6,
+    "ch2cl2": 15.6,
+    "dcm": 15.6,
+    "chcl3": 12.5,
+    "chloroform": 12.5,
+    "toluene": 9.4,
+    "dmf": 12.9,
+    "benzene": 11.2,
+    "acoh": 17.5,
+    "ether": 9.6,
+    "diethylether": 9.6,
+}
 
 _FLOAT = r"([-+]?\d+\.\d+(?:[eE][-+]?\d+)?)"
 _G_CORR_RE = re.compile(rf"::\s*G\(RRHO\)\s+contrib\.\s+{_FLOAT}\s+Eh")
@@ -89,28 +116,69 @@ def thermo_hash(
     return hashlib.sha256("\n".join(parts).encode("ascii")).hexdigest()
 
 
+def neat_solvent_molarity(solvent: str | None) -> float | None:
+    """Neat liquid molarity (mol/L) for a supported ALPB solvent, or `None`."""
+    solv = normalize_solvent(solvent)
+    if solv is None:
+        return None
+    return NEAT_SOLVENT_MOLARITY.get(solv)
+
+
+def _count_solvent_partners(partners: list[dict] | None, solvent: str | None) -> int:
+    """How many explicit reactant partners match the pot's ALPB solvent."""
+    if not partners or neat_solvent_molarity(solvent) is None:
+        return 0
+    from ..build import frontier as bfrontier
+
+    solv_smi = bfrontier.solvent_smiles(solvent)
+    if solv_smi is None:
+        return 0
+    count = 0
+    for partner in partners:
+        smi = bfrontier.canonical_smiles(partner.get("smiles"))
+        if smi is not None and smi == solv_smi:
+            count += 1
+    return count
+
+
+def _standard_state_label(solvent: str | None, solvent_partners: int) -> str | None:
+    solv = normalize_solvent(solvent)
+    if solv is None:
+        return None
+    molarity = neat_solvent_molarity(solv) if solvent_partners > 0 else None
+    if molarity is not None:
+        return f"1 M solutes, {molarity:g} M {solv}"
+    return "1 M"
+
+
 def standard_state_adjustment_kj(
     temperature_k: float,
     molecularity: int,
     solvent: str | None,
+    *,
+    solvent_partners: int = 0,
 ) -> float | None:
-    """1 atm -> 1 M solution standard-state shift for `ΔG‡`, in kJ/mol.
+    """1 atm -> solution standard-state shift for `ΔG‡`, in kJ/mol.
 
     Each species gains `+RT ln(V_m / 1 L)` (~+7.93 kJ/mol at 298.15 K) on
-    moving from 1 atm ideal gas to 1 M solution, so forming one transition
-    state from `molecularity` separated reactants changes `ΔG‡` by
-    `(1 - molecularity) * RT ln(V_m / 1 L)` (0 for unimolecular, -7.93 for
-    bimolecular, -15.85 for termolecular). Returns `None` in gas phase
-    (`solvent` is `None` or `'none'`).
+    moving from 1 atm ideal gas to 1 M solution, and each explicit partner that
+    is the neat ALPB solvent itself gains an additional `+RT ln(M_solvent)`
+    (e.g. `+9.96 kJ/mol` for `55.5 M` water, shifting `ΔG‡` by `-9.96 kJ/mol`).
+    Returns `None` in gas phase (`solvent` is `None` or `'none'`).
     """
-    if normalize_solvent(solvent) is None:
+    solv = normalize_solvent(solvent)
+    if solv is None:
         return None
     if molecularity < 1:
         raise ValueError(f"molecularity must be at least 1, got {molecularity}")
+    if solvent_partners < 0:
+        raise ValueError(f"solvent_partners must be non-negative, got {solvent_partners}")
     delta_n = 1 - molecularity
-    if delta_n == 0:
-        return 0.0
-    return delta_n * barriermath.standard_state_kj_mol(temperature_k)
+    adj = delta_n * barriermath.standard_state_kj_mol(temperature_k) if delta_n != 0 else 0.0
+    molarity = neat_solvent_molarity(solv) if solvent_partners > 0 else None
+    if molarity is not None:
+        adj -= solvent_partners * _R_KJ_PER_MOL_K * temperature_k * math.log(molarity)
+    return adj
 
 
 def parse_hess_thermo(stdout: str) -> dict[str, object] | None:
@@ -367,6 +435,7 @@ class _StepContext:
 
     solvent: str | None
     temperature_k: float
+    solvent_partners: int
     entries: dict[str, dict]
     species_map: dict[str, dict]
     cached_keys: set[str]
@@ -403,7 +472,16 @@ def _build_reaction_row(
     delta_g_corr_kj = (float(ts_entry["g_corr_eh"]) - partner_g_corr) * EH_TO_KJ_PER_MOL
     delta_g_1atm_kj = delta_e_kj + delta_g_corr_kj
     molecularity = len(partner_specs)
-    std_kj = standard_state_adjustment_kj(ctx.temperature_k, molecularity, ctx.solvent)
+    std_kj = standard_state_adjustment_kj(
+        ctx.temperature_k,
+        molecularity,
+        ctx.solvent,
+        solvent_partners=ctx.solvent_partners,
+    )
+    solv_molarity = (
+        neat_solvent_molarity(ctx.solvent) if ctx.solvent_partners > 0 else None
+    )
+    std_label = _standard_state_label(ctx.solvent, ctx.solvent_partners)
     delta_g_1m_kj = (delta_g_1atm_kj + std_kj) if std_kj is not None else None
     was_cached = (
         ts_spec.key in ctx.cached_keys
@@ -420,6 +498,8 @@ def _build_reaction_row(
         "pc_smiles": _species_label(ctx.species_map, edge.get("pc_species")),
         "same_graph": bool(edge.get("same_graph", False)),
         "molecularity": molecularity,
+        "solvent_molarity": solv_molarity,
+        "standard_state_label": std_label,
         "delta_e_kj": round(delta_e_kj, 2),
         "delta_g_corr_kj": round(delta_g_corr_kj, 2),
         "delta_g_1atm_kj": round(delta_g_1atm_kj, 2),
@@ -539,8 +619,14 @@ def compute_step_thermo(
     layer = species_summary.get("layer") or {}
     solvent = normalize_solvent(layer.get("solvent") or document.solvent)
     molecularity = len(document.partners or [])
+    solvent_partners = _count_solvent_partners(document.partners, solvent)
+    solv_molarity = neat_solvent_molarity(solvent) if solvent_partners > 0 else None
+    std_label = _standard_state_label(solvent, solvent_partners)
     std_kj = standard_state_adjustment_kj(
-        opts.temperature_k, max(1, molecularity), solvent,
+        opts.temperature_k,
+        max(1, molecularity),
+        solvent,
+        solvent_partners=solvent_partners,
     )
 
     partner_specs, saddle_specs, errors = _collect_step_specs(
@@ -553,6 +639,8 @@ def compute_step_thermo(
                 "solvent": solvent,
                 "temperature_k": opts.temperature_k,
                 "molecularity": molecularity,
+                "solvent_molarity": solv_molarity,
+                "standard_state_label": std_label,
                 "standard_state_kj": round(std_kj, 2) if std_kj is not None else None,
                 "partners": [],
                 "reactions": [],
@@ -593,6 +681,7 @@ def compute_step_thermo(
     ctx = _StepContext(
         solvent=solvent,
         temperature_k=opts.temperature_k,
+        solvent_partners=solvent_partners,
         entries=entries,
         species_map=species_map,
         cached_keys=cached_keys,
@@ -613,6 +702,8 @@ def compute_step_thermo(
         "solvent": solvent,
         "temperature_k": opts.temperature_k,
         "molecularity": molecularity,
+        "solvent_molarity": solv_molarity,
+        "standard_state_label": std_label,
         "standard_state_kj": round(std_kj, 2) if std_kj is not None else None,
         "partners": [
             {

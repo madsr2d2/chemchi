@@ -315,7 +315,9 @@ def _thermo_reaction_line(row: dict) -> str:
         f"\u0394G\u2021(1 atm) {row['delta_g_1atm_kj']:+7.2f}",
     ]
     if row.get("delta_g_1m_kj") is not None:
-        parts.append(f"\u0394G\u2021(1 M) {row['delta_g_1m_kj']:+7.2f}")
+        std_label = row.get("standard_state_label") or "1 M"
+        label = std_label if row.get("solvent_molarity") is not None else "1 M"
+        parts.append(f"\u0394G\u2021({label}) {row['delta_g_1m_kj']:+7.2f}")
     parts.append("kJ/mol")
     rc = row.get("rc_smiles") or row.get("rc_species") or "?"
     pc = row.get("pc_smiles") or row.get("pc_species") or "?"
@@ -339,7 +341,8 @@ def thermo_lines(doc: dict) -> list[str]:
         solvent = step.get("solvent") or "gas"
         mol = _molecularity_word(int(step.get("molecularity") or 1))
         std = step.get("standard_state_kj")
-        std_note = (f", 1 atm -> 1 M: {std:+.2f} kJ/mol"
+        std_label = step.get("standard_state_label") or "1 M"
+        std_note = (f", 1 atm -> {std_label}: {std:+.2f} kJ/mol"
                     if isinstance(std, (int, float)) else "")
         lines.append(f"{step['step']} ({solvent}, {mol}{std_note}):")
         rxns = step.get("reactions") or []

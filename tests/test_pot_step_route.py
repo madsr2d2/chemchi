@@ -6746,6 +6746,68 @@ def test_route_stop_safety_and_shared_row_pool():
               f"out={out} pools={seen_pools} after={run.row_pool}")
 
 
+def test_multifragment_partner_h_bonded_complex_is_first_step():
+    print("\npot route: multi-fragment partner splits into components so H-bonded reactant complex is first-step")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records as precords
+    from chemchi.core import pot_species as exspecies
+    from chemchi.core import pot_status as exstatus
+
+    doc = {
+        "schema": 1,
+        "partners": [
+            {"label": "A", "elements": ["H", "H", "Cl", "Cl"],
+             "bonds": [[0, 1], [2, 3]], "role": "substrate"},
+            {"label": "B", "elements": ["H", "Cl"],
+             "bonds": [[0, 1]], "role": "reagent"},
+        ],
+        "candidates": [],
+    }
+    reactants = exspecies.reactant_species(doc)
+    check("reactant_species splits multi-fragment partner A into 3 total molecules",
+          len(reactants.molecules) == 3, repr(reactants.molecules))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        irc = tree / "grids" / "g1" / "irc"
+        irc.mkdir(parents=True)
+        (irc / "minF.xtbopt.xyz").write_text(
+            "6\n\n"
+            "H 0.0 0.0 0.0\nH 0.74 0.0 0.0\n"
+            "Cl 5.0 0.0 0.0\nCl 6.98 0.0 0.0\n"
+            "H 0.0 5.0 0.0\nCl 1.27 5.0 0.0\n"
+        )
+        (irc / "minB.xtbopt.xyz").write_text(
+            "6\n\n"
+            "H 0.0 0.0 0.0\nCl 1.27 0.0 0.0\n"
+            "H 5.0 0.0 0.0\nCl 6.27 0.0 0.0\n"
+            "H 0.0 5.0 0.0\nCl 0.0 6.27 0.0\n"
+        )
+        ref_e = -10.0000
+        rc_e = ref_e - 0.0057
+        pc_e = ref_e - 0.0340
+        saddle = {
+            "scan": "g1",
+            "job": "grids/g1/full",
+            "verified": True,
+            "energy_eh": ref_e + 0.015,
+            "rc_energy_eh": rc_e,
+            "pc_energy_eh": pc_e,
+            "barrier_kj": (ref_e + 0.015 - rc_e) * 2625.5,
+            "height_kj": 0.015 * 2625.5,
+            "ends": {"rc": "grids/g1/irc/minF.xtbopt", "pc": "grids/g1/irc/minB.xtbopt"},
+            "reaction": {"formed": [["H", "Cl"]], "broken": [["Cl", "Cl"]]},
+        }
+        ref = precords.Reference(level="GFN2-xTB", solvent="water",
+                                 partners=[], energy_eh=ref_e)
+        states = exstatus.route_states(tree, doc, [saddle], reference=ref)
+        marks = exstatus.route_marks(tree, doc, saddle, reference=ref)
+        check("exothermic H-bonded reactant complex of multi-fragment partner is first-step",
+              states.get("g1") == "first" and marks["first_step"] is True,
+              f"states={states} marks={marks}")
+
+
 BLACK_BOX_TESTS = [
     'test_a_numerical_hessian_job_reports_progress',
     'test_ls_lists_every_job_boundedly',
@@ -6915,6 +6977,7 @@ TESTS = [
     "test_derive_replaces_a_one_line_constraints_group",
     "test_long_donor_resume_respects_cap_and_verified_find",
     "test_route_stop_safety_and_shared_row_pool",
+    "test_multifragment_partner_h_bonded_complex_is_first_step",
 ]
 
 

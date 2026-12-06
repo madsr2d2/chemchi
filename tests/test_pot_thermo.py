@@ -69,7 +69,13 @@ def _th_fake_xtb(directory, log_path):
     return script
 
 
-def _th_build_step(step_dir, *, solvent="water", include_duplicate=True):
+def _th_build_step(
+    step_dir,
+    *,
+    solvent="water",
+    include_duplicate=True,
+    partner_smiles=("O", "O"),
+):
     """Build a finished bimolecular step with two unique reactions (and an
     optional higher-barrier duplicate conformer saddle for the first reaction)."""
     from chemchi.core.geometry import bonds
@@ -83,7 +89,10 @@ def _th_build_step(step_dir, *, solvent="water", include_duplicate=True):
 
     partners_doc = []
     ref_partners = []
-    for label, atoms, energy in (("A", partner_a, -5.0), ("B", partner_b, -5.0)):
+    for (label, atoms, energy), smi in zip(
+        (("A", partner_a, -5.0), ("B", partner_b, -5.0)),
+        partner_smiles,
+    ):
         pdir = step_dir / "partners" / label
         pdir.mkdir(parents=True, exist_ok=True)
         _th_write_xyz(pdir / "job.xyz", atoms, comment=f"energy: {energy:.6f}")
@@ -91,7 +100,7 @@ def _th_build_step(step_dir, *, solvent="water", include_duplicate=True):
         partners_doc.append({
             "label": label,
             "job": f"partners/{label}",
-            "smiles": "O",
+            "smiles": smi,
             "elements": [a[0] for a in atoms],
             "bonds": [list(pair) for pair in bonds(atoms)],
         })
@@ -267,12 +276,21 @@ def test_thermo_parses_quasi_rrho_and_fallback():
 
 def test_thermo_standard_state_stoichiometry_and_gas_phase():
     print("\npot thermo: 1 M standard-state stoichiometry adjustment and gas-phase handling")
-    from chemchi.core.pot_thermo import standard_state_adjustment_kj
+    from chemchi.core.pot_thermo import (
+        neat_solvent_molarity,
+        standard_state_adjustment_kj,
+    )
 
     uni = standard_state_adjustment_kj(298.15, 1, "water")
     bi = standard_state_adjustment_kj(298.15, 2, "water")
     ter = standard_state_adjustment_kj(298.15, 3, "water")
     bi_hot = standard_state_adjustment_kj(350.0, 2, "water")
+    bi_water_partner = standard_state_adjustment_kj(
+        298.15, 2, "water", solvent_partners=1,
+    )
+    bi_meoh_partner = standard_state_adjustment_kj(
+        298.15, 2, "methanol", solvent_partners=1,
+    )
 
     check("unimolecular in solution has 0.0 kJ/mol 1 M shift", uni == 0.0, repr(uni))
     check(
@@ -284,6 +302,23 @@ def test_thermo_standard_state_stoichiometry_and_gas_phase():
         "termolecular in solution at 298.15 K shifts ΔG‡ by 2x bimolecular (-15.85 kJ/mol)",
         ter is not None and bi is not None and abs(ter - 2.0 * bi) < 1e-9,
         repr((bi, ter)),
+    )
+    check(
+        "bimolecular with 1 neat water partner (55.5 M) shifts ΔG‡ by -17.88 kJ/mol (-9.96 extra)",
+        bi_water_partner is not None and abs(bi_water_partner - (-17.8823)) < 0.02,
+        repr(bi_water_partner),
+    )
+    check(
+        "bimolecular with 1 neat methanol partner (24.7 M) shifts ΔG‡ by -15.88 kJ/mol",
+        bi_meoh_partner is not None and abs(bi_meoh_partner - (-15.8755)) < 0.02,
+        repr(bi_meoh_partner),
+    )
+    check(
+        "neat_solvent_molarity returns expected values and None for gas/unknown",
+        neat_solvent_molarity("water") == 55.5
+        and neat_solvent_molarity("toluene") == 9.4
+        and neat_solvent_molarity(None) is None
+        and neat_solvent_molarity("exotic_solvent") is None,
     )
     check(
         "higher temperature increases magnitude of 1 M shift",
@@ -333,7 +368,7 @@ def test_thermo_cli_caches_in_step_json_and_survives_pot_prune():
         check("pot init succeeds", code == 0, err)
 
         step = pot / "step01"
-        _th_build_step(step, solvent="water", include_duplicate=True)
+        _th_build_step(step, solvent="water", include_duplicate=True, partner_smiles=(None, None))
 
         log_path = root / "xtb_calls.jsonl"
         fake_xtb = _th_fake_xtb(root, log_path)
@@ -590,6 +625,41 @@ def test_thermo_preserves_species_json_freshness():
               err2)
 
 
+def test_thermo_applies_neat_solvent_molarity_for_solvent_partner():
+    print("\npot thermo: applies 55.5 M neat-water standard-state shift when a partner is H2O")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pot = root / "pot"
+        step = pot / "step1"
+        _th_build_step(step, solvent="water", include_duplicate=False, partner_smiles=(None, "O"))
+        run_chemchi(["--root", str(root), "pot", "init", str(pot), "--solvent", "water"])
+        fake_xtb = _th_fake_xtb(root, root / "xtb.log")
+
+        code, doc, err = run_json([
+            "--root", str(root), "pot", "thermo", str(pot),
+            "--xtb", str(fake_xtb),
+        ])
+        step_row = (doc or {}).get("steps", [{}])[0]
+        rxns = step_row.get("reactions", [])
+        check("pot thermo exits 0 and reports 55.5 M water standard state",
+              code == 0 and len(rxns) >= 1
+              and step_row.get("solvent_molarity") == 55.5
+              and step_row.get("standard_state_label") == "1 M solutes, 55.5 M water"
+              and step_row.get("standard_state_kj") == -17.88
+              and rxns[0].get("solvent_molarity") == 55.5
+              and rxns[0].get("standard_state_kj") == -17.88
+              and abs(rxns[0]["delta_g_1m_kj"] - (rxns[0]["delta_g_1atm_kj"] - 17.88)) < 0.02,
+              err or repr(doc))
+
+        code_txt, out_txt, err_txt = run_chemchi([
+            "--root", str(root), "pot", "thermo", str(pot),
+            "--xtb", str(fake_xtb),
+        ])
+        check("text output labels '1 M solutes, 55.5 M water'",
+              code_txt == 0 and "1 M solutes, 55.5 M water" in out_txt,
+              err_txt or out_txt)
+
+
 BLACK_BOX_TESTS = []
 SLOW_TESTS = []
 TESTS = [
@@ -600,6 +670,7 @@ TESTS = [
     "test_thermo_gas_phase_omits_1m_and_temperature_invalidates_cache",
     "test_thermo_skips_xtb_on_finished_step_with_no_verified_saddles",
     "test_thermo_preserves_species_json_freshness",
+    "test_thermo_applies_neat_solvent_molarity_for_solvent_partner",
 ]
 
 

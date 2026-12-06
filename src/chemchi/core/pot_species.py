@@ -329,13 +329,11 @@ def species_id_of_atoms(atoms: list, charge: int | None,
 
 def reactant_species(document: Candidates | dict) -> Species:
     """The reactants' species from the partners' own `elements` and `bonds`,
-    as `candidate_graph` reads them."""
+    splitting any multi-fragment partner into its connected components."""
     document = as_candidates(document)
     molecules = []
     for partner in document.partners:
-        molecules.append((tuple(partner["elements"]),
-                          tuple(sorted(tuple(sorted(pair))
-                                       for pair in partner["bonds"]))))
+        molecules.extend(_components(partner["elements"], partner["bonds"]))
     return Species(molecules)
 
 def graph_mapping(one: cgr.Graph, other: cgr.Graph):

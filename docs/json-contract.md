@@ -116,9 +116,10 @@ pot, not inside another step or a hidden folder, that holds a `step.json`.
 frontier`, `pot branch`, `pot target`, `pot check-prep` and `pot thermo` carry that schema, 2, where
 schema 1 was the `pot.toml` manifest that listed its steps. `pot thermo --json`
 carries `temperature_k`, `steps` (each `step`, `solvent`, `temperature_k`,
-`molecularity`, `standard_state_kj`, `partners`, `reactions` with `ts`, `scan`,
-`job`, `candidate`, `rc_species`, `pc_species`, `rc_smiles`, `pc_smiles`,
-`same_graph`, `molecularity`, `delta_e_kj`, `delta_g_corr_kj`,
+`molecularity`, `solvent_molarity`, `standard_state_label`, `standard_state_kj`,
+`partners`, `reactions` with `ts`, `scan`, `job`, `candidate`, `rc_species`,
+`pc_species`, `rc_smiles`, `pc_smiles`, `same_graph`, `molecularity`,
+`solvent_molarity`, `standard_state_label`, `delta_e_kj`, `delta_g_corr_kj`,
 `delta_g_1atm_kj`, `standard_state_kj`, `delta_g_1m_kj`, `imag_count`,
 `ts_hash`, `partner_hashes`, `cached`, and `errors`), `skipped`, `computed` and
 `cached`. `pot target --json`

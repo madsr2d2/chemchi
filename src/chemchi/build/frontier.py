@@ -32,10 +32,14 @@ COMMON_SOLVENT_SMILES: dict[str, str] = {
     "acetone": "CC(C)=O",
     "dcm": "ClCCl",
     "ch2cl2": "ClCCl",
+    "chcl3": "ClC(Cl)Cl",
+    "chloroform": "ClC(Cl)Cl",
     "dmf": "CN(C)C=O",
     "toluene": "Cc1ccccc1",
     "benzene": "c1ccccc1",
     "acoh": "CC(=O)O",
+    "ether": "CCOCC",
+    "diethylether": "CCOCC",
 }
 
 
