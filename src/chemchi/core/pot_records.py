@@ -404,6 +404,12 @@ def _plan_from(document: dict) -> Plan:
                 crest=document.get("crest") or {})
 
 
+def read_partners(tree: Path | str) -> list[dict]:
+    """The step's partners list, or empty when the step holds none."""
+    partners = _section(tree, "partners", False)
+    return list(partners) if isinstance(partners, list) else []
+
+
 def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
     """The step's plan, or None when it holds none: before a first plan, or
     after a re-propose dropped it. `pot status` reads it strictly."""

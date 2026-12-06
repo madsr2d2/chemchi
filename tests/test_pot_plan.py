@@ -43,6 +43,7 @@ from support.fixtures import (
     _explore_folder,
     _fake_orca,
     _fake_program,
+    _finished_one_crest,
     _finished_supplied_search,
     _flexible_route_folder,
     _geom_lines,
@@ -4527,6 +4528,148 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
         check("a guess at 160 kJ/mol, over the ceiling and inside the margin, starts OptTS",
               code == 0 and full_jobs, f"{code} {full_jobs} {(out + err)[-400:]}")
 
+
+def _setup_pot_with_step(root, pot_name="pot", step_name="step1",
+                         smiles="OCCC", solvent=None):
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    pot = Path(root) / pot_name
+    pot.mkdir(parents=True, exist_ok=True)
+    pot_json = pot / "pot.json"
+    if not pot_json.is_file():
+        cond = {"solvent": solvent} if solvent is not None else None
+        pot_json.write_text(json.dumps({
+            "schema": 2,
+            "name": pot_name,
+            "conditions": cond,
+            "edges": [],
+        }) + "\n")
+    with tempfile.TemporaryDirectory() as stage:
+        built = _one_molecule_flexible_folder(Path(stage), smiles=smiles)
+        dest = pot / step_name
+        shutil.move(str(built), str(dest))
+    return pot, dest
+
+
+def test_pot_plan_auto_reuses_matching_sibling_crest_pool():
+    print("\n#661: pot plan automatically reuses a matching sibling CREST pool "
+          "without consent or running CREST")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pot, step1 = _setup_pot_with_step(root, step_name="step1", smiles="OCCC")
+        _finished_one_crest(step1, conformers=3)
+        code1, out1, err1 = _crest_plan(root, step1)
+        check("step1 plans and records its CREST pool",
+              code1 == 0 and (pool_record_doc(step1, "A") or {}).get("source") == "crest",
+              f"{code1} {(out1 + err1)[-400:]}")
+
+        _, step2 = _setup_pot_with_step(root, step_name="step2", smiles="OCCC")
+        missing_crest = root / "no-such-crest"
+        code2, out2, err2 = one_molecule_plan(
+            root, step2, "--crest", str(missing_crest))
+        plan2 = plan_doc(step2) or {}
+        rec2 = pool_record_doc(step2, "A") or {}
+        check("step2 exits 0 with no CREST binary and no --crest-ok prompt",
+              code2 == 0, f"{code2} {(out2 + err2)[-500:]}")
+        check("step2 records source=supplied and reused_from=step1/pools/A in step.json",
+              plan2.get("pool") == {"A": {"source": "supplied",
+                                          "reused_from": "step1/pools/A"}}
+              and rec2.get("source") == "supplied"
+              and (rec2.get("inputs") or {}).get("reused_from") == "step1/pools/A",
+              f"plan={plan2.get('pool')} rec={rec2}")
+        copied = step2 / "pools" / "A" / "conformers.xyz"
+        check("step2 copies step1 conformers and runs no CREST job",
+              copied.is_file()
+              and copied.read_bytes()
+              == (step1 / "pools" / "A" / "crest_conformers.xyz").read_bytes()
+              and not (step2 / "pools" / "A" / "job.toml").exists(),
+              f"{sorted(p.name for p in (step2 / 'pools' / 'A').iterdir())}")
+
+        # Different solvent must not reuse step1's pool.
+        _, step3 = _setup_pot_with_step(root, step_name="step3", smiles="OCCC")
+        code3, out3, err3 = _crest_plan(
+            root, step3, "--solvent", "thf")
+        check("a different solvent does not auto-reuse and asks for consent",
+              code3 == 2 and "needs consent" in (out3 + err3),
+              f"{code3} {(out3 + err3)[-400:]}")
+
+
+def test_pot_plan_auto_reuse_respects_refresh_crest_and_explicit_pool():
+    print("\n#661: --refresh-crest and explicit --pool override automatic "
+          "sibling-step pool reuse")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _, step1 = _setup_pot_with_step(root, step_name="step1", smiles="OCCC")
+        _finished_one_crest(step1, conformers=3)
+        code1, out1, err1 = _crest_plan(root, step1)
+        check("step1 plans its CREST pool", code1 == 0,
+              f"{code1} {(out1 + err1)[-400:]}")
+
+        # --refresh-crest on a fresh step bypasses auto-reuse and asks consent / runs CREST.
+        _, step2 = _setup_pot_with_step(root, step_name="step2", smiles="OCCC")
+        code2, out2, err2 = _crest_plan(
+            root, step2, "--refresh-crest", "A")
+        check("--refresh-crest A skips auto-reuse and asks for CREST consent",
+              code2 == 2 and "needs consent" in (out2 + err2),
+              f"{code2} {(out2 + err2)[-400:]}")
+
+        # Auto-reuse first, then override with --refresh-crest A --crest-ok A.
+        code3, out3, err3 = one_molecule_plan(
+            root, step2, "--crest", str(root / "no-such-crest"))
+        check("step2 initially auto-reuses step1/pools/A",
+              code3 == 0
+              and (plan_doc(step2) or {}).get("pool") == {
+                  "A": {"source": "supplied", "reused_from": "step1/pools/A"}},
+              f"{code3} {(out3 + err3)[-400:]}")
+
+        _one_molecule_flexible_folder(root, smiles="OCCC")
+        _prepare_crest(root, "A", conformers=2)
+        crest = _crest_copies_prepared(root)
+        saved = os.environ.get("CREST_PREPARED")
+        os.environ["CREST_PREPARED"] = str(root / "prepared")
+        try:
+            code4, out4, err4 = _crest_plan(
+                root, step2, "--refresh-crest", "A", "--crest-ok", "A",
+                crest=crest)
+        finally:
+            if saved is None:
+                os.environ.pop("CREST_PREPARED", None)
+            else:
+                os.environ["CREST_PREPARED"] = saved
+        plan4 = plan_doc(step2) or {}
+        rec4 = pool_record_doc(step2, "A") or {}
+        check("--refresh-crest A --crest-ok A replaces auto-reused pool with CREST",
+              code4 == 0
+              and plan4.get("pool") == {"A": {"source": "crest"}}
+              and rec4.get("source") == "crest"
+              and (step2 / "pools" / "A.1").is_dir(),
+              f"{code4} plan={plan4.get('pool')} rec={rec4} {(out4 + err4)[-400:]}")
+
+        # Explicit --pool overrides auto-reuse and records no reused_from.
+        explicit = _finished_supplied_search(root, step1, conformers=4)
+        _, step3 = _setup_pot_with_step(root, step_name="step3", smiles="OCCC")
+        code5, out5, err5 = one_molecule_plan(
+            root, step3, "--pool", str(explicit),
+            "--crest", str(root / "no-such-crest"))
+        plan5 = plan_doc(step3) or {}
+        rec5 = pool_record_doc(step3, "A") or {}
+        check("explicit --pool overrides auto-reuse without setting reused_from",
+              code5 == 0
+              and plan5.get("pool") == {"A": {"source": "supplied"}}
+              and "reused_from" not in (rec5.get("inputs") or {})
+              and (step3 / "pools" / "A" / "conformers.xyz").read_bytes()
+              == (explicit / "crest_conformers.xyz").read_bytes(),
+              f"{code5} plan={plan5.get('pool')} rec={rec5} {(out5 + err5)[-400:]}")
+
 BLACK_BOX_TESTS = [
     'test_cumulative_docking_keeps_its_last_section',
     'test_derive_from_a_docker_result_drops_the_block_and_writes_its_charge',
@@ -4578,6 +4721,8 @@ BLACK_BOX_TESTS = [
     'test_propose_resolve_refuses_to_overwrite_the_partner_set',
     'test_propose_resolve_writes_no_set_file_inside_a_step',
     'test_propose_resolve_refuses_an_ec_that_holds_the_product',
+    'test_pot_plan_auto_reuses_matching_sibling_crest_pool',
+    'test_pot_plan_auto_reuse_respects_refresh_crest_and_explicit_pool',
 ]
 
 SLOW_TESTS = [
@@ -4682,6 +4827,8 @@ TESTS = [
     "test_propose_resolve_writes_no_set_file_inside_a_step",
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
     "test_propose_out_records_partner_jobs_relative_to_document_folder",
+    "test_pot_plan_auto_reuses_matching_sibling_crest_pool",
+    "test_pot_plan_auto_reuse_respects_refresh_crest_and_explicit_pool",
 ]
 
 

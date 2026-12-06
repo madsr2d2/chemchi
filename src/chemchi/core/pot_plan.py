@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import chain, crestsearch, cresttoml
+from . import pot_manifest as pmanifest
 from . import pot_records as exrecords
 from . import pot_runtime as exruntime
 from . import pot_shared as exshared
@@ -598,16 +599,107 @@ def _pool_specs(values, partners: int) -> dict:
     return found
 
 
-def _kept_supplied(folder: Path, names) -> set:
+def _kept_supplied(folder: Path, names, refresh: set | None = None) -> set:
     """The supplied pools an earlier plan copied in, which a replan without
-    `--pool` keeps."""
+    `--pool` keeps unless `--refresh-crest` asks to replace an auto-reused
+    pool."""
     found = set()
     for name in names:
         record = exrecords.read_pool_record(folder, name)
-        if (record is not None and record.source == "supplied"
-                and (folder / pool_job(name) / exrecords.CONFORMERS).is_file()):
-            found.add(name)
+        if (record is None or record.source != "supplied"
+                or not (folder / pool_job(name) / exrecords.CONFORMERS).is_file()):
+            continue
+        if refresh and name in refresh and (record.inputs or {}).get("reused_from"):
+            continue
+        found.add(name)
     return found
+
+
+def _enclosing_pot(folder: Path) -> Path | None:
+    """The enclosing pot directory holding `pot.json`, or None."""
+    here = folder.resolve()
+    for candidate in (here, *here.parents):
+        if pmanifest.resolve_manifest_path(candidate) is not None:
+            return candidate
+    return None
+
+
+def _canonical_smiles(text: str | None) -> str | None:
+    from ..build import frontier as bfrontier
+
+    return bfrontier.canonical_smiles(text)
+
+
+def _sibling_partner_smiles(sibling_dir: Path, label: str) -> str | None:
+    """Canonical SMILES for partner `label` in `sibling_dir`, or None."""
+    partners = exrecords.read_partners(sibling_dir)
+    partner = next((p for p in partners if p.get("label") == label), None)
+    if partner is None:
+        index = 0 if label == "A" else 1
+        partner = partners[index] if index < len(partners) else None
+    if not isinstance(partner, dict):
+        return None
+    return _canonical_smiles(partner.get("smiles"))
+
+
+def _crest_pool_matches(sibling_dir: Path, label: str, target_smiles: str | None,
+                        target_identity: dict) -> bool:
+    """Whether `sibling_dir/pools/<label>` is a completed CREST pool matching
+    the target partner's identity, solvent, charge, multiplicity and quick
+    mode."""
+    pool_dir = sibling_dir / pool_job(label)
+    if not pool_dir.is_dir() or not (pool_dir / "crest_conformers.xyz").is_file():
+        return False
+    record = exrecords.read_pool_record(sibling_dir, label)
+    if record is not None and record.source != "crest":
+        return False
+    recorded, _reason = crestsearch.recorded(pool_dir)
+    if recorded is None:
+        return False
+    levels = recorded.get("levels") or []
+    level0 = levels[0] if levels else {}
+    target_level0 = target_identity["levels"][0]
+    if (recorded.get("runtype") != target_identity["runtype"]
+            or recorded.get("quick") != target_identity["quick"]
+            or recorded.get("constraints") != target_identity["constraints"]
+            or level0.get("method") != target_level0["method"]
+            or level0.get("charge") != target_level0["charge"]
+            or level0.get("multiplicity") != target_level0["multiplicity"]
+            or (level0.get("solvent") or None) != (target_level0.get("solvent") or None)):
+        return False
+    sib_smiles = _sibling_partner_smiles(sibling_dir, label)
+    if target_smiles is not None and sib_smiles is not None:
+        return sib_smiles == target_smiles
+    return crestsearch.digest(recorded) == crestsearch.digest(target_identity)
+
+
+def _find_sibling_pool(pot_dir: Path, folder: Path, draft,
+                       solvent: str | None) -> tuple[str, _SuppliedSearch] | None:
+    """Find a completed CREST pool in a sibling step of `pot_dir` matching
+    `draft` and `solvent`, returning `(reused_from, search)` or None."""
+    if draft.rigid or draft.charge is None or draft.mult is None:
+        return None
+    target_smiles = _canonical_smiles(draft.smiles)
+    target_identity = crestsearch.expected(
+        [atom[0] for atom in draft.atoms],
+        [atom[1:] for atom in draft.atoms],
+        draft.charge, draft.mult, solvent)
+    here = folder.resolve()
+    for rel in pmanifest.discover_steps(pot_dir):
+        sibling_dir = (pot_dir / rel).resolve()
+        if sibling_dir == here:
+            continue
+        for label in ("A", "B"):
+            if not _crest_pool_matches(sibling_dir, label, target_smiles,
+                                       target_identity):
+                continue
+            try:
+                search = _read_supplied_search(
+                    str(sibling_dir / pool_job(label)), draft)
+            except PotStepError:
+                continue
+            return f"{rel}/pools/{label}", search
+    return None
 
 
 def _pool_sources(drafts: dict, supplied: set) -> dict:
@@ -670,6 +762,7 @@ class _PlanState:
     view: chain.View | None = None
     binaries: dict = field(default_factory=dict)
     pools: dict = field(default_factory=dict)
+    reused_from: dict[str, str] = field(default_factory=dict)
     supplied: set = field(default_factory=set)
 
 
@@ -859,7 +952,8 @@ def _read_supplied_search(given: str, draft) -> _SuppliedSearch:
 
 
 def _copy_supplied_pool(folder: Path, name: str,
-                        search: _SuppliedSearch, draft) -> None:
+                        search: _SuppliedSearch, draft,
+                        reused_from: str | None = None) -> None:
     """Copy a read search into `folder/pools/<name>/conformers.xyz` as that
     partner's supplied pool, and record it in the step's `pools` section. Its
     inputs are the search's path relative to the pool, whether its frames were
@@ -872,7 +966,7 @@ def _copy_supplied_pool(folder: Path, name: str,
     (directory / exrecords.CONFORMERS).write_text(search.text)
     identity = search.identity or {}
     document = search.document
-    expools.settle_pool(folder, name, "supplied", {
+    inputs: dict = {
         "from": exrecords.stored_source(directory, search.source),
         "renumbered": search.renumbered,
         "identity": "read" if search.identity is not None else "unreadable",
@@ -885,7 +979,11 @@ def _copy_supplied_pool(folder: Path, name: str,
         "constraints": identity.get("constraints") or (
             document.get("constraints") if document else None),
         "crest_version": search.crest_version,
-    }, draft.charge, draft.mult)
+    }
+    if reused_from is not None:
+        inputs["reused_from"] = reused_from
+    expools.settle_pool(folder, name, "supplied", inputs,
+                        draft.charge, draft.mult)
 
 
 def run_plan(options: PotStepRequest, document: Candidates | dict, path: Path) -> tuple:
@@ -929,11 +1027,33 @@ def _refuse_supplied_flags(options: PotStepRequest, supplied: set,
                 "supplied pool, which runs no conformer search")
 
 
-def _prepare_pools(options: PotStepRequest, folder: Path,
-                   document: Candidates, supplied: set, named: dict):
+def _auto_reuse_sibling_pools(state: _PlanState, folder: Path, drafts: dict,  # noqa: PLR0913
+                              supplied: set, refresh: set,
+                              solvent: str | None) -> None:
+    """Populate `state.pools` and `state.reused_from` from matching completed
+    CREST pools in sibling steps of the enclosing pot."""
+    pot_dir = _enclosing_pot(folder)
+    if pot_dir is None:
+        return
+    for name in sorted(drafts):
+        if name in supplied or name in refresh:
+            continue
+        if (folder / pool_job(name) / "job.toml").is_file():
+            continue
+        found = _find_sibling_pool(pot_dir, folder, drafts[name], solvent)
+        if found is not None:
+            reused_from, search = found
+            state.pools[name] = search
+            state.reused_from[name] = reused_from
+
+
+def _prepare_pools(options: PotStepRequest, folder: Path,  # noqa: PLR0913
+                   document: Candidates, supplied: set, named: dict,
+                   refresh: set):
     """The plan session's `prepare`: read the partners' drafts, refuse a
-    supplied pool no partner can take, read each supplied search before
-    anything is decided, and resolve the binaries the pools need."""
+    supplied pool no partner can take, read each supplied search (and any
+    matching sibling-step CREST pool inside the pot) before anything is
+    decided, and resolve the binaries the pools need."""
     def prepare(state):
         reader_arm = exruntime.Arm(None, exruntime.step_environment())
         try:
@@ -950,7 +1070,9 @@ def _prepare_pools(options: PotStepRequest, folder: Path,
                     "already its pose: --pool supplies a conformer search")
         state.pools = {name: _read_supplied_search(named[name], drafts[name])
                        for name in sorted(named)}
-        sources = _pool_sources(drafts, supplied)
+        _auto_reuse_sibling_pools(state, folder, drafts, supplied, refresh,
+                                  document.solvent)
+        sources = _pool_sources(drafts, supplied | set(state.pools))
         return route_binaries(options, crest="crest" in sources.values(),
                               orca=False)
     return prepare
@@ -1007,7 +1129,8 @@ def _settle_pools(options: PotStepRequest, document: Candidates, folder: Path,
         if result.sources[name] != "crest":
             shutil.move(folder / pool_job(name), folder / archive)
     for name, search in state.pools.items():
-        _copy_supplied_pool(folder, name, search, plan.drafts[name])
+        _copy_supplied_pool(folder, name, search, plan.drafts[name],
+                            reused_from=state.reused_from.get(name))
     for name, identity_digest in consents:
         crestsearch.write_consent(folder, name, identity_digest)
     for name, source in result.sources.items():
@@ -1059,6 +1182,20 @@ def _settle_reference(folder: Path, document: Candidates, state: _PlanState,
     return reference
 
 
+def _plan_pool_entry(folder: Path, name: str, source: str,
+                     reused_from: dict[str, str]) -> dict:
+    entry: dict[str, object] = {"source": source}
+    if source == "supplied":
+        origin = reused_from.get(name)
+        if origin is None:
+            record = exrecords.read_pool_record(folder, name)
+            if record is not None:
+                origin = (record.inputs or {}).get("reused_from")
+        if origin is not None:
+            entry["reused_from"] = origin
+    return entry
+
+
 def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path) -> tuple:
     """The planning tier, one path for one molecule and for two partners:
     each partner's pool, the reference, the ceiling, the kept Candidates and
@@ -1077,12 +1214,14 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
     old_plan = exrecords.read_plan(folder)
     solvent_name, solvent_how = plan_solvent(options, document, old_plan)
     document.solvent = solvent_name
+    refresh = _crest_flag_names(options.refresh_crest, "--refresh-crest", names)
     # A supplied partner's search is not this plan's to run, whether this
     # call names it or an earlier plan copied it in.
-    supplied = set(named) | _kept_supplied(folder, names)
+    supplied = set(named) | _kept_supplied(folder, names, refresh=refresh)
     _refuse_supplied_flags(options, supplied, names)
     result = _PlanResult(alone=len(names) == 1)
-    prepare = _prepare_pools(options, folder, document, supplied, named)
+    prepare = _prepare_pools(options, folder, document, supplied, named,
+                             refresh)
     with _plan_session(options, folder, core_count, document,
                        prepare) as state:
         state.supplied = supplied
@@ -1135,7 +1274,8 @@ def _plan_steps(options: PotStepRequest, document: Candidates | dict, path: Path
             "solvent": document.solvent,
             "ceiling": result.ceiling,
             "starts": starts,
-            "pool": {name: {"source": source}
+            "pool": {name: _plan_pool_entry(folder, name, source,
+                                            state.reused_from)
                      for name, source in result.sources.items()},
             "poses": result.poses,
             "aligned": result.aligned,
