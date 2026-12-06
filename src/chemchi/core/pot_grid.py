@@ -93,24 +93,11 @@ def _donor_end(pair, elements: list, h_acceptor: float) -> float:
     return min(h_acceptor, _target(pair, cgr.BROKEN, elements, False))
 
 
-def _formed_h(changes: list, atoms: list) -> dict[int, int]:
-    """Each hydrogen a set forms a bond from, mapped to its acceptor."""
+def _hydrogen_bonds(changes: list, atoms: list, kind: str) -> dict[int, int]:
+    """Each hydrogen a set forms or breaks a bond from, mapped to its partner."""
     found = {}
     for change in changes:
-        if change["kind"] != cgr.FORMED:
-            continue
-        first, second = change["bond"]
-        for h, other in ((first, second), (second, first)):
-            if _is_hydrogen(atoms[h][0]):
-                found[h] = other
-    return found
-
-
-def _broken_h(changes: list, atoms: list) -> dict[int, int]:
-    """Each hydrogen a set breaks a bond from, mapped to its donor."""
-    found = {}
-    for change in changes:
-        if change["kind"] != cgr.BROKEN:
+        if change["kind"] != kind:
             continue
         first, second = change["bond"]
         for h, other in ((first, second), (second, first)):
@@ -131,8 +118,8 @@ def classify(changes: list, atoms: list) -> dict:
     two Drivers, the two with the largest start-to-target change are kept and
     the rest become Consequences."""
     elements = [atom[0] for atom in atoms]
-    formed = _formed_h(changes, atoms)
-    broken = _broken_h(changes, atoms)
+    formed = _hydrogen_bonds(changes, atoms, cgr.FORMED)
+    broken = _hydrogen_bonds(changes, atoms, cgr.BROKEN)
     transferred = sorted(set(formed) & set(broken))
     drivers: list[dict] = []
     used: set[tuple] = set()
@@ -368,9 +355,7 @@ def refinement_rows(coarse_rows: list[int], peak_coarse_rows: list[int],
         hi = coarse_rows[min(last_c, cr + 1)]
         for row in range(max(0, lo), min(total_rows - 1, hi) + 1):
             needed.add(row)
-    if not needed:
-        return []
-    return list(range(min(needed), max(needed) + 1))
+    return sorted(needed)
 
 
 def _neighbours(point: tuple, rows: int, columns: int):
@@ -431,32 +416,8 @@ def bottleneck_between(energies: list, starts: set[tuple[int, int]],
     return None
 
 
-def bottleneck(energies: list, product: set) -> list | None:
-    """The lowest-maximum path from the start point to the product region over
-    the grid's 4-neighbour graph, as its list of points, or None when no path
-    reaches the region. None entries in `energies` are not computed points and
-    count as above every energy."""
-    return bottleneck_between(energies, {(0, 0)}, product)
-
-
 def _points_set(rows: int, columns: int) -> set:
     return {(row, column) for row in range(rows) for column in range(columns)}
-
-
-def guess(energies: list, product: set) -> dict | None:
-    """A grid's TS guess: the path's highest point, or None when no path
-    reaches the product region or that highest point is the start. Returns the
-    point, its path and its energy."""
-    path = bottleneck(energies, product)
-    if path is None:
-        return None
-    top = max(path, key=lambda point: (
-        math.inf if energies[point[0]][point[1]] is None
-        else energies[point[0]][point[1]], path.index(point)))
-    if top == (0, 0):
-        return None
-    return {"point": top, "path": path,
-            "energy": energies[top[0]][top[1]]}
 
 
 def _blocked(energies: list, blocked: set) -> list:
@@ -464,6 +425,48 @@ def _blocked(energies: list, blocked: set) -> list:
     return [[None if (row, column) in blocked else energy
              for column, energy in enumerate(values)]
             for row, values in enumerate(energies)]
+
+
+def _extract_guesses(
+        energies: list,
+        endpoints: tuple[set[tuple[int, int]], set[tuple[int, int]]],
+        row_indices: list[int] | None,
+        above: Callable[[float], bool] | None,
+        limit: int) -> list:
+    """Iterative bottleneck-path TS guess extraction with 4-neighbour blocking."""
+    starts, targets = endpoints
+    rows = len(energies)
+    columns = len(energies[0]) if rows else 0
+    if not rows or not columns or not starts or not targets:
+        return []
+    found: list[dict] = []
+    blocked: set[tuple[int, int]] = set()
+    seen: set[tuple[int, int]] = set()
+    for _attempt in range(limit):
+        path = bottleneck_between(_blocked(energies, blocked), starts, targets)
+        if path is None:
+            break
+        top = max(path, key=lambda pt: (
+            math.inf if energies[pt[0]][pt[1]] is None
+            else energies[pt[0]][pt[1]], path.index(pt)))
+        mapped = top if row_indices is None else (row_indices[top[0]], top[1])
+        if mapped == (0, 0) or mapped in seen:
+            break
+        seen.add(mapped)
+        energy = energies[top[0]][top[1]]
+        is_above = bool(above is not None and above(energy))
+        found.append({
+            "point": mapped,
+            "path": (path if row_indices is None
+                     else [(row_indices[r], c) for r, c in path]),
+            "energy": energy,
+            "above_ceiling": is_above,
+        })
+        if is_above:
+            break
+        blocked.add(top)
+        blocked.update(_neighbours(top, rows, columns))
+    return found
 
 
 def guesses(energies: list, product: set, *,
@@ -477,28 +480,7 @@ def guesses(energies: list, product: set, *,
     when no path is left, when the highest point is the start, or when a point
     repeats an earlier guess. `above` judges one guess's energy: a guess above
     it ends the list, since a blocked path's maximum is never lower."""
-    found: list[dict] = []
-    blocked: set = set()
-    rows = len(energies)
-    columns = len(energies[0]) if rows else 0
-    seen: set = set()
-    for _attempt in range(limit):
-        current = guess(_blocked(energies, blocked), product)
-        if current is None:
-            break
-        point = current["point"]
-        if point in seen:
-            break
-        seen.add(point)
-        energy = current["energy"]
-        is_above = bool(above is not None and above(energy))
-        found.append({"point": point, "path": current["path"],
-                      "energy": energy, "above_ceiling": is_above})
-        if is_above:
-            break
-        blocked.add(point)
-        blocked.update(_neighbours(point, rows, columns))
-    return found
+    return _extract_guesses(energies, ({(0, 0)}, product), None, above, limit)
 
 
 def _contiguous_runs(row_indices: list[int]) -> list[tuple[int, int]]:
@@ -533,35 +515,8 @@ def _band_guesses(sub_matrix: list, sub_product: set,
                else ({(rows - 1, col) for col in range(columns)
                       if sub_matrix[rows - 1][col] is not None}
                      if row_indices[-1] < total_rows - 1 else set()))
-    if not starts or not targets:
-        return []
-    found: list[dict] = []
-    blocked: set[tuple[int, int]] = set()
-    seen: set[tuple[int, int]] = set()
-    for _attempt in range(limit):
-        path = bottleneck_between(_blocked(sub_matrix, blocked), starts, targets)
-        if path is None:
-            break
-        top = max(path, key=lambda pt: (
-            math.inf if sub_matrix[pt[0]][pt[1]] is None
-            else sub_matrix[pt[0]][pt[1]], path.index(pt)))
-        mapped = (row_indices[top[0]], top[1])
-        if mapped == (0, 0) or mapped in seen:
-            break
-        seen.add(mapped)
-        energy = sub_matrix[top[0]][top[1]]
-        is_above = bool(above is not None and above(energy))
-        found.append({
-            "point": mapped,
-            "path": [(row_indices[r], c) for r, c in path],
-            "energy": energy,
-            "above_ceiling": is_above,
-        })
-        if is_above:
-            break
-        blocked.add(top)
-        blocked.update(_neighbours(top, rows, columns))
-    return found
+    return _extract_guesses(sub_matrix, (starts, targets), row_indices,
+                            above, limit)
 
 
 def refined_guesses(sub_matrix: list, sub_product: set,

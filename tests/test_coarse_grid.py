@@ -67,6 +67,26 @@ def test_refined_guesses_maps_band_peak_to_full_grid_coordinates():
           f"{flagged}")
 
 
+def test_refinement_rows_skips_gap_and_coarse_fallback_maps_to_fine():
+    print("\ncoarse grid: refinement_rows skips unrequested gap rows and fallback maps indices")
+    from chemchi.core import pot_grid as eg
+    from chemchi.core import pot_step_route as exroute
+
+    c_rows = eg.coarse_indices(11)  # [0, 2, 4, 6, 8, 10]
+    rows = eg.refinement_rows(c_rows, [0, 4], 11)
+    check("refinement_rows omits gap rows 3..5 between disjoint peaks",
+          rows == [0, 1, 2, 6, 7, 8, 9, 10], f"got {rows}")
+
+    c_cols = eg.coarse_indices(9)  # [0, 2, 4, 6, 8]
+    mapped = exroute._on_fine_grid(
+        [{"point": (2, 3), "path": [(0, 0), (1, 2), (2, 3)], "energy": -1.0}],
+        c_rows, c_cols)
+    check("_on_fine_grid maps coarse point and path to fine indices",
+          mapped[0]["point"] == (4, 6)
+          and mapped[0]["path"] == [(0, 0), (2, 4), (4, 6)],
+          f"got {mapped}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -74,6 +94,7 @@ SLOW_TESTS = []
 TESTS = [
     "test_coarse_grid_arithmetic_and_short_axis_bypass",
     "test_refined_guesses_maps_band_peak_to_full_grid_coordinates",
+    "test_refinement_rows_skips_gap_and_coarse_fallback_maps_to_fine",
 ]
 
 

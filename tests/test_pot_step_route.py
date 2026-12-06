@@ -6615,15 +6615,135 @@ def test_full_attempts_capped_at_four_with_long_donor_and_distinct_guesses():
               and [g["point"] for _, g in q_nh] == [[0, 0], [0, 1], [0, 2], [0, 3]],
               f"q_nh={q_nh}")
 
-        # 3) _run_attempt at attempt 4 stops with cap note rather than starting attempt 5.
+        # 3) _run_attempt with more=False at attempt 4 stops cleanly without moving attempt 4.
         run._full_stage = lambda *_a, **_k: (None, False)  # type: ignore[method-assign]
         stopped = run._run_attempt(
-            run.entries[1], nh_folder, 4, nh_guesses[4], True, 1,
+            run.entries[1], nh_folder, 4, nh_guesses[3], False, 1,
             exshared.CoreBudget(1), 1)
-        check("_run_attempt bails at attempt 4 with cap note",
-              stopped is True
-              and any("4 OptTS attempts reached" in n for n in run.notes),
-              f"stopped={stopped} notes={run.notes}")
+        check("_run_attempt at attempt 4 with more=False stops cleanly",
+              stopped is True and not (nh_folder / "attempt-4").is_dir(),
+              f"stopped={stopped}")
+
+
+def test_long_donor_resume_respects_cap_and_verified_find():
+    print("\nroute: long-donor/ resume still respects 4-attempt cap and verified FIND")
+    import tempfile
+    import threading
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords
+    from chemchi.core import pot_step_route as exroute
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        h_folder = tree / "grids" / "hgrid"
+        ld_dir = h_folder / exroute.LONG_DONOR
+        ld_dir.mkdir(parents=True)
+        own = [{"base": h_folder, "point": [0, i], "above_ceiling": False, "barrier": 50.0}
+               for i in range(4)]
+        ld = [{"base": ld_dir, "point": [1, i], "above_ceiling": False, "barrier": 60.0}
+              for i in range(2)]
+        exrecords.update_grid(h_folder, attempts=[
+            {"attempt": 1, "guess": exroute.guess_key(own[0])},
+            {"attempt": 2, "guess": exroute.guess_key(own[1])},
+            {"attempt": 3, "guess": exroute.guess_key(ld[0])},
+            {"attempt": 4, "guess": exroute.guess_key(ld[1])},
+        ])
+        run = object.__new__(exroute._RouteRun)
+        run.tree = tree
+        run.stop = threading.Event()
+        run.notes = []
+        run.passes = []
+        run.merged_into = {}
+        run.long_donor_done = set()
+        run.entries = [{
+            "name": "hgrid", "folder": "hgrid", "start": "s1",
+            "axes": [{"begin": 2.4, "end": 1.0, "donor": {"begin": 1.0, "end": 1.8}}],
+        }]
+        run.guesses = {"hgrid": [*own, *ld]}
+        run.starts = {"s1": exroute._Begin((("C", 0.0, 0.0, 0.0),), "s1")}
+        run._scan_grid = lambda *_a: ([{"base": ld_dir, "point": [2, 2], "above_ceiling": False}], {})  # type: ignore[method-assign]
+        check("long-donor/ dir does not bypass 4-attempt cap in _wants_long_donor",
+              not run._wants_long_donor("hgrid"))
+        check("_long_donor_scan returns False when 4 attempts are already tried",
+              not run._long_donor_scan("hgrid"))
+        exrecords.update_grid(h_folder, attempts=[
+            {"attempt": 1, "guess": exroute.guess_key(own[0])},
+            {"attempt": 2, "guess": exroute.guess_key(own[1])},
+        ])
+        run._saddle_reading = lambda _name: exroute.FIND  # type: ignore[method-assign]
+        check("long-donor/ dir does not bypass verified FIND saddle",
+              not run._wants_long_donor("hgrid"))
+
+
+def test_route_stop_safety_and_shared_row_pool():
+    print("\nroute: run_child/_irc_ends/_finish stop safety and shared row_pool")
+    import tempfile
+    import threading
+    from pathlib import Path
+    from chemchi.core import pot_shared as exshared
+    from chemchi.core import pot_step_route as exroute
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        run = object.__new__(exroute._RouteRun)
+        run.tree = tree
+        run.stop = threading.Event()
+        run.active = set()
+        run.active_lock = threading.Lock()
+        run.started_jobs = set()
+        run.started_lock = threading.Lock()
+        run.scan_env = {}
+        run.env = {}
+        run.notes = []
+        run.row_pool = None
+        run.arm = None  # type: ignore[assignment]
+
+        # 1) run_child refuses immediately when stop is already set.
+        run.stop.set()
+        raised = False
+        try:
+            run.run_child(["echo", "hi"], tree)
+        except OSError:
+            raised = True
+        check("run_child raises OSError and leaves active empty when stop is set",
+              raised and not run.active)
+
+        # 2) _irc_ends returns None immediately when stop is set.
+        irc_dir = tree / "irc"
+        irc_dir.mkdir()
+        (irc_dir / "job.inp").write_text("! IRC\n")
+        check("_irc_ends returns None when stop is set",
+              run._irc_ends("g1", irc_dir, None, 1, exshared.CoreBudget(1)) is None)
+
+        # 3) _finish terminates processes still registered in self.active.
+        class _FakeProc:
+            def __init__(self):
+                self.terminated = False
+
+            def terminate(self):
+                self.terminated = True
+
+        proc = _FakeProc()
+        run.active.add(proc)
+        run._finish()
+        check("_finish terminates active xtb children on stop",
+              proc.terminated)
+
+        # 4) _map_grids provides one shared row_pool across all grids and clears it.
+        seen_pools: list[int] = []
+        pool_lock = threading.Lock()
+
+        def probe(item):
+            pool = run._require_row_pool()
+            with pool_lock:
+                seen_pools.append(id(pool))
+            return item
+
+        out = run._map_grids(probe, ["g1", "g2", "g3"], workers=2)
+        check("_map_grids shares one row_pool across all grids and clears it after",
+              out == ["g1", "g2", "g3"] and len(set(seen_pools)) == 1
+              and run.row_pool is None,
+              f"out={out} pools={seen_pools} after={run.row_pool}")
 
 
 BLACK_BOX_TESTS = [
@@ -6793,6 +6913,8 @@ TESTS = [
     "test_the_runner_starts_and_stops_xtb_and_crest",
     "test_run_reports_a_quick_finish",
     "test_derive_replaces_a_one_line_constraints_group",
+    "test_long_donor_resume_respects_cap_and_verified_find",
+    "test_route_stop_safety_and_shared_row_pool",
 ]
 
 

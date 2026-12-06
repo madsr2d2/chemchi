@@ -191,6 +191,31 @@ def test_thermo_entry_uses_last_block_and_rigid_partner_falls_back_to_draft():
               f"got {form}")
 
 
+def test_interrupt_signals_stops_children_without_signal_handler_deadlock():
+    print("\nruntime: interrupt_signals raises in handler and stops children after unwinding lock")
+    import signal
+    from chemchi.core import chain
+    from chemchi.core.pot_runtime import interrupt_signals
+
+    chain.reset_children()
+    caught = False
+    try:
+        with interrupt_signals():
+            handler = signal.getsignal(signal.SIGTERM)
+            with chain.CHILDREN._lock:
+                # Firing the handler while holding CHILDREN._lock would
+                # deadlock if the handler called chain.stop_children().
+                assert callable(handler)
+                handler(signal.SIGTERM, None)
+    except KeyboardInterrupt:
+        caught = True
+    check("interrupt_signals propagates KeyboardInterrupt without deadlocking",
+          caught)
+    check("interrupt_signals stops chain children in except KeyboardInterrupt",
+          chain.CHILDREN._stopped)
+    chain.reset_children()
+
+
 SLOW_TESTS = []
 
 BLACK_BOX_TESTS = []
@@ -202,6 +227,7 @@ TESTS = [
     "test_the_plan_and_status_tiers_do_not_import_the_route",
     "test_folder_lock_uses_flock_and_atomic_write_preserves_target",
     "test_thermo_entry_uses_last_block_and_rigid_partner_falls_back_to_draft",
+    "test_interrupt_signals_stops_children_without_signal_handler_deadlock",
 ]
 
 

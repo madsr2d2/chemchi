@@ -411,6 +411,8 @@ class _RouteRun:
         # One slot per worker for every xtb scan, outer or row, so grids run
         # beside each other and a grid's rows share the same workers.
         self.scan_slots = threading.Semaphore(self.scan_workers)
+        # The one pool every grid's rows share, set by `_map_grids`.
+        self.row_pool: ThreadPoolExecutor | None = None
         # What this run recorded, filled in as the phases run.
         self.starts: dict = {}
         self.entries: list = []
@@ -667,13 +669,30 @@ class _RouteRun:
             self.ran_scans.add(entry["folder"])
         workers_n = self._configure_scan_pool(batch)
         if workers_n > 0:
-            with ThreadPoolExecutor(max_workers=workers_n) as workers:
-                list(workers.map(self.run_grid, batch))
+            self._map_grids(self.run_grid, batch, workers_n)
         for entry in batch:
             name = entry["folder"]
             data = self.grid_data.get(name)
             if data and data["guesses"]:
                 self.guesses[name] = data["guesses"]
+
+    def _require_row_pool(self) -> ThreadPoolExecutor:
+        if self.row_pool is None:
+            raise RuntimeError("grid rows ran outside _map_grids")
+        return self.row_pool
+
+    def _map_grids(self, scan: Callable, items: list, workers: int) -> list:
+        """`scan` over `items` on `workers` threads, with every grid's rows
+        on one shared pool of the same size: a pool per grid would hold
+        workers squared threads. The grids' pool closes first, so no row is
+        submitted to a closed pool."""
+        with ThreadPoolExecutor(max_workers=workers) as rows, \
+                ThreadPoolExecutor(max_workers=workers) as grids:
+            self.row_pool = rows
+            try:
+                return list(grids.map(scan, items))
+            finally:
+                self.row_pool = None
 
     def _run_stage_phase(self, names: list | None = None) -> None:
         batch = sorted(self.guesses) if names is None else names
@@ -787,8 +806,7 @@ class _RouteRun:
             [self._entry(name) for name in names])
         if workers_n <= 0:
             return
-        with ThreadPoolExecutor(max_workers=workers_n) as workers:
-            found = list(workers.map(self._long_donor_scan, names))
+        found = self._map_grids(self._long_donor_scan, names, workers_n)
         for name in names:
             self.long_donor_done.add(name)
         names = [name for name, ready in zip(names, found) if ready]
@@ -821,18 +839,16 @@ class _RouteRun:
         if self._long_donor_axes(grid) is None:
             return False
         grid_dir = _route_scan_paths(self.tree, grid)
-        if (grid_dir / LONG_DONOR).is_dir():
-            return True  # a rescan an earlier run started resumes
         if len(_attempts_tried(read_grid(grid_dir) or {})) >= MAX_FULL_ATTEMPTS:
             return False
+        if self._saddle_reading(self.merged_into.get(name, name)) == FIND:
+            return False
+        if (grid_dir / LONG_DONOR).is_dir():
+            return True  # a rescan an earlier run started resumes
+        # Only a grid whose own first guess started an OptTS rescans.
         guesses = self.guesses.get(name) or []
-        if (not guesses or guesses[0].get("barrier") is None
-                or guesses[0].get("above_ceiling")):
-            return False  # its own guesses started no OptTS
-        record = next((item for item in self.passes if item.scan == name), None)
-        if record is None:
-            return True
-        return self._saddle_reading(self.merged_into.get(name, name)) != FIND
+        return (bool(guesses) and guesses[0].get("barrier") is not None
+                and not guesses[0].get("above_ceiling"))
 
     def _long_donor_scan(self, name: str) -> bool:
         """Scan the long-donor grid, or read the one an earlier run left, and
@@ -858,8 +874,9 @@ class _RouteRun:
                if guess.get("base") != folder]
         self.guesses[name] = [*own, *recorded]
         tried = _attempts_tried(read_grid(folder.parent) or {})
-        return any(not guess.get("above_ceiling") and guess_key(guess) not in tried
-                   for guess in recorded)
+        return len(tried) < MAX_FULL_ATTEMPTS and any(
+            not guess.get("above_ceiling") and guess_key(guess) not in tried
+            for guess in recorded)
 
     def _step_aside_scanned(self, name: str) -> None:
         """Move the grid's own last attempt aside, so the long-donor guesses
@@ -1274,6 +1291,7 @@ class _RouteRun:
         over = self._over_ceiling_fn(cutoff)
 
         c_rows = pot_grid.coarse_indices(outer["points"])
+        c_cols = pot_grid.coarse_indices(inner["points"])
         c_outer = pot_grid.coarse_axis(outer)
         c_inner = pot_grid.coarse_axis(inner)
         full_total = outer["points"] * inner["points"]
@@ -1304,7 +1322,9 @@ class _RouteRun:
         c_comp, _ = self._count_points(c_matrix)
 
         if not viable:
-            recorded = self._record_guesses(c_found, c_geoms, cutoff, folder)
+            recorded = _on_fine_grid(
+                self._record_guesses(c_found, c_geoms, cutoff, folder),
+                c_rows, c_cols)
             rows = [{"index": r, "outer": ctx["outer_energies"][r],
                      "energies": c_matrix[pos]}
                     for pos, r in enumerate(c_rows)]
@@ -1331,7 +1351,8 @@ class _RouteRun:
             f_matrix, sub_prod, (fine_rows, outer["points"]), above=over)
         recorded = (self._record_guesses(refined, full_geoms, cutoff, folder)
                     if refined
-                    else self._record_guesses(viable, c_geoms, cutoff, folder))
+                    else _on_fine_grid(self._record_guesses(
+                        viable, c_geoms, cutoff, folder), c_rows, c_cols))
         f_comp, _ = self._count_points(f_matrix)
         computed = c_comp + f_comp
         rows = [{"index": r, "outer": ctx["outer_energies"][r],
@@ -1377,47 +1398,47 @@ class _RouteRun:
         outer_profile = ctx["outer_profile"]
         folder = ctx["folder"]
 
-        with ThreadPoolExecutor(max_workers=self.scan_workers) as pool:
-            pending: dict = {}
-            next_pos = 0
+        pool = self._require_row_pool()
+        pending: dict = {}
+        next_pos = 0
 
-            def submit() -> None:
-                nonlocal next_pos, stopped
-                while (not stopped and not self.stop.is_set()
-                       and len(pending) < self.scan_workers
-                       and next_pos < count):
-                    pos, index = next_pos, row_indices[next_pos]
-                    if index in cached:
-                        next_pos += 1
-                        if self._row_trips(matrix[pos], above):
-                            stopped, next_pos = True, count
-                            return
-                        continue
-                    if above(outer_energies[index]):
-                        stopped, next_pos = True, count
-                        return
-                    frame = (outer_profile[index][1]
-                             if index < len(outer_profile) else ctx["pose"].atoms)
-                    held = _held_pairs(ctx["outer"], frame)
-                    future = pool.submit(
-                        self._run_axis, folder / f"{prefix}-{index}", inner,
-                        frame, points, held, f"{prefix} {index}")
-                    pending[future] = (pos, index)
+        def submit() -> None:
+            nonlocal next_pos, stopped
+            while (not stopped and not self.stop.is_set()
+                   and len(pending) < self.scan_workers
+                   and next_pos < count):
+                pos, index = next_pos, row_indices[next_pos]
+                if index in cached:
                     next_pos += 1
-
-            submit()
-            while pending:
-                done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
-                for future in done:
-                    pos, index = pending.pop(future)
-                    profile, row_failure = future.result()
-                    if row_failure is not None and failure is None:
-                        failure = f"{prefix} {index}: {row_failure}"
-                    matrix[pos] = self._energies(profile, points)
-                    geometries[pos] = self._geometries(profile, points)
                     if self._row_trips(matrix[pos], above):
                         stopped, next_pos = True, count
-                submit()
+                        return
+                    continue
+                if above(outer_energies[index]):
+                    stopped, next_pos = True, count
+                    return
+                frame = (outer_profile[index][1]
+                         if index < len(outer_profile) else ctx["pose"].atoms)
+                held = _held_pairs(ctx["outer"], frame)
+                future = pool.submit(
+                    self._run_axis, folder / f"{prefix}-{index}", inner,
+                    frame, points, held, f"{prefix} {index}")
+                pending[future] = (pos, index)
+                next_pos += 1
+
+        submit()
+        while pending:
+            done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+            for future in done:
+                pos, index = pending.pop(future)
+                profile, row_failure = future.result()
+                if row_failure is not None and failure is None:
+                    failure = f"{prefix} {index}: {row_failure}"
+                matrix[pos] = self._energies(profile, points)
+                geometries[pos] = self._geometries(profile, points)
+                if self._row_trips(matrix[pos], above):
+                    stopped, next_pos = True, count
+            submit()
         return matrix, geometries, failure
 
     def _count_points(self, matrix: list) -> tuple[int, int]:
@@ -1587,11 +1608,6 @@ class _RouteRun:
             return True
         if passed is None:
             if more:
-                if attempt >= MAX_FULL_ATTEMPTS:
-                    self.notes.append(
-                        f"{name}: {MAX_FULL_ATTEMPTS} OptTS attempts reached; "
-                        "skipping remaining guesses")
-                    return True
                 failed = _failed_attempts(folder, since) + 1
                 if failed >= MAX_FAILED_ATTEMPTS:
                     self.notes.append(
@@ -1680,7 +1696,7 @@ class _RouteRun:
         view = chain.View(chain.Reader(self.arm, self.tree))
         if not failure and not self.stop.is_set():
             retried, failure = self._retry_unconverged(
-                name, grid, folder, view, attempt, stage_threads, budget)
+                name, folder, view, stage_threads, budget)
             if retried:
                 view = chain.View(chain.Reader(self.arm, self.tree))
         if failure:
@@ -1709,8 +1725,8 @@ class _RouteRun:
                                       full.relative_to(self.tree)))
         return failure
 
-    def _retry_unconverged(self, name: str, grid: dict, folder: Path,  # noqa: PLR0913
-                           view, attempt: int, stage_threads: int,
+    def _retry_unconverged(self, name: str, folder: Path, view,
+                           stage_threads: int,
                            budget: CoreBudget) -> tuple[bool, str | None]:
         """Run a full OptTS that did not converge once more, from the
         geometry where its gradient was lowest, capped at RETRY_MAX_ITER
@@ -1961,6 +1977,8 @@ class _RouteRun:
         requested = set(irc_directions(irc / "job.inp"))
         prev = irc.parent / IRC_SHORT
         for side, direction in (("F", "forward"), ("B", "backward")):
+            if self.stop.is_set():
+                return None
             source = (irc if direction in requested or not prev.is_dir()
                       else prev)
             atoms = _irc_end(source, side)
@@ -2030,12 +2048,20 @@ class _RouteRun:
                   env: dict | None = None) -> str:
         """One xtb step, with its process registered so a SIGTERM that stops
         the run ends it at once instead of waiting for it."""
-        process = subprocess.Popen(
-            command, cwd=cwd, env=self.scan_env if env is None else env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        # Checked, started and registered as one step, so a stop never
+        # misses a child that started just after it looked.
         with self.active_lock:
+            if self.stop.is_set():
+                raise OSError("stopped")
+            process = subprocess.Popen(
+                command, cwd=cwd, env=self.scan_env if env is None else env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             self.active.add(process)
+        if self.stop.is_set():
+            # The stop landed while this child started: the handler's
+            # snapshot may not hold it.
+            process.terminate()
         try:
             out, _ = process.communicate()
             return out
@@ -2048,13 +2074,18 @@ class _RouteRun:
         # This run's own `chemchi` children only, never a process by name:
         # a bystander called `orca` is not ours to signal.
         chain.stop_children()
-        with self.active_lock:
-            for process in list(self.active):
-                try:
-                    process.terminate()
-                except OSError:
-                    pass
+        self._end_active()
         raise KeyboardInterrupt
+
+    def _end_active(self) -> None:
+        """Terminate every xtb child in flight. No lock: the handler runs on
+        the main thread, which may already hold `active_lock`, and a set's
+        `list()` copy is one step under the GIL."""
+        for process in list(self.active):
+            try:
+                process.terminate()
+            except OSError:
+                pass
 
     def timing(self, kind: str, scan: str, start: float, end: float,
                job_span: tuple[float, float] | None = None) -> None:
@@ -2079,9 +2110,22 @@ class _RouteRun:
             # `pot status` reads in place of the route's pid.
             write_route_stopped(self.tree)
             chain.stop_children()
+            self._end_active()
             with self.started_lock:
                 jobs = sorted(self.started_jobs)
             stop_jobs(self.arm, self.tree, self.env, jobs)
+
+
+def _on_fine_grid(recorded: list[dict], c_rows: list[int],
+                  c_cols: list[int]) -> list[dict]:
+    """Map coarse-grid `(cr, cc)` guess coordinates and paths onto fine-grid
+    indices `(c_rows[cr], c_cols[cc])`."""
+    return [
+        {**guess,
+         "point": (c_rows[guess["point"][0]], c_cols[guess["point"][1]]),
+         "path": [(c_rows[r], c_cols[c]) for r, c in guess["path"]]}
+        for guess in recorded
+    ]
 
 
 def run_route(inputs: RouteInputs) -> dict:

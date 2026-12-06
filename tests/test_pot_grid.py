@@ -256,7 +256,7 @@ def test_bottleneck_takes_the_longer_lower_max_route():
                 [1, 2, 9, 9],
                 [9, 2, 2, 1],
                 [9, 9, 2, 0]]
-    found = pot_grid.guess(energies, {(3, 3)})
+    found = next(iter(pot_grid.guesses(energies, {(3, 3)}, limit=1)), None)
     check("the guess is the lower route's maximum, 2",
           found is not None and found["energy"] == 2
           and max(energies[row][column]
@@ -269,7 +269,7 @@ def test_bottleneck_takes_the_longer_lower_max_route():
 def test_bottleneck_a_cliff_gives_the_last_point_before_it():
     print("\nbottleneck: a cliff is not crossed when the product region ends before it")
     energies = [[0, 1, 2, 10, 0]]
-    found = pot_grid.guess(energies, {(0, 2)})
+    found = next(iter(pot_grid.guesses(energies, {(0, 2)}, limit=1)), None)
     check("the guess is the point before the cliff",
           found is not None and found["point"] == (0, 2)
           and found["energy"] == 2, f"{found}")
@@ -278,13 +278,13 @@ def test_bottleneck_a_cliff_gives_the_last_point_before_it():
 def test_bottleneck_with_no_product_region_gives_no_peak():
     print("\nbottleneck: no product region gives no guess")
     check("there is no path, so no guess",
-          pot_grid.guess([[0, 1], [1, 2]], set()) is None)
+          not pot_grid.guesses([[0, 1], [1, 2]], set(), limit=1))
 
 
 def test_bottleneck_with_the_pose_as_the_highest_gives_no_peak():
     print("\nbottleneck: a surface whose highest point is the pose gives no guess")
     check("the pose is the maximum, so the grid gives no peak",
-          pot_grid.guess([[5]], {(0, 0)}) is None)
+          not pot_grid.guesses([[5]], {(0, 0)}, limit=1))
 
 
 def test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling():
@@ -1502,7 +1502,8 @@ def test_a_strained_axis_end_short_of_its_target_is_still_the_product():
 
 def test_bottleneck_a_stopped_point_on_the_only_route_gives_no_guess():
     print("\nearly stop: a point that was stopped to None cuts the only route")
-    found = pot_grid.guess([[0, 1], [1, 2], [None, None]], {(2, 1)})
+    found = next(iter(pot_grid.guesses(
+        [[0, 1], [1, 2], [None, None]], {(2, 1)}, limit=1)), None)
     check("the product is unreachable through a stopped point",
           found is None, f"{found}")
 
@@ -1512,8 +1513,8 @@ def test_early_stop_keeps_the_same_guess_under_the_ceiling():
     full = [[0, 1], [1, 2], [2, 3], [9, 9], [9, 9]]
     stopped = [[0, 1], [1, 2], [2, 3], [None, None], [None, None]]
     product = {(2, 1)}
-    before = pot_grid.guess(full, product)
-    after = pot_grid.guess(stopped, product)
+    before = next(iter(pot_grid.guesses(full, product, limit=1)), None)
+    after = next(iter(pot_grid.guesses(stopped, product, limit=1)), None)
     print("guess", before and before["point"], before and before["energy"],
           "with rows 3-4 stopped")
     check("the same guess comes back with and without the early stop",

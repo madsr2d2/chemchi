@@ -29,6 +29,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import pot_descriptors
 from . import pot_drivers as exdrivers
 from . import graph as cgr
 from .candidates import (
@@ -64,14 +65,14 @@ def partner_sites(tree: Path | str, document: Candidates | dict) -> dict[str, li
     """Each partner's perceived reaction sites from `build.structure.reactivity`,
     mapped by partner label. A partner whose geometry or perception cannot be
     read maps to an empty list so planning never fails on a site read."""
-    from ..build import species as chemistry
     from ..build import structure
 
     document = as_candidates(document)
     sites: dict[str, list] = {}
     for partner in document.partners or []:
         label = partner["label"]
-        geometry = Path(tree) / (partner.get("job") or f"partners/{label}") / "job.xyz"
+        partner_dir = Path(tree) / (partner.get("job") or f"partners/{label}")
+        geometry = partner_dir / "job.xyz"
         if not geometry.is_file():
             sites[label] = []
             continue
@@ -81,8 +82,7 @@ def partner_sites(tree: Path | str, document: Candidates | dict) -> dict[str, li
                 sites[label] = []
                 continue
             smiles = partner.get("smiles") or ""
-            state = chemistry.stated_state(smiles) if smiles else None
-            charge = state[0] if state is not None else 0
+            charge, _unpaired = pot_descriptors.partner_state(partner_dir, smiles)
             result = structure.reactivity(atoms, charge, smiles or None, [])
             sites[label] = list(result.document.get("sites") or [])
         except Exception:

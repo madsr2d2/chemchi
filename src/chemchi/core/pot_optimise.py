@@ -11,8 +11,8 @@ import tempfile
 from pathlib import Path
 from typing import Protocol
 
-from . import pot_pools as expools
-from .pot_shared import PotStepError
+from . import draft, pot_pools as expools
+from .pot_shared import PotStepError, child_env
 from .geometry import read_xyz
 
 
@@ -49,12 +49,6 @@ def _key(species: _Species) -> str:
     return f"{species.smiles}|{species.charge}|{species.unpaired}"
 
 
-def _xyz_text(species: _Species) -> str:
-    return (f"{len(species.atoms)}\n{_key(species)}\n"
-            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
-                      for element, x, y, z in species.atoms))
-
-
 def optimise(binary: Path, species: _Species, solvent: str | None,
              env: dict) -> dict:
     """One species' GFN2 optimisation in a throwaway folder: its final energy,
@@ -63,18 +57,17 @@ def optimise(binary: Path, species: _Species, solvent: str | None,
 
     with tempfile.TemporaryDirectory(prefix="chemchi_species_") as scratch:
         path = Path(scratch) / "species.xyz"
-        path.write_text(_xyz_text(species))
+        path.write_text(draft.xyz_text(species.atoms, _key(species)))
         command = [str(binary), path.name, "--gfn", "2", "--opt",
                    "--chrg", str(species.charge), "--uhf", str(species.unpaired)]
         if solvent:
             command += ["--alpb", solvent]
-        run_env = {**env, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
-                   "OMP_STACKSIZE": "1G"}
         try:
             done = subprocess.run(command, cwd=scratch,
                                   stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True,
-                                  timeout=SPECIES_TIMEOUT_S, env=run_env)
+                                  timeout=SPECIES_TIMEOUT_S,
+                                  env=child_env(env, 1))
         except (OSError, subprocess.TimeoutExpired):
             return {"energy": None, "converged": False, "bonds": None}
         optimised = Path(scratch) / "xtbopt.xyz"

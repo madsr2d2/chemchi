@@ -19,6 +19,9 @@ from .pot_records import (PoolRecord, frames_digest, frames_file, pool_frames,
                           write_pool_record)
 from .pot_shared import pool_job
 
+_COMMENT_ENERGY = re.compile(r"energy\s*[:=]\s*(-?\d+(?:\.\d+)?)")
+
+
 def text_energy(text: str) -> float | None:
     """The last `TOTAL ENERGY ... Eh` line's Hartree value, or None."""
     found = None
@@ -30,6 +33,16 @@ def text_energy(text: str) -> float | None:
             except (IndexError, ValueError):
                 continue
     return found
+
+
+def comment_energy(geometry: Path) -> float | None:
+    """The Hartree energy stated in an xyz file's comment line, or None."""
+    try:
+        comment = geometry.read_text(errors="replace").splitlines()[1]
+    except (OSError, IndexError):
+        return None
+    match = _COMMENT_ENERGY.search(comment)
+    return float(match.group(1)) if match else None
 
 
 def text_identity(text: str) -> str:
@@ -63,12 +76,7 @@ def etkdg_members(directory: Path) -> list:
             # A member's own final geometry may carry its energy in the
             # comment, as xtb writes it; a stand-in that prints no TOTAL
             # ENERGY line is read the same.
-            try:
-                comment = final.read_text(errors="replace").splitlines()[1]
-            except (OSError, IndexError):
-                comment = ""
-            match = re.search(r"energy\s*[:=]\s*(-?\d+(?:\.\d+)?)", comment)
-            energy = float(match.group(1)) if match else None
+            energy = comment_energy(final)
         if not atoms or not before or energy is None:
             continue
         if chemistry.geometry_bonds(atoms) != chemistry.geometry_bonds(before):

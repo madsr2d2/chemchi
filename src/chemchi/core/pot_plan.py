@@ -1043,9 +1043,10 @@ def _settle_reference(folder: Path, document: Candidates, state: _PlanState,
     _arm, env, _job_env, _view = _opened(state)
     reference = exrecords.stored_reference(folder)
     if not exrecords.reference_is_current(
-            reference, _partner_identities(folder, document, sources)):
-        # A pool that is not the one the reference was read from is a
-        # different zero: the reference is measured from it again.
+            reference, _partner_identities(folder, document, sources),
+            document.solvent):
+        # A pool that is not the one the reference was read from, or another
+        # solvent, is a different zero: the reference is measured again.
         reference = None
     if reference is None:
         try:

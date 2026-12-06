@@ -797,6 +797,79 @@ def test_a_plan_holds_the_folder_and_a_stop_ends_its_builds():
               not (plan_doc(folder) is not None), "")
 
 
+def test_rigid_conformer_cache_build_start_truncation_and_choose_pairs_scale():
+    print("\naligned: rigid_conformer normal check, build_start truncation guard, choose_pairs slicing")
+    import stat
+    from chemchi.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = (("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0))
+        draft = chain.Draft("A", "CO", 0, 1, list(atoms), [(0, 1)], True)
+
+        # Fake xtb that writes job.xtbopt.xyz WITHOUT normal termination.
+        bad_xtb = root / "bad_xtb"
+        bad_xtb.write_text(
+            "#!/bin/sh\n"
+            "printf '2\\nenergy: -5.0\\nC 0 0 0\\nO 1.2 0 0\\n' > job.xtbopt.xyz\n"
+            "echo 'abnormal termination of xtb'\n"
+            "exit 1\n")
+        bad_xtb.chmod(bad_xtb.stat().st_mode | stat.S_IEXEC)
+        xtb = explaligned.Xtb(bad_xtb, None, {})
+
+        # Pre-seed a stale marker + geometry without normal termination in job.out.
+        rigid_dir = root / explaligned.START_FOLDER / "rigid-A"
+        rigid_dir.mkdir(parents=True)
+        (rigid_dir / "identity").write_text("stale\n")
+        (rigid_dir / "job.xtbopt.xyz").write_text("2\nenergy: -5.0\nC 0 0 0\nO 1.2 0 0\n")
+        (rigid_dir / "job.out").write_text("killed mid-run\n")
+
+        conf, note = explaligned.rigid_conformer("A", draft, root, xtb)
+        check("rigid_conformer rejects abnormal xtb output and writes no marker",
+              note is not None and not (rigid_dir / "identity").is_file()
+              and conf.atoms == atoms,
+              f"note={note!r} marker={(rigid_dir / 'identity').is_file()}")
+
+        # Fake xtb that exits normally but writes a truncated 1-atom job.xtbopt.xyz.
+        trunc_xtb = root / "trunc_xtb"
+        trunc_xtb.write_text(
+            "#!/bin/sh\n"
+            "printf '1\\nenergy: -5.0\\nC 0 0 0\\n' > job.xtbopt.xyz\n"
+            "echo 'normal termination of xtb'\n")
+        trunc_xtb.chmod(trunc_xtb.stat().st_mode | stat.S_IEXEC)
+
+        conf_a = explaligned.Conformer(1, (("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)), -1.0)
+        conf_b = explaligned.Conformer(1, (("H", 0.0, 0.0, 0.0), ("H", 0.74, 0.0, 0.0)), -1.0)
+        from chemchi.core.candidates import as_candidates
+        doc = as_candidates({
+            "schema": 1,
+            "partners": [
+                {"label": "A", "elements": ["C", "O"], "bonds": [[0, 1]]},
+                {"label": "B", "elements": ["H", "H"], "bonds": [[0, 1]]},
+            ],
+            "candidates": [],
+        })
+        symmetry = explaligned.Symmetry(doc)
+        ctx = explaligned.BuildContext(
+            folder=root, xtb=trunc_xtb, solvent=None, charge=0, mult=1,
+            env={}, atoms_a=2, symmetry=symmetry)
+        task = explaligned.Task(
+            rank=1, changes=[{"kind": "formed", "atoms": [["A", 0], ["B", 0]]}],
+            a=conf_a, b=conf_b)
+        start, why = explaligned.build_start(ctx, task)
+        check("build_start returns error cleanly on truncated geometry instead of IndexError",
+              start is None and why is not None and "left no geometry" in why,
+              f"start={start} why={why!r}")
+
+    # choose_pairs on large unsorted pools matches lowest-energy disjoint pairs.
+    big_a = [explaligned.Conformer(i + 1, (), float(200 - i)) for i in range(200)]
+    big_b = [explaligned.Conformer(i + 1, (), float(200 - i)) for i in range(200)]
+    pairs = explaligned.choose_pairs(big_a, big_b, 3)
+    check("choose_pairs slices large pools and returns 3 lowest-energy disjoint pairs",
+          [(a.number, b.number) for a, b in pairs] == [(200, 200), (199, 199), (198, 198)],
+          f"pairs={[(a.number, b.number) for a, b in pairs]}")
+
+
 BLACK_BOX_TESTS = [
     "test_the_docking_flags_are_gone_and_no_request_is_written",
 ]
@@ -826,6 +899,7 @@ TESTS = [
     "test_explore_ts_runs_a_grid_from_its_starts_relaxed_geometry",
     "test_a_dead_start_build_is_not_a_clean_empty_plan",
     "test_a_plan_holds_the_folder_and_a_stop_ends_its_builds",
+    "test_rigid_conformer_cache_build_start_truncation_and_choose_pairs_scale",
 ]
 
 

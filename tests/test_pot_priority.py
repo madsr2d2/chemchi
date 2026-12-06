@@ -485,6 +485,58 @@ def suite_tmpdir_path() -> str:
     return os.environ.get("TMPDIR", "/tmp")
 
 
+def test_partner_sites_and_bond_orders_respect_job_inp_charge_and_spin():
+    print("\npriority/drivers: partner_sites and bond_orders use job.inp charge and spin")
+    import tempfile
+    from chemchi.build import structure
+    from chemchi.core import pot_drivers as exdrivers
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        partner_dir = tree / "partners" / "A"
+        partner_dir.mkdir(parents=True)
+        (partner_dir / "job.xyz").write_text(
+            "2\nOH radical anion stand-in\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\n")
+        (partner_dir / "job.inp").write_text(
+            "! GFN2-xTB\n* xyzfile -1 2 job.xyz\n")
+        doc = {
+            "schema": 1,
+            "partners": [{"label": "A", "job": "partners/A", "smiles": ""}],
+            "candidates": [],
+        }
+
+        seen_charges: list[int] = []
+        orig_reactivity = structure.reactivity
+
+        def spy_reactivity(atoms, charge, smiles, bonds):
+            seen_charges.append(charge)
+            return orig_reactivity(atoms, charge, smiles, bonds)
+
+        structure.reactivity = spy_reactivity  # type: ignore[assignment]
+        try:
+            expriority.partner_sites(tree, doc)
+        finally:
+            structure.reactivity = orig_reactivity  # type: ignore[assignment]
+        check("partner_sites reads charge -1 from job.inp when smiles is absent",
+              seen_charges == [-1], f"seen_charges={seen_charges}")
+
+        seen_states: list[tuple] = []
+        orig_sp = exdrivers._single_point
+
+        def spy_sp(binary, atoms, state, solvent, env):
+            seen_states.append(state)
+            return {(0, 1): 1.0}
+
+        exdrivers._single_point = spy_sp  # type: ignore[assignment]
+        try:
+            orders, notes = exdrivers.bond_orders(Path("xtb"), tree, doc, None, {})
+        finally:
+            exdrivers._single_point = orig_sp  # type: ignore[assignment]
+        check("bond_orders reads (charge=-1, unpaired=1) from job.inp",
+              seen_states == [(-1, 1)] and "A" in orders and not notes,
+              f"seen_states={seen_states} notes={notes}")
+
+
 TESTS = [
     "test_priority_scores_rank_pi_neutral_role_match_above_cc_zwitterion",
     "test_steric_hinge_ignores_benign_ec_and_penalises_clashing_ec",
@@ -494,6 +546,7 @@ TESTS = [
     "test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides",
     "test_vfukui_descriptors_parse_cache_and_fallback",
     "test_klopman_salem_scoring_and_role_matcher_fallback",
+    "test_partner_sites_and_bond_orders_respect_job_inp_charge_and_spin",
 ]
 SLOW_TESTS: list[str] = []
 BLACK_BOX_TESTS: list[str] = []

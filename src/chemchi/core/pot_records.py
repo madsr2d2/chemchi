@@ -636,12 +636,14 @@ def reference_record(document: candidates.Candidates | dict,
         energy_eh=sum(float(partner["energy_eh"]) for partner in partners))
 
 
-def reference_is_current(reference: Reference | None,
-                         identities: dict) -> bool:
-    """Whether `reference` was measured from the pools as they stand now:
-    each partner it names carries the identity `identities` gives that
-    partner's pool, and it names every partner there."""
-    if reference is None:
+def reference_is_current(reference: Reference | None, identities: dict,
+                         solvent: str | None) -> bool:
+    """Whether `reference` was measured from the pools as they stand now and
+    in `solvent`: each partner it names carries the identity `identities`
+    gives that partner's pool, and it names every partner there. A rigid or
+    supplied partner keeps its identity across a solvent change, so the
+    solvent is checked on its own."""
+    if reference is None or reference.solvent != solvent:
         return False
     held = {entry.get("label"): entry.get("identity")
             for entry in reference.partners if isinstance(entry, dict)}
@@ -828,20 +830,11 @@ def _read_record(tree, path, strict: bool):
 
 
 def pose_entries(poses: list) -> list:
-    """The pool's poses as the step's plan names them: the point, the label, the
-    structure and the energy, and for a docking pose the upstream conformers
-    `a` and `b` that name it; another pool's pose names its side and guest."""
-    return [_pose_entry(pose) for pose in poses]
-
-
-def _pose_entry(pose) -> dict:
-    if pose.a is not None:
-        return {"point": pose.index, "label": pose.label, "a": pose.a,
-                "b": pose.b, "structure": pose.structure,
-                "energy_eh": pose.energy_eh}
-    return {"point": pose.index, "label": pose.label, "side": pose.side,
-            "guest": pose.guest, "structure": pose.structure,
-            "energy_eh": pose.energy_eh}
+    """The pool's poses as the step's plan names them: the point, the label,
+    the side and guest, the structure and the energy."""
+    return [{"point": pose.index, "label": pose.label, "side": pose.side,
+             "guest": pose.guest, "structure": pose.structure,
+             "energy_eh": pose.energy_eh} for pose in poses]
 
 
 def grid_folder(tree: Path | str, name: str) -> Path:
@@ -996,7 +989,9 @@ def remeasure_grids(tree: Path | str, reference: Reference | None) -> None:
     """Measure every grid record the step holds from `reference` when it
     names another: a pool that changed is a different zero, and each height
     and guess barrier moves with it without rerunning anything."""
-    if reference_stamp(reference) is None:
+    # A pruned step holds its grid records in `step.json` alone: writing one
+    # would make a `grids/` that shadows them all.
+    if reference_stamp(reference) is None or not (Path(tree) / GRIDS).is_dir():
         return
     for name, record in _grid_records(tree, False):
         measured = _measured(record, reference)
@@ -1167,14 +1162,10 @@ def write_saddle(tree: Path | str, scan: dict, record: Saddle | dict,
                 **({} if stamp is None else {"reference": stamp}))
 
 
-def _changes_key(changes) -> str:
-    return json.dumps(changes, sort_keys=True)
-
-
 def _candidate_rank_index(document: candidates.Candidates) -> dict[str, int]:
     index: dict[str, int] = {}
     for candidate in document.candidates:
-        key = _changes_key(candidate.get("changes"))
+        key = set_signature(candidate.get("changes"))
         if key not in index:
             index[key] = candidate["rank"]
     return index
@@ -1185,12 +1176,9 @@ def _rank_of_set(document, wanted,
     if wanted is None:
         return None
     if rank_index is not None:
-        return rank_index.get(_changes_key(wanted))
-    document = candidates.as_candidates(document)
-    for candidate in document.candidates:
-        if candidate.get("changes") == wanted:
-            return candidate["rank"]
-    return None
+        return rank_index.get(set_signature(wanted))
+    return _candidate_rank_index(
+        candidates.as_candidates(document)).get(set_signature(wanted))
 
 
 def scan_answer_rank(document: candidates.Candidates | dict, scan: dict,

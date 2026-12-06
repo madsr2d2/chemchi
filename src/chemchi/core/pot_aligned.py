@@ -100,7 +100,7 @@ def rigid_conformer(name: str, draft: chain.Draft, folder: Path,
     marker = directory / "identity"
     final = directory / "job.xtbopt.xyz"
     if not (marker.is_file() and marker.read_text().strip() == identity
-            and final.is_file()):
+            and final.is_file() and _normal(directory / RELAX_OUTPUT)):
         directory.mkdir(parents=True, exist_ok=True)
         marker.unlink(missing_ok=True)
         final.unlink(missing_ok=True)
@@ -119,9 +119,11 @@ def rigid_conformer(name: str, draft: chain.Draft, folder: Path,
             (directory / RELAX_OUTPUT).write_text(done.stdout + done.stderr)
         except (OSError, subprocess.TimeoutExpired) as exc:
             (directory / RELAX_OUTPUT).write_text(f"{exc}\n")
-        if final.is_file():
+        if final.is_file() and _normal(directory / RELAX_OUTPUT):
             marker.write_text(identity + "\n")
-    relaxed = read_xyz(final) if final.is_file() else None
+    relaxed = (read_xyz(final)
+               if final.is_file() and _normal(directory / RELAX_OUTPUT)
+               else None)
     if relaxed is None or len(relaxed) != len(atoms):
         return Conformer(1, atoms, 0.0), (
             f"partner {name} could not be optimised for its Aligned ECs: "
@@ -134,20 +136,13 @@ def rigid_conformer(name: str, draft: chain.Draft, folder: Path,
 def _relaxed_energy(output: Path, geometry: Path) -> float | None:
     """The energy of an xtb run: the last `TOTAL ENERGY` line of its output,
     else the energy its geometry's comment states."""
-    import re
-
     try:
         found = expools.text_energy(output.read_text(errors="replace"))
     except OSError:
         found = None
     if found is not None:
         return found
-    try:
-        comment = geometry.read_text(errors="replace").splitlines()[1]
-    except (OSError, IndexError):
-        return None
-    match = re.search(r"energy\s*[:=]\s*(-?\d+(?:\.\d+)?)", comment)
-    return float(match.group(1)) if match else None
+    return expools.comment_energy(geometry)
 
 
 def partner_conformers(name: str, draft: chain.Draft, folder: Path,
@@ -182,16 +177,19 @@ def choose_pairs(first: list[Conformer], second: list[Conformer],
     energy pair whose conformers no earlier start has used: a partner with
     every conformer already used (a rigid partner has one) is no constraint.
     Fewer than `count` come back when no such pair is left."""
+    limit = max(0, count)
+    top_a = sorted(first, key=lambda item: (item.energy_eh, item.number))[:limit]
+    top_b = sorted(second, key=lambda item: (item.energy_eh, item.number))[:limit]
     ordered = sorted(
         ((a.energy_eh + b.energy_eh, a.number, b.number, a, b)
-         for a in first for b in second),
+         for a in top_a for b in top_b),
         key=lambda row: row[:3])
     chosen: list = []
     used_a: set = set()
     used_b: set = set()
-    while len(chosen) < count:
-        open_a = len(used_a) < len(first)
-        open_b = len(used_b) < len(second)
+    while len(chosen) < limit:
+        open_a = len(used_a) < len(top_a)
+        open_b = len(used_b) < len(top_b)
         if not (open_a or open_b):
             break
         pick = next(((a, b) for _sum, _na, _nb, a, b in ordered
@@ -604,6 +602,8 @@ def build_start(context: BuildContext, task: Task) -> tuple:
     if not (directory / RELAXED).is_file() or not _normal(directory / RELAX_OUTPUT):
         return None, f"{name}: the held relaxation left no geometry"
     atoms = read_start_atoms(context.folder, name) or ()
+    if len(atoms) != len(fit.atoms):
+        return None, f"{name}: the held relaxation left no geometry"
     energy = _relaxed_energy(directory / RELAX_OUTPUT, directory / RELAXED)
     forming = [{"atoms": [first, second], "target": target,
                 "distance": _distance(atoms, first, second)}

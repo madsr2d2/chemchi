@@ -401,13 +401,18 @@ def stop_jobs(arm: Arm, tree: Path | str, env: dict, jobs: list | set,
 def interrupt_signals():
     """A SIGTERM or Ctrl-C during a planning tier stops the run's children
     and ends the command through `KeyboardInterrupt`, so the caller can write
-    the species summary from what finished and exit 130."""
+    the species summary from what finished and exit 130. The handler only
+    raises: the children's lock is not reentrant, and a signal that lands
+    while this thread holds it would wait on itself forever."""
     def interrupt(signum, frame):
-        chain.stop_children()
         raise KeyboardInterrupt
 
     with signal_handlers(interrupt):
-        yield
+        try:
+            yield
+        except KeyboardInterrupt:
+            chain.stop_children()
+            raise
 
 def preexisting_jobs(tree: Path | str) -> set:
     """Every job folder the tree already holds, so a draft a cut run left is

@@ -206,6 +206,59 @@ def test_each_derived_record_round_trips_its_base_bytes():
               f"{(grid / 'grid.json').read_text()[:400]}")
 
 
+def test_reference_solvent_pruned_remeasure_and_reordered_changes():
+    print("\nrecords: reference solvent invalidation, pruned remeasure guard, reordered changes")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords
+
+    ref = exrecords.Reference(
+        level="GFN2-xTB", solvent=None,
+        partners=[{"label": "A", "identity": "id-a", "energy_eh": -10.0}],
+        energy_eh=-10.0)
+    identities = {"A": "id-a"}
+    check("reference_is_current holds when solvent matches",
+          exrecords.reference_is_current(ref, identities, None))
+    check("reference_is_current invalidates when solvent changes to ALPB",
+          not exrecords.reference_is_current(ref, identities, "water"))
+    solv_ref = exrecords.Reference(
+        level="GFN2-xTB", solvent="water",
+        partners=[{"label": "A", "identity": "id-a", "energy_eh": -10.2}],
+        energy_eh=-10.2)
+    check("reference_is_current invalidates when solvent changes back to gas",
+          not exrecords.reference_is_current(solv_ref, identities, None))
+    check("reference_is_current holds when ALPB solvent matches",
+          exrecords.reference_is_current(solv_ref, identities, "water"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        pruned_grid = {
+            "schema": 1, "name": "g1", "answer": 1, "guesses": [],
+            "reference": {"energy_eh": -10.0, "partners": {"A": "id-a"}},
+            "saddle": {"scan": "g1", "energy_eh": -9.9, "height_kj": 262.5,
+                       "verified": True},
+        }
+        exrecords.update_step(tree, pruned={"grids": {"g1": pruned_grid}})
+        exrecords.remeasure_grids(tree, solv_ref)
+        check("remeasure_grids does not create grids/ on a pruned step",
+              not (tree / "grids").exists())
+        check("pruned saddle remains readable after remeasure_grids",
+              len(exrecords.read_saddles(tree)) == 1)
+
+    c1 = {"kind": "formed", "atoms": [["A", 0], ["B", 1]]}
+    c2 = {"kind": "broken", "atoms": [["A", 0], ["A", 2]]}
+    doc = {
+        "schema": 1, "partners": [],
+        "candidates": [{"rank": 3, "changes": [c1, c2], "products": []}],
+    }
+    scan = {"name": "g1", "answer": 99, "set": [c2, c1]}
+    idx = exrecords._candidate_rank_index(exrecords.candidates.as_candidates(doc))
+    check("scan_answer_rank matches reordered changes with rank_index",
+          exrecords.scan_answer_rank(doc, scan, {}, rank_index=idx) == 3)
+    check("scan_answer_rank matches reordered changes without rank_index",
+          exrecords.scan_answer_rank(doc, scan, {}) == 3)
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -213,6 +266,7 @@ TESTS = [
     "test_the_plan_rewrites_the_candidates_document_and_the_plan",
     "test_propose_resolve_rewrites_a_base_set",
     "test_each_derived_record_round_trips_its_base_bytes",
+    "test_reference_solvent_pruned_remeasure_and_reordered_changes",
 ]
 
 

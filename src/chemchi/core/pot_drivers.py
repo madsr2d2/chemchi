@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import bondorders
+from . import bondorders, pot_descriptors
 from . import pot_records as exrecords
 from . import graph as cgr
 from .candidates import Candidates, as_candidates, candidate_needs_solvent
@@ -87,17 +87,16 @@ def bond_orders(binary: Path | str, tree: Path | str,
     """Each partner's Wiberg bond orders, `{label: {(i, j): order}}`, from one
     GFN2 single point on its job's geometry in a throwaway folder; and a note
     for each partner whose orders could not be read."""
-    from ..build import species as chemistry
-
     document = as_candidates(document)
     found: dict = {}
     notes: list = []
     for partner in document.partners or []:
         label = partner["label"]
-        geometry = Path(tree) / (partner.get("job") or f"partners/{label}") / "job.xyz"
+        partner_dir = Path(tree) / (partner.get("job") or f"partners/{label}")
+        geometry = partner_dir / "job.xyz"
         atoms = read_xyz(geometry) if geometry.is_file() else None
-        state = chemistry.stated_state(partner.get("smiles") or "") if partner.get("smiles") else None
-        charge, unpaired = state if state is not None else (0, 0)
+        charge, unpaired = pot_descriptors.partner_state(
+            partner_dir, partner.get("smiles") or "")
         orders = _single_point(binary, atoms, (charge, unpaired), solvent, env) if atoms else None
         if orders is None:
             notes.append(f"Driver sets: partner {label}'s bond orders could not be "
