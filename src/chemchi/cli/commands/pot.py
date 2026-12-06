@@ -718,7 +718,10 @@ def _do_status(req: PotRequest) -> PotAnswer:
     graph = PotGraph.load(req.folder)
     status = pprov.pot_status(graph)
     status["target"] = ptarget.target_status_summary(graph)
-    status["prune"] = pprune.pot_offer(req.folder)
+    status["prune"] = pprune.pot_offer(
+        req.folder,
+        steps=[m.path for m in graph.members if m.kind == "step"],
+    )
     return PotAnswer(
         document={"action": "status", **status},
         lines=pot_lines.status_lines(status),
@@ -729,12 +732,15 @@ def _do_prune(req: PotRequest) -> PotAnswer:
     folder = Path(req.folder)
     if req.args.step is not None or pmanifest.resolve_manifest_path(folder) is None:
         return _do_step(req)
-    result = pprune.prune_pot(
-        folder,
-        on_pruned=lambda step_dir, doc: ReactionFolder.open(step_dir, doc).write_species(),
-    )
+    try:
+        result = pprune.prune_pot(
+            folder,
+            on_pruned=lambda step_dir, doc: ReactionFolder.open(step_dir, doc).write_species(),
+        )
+    except PotStepError as exc:
+        raise UsageError(f"pot prune: {exc}") from None
     return PotAnswer(
-        document=result,
+        document={"action": "prune", **result},
         lines=pot_lines.prune_pot_lines(result),
         uncapped=True,
     )

@@ -429,7 +429,8 @@ def test_whole_pot_prune_status_hint_and_frontier_ts_label():
         code_sj2, st_doc2, _ = run_json(["--root", str(root), "pot", "status",
                                          str(root)])
         check("a second pot prune POT skips all steps and pot status drops prune hint",
-              code_p2 == 0 and p2_doc["pruned"] == []
+              code_p2 == 0 and p2_doc.get("action") == "prune"
+              and p2_doc["pruned"] == []
               and len(p2_doc["skipped"]) == 3
               and code_sj2 == 0 and st_doc2.get("prune") is None,
               f"{p2_doc} {st_doc2.get('prune')}")

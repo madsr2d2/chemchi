@@ -365,6 +365,8 @@ def grid_facts(tree: Path | str, grids: list,
             or _stopped_early(tree, name),
             "attempts": attempt_count(grid_folder(tree, name)),
         }
+        if record.get("failed"):
+            fact["failed"] = True
         if name in skipped:
             fact["skipped"] = True
         facts.append(fact)
@@ -372,7 +374,8 @@ def grid_facts(tree: Path | str, grids: list,
 
 
 def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dict | None,
-                 saddles: list | None = None) -> dict:
+                 saddles: list | None = None,
+                 facts: list | None = None) -> dict:
     """The route's funnel: Candidates, coordinates, grids, guesses under the
     ceiling, OptTS passes, IRC saddles and verified saddles."""
     document = as_candidates(document)
@@ -381,7 +384,8 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         raise StatusRecordError("step.json: the plan could not be read")
     plan = stored
     grids = plan.grids or []
-    facts = grid_facts(tree, grids)
+    if facts is None:
+        facts = grid_facts(tree, grids)
     if grids:
         guesses = sum(1 for fact in facts if fact["guess"] is not None)
         under = sum(1 for fact in facts if fact["guess"] is not None
@@ -604,7 +608,8 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     if saddles is None:
         saddles = read_saddles(tree)
     counts["saddles"] = saddles
-    counts["funnel"] = route_funnel(tree, document, plan, saddles=saddles)
+    counts["funnel"] = route_funnel(tree, document, plan, saddles=saddles,
+                                    facts=counts["grids"])
     counts["reactions"] = len(route_groups(tree, document, saddles,
                                            precomputed=marks,
                                            states=states)["reactions"])
@@ -637,7 +642,7 @@ def grid_file_facts(tree: Path | str, name: str) -> dict:
     attempt's end, whether its full OptTS started and whether it wrote its
     scan input. A prune folds these into the record before the files go."""
     return {"attempts": attempt_count(grid_folder(tree, name)),
-            "states": _attempt_states(tree, name),
+            "states": attempt_states(tree, name),
             "searched": _searched(tree, name),
             "scan_input": _scan_input(tree, name)}
 
@@ -659,27 +664,23 @@ def _stopped_early(tree, name: str) -> bool:
                 and record.get("guess") is None
                 and record.get("not_computed"))
 
-def _job_died(path) -> bool:
-    """Whether an output shows its program ended in an error. A job whose
-    output has no termination line yet is still running, not dead."""
+def _job_outcome(path: Path) -> str | None:
+    """`'finished'` or `'failed'` from one read of `path`, or None when the
+    output has no termination line yet."""
     try:
-        text = Path(path).read_text(errors="replace")
+        text = path.read_text(errors="replace")
     except OSError:
-        return False
+        return None
+    if "ORCA TERMINATED NORMALLY" in text:
+        return "finished"
     # xtb's failed end, `abnormal termination of xtb`, holds its normal end
     # as a substring, so the normal end is a whole line.
-    if "ORCA TERMINATED NORMALLY" in text or any(
-            line.strip() == "normal termination of xtb"
-            for line in text.splitlines()):
-        return False
-    return any(marker in text for marker in FAILURE_MARKERS)
-
-def _job_finished(path) -> bool:
-    try:
-        text = Path(path).read_text(errors="replace")
-    except OSError:
-        return False
-    return "ORCA TERMINATED NORMALLY" in text
+    if any(line.strip() == "normal termination of xtb"
+           for line in text.splitlines()):
+        return None
+    if any(marker in text for marker in FAILURE_MARKERS):
+        return "failed"
+    return None
 
 def _waiting_state(tree) -> str:
     """A guess whose next stage has not started: `running` only while the
@@ -703,10 +704,9 @@ def _guess_state(tree, name: str, base: Path | None = None) -> str:
     path = base / "full" / "job.out"
     if not path.is_file():
         return _waiting_state(tree)
-    if _job_finished(path):
-        return "finished"
-    if _job_died(path):
-        return "failed"
+    outcome = _job_outcome(path)
+    if outcome is not None:
+        return outcome
     if liveness.recorded_alive(path.parent, "job", "orca"):
         return "running"
     if runner.stopped_marker_path(path.parent, "job").is_file():
@@ -718,7 +718,7 @@ def _guess_state(tree, name: str, base: Path | None = None) -> str:
         return "stopped"
     return "failed"
 
-def _attempt_states(tree, name: str) -> list[str]:
+def attempt_states(tree: Path | str, name: str) -> list[str]:
     """Every attempt's own end: the ones that stepped aside, then the latest
     attempt if its folders still stand in the standard places."""
     folder = grid_folder(tree, name)
@@ -738,7 +738,8 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                      ranks: dict | None = None,
                      marks: dict | None = None,
                      above: set | None = None,
-                     skipped: set | None = None) -> dict:
+                     skipped: set | None = None,
+                     attempts: dict[str, int] | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
@@ -761,8 +762,11 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
         skipped = skipped_extra_grids(tree, all_scans, plan.ceiling)
     active_scans = [scan for scan in scans
                     if scan_folder_name(scan) not in skipped]
-    guesses = [scan for scan in scans
-               if attempt_count(grid_folder(tree, scan_folder_name(scan)))]
+    guesses = [
+        scan for scan in scans
+        if (attempts.get(scan_folder_name(scan), 0) if attempts is not None
+            else attempt_count(grid_folder(tree, scan_folder_name(scan))))
+    ]
     mine = [record for record in saddles
             if rank in (members.get(record.scan) or set())]
     if not scans:
@@ -807,7 +811,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                 "ts": None, "imaginary_modes": None,
             }
         states = [state for scan in guesses
-                  for state in _attempt_states(tree, scan_folder_name(scan))]
+                  for state in attempt_states(tree, scan_folder_name(scan))]
         if any(state == "running" for state in states):
             stage = "running"
         elif any(state == "stopped" for state in states):
@@ -870,9 +874,9 @@ def _status_counts(tree: Path, document: Candidates, records: FolderRecords,
     """`read_status`'s document, built from the one read `records` serves."""
     counts: dict = {
         "candidate_count": len(document.candidates),
-        "kept": len(document.candidates), "pushed": 0, "reached": 0,
+        "kept": len(document.candidates),
         "searched": 0, "ts": 0,
-        "reactions": 0, "neb": 0, "notes": [], "ranked": [],
+        "reactions": 0, "ranked": [],
         "unranked": {name: [] for name, _kind in exranked.EXCLUDED},
         "merged": [],
     }
@@ -906,14 +910,14 @@ def _status_counts(tree: Path, document: Candidates, records: FolderRecords,
     counts["pool"] = _status_pool(tree, plan.pool or {})
     counts["saddles"] = [saddle.as_dict()
                          for saddle in counts.get("saddles") or []]
-    verified_first = _verified_first_below_ceiling(
-        saddles, marks, states, plan.ceiling)
-    skipped = skipped_extra_grids(tree, all_scans, plan.ceiling,
-                                  verified_first=verified_first)
+    grids = counts.get("grids") or []
+    skipped = {fact["name"] for fact in grids if fact.get("skipped")}
+    attempts = {fact["name"]: fact["attempts"] for fact in grids}
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
-                         members=members, above=above, skipped=skipped)
+                         members=members, above=above, skipped=skipped,
+                         attempts=attempts)
         for candidate in document.candidates]
     _mark_same_drivers(document, counts["candidates"], set(ranks.values()))
     return counts

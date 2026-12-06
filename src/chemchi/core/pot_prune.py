@@ -22,7 +22,7 @@ import os
 import re
 import shutil
 import statistics
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -197,20 +197,25 @@ def _timing_summary(tree: Path) -> dict | None:
     }
 
 
-def frees_bytes(tree: Path | str, plan: Layout) -> int:
+def _frees_bytes_for_scans(tree: Path, saddle_scans: Iterable[str]) -> int:
     """The bytes a prune deletes: the grids, the starts, the scratch files,
     and the ORCA scratch inside kept saddles' `full/` and `irc/`."""
-    tree = Path(tree)
     deleted = sum(_size(tree / name) for name in (GRIDS, START_FOLDER, *SCRATCH)
                   if (tree / name).exists())
     kept = 0
-    for _name, scan in plan.saddles:
+    for scan in saddle_scans:
         for part in KEPT_PARTS:
             part_dir = exrecords.grid_folder(tree, scan) / part
             if part_dir.is_dir():
                 scratch = sum(_size(p) for p in _part_scratch(part_dir))
                 kept += _size(part_dir) - scratch
     return deleted - kept
+
+
+def frees_bytes(tree: Path | str, plan: Layout) -> int:
+    """The bytes a prune deletes: the grids, the starts, the scratch files,
+    and the ORCA scratch inside kept saddles' `full/` and `irc/`."""
+    return _frees_bytes_for_scans(Path(tree), (scan for _name, scan in plan.saddles))
 
 
 def offer(tree: Path | str, counts: dict) -> dict | None:
@@ -335,28 +340,61 @@ def _read_step_document(step_dir: Path) -> Candidates | None:
         return None
 
 
-def pot_offer(pot_dir: Path | str) -> dict | None:
+def _step_finished(step_dir: Path, plan: exrecords.Plan,
+                   records: exrecords.FolderRecords) -> bool:
+    """Fast finishedness check from grid records and attempt states, without
+    reading CREST, pools, or route groups."""
+    planned = plan.grids or []
+    with exrecords.reading(records):
+        skipped = exstatus.skipped_extra_grids(step_dir, planned, plan.ceiling)
+        active = [grid for grid in planned
+                  if exrecords.scan_folder_name(grid) not in skipped]
+        if any(exstatus.grid_record(step_dir, exrecords.scan_folder_name(grid)) is None
+               for grid in active):
+            return False
+        saddle_scans = {s.scan for s in records.saddles}
+        saddle_answers = {s.answer for s in records.saddles if s.answer is not None}
+        above = exstatus.above_ceiling(step_dir, planned, plan.ceiling)
+        for grid in active:
+            name = exrecords.scan_folder_name(grid)
+            if (name in saddle_scans or name in above
+                    or grid.get("answer") in saddle_answers):
+                continue
+            if exrecords.attempt_count(exrecords.grid_folder(step_dir, name)):
+                if any(state in ("running", "stopped")
+                       for state in exstatus.attempt_states(step_dir, name)):
+                    return False
+    return True
+
+
+def pot_offer(pot_dir: Path | str,
+              steps: Iterable[str] | None = None) -> dict | None:
     """Pot-level prune summary for `pot status POT`: the finished, unpruned
     steps ready to prune, their kept saddle count, and total freeable bytes;
     None when no step is ready."""
     pot = Path(pot_dir)
+    step_list = list(steps) if steps is not None else pmanifest.discover_steps(pot)
     ready: list[dict] = []
-    for rel in pmanifest.discover_steps(pot):
+    for rel in step_list:
         step_dir = pot / rel
         if is_pruned(step_dir):
             continue
-        document = _read_step_document(step_dir)
-        if document is None:
+        try:
+            plan = exrecords.read_plan(step_dir)
+        except Exception:
+            continue
+        if plan is None or route_owner(step_dir, plans=True) == "running":
             continue
         try:
             records = exrecords.read_folder_records(step_dir)
-            counts = exstatus.read_status(step_dir, document, records=records)
-            step_offer = offer(step_dir, counts)
+            if not _step_finished(step_dir, plan, records):
+                continue
+            saddle_scans = [s.scan for s in records.saddles if s.scan]
+            freed = _frees_bytes_for_scans(step_dir, saddle_scans)
         except Exception:
             continue
-        if step_offer and step_offer.get("state") == "ready":
-            ready.append({"step": rel, "saddles": step_offer["saddles"],
-                          "frees_bytes": step_offer["frees_bytes"]})
+        ready.append({"step": rel, "saddles": len(saddle_scans),
+                      "frees_bytes": freed})
     if not ready:
         return None
     return {

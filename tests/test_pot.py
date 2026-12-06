@@ -421,7 +421,7 @@ def test_pot_status_prints_a_steps_candidates():
         check("pot status POT --grids without a step exits 2",
               code_pg == 2 and "STEP_DIR" in err_pg, f"{code_pg} {err_pg!r}")
 
-        from chemchi.cli.commands._pot_step import _grid_summary_line
+        from chemchi.cli.commands._pot_step import _grid_status_line, _grid_summary_line
         summary = _grid_summary_line(
             [
                 {"name": "g1", "computed": 10, "not_computed": 0, "guess": [1], "above_ceiling": False, "attempts": 1},
@@ -429,6 +429,7 @@ def test_pot_status_prints_a_steps_candidates():
                 {"name": "g3", "computed": 10, "not_computed": 0, "guess": [3], "above_ceiling": False, "attempts": 1},
                 {"name": "g4", "computed": 10, "not_computed": 0, "guess": None, "above_ceiling": False, "attempts": 0},
                 {"name": "g5", "computed": 10, "not_computed": 0, "guess": [4], "above_ceiling": True, "attempts": 0},
+                {"name": "g9", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False, "failed": True, "attempts": 0},
                 {"name": "g6", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False, "skipped": True, "attempts": 0},
                 {"name": "g7", "computed": 0, "not_computed": 0, "guess": None, "above_ceiling": False, "attempts": 0},
                 {"name": "g8", "computed": 10, "not_computed": 0, "guess": [5], "above_ceiling": False, "attempts": 0},
@@ -437,11 +438,86 @@ def test_pot_status_prints_a_steps_candidates():
         )
         check("_grid_summary_line counts every grid bucket accurately",
               summary == (
-                  "grids: 8 (1 saddle, 1 merged, 1 no saddle, 1 no peak, "
-                  "1 above ceiling, 1 skipped, 2 waiting) \u2014 "
+                  "grids: 9 (1 saddle, 1 merged, 1 no saddle, 1 no peak, "
+                  "1 above ceiling, 1 failed, 1 skipped, 2 waiting) \u2014 "
                   "pass --grids for per-grid detail"
               ),
               summary)
+        check("_grid_status_line marks a failed grid as failed",
+              _grid_status_line({"name": "g9", "computed": 0, "not_computed": 0,
+                                 "guess": None, "failed": True})
+              == "grid g9: 0 computed, 0 not computed \u00b7 failed",
+              _grid_status_line({"name": "g9", "computed": 0, "not_computed": 0,
+                                 "guess": None, "failed": True}))
+
+
+def test_pot_status_grids_uncapped_failed_bucket_and_enumerate_warnings():
+    print("\npot status --grids/--all are uncapped past 60 lines, failed scans "
+          "bucket as failed, and pot propose --enumerate prints provenance warnings")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core import pot_records
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rxn = root / "rxn"
+        partner = rxn / "mol"
+        partner.mkdir(parents=True)
+        (partner / "job.inp").write_text(
+            "# chemchi draft: missing_ancestor\n"
+            "! B97-3c Opt\n* xyz 0 1\n"
+            "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        code_p, out_p, err_p = run_chemchi(
+            ["--root", str(root), "pot", "propose", "rxn/mol", "rxn/mol",
+             "--enumerate", "--out", str(rxn / "step.json")])
+        check("pot propose --enumerate prints provenance warnings before table",
+              code_p == 0 and any(line.startswith("warning: ")
+                                  for line in out_p.splitlines())
+              and out_p.index("warning: ") < out_p.index("wrote "),
+              f"{code_p}\n{out_p}\n{err_p}")
+
+        # Populate 65 planned grids, with grid 0 failed, to verify uncapped
+        # --grids/--all output and failed-scan bucketing through the CLI.
+        grids = [{"name": f"g-{i:02d}", "answer": 1, "drivers": []}
+                 for i in range(65)]
+        pot_records.update_step(
+            rxn,
+            plan={"candidates": [], "solvent": "water", "ceiling": 120.0,
+                  "starts": 2, "pool": {}, "poses": [], "aligned": [],
+                  "grids": grids, "conformers": None, "crest": {}},
+        )
+        g0 = rxn / "grids" / "g-00"
+        g0.mkdir(parents=True)
+        (g0 / "grid.json").write_text(json.dumps({
+            "schema": 2, "name": "g-00", "computed": 0, "not_computed": 0,
+            "guess": None, "above_ceiling": False, "failed": True,
+        }))
+
+        code_c, out_c, err_c = run_chemchi(
+            ["--root", str(root), "pot", "status", str(rxn)])
+        check("compact pot status buckets failed scan as failed",
+              code_c == 0 and "1 failed" in out_c and "64 waiting" in out_c,
+              f"{code_c}\n{out_c}\n{err_c}")
+
+        code_g, out_g, err_g = run_chemchi(
+            ["--root", str(root), "pot", "status", str(rxn), "--grids"])
+        grid_lines = [line for line in out_g.splitlines()
+                      if line.startswith("grid ")]
+        check("pot status --grids is not truncated at 60 lines and shows failed",
+              code_g == 0 and len(grid_lines) == 65
+              and "grid g-00: 0 computed, 0 not computed \u00b7 failed" in grid_lines
+              and "... (" not in out_g,
+              f"{code_g} count={len(grid_lines)}\n{out_g[-300:]}\n{err_g}")
+
+        code_a, out_a, err_a = run_chemchi(
+            ["--root", str(root), "pot", "status", str(rxn), "--all"])
+        all_grid_lines = [line for line in out_a.splitlines()
+                          if line.startswith("grid ")]
+        check("pot status --all is not truncated at 60 lines",
+              code_a == 0 and len(all_grid_lines) == 65 and "... (" not in out_a,
+              f"{code_a} count={len(all_grid_lines)}\n{out_a[-300:]}\n{err_a}")
 
 
 BLACK_BOX_TESTS = [
@@ -455,6 +531,7 @@ TESTS = [
     "test_pot_is_the_only_exploration_command",
     "test_pot_propose_records_the_step_its_partner_came_from",
     "test_pot_status_prints_a_steps_candidates",
+    "test_pot_status_grids_uncapped_failed_bucket_and_enumerate_warnings",
 ]
 
 

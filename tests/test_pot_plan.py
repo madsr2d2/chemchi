@@ -591,6 +591,9 @@ def test_propose_refuses_what_is_not_a_reaction_of_two_partners():
         ("no bond formed between the partners",
          "[H:2][O-:1].[CH2:3]=[O:4]>>[H:2].[O-:1].[CH2:3]=[O:4]",
          "forms no bond between the partners"),
+        ("element mismatch on shared map number",
+         "[OH-:1].[CH2:2]=[O:3]>>[N:1][CH2:2][O-:3]",
+         "map number 1 is O on the reactant side and N on the product side"),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1160,14 +1163,12 @@ def test_propose_region_prints_no_total():
 
     enumeration.enumerate_sets = counting
     try:
-        document, without_region, pruned, unchanged, widen, catalysed = (
+        document, pruned, unchanged, widen, catalysed = (
             propose._enumerated(partners, flags))
     finally:
         enumeration.enumerate_sets = original
     check("the enumeration ran once, with the region",
           len(calls) == 1 and calls[0] is not None, f"{calls}")
-    check("there is no whole-space count to report", without_region is None,
-          f"{without_region}")
     lines = propose._enumerate_lines(document, pruned, unchanged, widen,
                                      catalysed)
     check("the text prints the region's count and no whole-space total",

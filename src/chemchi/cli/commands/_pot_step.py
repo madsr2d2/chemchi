@@ -39,18 +39,14 @@ from ._shared import Answer, UsageError
 # A step's `pot status --json` has its own schema, apart from the outer one every
 # command carries: 2 added `candidates`, one row per Candidate; 3 reads every
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
-# scans, saddles, funnel and reactions, and pins the route row keys; 5 adds
-# `notes`, the scans whose held frame fell back to the pose; 9 renames the
-# plan's and the funnel's `poses` to `aligned` and adds the plan's `strained`;
-# 10 adds `unranked`, each saddle without a `ts` number in the array that
-# names why, and `merged`, each pass folded into a kept saddle; 11 renames a
-# Candidate row's `scans` to `grids`, drops the top-level and the funnel's
-# `scans` (the plan's and the funnel's `grids` hold that count), numbers
-# `ranked` from 0 and gives each ranked saddle its quality `flags`; 12 names
-# `pool` by partner for one molecule as for two, each its `source`
-# (`supplied`, `crest`, `etkdg`, or `rigid` for a pair's rigid partner); 13
-# adds `prune`: `ready` with the saddles a prune keeps and the bytes it frees
-# on a finished step, `pruned` on a pruned one, null while work is left.
+# scans, saddles, funnel and reactions, and pins the route row keys; 5 added
+# `notes`; 6 added `ranked`; 7 dropped the screen counts; 8 added `grids` and
+# the grid funnel; 9 renamed the plan's and the funnel's `poses` to `aligned`
+# and added the plan's `strained`; 10 renamed a Candidate row's `scans` to
+# `grids`, dropped the top-level and funnel's `scans`, numbered `ranked` and
+# `unranked` from 0 with quality `flags`, added `merged`, named `pool` by
+# partner label with its `source` (`supplied`, `crest`, `etkdg`, or `rigid`),
+# and added `prune` (`ready`, `pruned`, or null while work is left).
 STATUS_SCHEMA = 10
 
 
@@ -82,7 +78,9 @@ def _grid_status_line(grid: dict) -> str:
     """One grid's text line in a step's `pot status`."""
     if grid.get("skipped"):
         return f"grid {grid['name']}: skipped (start 0 above ceiling or no peak)"
-    if grid.get("guess") is not None:
+    if grid.get("failed"):
+        guess = "failed"
+    elif grid.get("guess") is not None:
         guess = f"guess {grid['guess']}"
     elif grid.get("above_ceiling"):
         guess = "stopped early"
@@ -101,6 +99,8 @@ def _grid_bucket(grid: dict, saddle_scans: set, merged_scans: set) -> str:
     name = grid.get("name")
     if grid.get("skipped"):
         return "skipped"
+    if grid.get("failed"):
+        return "failed"
     if name in saddle_scans:
         return "saddles"
     if name in merged_scans:
@@ -120,7 +120,7 @@ def _grid_summary_line(grids: list, counts: dict) -> str:
     merged_scans = {m["scan"] for m in counts.get("merged") or [] if m.get("scan")}
     buckets = Counter(_grid_bucket(g, saddle_scans, merged_scans) for g in grids)
     order = ("saddles", "merged", "no saddle", "no peak", "above ceiling",
-             "skipped", "waiting")
+             "failed", "skipped", "waiting")
     parts = [
         f"{buckets[key]} {'saddle' if key == 'saddles' and buckets[key] == 1 else key}"
         for key in order if buckets.get(key)
@@ -212,8 +212,6 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
                 f"\u2192 IRC saddles {funnel['saddles']} "
                 f"\u2192 verified {funnel['verified']}")
         lines += report.saddle_lines()
-        for note in counts.get("notes") or []:
-            lines.append(f"note: {note}")
         lines += _prune_line(folder, counts.get("prune"))
         append_rows()
         return lines
@@ -310,7 +308,7 @@ def _status_answer(folder: Path, document: Candidates,
                                    **report.counts},
                          lines=_status_lines(document, report, show_all,
                                              str(folder), show_grids),
-                         uncapped=False)
+                         uncapped=show_all or show_grids)
 
 
 def _prune_answer(folder: Path, document: Candidates) -> PotStepAnswer:

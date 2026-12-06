@@ -311,8 +311,10 @@ def _from_mapped(partners: list, reaction: str) -> dict:
         [(raw, mol) for _piece, raw, mol in reactants], "reactant")
     product_bonds, product_elements = _side_bonds(products, "product")
     if reactant_elements != product_elements:
-        only = sorted(set(reactant_elements) ^ set(product_elements))
-        number = only[0]
+        differing = sorted(
+            n for n in set(reactant_elements) | set(product_elements)
+            if reactant_elements.get(n) != product_elements.get(n))
+        number = differing[0]
         raise UsageError(
             "--mapped: the reaction is not balanced: map number "
             f"{number} is {reactant_elements.get(number, 'absent')} on the reactant "
@@ -729,11 +731,10 @@ def _product_bounds(sets: list, flags: ProposeRequest) -> dict:
 
 def _product_candidates(partners: list, flags: ProposeRequest,
                         progress=None
-                        ) -> tuple[dict, int | None, int, int, list]:
+                        ) -> tuple[dict, int, int, list]:
     """The Candidates a given product's enumeration leaves, ranked fewest
-    changes first, the count without the Search region, the refused counts and
-    widen list (always 0, 0, []: a given product bypasses the charge and
-    no-change rules and is no region run)."""
+    changes first, the refused counts and widen list (always 0, 0, []: a given
+    product bypasses the charge and no-change rules and is no region run)."""
     from ...build import enumeration
 
     if flags.product is None:  # the flags require one of the three sources
@@ -755,14 +756,13 @@ def _product_candidates(partners: list, flags: ProposeRequest,
         "source": {"kind": "product", "value": flags.product},
         "solvent": None,
         "ceiling": None,
-        "starts": 2,
         "candidates": chosen,
     }
-    return document, None, 0, 0, []
+    return document, 0, 0, []
 
 
 def _mapped_candidates(partners: list, flags: ProposeRequest
-                       ) -> tuple[dict, None, int, int, list]:
+                       ) -> tuple[dict, int, int, list]:
     """A given mapped reaction as the one Candidate."""
     from ...build import enumeration
 
@@ -780,11 +780,10 @@ def _mapped_candidates(partners: list, flags: ProposeRequest
         "source": {"kind": "mapped", "value": flags.mapped},
         "solvent": None,
         "ceiling": None,
-        "starts": 2,
         "candidates": [{"rank": 1, "changes": changes,
                         "products": enumeration.products_for(partners, changes)}],
     }
-    return document, None, 0, 0, []
+    return document, 0, 0, []
 
 
 def _product_graph(document: BondSet | dict):
@@ -925,11 +924,11 @@ def _validate_all_atoms(flags: ProposeRequest) -> None:
 def _enumerated(partners: list, flags: ProposeRequest,
                 progress=None, charge=None,
                 jobs: list | None = None
-                ) -> tuple[dict, int | None, int, int, list[dict], list]:
-    """The Candidates document the partners enumerate, the count without the
-    Search region, how many sets the charge rule refused, how many were no
-    reaction, the atoms whose addition to an empty region would admit a
-    Candidate, and the catalyst label for each catalysed Candidate added."""
+                ) -> tuple[dict, int, int, list[dict], list]:
+    """The Candidates document the partners enumerate, how many sets the charge
+    rule refused, how many were no reaction, the atoms whose addition to an
+    empty region would admit a Candidate, and the catalyst label for each
+    catalysed Candidate added."""
     from ...build import enumeration
 
     catalyst = _validate_catalyst(flags)
@@ -952,20 +951,10 @@ def _enumerated(partners: list, flags: ProposeRequest,
     pruned: list = []
     unchanged: list = []
     catalysed: list = []
-    chosen = (enumeration.enumerate_sets(partners, region=region,
-                                         progress=progress, pruned=pruned,
-                                         unchanged=unchanged,
-                                         catalyst=catalyst,
-                                         catalysed=catalysed,
-                                         **extra, **bounds)
-              if region is not None
-              else enumeration.enumerate_sets(partners, progress=progress,
-                                              pruned=pruned,
-                                              unchanged=unchanged,
-                                              catalyst=catalyst,
-                                              catalysed=catalysed,
-                                              **extra, **bounds))
-    without_region = None
+    chosen = enumeration.enumerate_sets(
+        partners, region=region, progress=progress, pruned=pruned,
+        unchanged=unchanged, catalyst=catalyst, catalysed=catalysed,
+        **extra, **bounds)
     document = {
         "partners": partners,
         "bounds": bounds,
@@ -973,12 +962,11 @@ def _enumerated(partners: list, flags: ProposeRequest,
         "source": {"kind": "enumerated"},
         "solvent": None,
         "ceiling": None,
-        "starts": 2,
         "candidates": chosen,
     }
     widen = (_widen(partners, region, bounds, charge)
              if region is not None and not chosen else [])
-    return document, without_region, len(pruned), len(unchanged), widen, catalysed
+    return document, len(pruned), len(unchanged), widen, catalysed
 
 
 def _prior_candidates(out: str) -> candidates.Candidates | None:
@@ -1268,13 +1256,11 @@ def _found(flags: ProposeRequest, partners: list, jobs: list) -> tuple:
         if flags.atoms:
             raise UsageError("--mapped is the one Candidate: it takes no Search "
                              "region")
-        document, _without, pruned, unchanged, widen = (
-            _mapped_candidates(partners, flags))
+        document, pruned, unchanged, widen = _mapped_candidates(partners, flags)
     elif flags.product is not None:
         _validate_catalyst(flags)
-        document, _without, pruned, unchanged, widen = (
-            _product_candidates(partners, flags,
-                                progress if flags.enumerate else None))
+        document, pruned, unchanged, widen = _product_candidates(
+            partners, flags, progress if flags.enumerate else None)
         if not flags.enumerate:
             document["candidates"] = [{**document["candidates"][0], "rank": 1}]
     elif flags.enumerate:
@@ -1287,8 +1273,8 @@ def _found(flags: ProposeRequest, partners: list, jobs: list) -> tuple:
                     f"{flags.partners[0]}: its input states no charge: a "
                     "one-molecule enumeration needs the molecule's own "
                     "charge")
-        document, _without, pruned, unchanged, widen, catalysed = (
-            _enumerated(partners, flags, progress, charge=charge, jobs=jobs))
+        document, pruned, unchanged, widen, catalysed = _enumerated(
+            partners, flags, progress, charge=charge, jobs=jobs)
     else:
         raise UsageError("pot propose needs one source for the Candidates: "
                          "--mapped REACTION, --product SMILES, --resolve EC_JOB "
@@ -1340,6 +1326,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:
             1,
             f"region: reactive sites ({len(document['region'])}/{total} "
             "atoms; pass --all-atoms for full space)")
+    lines += [f"warning: {warning}" for warning in warnings]
     lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
     lines += candidate_table(document, out)
     return ProposeAnswer({"path": out, "replaced": replaced,
