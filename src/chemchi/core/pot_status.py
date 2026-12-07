@@ -610,9 +610,13 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["saddles"] = saddles
     counts["funnel"] = route_funnel(tree, document, plan, saddles=saddles,
                                     facts=counts["grids"])
-    counts["reactions"] = len(route_groups(tree, document, saddles,
-                                           precomputed=marks,
-                                           states=states)["reactions"])
+    reactions = route_groups(tree, document, saddles,
+                             precomputed=marks,
+                             states=states)["reactions"]
+    counts["reactions"] = len(reactions)
+    counts["planned_reactions"] = sum(1 for group in reactions if group["hit"])
+    counts["discovered_reactions"] = (
+        counts["reactions"] - counts["planned_reactions"])
     counts["ts"] = len(saddles)
     counts["searched"] = len({
         grid["answer"] for grid in planned

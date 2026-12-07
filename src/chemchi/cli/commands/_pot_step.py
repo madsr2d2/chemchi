@@ -199,8 +199,15 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
                      f"\u00b7 {plan['starts']} starts")
         lines += report.pool_lines()
         lines += report.crest_lines()
+        reactions = counts.get("reactions", 0)
+        planned = counts.get("planned_reactions")
+        discovered = counts.get("discovered_reactions")
+        breakdown = (
+            f" ({planned} planned, {discovered} discovered)"
+            if reactions and planned is not None and discovered is not None
+            else "")
         lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
-                     f"reactions: {counts.get('reactions', 0)}")
+                     f"reactions: {reactions}{breakdown}")
         lines += _grid_lines(counts, show_grids or show_all)
         funnel = counts.get("funnel") or {}
         if funnel:

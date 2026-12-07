@@ -2811,6 +2811,17 @@ def test_an_unplanned_reaction_is_a_reaction():
               f"{groups}")
         check("it is not the plan's own reaction",
               groups["reactions"][0]["hit"] is False, f"{groups}")
+        counts = exstatus.read_status(folder, document)
+        check("read_status counts planned and discovered reactions separately",
+              counts["reactions"] == 1
+              and counts["planned_reactions"] == 0
+              and counts["discovered_reactions"] == 1,
+              f"{counts.get('reactions')} {counts.get('planned_reactions')} "
+              f"{counts.get('discovered_reactions')}")
+        code, out, err = pot_step_route(root, folder, "--status")
+        check("pot status prints the planned/discovered breakdown",
+              code == 0 and "reactions: 1 (0 planned, 1 discovered)" in out,
+              f"{code} {out!r} {(err or '')[-200:]}")
 
 
 def test_status_without_a_plan_prints_only_the_count():
