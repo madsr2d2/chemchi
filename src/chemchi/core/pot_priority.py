@@ -127,16 +127,34 @@ def _candidate_prep(candidate: dict, elements: dict[str, list],
     return total
 
 
-def _candidate_complexity(candidate: dict) -> float:
-    """Bond-change count with an extra penalty for 3+ simultaneous cleavages."""
-    formed = 0
-    broken = 0
+def _candidate_complexity(candidate: dict,
+                          elements: dict[str, list] | None = None) -> float:
+    """Bond-change count discounting transferred hydrogens (each H in both a
+    formed and a broken bond counts as one shuttle), with an extra penalty for
+    3+ simultaneous heavy-atom cleavages."""
+    h_formed: set[tuple[str, int]] = set()
+    h_broken: set[tuple[str, int]] = set()
+    heavy_broken = 0
+    total = 0
     for change in candidate.get("changes") or []:
-        if change["kind"] == cgr.FORMED:
-            formed += 1
-        elif change["kind"] == cgr.BROKEN:
-            broken += 1
-    return float(formed + broken) + (1.5 if broken >= 3 else 0.0)
+        kind = change.get("kind")
+        if kind not in (cgr.FORMED, cgr.BROKEN):
+            continue
+        total += 1
+        atoms = change.get("atoms") or []
+        h_atoms = [
+            (label, idx) for label, idx in atoms
+            if elements and label in elements and idx < len(elements[label])
+            and elements[label][idx] == "H"
+        ]
+        if kind == cgr.FORMED:
+            h_formed.update(h_atoms)
+        else:
+            h_broken.update(h_atoms)
+            if not h_atoms:
+                heavy_broken += 1
+    transferred = len(h_formed & h_broken)
+    return float(total - transferred) + (1.5 if heavy_broken >= 3 else 0.0)
 
 
 def _is_neutral(candidate: dict, baseline: int = 0) -> bool:
@@ -321,7 +339,8 @@ def _base_scores(document: Candidates, members: dict[int, list[dict]],
             for cand in group)
         neut_vals[rank] = (1.0 if any(_is_neutral(cand, baseline)
                                       for cand in group) else 0.0)
-        nchg_vals[rank] = min(_candidate_complexity(cand) for cand in group)
+        nchg_vals[rank] = min(_candidate_complexity(cand, elements)
+                              for cand in group)
         keys[rank] = exdrivers.driver_key(document, by_rank[rank])
 
     p_prep = _percentile_ranks(prep_vals, higher_is_better=False)

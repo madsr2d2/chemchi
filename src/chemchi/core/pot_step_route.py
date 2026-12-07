@@ -104,6 +104,7 @@ MAX_FAILED_ATTEMPTS = 2
 MAX_PRIMARY_ATTEMPTS = 2
 MAX_FULL_ATTEMPTS = 3
 MAX_STAGE_GUESS_KJ = 600.0
+DIAG_SCREEN_CAP = 250
 UNCONVERGED = "full-unconverged"
 
 # A hydrogen grid that ends with no Found saddle is scanned once
@@ -879,9 +880,61 @@ class _RouteRun:
                 ThreadPoolExecutor(max_workers=self.worker_count) as pool:
             self.row_pool = rows
             try:
+                if self._use_early_stop(groups):
+                    groups = self._order_by_diagonal(groups, pool)
                 _ContinuousQueue(self, groups).run(pool)
             finally:
                 self.row_pool = None
+
+    def _diag_screen_peak(self, entry: dict) -> float:
+        """Peak energy from a grid's 1D concerted diagonal (or its saved
+        guesses when already scanned), used to order Stage 2 by barrier."""
+        folder = _route_scan_paths(self.tree, entry)
+        if folder.is_dir() and not grid_matches(read_grid(folder), entry):
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        self._write_grid_answer(entry, folder)
+        if self.stop.is_set():
+            return float("inf")
+        record = read_grid(folder) or {}
+        if scan_ended(record):
+            guesses = record.get("guesses") or []
+            return min(
+                (float(g["energy"]) for g in guesses
+                 if isinstance(g, dict) and g.get("energy") is not None),
+                default=float("inf"))
+        pose = self.starts.get(entry["start"])
+        axes = entry["axes"]
+        if pose is None or len(axes) != 2:
+            return float("inf")
+        diag_points = max(axes[0]["points"], axes[1]["points"])
+        profile, fail = self._run_diagonal(
+            folder / "prescreen-diag", (axes[0], axes[1]), pose.atoms,
+            diag_points)
+        if self.stop.is_set() or fail is not None or not profile:
+            return float("inf")
+        return max(float(energy) for energy, _atoms in profile)
+
+    def _order_by_diagonal(self, groups: list[list[dict]],
+                           pool: ThreadPoolExecutor) -> list[list[dict]]:
+        """Order up to DIAG_SCREEN_CAP Driver sets by 1D diagonal peak."""
+        head = groups[:DIAG_SCREEN_CAP]
+        if not any(group and len(group[0]["axes"]) == 2 for group in head):
+            return groups
+        futures = {
+            pool.submit(self._diag_screen_peak, group[0]): idx
+            for idx, group in enumerate(head) if group
+        }
+        peaks = {idx: float("inf") for idx in range(len(head))}
+        for fut, idx in futures.items():
+            try:
+                peaks[idx] = fut.result()
+            except Exception:
+                peaks[idx] = float("inf")
+        if self.stop.is_set():
+            return groups
+        ordered = sorted(range(len(head)), key=lambda idx: (peaks[idx], idx))
+        return [head[idx] for idx in ordered] + groups[DIAG_SCREEN_CAP:]
 
     def _note_skipped_starts(self) -> None:
         if self.skipped_extra_starts > 0 and not self.stop.is_set():

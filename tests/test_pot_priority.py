@@ -680,6 +680,16 @@ def test_pruning_ordering_and_screening_rules():
     check("(2, 1) has lower complexity score than (2, 3)",
           expriority._candidate_complexity(c_simple)
           < expriority._candidate_complexity(c_complex))
+    c_shuttle = {"changes": [
+        {"kind": "formed", "atoms": [["A", 0], ["A", 1]]},
+        {"kind": "broken", "atoms": [["A", 1], ["A", 2]]},
+        {"kind": "formed", "atoms": [["A", 2], ["A", 3]]},
+        {"kind": "broken", "atoms": [["A", 3], ["A", 4]]},
+        {"kind": "broken", "atoms": [["A", 0], ["A", 4]]},
+    ]}
+    elems = {"A": ["C", "H", "O", "H", "C"]}
+    check("transferred H in _candidate_complexity discounts shuttle steps",
+          expriority._candidate_complexity(c_shuttle, elems) == 3.0)
 
     # Screening: _stageable rejects >600 kJ/mol unless --no-early-stop.
     plan = exrecords.Plan(
