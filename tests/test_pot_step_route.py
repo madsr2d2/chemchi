@@ -6626,8 +6626,8 @@ def test_full_attempts_capped_at_four_with_long_donor_and_distinct_guesses():
 
         run.guesses["hgrid"] = [*own, *ld]
         q_ld = run._attempt_queue("hgrid", h_folder, run.guesses["hgrid"])
-        check("long-donor gets attempts 3 and 4 only (capped at 4 total)",
-              [num for num, _ in q_ld] == [3, 4]
+        check("long-donor gets attempt 3 only (capped at 3 total)",
+              [num for num, _ in q_ld] == [3]
               and all(exroute.guess_key(g)["scan"] == exroute.LONG_DONOR for _, g in q_ld),
               f"q_ld={q_ld}")
 
@@ -6635,15 +6635,14 @@ def test_full_attempts_capped_at_four_with_long_donor_and_distinct_guesses():
             {"attempt": 1, "guess": exroute.guess_key(own[0])},
             {"attempt": 2, "guess": exroute.guess_key(own[1])},
             {"attempt": 3, "guess": exroute.guess_key(ld[0])},
-            {"attempt": 4, "guess": exroute.guess_key(ld[1])},
         ])
-        check("at 4 attempts, queue is empty and long-donor will not re-enter",
+        check("at 3 attempts, queue is empty and long-donor will not re-enter",
               run._attempt_queue("hgrid", h_folder, run.guesses["hgrid"]) == []
               and not run._has_next_guess("hgrid")
               and not run._wants_long_donor("hgrid"),
               f"queue={run._attempt_queue('hgrid', h_folder, run.guesses['hgrid'])}")
 
-        # 2) Non-hydrogen grid: duplicate guesses deduplicated and capped at 4.
+        # 2) Non-hydrogen grid: duplicate guesses deduplicated and capped at 3.
         nh_folder = tree / "grids" / "nhgrid"
         nh_folder.mkdir(parents=True)
         run.entries.append({"name": "nhgrid", "folder": "nhgrid", "axes": [{"begin": 2.5, "end": 1.5}]})
@@ -6656,18 +6655,18 @@ def test_full_attempts_capped_at_four_with_long_donor_and_distinct_guesses():
             {"base": nh_folder, "point": [0, 4], "above_ceiling": False, "atoms": []},
         ]
         q_nh = run._attempt_queue("nhgrid", nh_folder, nh_guesses)
-        check("duplicate guess keys are deduplicated and capped at 4",
-              [num for num, _ in q_nh] == [1, 2, 3, 4]
-              and [g["point"] for _, g in q_nh] == [[0, 0], [0, 1], [0, 2], [0, 3]],
+        check("duplicate guess keys are deduplicated and capped at 3",
+              [num for num, _ in q_nh] == [1, 2, 3]
+              and [g["point"] for _, g in q_nh] == [[0, 0], [0, 1], [0, 2]],
               f"q_nh={q_nh}")
 
-        # 3) _run_attempt with more=False at attempt 4 stops cleanly without moving attempt 4.
+        # 3) _run_attempt with more=False at attempt 3 stops cleanly without moving attempt 3.
         run._full_stage = lambda *_a, **_k: (None, False)  # type: ignore[method-assign]
         stopped = run._run_attempt(
-            run.entries[1], nh_folder, 4, nh_guesses[3], False, 1,
+            run.entries[1], nh_folder, 3, nh_guesses[2], False, 1,
             exshared.CoreBudget(1), 1)
-        check("_run_attempt at attempt 4 with more=False stops cleanly",
-              stopped is True and not (nh_folder / "attempt-4").is_dir(),
+        check("_run_attempt at attempt 3 with more=False stops cleanly",
+              stopped is True and not (nh_folder / "attempt-3").is_dir(),
               f"stopped={stopped}")
 
 

@@ -604,6 +604,101 @@ def test_partner_sites_and_bond_orders_respect_job_inp_charge_and_spin():
               f"seen_states={seen_states} notes={notes}")
 
 
+def test_pruning_ordering_and_screening_rules():
+    print("\npriority/drivers/route: aromatic/multi-CC pruning, simplicity ordering, and 600 kJ/mol screening")
+    from chemchi.core import pot_drivers as exdrivers
+    from chemchi.core import pot_priority as expriority
+    from chemchi.core import pot_records as exrecords
+    from chemchi.core import pot_runtime as exruntime
+    from chemchi.core import pot_step_route as exroute
+
+    # Benzene (6 C ring 0..5 + 1 H at 6 attached to C0) + methyl radical-like probe
+    benzene_bonds = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [0, 6]]
+    partner_a = {
+        "label": "A", "smiles": "c1ccccc1",
+        "elements": ["C", "C", "C", "C", "C", "C", "H"],
+        "bonds": benzene_bonds,
+    }
+    arom = exdrivers.aromatic_ring_bonds(partner_a)
+    check("aromatic_ring_bonds finds all 6 ring bonds and excludes C-H",
+          len(arom) == 6 and (0, 1) in arom and (0, 6) not in arom,
+          f"arom={arom}")
+
+    doc = {
+        "schema": 1, "solvent": "water", "partners": [partner_a],
+        "candidates": [
+            {"rank": 1, "changes": [{"kind": "broken", "atoms": [["A", 0], ["A", 1]]}],
+             "products": [{"smiles": "C=CC=CC=C", "charge": 0, "unpaired": 0}]},
+            {"rank": 2, "changes": [{"kind": "broken", "atoms": [["A", 0], ["A", 6]]}],
+             "products": [{"smiles": "c1ccccc1", "charge": 0, "unpaired": 0}]},
+        ],
+    }
+    kept, _shared = exdrivers.gridded(doc, {})
+    check("gridded prunes enumerated aromatic-ring C-C cleavage and keeps C-H",
+          [c["rank"] for c in kept] == [2], f"kept={[c['rank'] for c in kept]}")
+
+    mapped_doc = {**doc, "source": {"kind": "mapped"}}
+    kept_mapped, _ = exdrivers.gridded(mapped_doc, {})
+    check("gridded preserves mapped aromatic-ring reaction",
+          [c["rank"] for c in kept_mapped] == [1, 2],
+          f"kept_mapped={[c['rank'] for c in kept_mapped]}")
+
+    propane = {
+        "label": "A", "smiles": "CCC",
+        "elements": ["C", "C", "C"], "bonds": [[0, 1], [1, 2]],
+    }
+    cc_doc = {
+        "schema": 1, "solvent": "water", "partners": [propane],
+        "candidates": [
+            {"rank": 1, "changes": [
+                {"kind": "broken", "atoms": [["A", 0], ["A", 1]]},
+                {"kind": "broken", "atoms": [["A", 1], ["A", 2]]},
+            ], "products": [{"smiles": "C", "charge": 0, "unpaired": 0}]},
+            {"rank": 2, "changes": [
+                {"kind": "broken", "atoms": [["A", 0], ["A", 1]]},
+            ], "products": [{"smiles": "CC", "charge": 0, "unpaired": 0}]},
+        ],
+    }
+    kept_cc, _ = exdrivers.gridded(cc_doc, {})
+    check("gridded prunes >=2 unstrained C-C sigma cleavages and keeps single C-C",
+          [c["rank"] for c in kept_cc] == [2], f"kept_cc={[c['rank'] for c in kept_cc]}")
+
+    # Ordering: aromatic C-C bond costs 1.65 (not 0.35), and (2, 1) beats (2, 3).
+    check("aromatic C-C _bond_cost penalizes dearomatization above alkene pi",
+          expriority._bond_cost(["C", "C"], (0, 1), 1.40, False, aromatic=True) > 1.5
+          and expriority._bond_cost(["C", "C"], (0, 1), 1.80, False, aromatic=False) < 0.5)
+    c_simple = {"changes": [
+        {"kind": "formed", "atoms": [["A", 0], ["A", 2]]},
+        {"kind": "formed", "atoms": [["A", 1], ["A", 3]]},
+        {"kind": "broken", "atoms": [["A", 0], ["A", 1]]},
+    ]}
+    c_complex = {"changes": [
+        *c_simple["changes"],
+        {"kind": "broken", "atoms": [["A", 2], ["A", 3]]},
+        {"kind": "broken", "atoms": [["A", 3], ["A", 4]]},
+    ]}
+    check("(2, 1) has lower complexity score than (2, 3)",
+          expriority._candidate_complexity(c_simple)
+          < expriority._candidate_complexity(c_complex))
+
+    # Screening: _stageable rejects >600 kJ/mol unless --no-early-stop.
+    plan = exrecords.Plan(
+        candidates=[], solvent=None, ceiling=1000.0, starts=1,
+        pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+    run = exroute._RouteRun(exroute.RouteInputs(
+        arm=exruntime.Arm(None, {}), tree=".", env={}, document=doc,
+        plan=plan, binaries={}, cores=1, no_early_stop=False))
+    high_guess = [{"barrier": 650.0, "above_ceiling": False}]
+    ok_guess = [{"barrier": 450.0, "above_ceiling": False}]
+    check("_stageable screens >600 kJ/mol guess and allows <=600 kJ/mol",
+          not run._stageable("g1", high_guess) and run._stageable("g2", ok_guess))
+    run_all = exroute._RouteRun(exroute.RouteInputs(
+        arm=exruntime.Arm(None, {}), tree=".", env={}, document=doc,
+        plan=plan, binaries={}, cores=1, no_early_stop=True))
+    check("--no-early-stop bypasses 600 kJ/mol screening cap",
+          run_all._stageable("g1", high_guess))
+
+
 TESTS = [
     "test_priority_scores_rank_pi_neutral_role_match_above_cc_zwitterion",
     "test_steric_hinge_ignores_benign_ec_and_penalises_clashing_ec",
@@ -614,6 +709,7 @@ TESTS = [
     "test_vfukui_descriptors_parse_cache_and_fallback",
     "test_klopman_salem_scoring_and_role_matcher_fallback",
     "test_partner_sites_and_bond_orders_respect_job_inp_charge_and_spin",
+    "test_pruning_ordering_and_screening_rules",
 ]
 SLOW_TESTS: list[str] = []
 BLACK_BOX_TESTS: list[str] = []

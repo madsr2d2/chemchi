@@ -445,11 +445,16 @@ def _gridded(options: PotStepRequest, folder: Path, document: Candidates,
         orders, order_notes = exdrivers.bond_orders(
             state.binaries["xtb"], folder, document, document.solvent, state.env or {})
         notes.extend(order_notes)
+    unpruned, pruned_count = exdrivers.unpruned_candidates(document, eligible)
     kept, shared = exdrivers.gridded(document, orders)
+    if pruned_count:
+        notes.append(
+            f"pruned {pruned_count} aromatic-ring or multi-C-C Candidate"
+            f"{'s' if pruned_count != 1 else ''} (--every-candidate grids each)")
     return (kept,
             {"candidates": total, "gridded": len(kept),
              "same_drivers": len(shared),
-             "images": len(eligible) - len(kept) - len(shared),
+             "images": len(unpruned) - len(kept) - len(shared),
              "every_candidate": False},
             orders, shared, descriptors)
 

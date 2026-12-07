@@ -99,7 +99,8 @@ RETRY_MAX_ITER = 100
 RETRY_RECALC_HESS = 40
 MAX_FAILED_ATTEMPTS = 2
 MAX_PRIMARY_ATTEMPTS = 2
-MAX_FULL_ATTEMPTS = 4
+MAX_FULL_ATTEMPTS = 3
+MAX_STAGE_GUESS_KJ = 600.0
 UNCONVERGED = "full-unconverged"
 
 # A hydrogen grid that ends with no Found saddle is scanned once
@@ -1072,7 +1073,7 @@ class _RouteRun:
         # Only a grid whose own first guess started an OptTS rescans.
         guesses = self.guesses.get(name) or []
         return (bool(guesses) and guesses[0].get("barrier") is not None
-                and not guesses[0].get("above_ceiling"))
+                and not self._guess_screened(guesses[0]))
 
     def _long_donor_scan(self, name: str) -> bool:
         """Scan the long-donor grid, or read the one an earlier run left, and
@@ -1717,7 +1718,7 @@ class _RouteRun:
         MAX_FULL_ATTEMPTS. An attempt is its guess point, never its place in
         the list, so a guess list that changed since keeps every attempt it ran."""
         runnable = [guess for guess in guesses
-                    if not guess.get("above_ceiling")]
+                    if not self._guess_screened(guess)]
         record = read_grid(folder) or {}
         tried = [attempt.get("guess") for attempt in record.get("attempts") or []
                  if isinstance(attempt, dict)]
@@ -1795,6 +1796,16 @@ class _RouteRun:
                    if not (own_exhausted
                            and guess_key(guess)["scan"] != LONG_DONOR))
 
+    def _guess_screened(self, guess: dict) -> bool:
+        """True when a guess is above the ceiling or the OptTS screening cap."""
+        if guess.get("above_ceiling"):
+            return True
+        barrier = guess.get("barrier")
+        ceiling = getattr(getattr(self, "plan", None), "ceiling", None)
+        return (not getattr(self, "no_early_stop", False)
+                and ceiling is not None
+                and barrier is not None and barrier > MAX_STAGE_GUESS_KJ)
+
     def _stageable(self, name: str, guesses: list) -> bool:
         """Whether this grid's first guess can start OptTS, with the note
         that says why when it cannot."""
@@ -1812,6 +1823,12 @@ class _RouteRun:
                               f"kJ/mol is above the ceiling {self.plan.ceiling:g} "
                               f"plus the guess margin {pot_grid.GUESS_MARGIN:g}; "
                               "no OptTS")
+            return False
+        if (not self.no_early_stop and self.plan.ceiling is not None
+                and barrier > MAX_STAGE_GUESS_KJ):
+            self.notes.append(f"{name}: the guess's barrier {barrier:.1f} "
+                              f"kJ/mol is above the screening cap "
+                              f"{MAX_STAGE_GUESS_KJ:g}; no OptTS")
             return False
         return True
 

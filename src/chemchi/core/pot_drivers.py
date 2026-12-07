@@ -23,7 +23,7 @@ from pathlib import Path
 from . import bondorders, pot_descriptors
 from . import pot_records as exrecords
 from . import graph as cgr
-from .candidates import Candidates, as_candidates, candidate_needs_solvent
+from .candidates import Candidates, as_candidates, candidate_needs_solvent, is_mapped
 from .geometry import read_xyz
 
 # The stage a Candidate with no grid of its own reads when a gridded
@@ -159,15 +159,107 @@ def eligible_candidates(document: Candidates | dict) -> tuple[list, int]:
     return kept, skipped
 
 
+def _in_six_cycle(adj: dict[int, set[int]], ring_atoms: set[int],
+                  u: int, v: int) -> bool:
+    paths = [[u]]
+    for _ in range(5):
+        paths = [
+            [*path, nb]
+            for path in paths
+            for nb in adj.get(path[-1], set()) & ring_atoms
+            if nb not in path and not (len(path) == 1 and nb == v)
+        ]
+    return any(path[-1] == v for path in paths)
+
+
+def aromatic_ring_bonds(partner: dict) -> set[tuple[int, int]]:
+    """Bonds forming a 6-membered aromatic C/N ring in `partner`."""
+    smi = partner.get("smiles") or ""
+    if not (smi and any(c.islower() for c in smi if c.isalpha())):
+        return set()
+    elements = partner.get("elements") or []
+    adj: dict[int, set[int]] = {}
+    for first, second in partner.get("bonds") or []:
+        adj.setdefault(first, set()).add(second)
+        adj.setdefault(second, set()).add(first)
+    ring_atoms = {i for i, el in enumerate(elements)
+                  if el in ("C", "N") and len(adj.get(i, ())) in (2, 3)}
+    return {
+        (u, v)
+        for u in ring_atoms
+        for v in adj.get(u, set()) & ring_atoms
+        if u < v and _in_six_cycle(adj, ring_atoms, u, v)
+    }
+
+
+def small_ring_bonds(bonds: list) -> set[tuple[int, int]]:
+    """Bonds that lie in a 3- or 4-membered ring."""
+    adj: dict[int, set[int]] = {}
+    for first, second in bonds:
+        adj.setdefault(first, set()).add(second)
+        adj.setdefault(second, set()).add(first)
+    strained: set[tuple[int, int]] = set()
+    for first, second in bonds:
+        edge = (min(first, second), max(first, second))
+        if adj.get(first, set()) & adj.get(second, set()):
+            strained.add(edge)
+            continue
+        if any((adj.get(nb, set()) - {first}) & (adj.get(second, set()) - {first})
+               for nb in adj.get(first, set()) if nb != second):
+            strained.add(edge)
+    return strained
+
+
+def _prune_in_explore(candidate: dict,
+                      aromatic: dict[str, set[tuple[int, int]]],
+                      strained: dict[str, set[tuple[int, int]]],
+                      elements: dict[str, list]) -> bool:
+    """True when an enumerated Candidate cleaves an aromatic ring bond or
+    at least two unstrained C-C sigma bonds simultaneously."""
+    cc_sigma = 0
+    for change in candidate.get("changes") or []:
+        if change["kind"] != cgr.BROKEN:
+            continue
+        (la, first), (lb, second) = change["atoms"]
+        if la != lb or la not in elements:
+            continue
+        pair = (min(first, second), max(first, second))
+        if pair in aromatic.get(la, ()):
+            return True
+        if (elements[la][first] == "C" and elements[la][second] == "C"
+                and pair not in strained.get(la, ())):
+            cc_sigma += 1
+            if cc_sigma >= 2:
+                return True
+    return False
+
+
+def unpruned_candidates(document: Candidates, eligible: list) -> tuple[list, int]:
+    """Filter out enumerated aromatic-ring and multi-C-C-sigma cleavages,
+    returning `(kept, pruned_count)`. Mapped reactions are never pruned."""
+    if is_mapped(document):
+        return eligible, 0
+    elements = {p["label"]: p["elements"] for p in document.partners or []}
+    aromatic = {p["label"]: aromatic_ring_bonds(p) for p in document.partners or []}
+    strained = {p["label"]: small_ring_bonds(p.get("bonds") or [])
+                for p in document.partners or []}
+    kept = [
+        item for item in eligible
+        if not _prune_in_explore(item, aromatic, strained, elements)
+    ]
+    return kept, len(eligible) - len(kept)
+
+
 def gridded(document: Candidates | dict, orders: dict) -> tuple[list, dict]:
     """The Candidates a plan grids, in document order, and each other
     Candidate that shares a gridded one's Driver set mapped to that one's
-    rank. Symmetry images and gas-phase zwitterions are neither gridded nor
-    mapped."""
+    rank. Symmetry images, gas-phase zwitterions, and enumerated aromatic-ring
+    or multi-C-C-sigma cleavages are neither gridded nor mapped."""
     from ..build import enumeration
 
     document = as_candidates(document)
     eligible, _skipped = eligible_candidates(document)
+    eligible, _pruned = unpruned_candidates(document, eligible)
     images = enumeration.symmetry_images(document)
     chosen: dict = {}
     shared: dict = {}

@@ -90,28 +90,12 @@ def partner_sites(tree: Path | str, document: Candidates | dict) -> dict[str, li
     return sites
 
 
-def _small_ring_bonds(bonds: list) -> set[tuple[int, int]]:
-    """Bonds that lie in a 3- or 4-membered ring."""
-    adj: dict[int, set[int]] = collections.defaultdict(set)
-    for first, second in bonds:
-        adj[first].add(second)
-        adj[second].add(first)
-    strained: set[tuple[int, int]] = set()
-    for first, second in bonds:
-        edge = (min(first, second), max(first, second))
-        if adj[first] & adj[second]:
-            strained.add(edge)
-            continue
-        if any((adj[nb] - {first}) & (adj[second] - {first})
-               for nb in adj[first] if nb != second):
-            strained.add(edge)
-    return strained
-
-
 def _bond_cost(elements: list, pair: tuple[int, int], order: float,
-               strained: bool) -> float:
+               strained: bool, aromatic: bool = False) -> float:
     first, second = pair
     ea, eb = elements[first], elements[second]
+    if aromatic:
+        return 1.65
     if order > _MULTIPLE_ORDER:
         return 0.35
     if strained:
@@ -126,7 +110,8 @@ def _bond_cost(elements: list, pair: tuple[int, int], order: float,
 
 
 def _candidate_prep(candidate: dict, elements: dict[str, list],
-                    orders: dict, strained: dict[str, set]) -> float:
+                    orders: dict, strained: dict[str, set],
+                    aromatic: dict[str, set] | None = None) -> float:
     total = 0.0
     for change in candidate.get("changes") or []:
         if change["kind"] != cgr.BROKEN:
@@ -137,8 +122,21 @@ def _candidate_prep(candidate: dict, elements: dict[str, list],
             continue
         pair = (min(first, second), max(first, second))
         order = orders.get(la, {}).get(pair, exdrivers.UNLISTED_ORDER)
-        total += _bond_cost(elements[la], pair, order, pair in strained[la])
+        is_arom = bool(aromatic and pair in aromatic.get(la, ()))
+        total += _bond_cost(elements[la], pair, order, pair in strained[la], is_arom)
     return total
+
+
+def _candidate_complexity(candidate: dict) -> float:
+    """Bond-change count with an extra penalty for 3+ simultaneous cleavages."""
+    formed = 0
+    broken = 0
+    for change in candidate.get("changes") or []:
+        if change["kind"] == cgr.FORMED:
+            formed += 1
+        elif change["kind"] == cgr.BROKEN:
+            broken += 1
+    return float(formed + broken) + (1.5 if broken >= 3 else 0.0)
 
 
 def _is_neutral(candidate: dict, baseline: int = 0) -> bool:
@@ -308,22 +306,27 @@ def _base_scores(document: Candidates, members: dict[int, list[dict]],
                  by_rank: dict[int, dict],
                  context: PriorityContext) -> dict[int, float]:
     elements = {p["label"]: p["elements"] for p in document.partners or []}
-    strained = {p["label"]: _small_ring_bonds(p.get("bonds") or [])
+    strained = {p["label"]: exdrivers.small_ring_bonds(p.get("bonds") or [])
+                for p in document.partners or []}
+    aromatic = {p["label"]: exdrivers.aromatic_ring_bonds(p)
                 for p in document.partners or []}
     baseline = baseline_charge_separation(document)
     prep_vals: dict[int, float] = {}
     neut_vals: dict[int, float] = {}
+    nchg_vals: dict[int, float] = {}
     keys: dict[int, tuple] = {}
     for rank, group in members.items():
         prep_vals[rank] = min(
-            _candidate_prep(cand, elements, context.orders, strained)
+            _candidate_prep(cand, elements, context.orders, strained, aromatic)
             for cand in group)
         neut_vals[rank] = (1.0 if any(_is_neutral(cand, baseline)
                                       for cand in group) else 0.0)
+        nchg_vals[rank] = min(_candidate_complexity(cand) for cand in group)
         keys[rank] = exdrivers.driver_key(document, by_rank[rank])
 
     p_prep = _percentile_ranks(prep_vals, higher_is_better=False)
     p_neut = _percentile_ranks(neut_vals, higher_is_better=True)
+    p_nchg = _percentile_ranks(nchg_vals, higher_is_better=False)
 
     if context.descriptors is not None:
         fukui_vals: dict[int, float] = {}
@@ -335,7 +338,8 @@ def _base_scores(document: Candidates, members: dict[int, list[dict]],
         p_fukui = _percentile_ranks(fukui_vals, higher_is_better=True)
         p_elec = _percentile_ranks(elec_vals, higher_is_better=True)
         return {
-            rank: (p_prep[rank] + p_neut[rank] + p_fukui[rank] + p_elec[rank]) / 4.0
+            rank: (p_prep[rank] + p_neut[rank] + p_nchg[rank]
+                   + p_fukui[rank] + p_elec[rank]) / 5.0
             for rank in members
         }
 
@@ -343,7 +347,7 @@ def _base_scores(document: Candidates, members: dict[int, list[dict]],
     role_vals = {rank: matcher.share(key) for rank, key in keys.items()}
     p_role = _percentile_ranks(role_vals, higher_is_better=True)
     return {
-        rank: (p_prep[rank] + p_neut[rank] + p_role[rank]) / 3.0
+        rank: (p_prep[rank] + p_neut[rank] + p_nchg[rank] + p_role[rank]) / 4.0
         for rank in members
     }
 
