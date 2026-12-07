@@ -905,12 +905,17 @@ class _RouteRun:
                 default=float("inf"))
         pose = self.starts.get(entry["start"])
         axes = entry["axes"]
-        if pose is None or len(axes) != 2:
+        if pose is None or not axes:
             return float("inf")
-        diag_points = max(axes[0]["points"], axes[1]["points"])
-        profile, fail = self._run_diagonal(
-            folder / "prescreen-diag", (axes[0], axes[1]), pose.atoms,
-            diag_points)
+        if len(axes) == 1:
+            profile, fail = self._run_axis(
+                folder, axes[0], pose.atoms, axes[0]["points"], [],
+                "1D scan")
+        else:
+            diag_points = max(axes[0]["points"], axes[1]["points"])
+            profile, fail = self._run_diagonal(
+                folder / "prescreen-diag", (axes[0], axes[1]), pose.atoms,
+                diag_points)
         if self.stop.is_set() or fail is not None or not profile:
             return float("inf")
         return max(float(energy) for energy, _atoms in profile)

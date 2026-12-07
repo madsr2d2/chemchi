@@ -18,9 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import bondorders, envfile, orca_input, runner
-from .candidates import Candidates, as_candidates
 from .errors import UsageError
-from .geometry import read_xyz
 
 VFUKUI_TIMEOUT_S = 60.0
 
@@ -299,35 +297,3 @@ def partner_state(partner_dir: Path, smiles: str) -> tuple[int, int]:
         return int(charge), max(0, int(mult) - 1)
     state = chemistry.stated_state(smiles) if smiles else None
     return state if state is not None else (0, 0)
-
-
-def partner_descriptors(
-    tree: Path | str,
-    document: Candidates | dict,
-    solvent: str | None = None,
-    xtb_env: XtbEnv | None = None,
-) -> dict[str, dict[str, object]] | None:
-    """GFN2-xTB `--vfukui` descriptors for every partner in `document`, keyed
-    by partner label. Returns `None` if xtb is unavailable or any partner fails
-    so priority scoring can fall back to role matching."""
-    document = as_candidates(document)
-    partners = document.partners or []
-    if not partners:
-        return None
-    resolved = resolve_xtb(root=tree) if xtb_env is None else xtb_env
-    if resolved.binary is None:
-        return None
-    out: dict[str, dict[str, object]] = {}
-    for partner in partners:
-        label = partner["label"]
-        partner_dir = Path(tree) / (partner.get("job") or f"partners/{label}")
-        geometry = partner_dir / "job.xyz"
-        atoms = read_xyz(geometry) if geometry.is_file() else None
-        if not atoms:
-            return None
-        charge, unpaired = partner_state(partner_dir, partner.get("smiles") or "")
-        desc = vfukui_descriptors(atoms, charge, unpaired, solvent, resolved)
-        if desc is None:
-            return None
-        out[label] = desc
-    return out

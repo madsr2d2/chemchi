@@ -10,7 +10,6 @@ from support.runner import FAILURES, check, run_script
 
 from chemchi.build import enumeration
 from chemchi.core import pot_drivers as exdrivers
-from chemchi.core import pot_priority as expriority
 from chemchi.core.candidates import (
     as_candidates,
     candidate_needs_solvent,
@@ -172,28 +171,6 @@ def test_gas_phase_skips_zwitterions_and_solvent_keeps_and_ranks_them():
           and [c["rank"] for c in eligible_solv] == [1, 2]
           and [c["rank"] for c in kept_solv] == [1, 2],
           f"skipped={skipped_solv} kept={[c['rank'] for c in kept_solv]}")
-
-    # Priority ordering treats neutral c2 as neutral and intramolecular
-    # zwitterion c1 (fragment charge 0, charge_separation 2) as non-neutral.
-    equal_prep = as_candidates({
-        **doc_dict,
-        "solvent": "water",
-        "candidates": [
-            {"rank": 1,
-             "changes": [{"atoms": [["A", 0], ["B", 0]], "kind": "formed"},
-                         {"atoms": [["B", 0], ["B", 1]], "kind": "broken"}],
-             "products": [{"smiles": "CC([O-])[NH3+]", "charge": 0, "unpaired": 0}]},
-            {"rank": 2,
-             "changes": [{"atoms": [["A", 0], ["B", 0]], "kind": "formed"},
-                         {"atoms": [["A", 1], ["B", 1]], "kind": "formed"},
-                         {"atoms": [["B", 0], ["B", 1]], "kind": "broken"}],
-             "products": [{"smiles": "CC(O)N", "charge": 0, "unpaired": 0}]},
-        ],
-    })
-    scores = expriority.priority_scores(
-        equal_prep, [1, 2], expriority.PriorityContext(orders={}, shared={}, sites={}))
-    check("neutral c2 outranks intramolecular zwitterion c1 at equal prep cost",
-          scores[2] > scores[1], f"{scores}")
 
 
 TESTS = [
