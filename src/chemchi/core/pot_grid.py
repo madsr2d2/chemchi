@@ -32,6 +32,11 @@ COARSE_MIN_POINTS = 7
 # formed at its axis end whatever its elements are.
 APPROACH_EXTRA = 0.3
 
+# Double-approach grids (two heavy formed bonds) stop closer to the covalent
+# sum so the scan crosses the concerted TS ridge instead of leaving guesses on
+# the reactant slope.
+DOUBLE_APPROACH_EXTRA = 0.1
+
 # A guess starts OptTS up to the ceiling plus this margin. A relaxed grid's
 # guess lies above the saddle OptTS reaches from it: on the H2O2 model system
 # by 32, 36 and 51 kJ/mol (guesses 152, 172 and 213 against saddles 120, 136
@@ -70,14 +75,15 @@ def _distance(atoms, bond) -> float:
     return math.dist(atoms[first][1:], atoms[second][1:])
 
 
-def _target(bond, kind: str, elements: list, hydrogen: bool) -> float:
+def _target(bond, kind: str, elements: list, hydrogen: bool,
+            extra: float = APPROACH_EXTRA) -> float:
     """The length a driver moves to: a heavy formed bond ends past its
     covalent sum, a transferred H at its covalent sum, a broken bond at
     1.6 x its sum."""
     length = bondset.covalent_sum(elements[bond[0]], elements[bond[1]])
     if kind == cgr.BROKEN:
         return length * bondset.TARGET_BROKEN
-    return length if hydrogen else length + APPROACH_EXTRA
+    return length if hydrogen else length + extra
 
 
 def _donor_end(pair, elements: list, h_acceptor: float) -> float:
@@ -104,6 +110,19 @@ def _hydrogen_bonds(changes: list, atoms: list, kind: str) -> dict[int, int]:
             if _is_hydrogen(atoms[h][0]):
                 found[h] = other
     return found
+
+
+def _apply_double_approach_target(kept: list, elements: list) -> None:
+    """Shorten both targets when a grid drives two heavy formed bonds."""
+    if (len(kept) == 2 and all(driver["kind"] == cgr.FORMED
+                               and not driver["hydrogen"]
+                               for driver in kept)):
+        for driver in kept:
+            driver["target"] = round(
+                _target(driver["bond"], driver["kind"], elements, False,
+                        extra=DOUBLE_APPROACH_EXTRA), 9)
+            driver["change"] = round(
+                abs(driver["begin"] - driver["target"]), 9)
 
 
 def classify(changes: list, atoms: list) -> dict:
@@ -168,6 +187,7 @@ def classify(changes: list, atoms: list) -> dict:
     drivers.sort(key=lambda driver: (-driver["change"],
                                      tuple(driver["bond"])))
     kept = drivers[:2]
+    _apply_double_approach_target(kept, elements)
     kept.sort(key=lambda driver: (
         driver["hydrogen"],
         -driver["change"],

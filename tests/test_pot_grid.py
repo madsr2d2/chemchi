@@ -2946,6 +2946,26 @@ def test_prescreen_coarse_rejection_and_leg2_column_pass():
               f"diag={(grid_dir / 'prescreen-diag').exists()} {(out + err)[-300:]}")
 
 
+def test_double_approach_stops_closer_to_covalent_sum():
+    print("\nclassification: a double-approach grid stops at covalent sum + "
+          "DOUBLE_APPROACH_EXTRA, while a single-approach grid keeps APPROACH_EXTRA")
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", 2.6, 0.0, 0.0),
+             ("C", 0.0, 2.6, 0.0), ("O", 2.6, 2.6, 0.0)]
+    single = pot_grid.classify([{"bond": [0, 1], "kind": "formed"}], atoms)
+    double = pot_grid.classify([{"bond": [0, 1], "kind": "formed"},
+                                {"bond": [2, 3], "kind": "formed"}], atoms)
+    co_sum = _covalent("C", "O")
+    check("single approach uses APPROACH_EXTRA",
+          math.isclose(single["drivers"][0]["target"],
+                       co_sum + pot_grid.APPROACH_EXTRA),
+          f"{single['drivers'][0]['target']}")
+    check("double approach uses DOUBLE_APPROACH_EXTRA",
+          all(math.isclose(driver["target"],
+                           co_sum + pot_grid.DOUBLE_APPROACH_EXTRA)
+              for driver in double["drivers"]),
+          f"{double['drivers']}")
+
+
 def test_imaginary_mode_and_displaced_geometries():
     print("\ndisplaced IRC: parses the most negative normal mode from job.hess "
           "and displaces ts.xyz symmetrically by IRC_DISPL_ANGSTROM")
@@ -3090,6 +3110,7 @@ TESTS = [
     "test_prescreen_coarse_rejection_and_leg2_column_pass",
     "test_imaginary_mode_and_displaced_geometries",
     "test_optts_collapsed_detects_drop_below_floor",
+    "test_double_approach_stops_closer_to_covalent_sum",
 ]
 
 
