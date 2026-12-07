@@ -4302,11 +4302,13 @@ def test_a_reaction_and_its_reverse_are_one_group():
 
 
 def test_ts_early_stops_on_dry_tail_and_resumes_with_no_early_stop():
-    print("\n#662: pot ts early-stops on a dry tail and resumes cleanly with --no-early-stop")
+    print("\n#662: pot ts early-stops on a dry tail after a hit (not on 0 basins) and resumes with --no-early-stop")
     import json
     import tempfile
     from pathlib import Path
+    from unittest import mock
 
+    from chemchi.core import pot_step_route as exroute
     from chemchi.core.pot_shared import scan_folder_name
 
     total = 25
@@ -4318,27 +4320,59 @@ def test_ts_early_stops_on_dry_tail_and_resumes_with_no_early_stop():
                    for rank in range(1, total + 1)],
             poses=[bench_pair_at(2.0)])
         names = {scan_folder_name(grid) for grid in plan["grids"]}
+        first_name = scan_folder_name(plan["grids"][0])
         check("the plan grids one Driver set per Candidate, under a ceiling",
               len({grid["answer"] for grid in plan["grids"]}) == total
               and plan["ceiling"] is not None,
               f"{len(plan['grids'])} grids, ceiling {plan['ceiling']}")
+        # 1) A dry prefix with 0 basins must NOT early-stop (regression: explore-9 R36/R37).
         with _route_env(root, folder, root / "prepared",
+                        modes={name: "first" for name in names}):
+            code0, out0, err0 = pot_step_route(
+                root, folder, "--ts", "--json", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+        doc0 = json.loads(out0) if code0 == 0 else {}
+        check("0-basin dry prefix runs all Driver sets without early stopping",
+              code0 == 0 and "early_stopped" not in doc0
+              and doc0.get("scans") == len(names),
+              f"{code0} scans={doc0.get('scans')} early_stopped={doc0.get('early_stopped')} {err0[-300:]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": rank, "entry": _explore_entry(False, f"c{rank}"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}
+                   for rank in range(1, total + 1)],
+            poses=[bench_pair_at(2.0)])
+        names = {scan_folder_name(grid) for grid in plan["grids"]}
+        first_name = scan_folder_name(plan["grids"][0])
+        # 2) Once set 0 finds a basin, 20 dry sets trigger early stop at 21 of 25.
+        from chemchi.core.graph import Graph
+        basin_graph = Graph(("C", "C"), {0: {1: 1}, 1: {0: 1}})
+
+        def fake_low(self, name, reactants):
+            return basin_graph if name == first_name else None
+
+        with mock.patch.object(exroute._RouteRun, "_low_first_step_graph", fake_low), \
+             _route_env(root, folder, root / "prepared",
                         modes={name: "first" for name in names}):
             code, out, err = pot_step_route(
                 root, folder, "--ts", "--json", "--orca", str(standins["orca"]),
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
         document = json.loads(out) if code == 0 else {}
-        check("dry-tail run early-stops at 20 of 25 Driver sets with early_stopped",
+        check("dry-tail run after 1 basin early-stops at 21 of 25 Driver sets",
               code == 0
               and document.get("early_stopped") == {
-                  "ran": 20, "total": total, "basins": 0, "dry": 20}
-              and any("early stop: ran 20 of 25 Driver sets" in note
+                  "ran": 21, "total": total, "basins": 1, "dry": 20}
+              and any("early stop: ran 21 of 25 Driver sets" in note
                       for note in document.get("notes") or []),
               f"{code} scans={document.get('scans')} "
               f"early_stopped={document.get('early_stopped')} "
               f"notes={document.get('notes')} {err[-300:]}")
-        with _route_env(root, folder, root / "prepared",
+        with mock.patch.object(exroute._RouteRun, "_low_first_step_graph", fake_low), \
+             _route_env(root, folder, root / "prepared",
                         modes={name: "first" for name in names}):
             code2, out2, err2 = pot_step_route(
                 root, folder, "--ts", "--no-early-stop", "--json",

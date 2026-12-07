@@ -625,6 +625,7 @@ class _ContinuousQueue:
             self.dry_streak = 0 if new_hits > 0 else self.dry_streak + 1
             self.completed_prefix += 1
             if (self.use_early_stop and not self.cutoff_triggered
+                    and self.seen_basins
                     and self.completed_prefix >= self.min_sets
                     and self.dry_streak >= self.patience
                     and self.completed_prefix < self.total):
