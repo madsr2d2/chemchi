@@ -886,14 +886,24 @@ class _RouteRun:
             finally:
                 self.row_pool = None
 
+    def _prepare_grid_folder(self, entry: dict) -> Path:
+        """Reset a mismatched grid folder, ensure it exists, and write its
+        identity/answer metadata."""
+        folder = _route_scan_paths(self.tree, entry)
+        if folder.is_dir() and not grid_matches(read_grid(folder), entry):
+            # A record built from other axes is another grid's work: its
+            # scans and jobs are no answer to this grid, which reruns.
+            shutil.rmtree(folder)
+            self.notes.append(f"{entry['folder']}: the grid's axes changed "
+                              "since it ran, so it runs again")
+        folder.mkdir(parents=True, exist_ok=True)
+        self._write_grid_answer(entry, folder)
+        return folder
+
     def _diag_screen_peak(self, entry: dict) -> float:
         """Peak energy from a grid's 1D concerted diagonal (or its saved
         guesses when already scanned), used to order Stage 2 by barrier."""
-        folder = _route_scan_paths(self.tree, entry)
-        if folder.is_dir() and not grid_matches(read_grid(folder), entry):
-            shutil.rmtree(folder)
-        folder.mkdir(parents=True, exist_ok=True)
-        self._write_grid_answer(entry, folder)
+        folder = self._prepare_grid_folder(entry)
         if self.stop.is_set():
             return float("inf")
         record = read_grid(folder) or {}
@@ -1285,15 +1295,7 @@ class _RouteRun:
     def run_grid(self, entry: dict) -> None:
         grid = entry
         name = entry["folder"]
-        folder = _route_scan_paths(self.tree, grid)
-        if folder.is_dir() and not grid_matches(read_grid(folder), grid):
-            # A record built from other axes is another grid's work: its
-            # scans and jobs are no answer to this grid, which reruns.
-            shutil.rmtree(folder)
-            self.notes.append(f"{name}: the grid's axes changed since it "
-                              "ran, so it runs again")
-        folder.mkdir(parents=True, exist_ok=True)
-        self._write_grid_answer(grid, folder)
+        folder = self._prepare_grid_folder(grid)
         if self.stop.is_set():
             return
         pose = self.starts.get(grid["start"])
@@ -1491,6 +1493,12 @@ class _RouteRun:
         return (diag_fail is not None
                 or not pot_grid.prescreen_exceeds([diag_energies], over))
 
+    def _cached_diag_pass(self, ctx: dict, axes: tuple[dict, dict],
+                          over: Callable[[float], bool]) -> bool | None:
+        if not (ctx["folder"] / "prescreen-diag" / "job.out").is_file():
+            return False
+        return self._prescreen_diag_passes(ctx, axes, over)
+
     def _prescreen_2d(self, ctx: dict, row_indices: list[int],
                       axes: tuple[dict, dict], prefix: str):
         """Evaluate the two boundary legs and concerted diagonal before filling
@@ -1501,19 +1509,16 @@ class _RouteRun:
         over = self._over_ceiling_fn(self._prescreen_cutoff())
         if over is None or not pot_grid.should_prescreen([outer_axis, inner_axis]):
             return False, {}
+        cached = self._cached_diag_pass(ctx, axes, over)
+        if cached is None:
+            return None
+        if cached:
+            return False, {}
         precomputed: dict[int, tuple[list, list, str | None]] = {}
-        outer_leg = [ctx["outer_energies"][r] for r in row_indices]
-        if not pot_grid.prescreen_exceeds([outer_leg], over):
-            last_idx = row_indices[-1]
-            if last_idx >= len(ctx["outer_profile"]):
-                return False, precomputed
-            last_res = self._prescreen_row(ctx, last_idx, inner_axis, prefix)
-            if last_res is None:
-                return None
-            precomputed[last_idx] = last_res
-            if (last_res[2] is not None
-                    or not pot_grid.prescreen_exceeds([last_res[0]], over)):
-                return False, precomputed
+        leg1 = self._prescreen_first_leg(
+            ctx, row_indices, inner_axis, prefix, over, precomputed)
+        if leg1 is None or leg1:
+            return None if leg1 is None else (False, precomputed)
         first_idx = row_indices[0]
         first_res = self._prescreen_row(ctx, first_idx, inner_axis, prefix)
         if first_res is None:
@@ -1528,6 +1533,23 @@ class _RouteRun:
         if diag is None:
             return None
         return (not diag), precomputed
+
+    def _prescreen_first_leg(self, ctx: dict, row_indices: list[int],  # noqa: PLR0913
+                             inner_axis: dict, prefix: str,
+                             over: Callable[[float], bool],
+                             precomputed: dict) -> bool | None:
+        outer_leg = [ctx["outer_energies"][r] for r in row_indices]
+        if pot_grid.prescreen_exceeds([outer_leg], over):
+            return False
+        last_idx = row_indices[-1]
+        if last_idx >= len(ctx["outer_profile"]):
+            return True
+        last_res = self._prescreen_row(ctx, last_idx, inner_axis, prefix)
+        if last_res is None:
+            return None
+        precomputed[last_idx] = last_res
+        return (last_res[2] is not None
+                or not pot_grid.prescreen_exceeds([last_res[0]], over))
 
     def _prescreen_matrix(self, row_indices: list[int], points: int,
                           precomputed: dict) -> list:

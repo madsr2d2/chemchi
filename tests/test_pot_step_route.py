@@ -6853,6 +6853,74 @@ def test_multifragment_partner_h_bonded_complex_is_first_step():
               f"states={states} marks={marks}")
 
 
+def test_order_by_diagonal_sorts_low_barrier_2d_and_1d_grids_first():
+    print("\ndiagonal screen: _order_by_diagonal sorts 2D and 1D grids by peak energy")
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    from unittest import mock
+
+    from chemchi.core import pot_records as exrecords, pot_runtime as exruntime, pot_step_route as exroute
+    from chemchi.core.pool import Pose
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        doc = {"candidates": [
+            {"rank": r, "changes": [], "products": []} for r in (1, 2, 3)
+        ]}
+        plan = exrecords.Plan(
+            candidates=[], solvent=None, ceiling=150.0, starts=1,
+            pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={"xtb": "xtb"}, cores=2))
+        run.starts = {"s1": Pose("s1", [("C", 0.0, 0.0, 0.0)], None)}
+        ax = {"atoms": [0, 0], "kind": "approach", "begin": 2.5, "end": 1.7, "points": 3}
+        groups = [
+            [{"folder": "g-high-2d", "name": "g-high-2d", "start": "s1", "answer": 1, "axes": [ax, ax], "changes": []}],
+            [{"folder": "g-mid-1d", "name": "g-mid-1d", "start": "s1", "answer": 2, "axes": [ax], "changes": []}],
+            [{"folder": "g-low-2d", "name": "g-low-2d", "start": "s1", "answer": 3, "axes": [ax, ax], "changes": []}],
+        ]
+        energies = {"g-high-2d": -9.9, "g-mid-1d": -10.0, "g-low-2d": -10.2}
+
+        def fake_axis(_self, _folder, _axis, atoms, *_rest):
+            return [(energies["g-mid-1d"], atoms)], None
+
+        def fake_diag(self, folder, axes, atoms, points):
+            name = folder.parent.name
+            return [(energies[name], atoms)], None
+
+        with mock.patch.object(exroute._RouteRun, "_run_axis", fake_axis), \
+             mock.patch.object(exroute._RouteRun, "_run_diagonal", fake_diag), \
+             ThreadPoolExecutor(max_workers=2) as pool:
+            ordered = run._order_by_diagonal(groups, pool)
+        check("low-peak 2D, mid-peak 1D, high-peak 2D order",
+              [g[0]["folder"] for g in ordered] == ["g-low-2d", "g-mid-1d", "g-high-2d"],
+              f"{[g[0]['folder'] for g in ordered]}")
+
+
+def test_stageable_screens_guesses_above_max_stage_guess_kj():
+    print("\nscreening: _stageable rejects >MAX_STAGE_GUESS_KJ unless --no-early-stop")
+    from chemchi.core import pot_records as exrecords, pot_runtime as exruntime, pot_step_route as exroute
+
+    doc = {"candidates": []}
+    plan = exrecords.Plan(
+        candidates=[], solvent=None, ceiling=1000.0, starts=1,
+        pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+    run = exroute._RouteRun(exroute.RouteInputs(
+        arm=exruntime.Arm(None, {}), tree=".", env={}, document=doc,
+        plan=plan, binaries={}, cores=1, no_early_stop=False))
+    high_guess = [{"barrier": 650.0, "above_ceiling": False}]
+    ok_guess = [{"barrier": 450.0, "above_ceiling": False}]
+    check("_stageable screens >600 kJ/mol guess and allows <=600 kJ/mol",
+          not run._stageable("g1", high_guess) and run._stageable("g2", ok_guess))
+    run_all = exroute._RouteRun(exroute.RouteInputs(
+        arm=exruntime.Arm(None, {}), tree=".", env={}, document=doc,
+        plan=plan, binaries={}, cores=1, no_early_stop=True))
+    check("--no-early-stop bypasses 600 kJ/mol screening cap",
+          run_all._stageable("g1", high_guess))
+
+
 BLACK_BOX_TESTS = [
     'test_a_numerical_hessian_job_reports_progress',
     'test_ls_lists_every_job_boundedly',
@@ -7023,6 +7091,8 @@ TESTS = [
     "test_long_donor_resume_respects_cap_and_verified_find",
     "test_route_stop_safety_and_shared_row_pool",
     "test_multifragment_partner_h_bonded_complex_is_first_step",
+    "test_order_by_diagonal_sorts_low_barrier_2d_and_1d_grids_first",
+    "test_stageable_screens_guesses_above_max_stage_guess_kj",
 ]
 
 
