@@ -4,6 +4,7 @@ runs the route and rewrites `species.json` when it ends.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import re
@@ -11,7 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -44,7 +45,7 @@ from .pot_records import (ATTEMPT_PARTS, DROP, Answer, Pass, Plan, Reference,
 from .pot_runtime import (Arm, PotStepRequest, clear_route_stopped, cores,
                               folder_lock, normal_termination, pair_charge_mult,
                               signal_handlers, stop_jobs, write_route_stopped)
-from .pot_species import (reactant_species,
+from .pot_species import (graph_mapping, reactant_species,
                               reaction_between, record_reaction, same_species)
 
 
@@ -357,12 +358,28 @@ class _Begin:
     label: str
 
 
+# Adaptive early stopping over priority-ordered Driver sets: run at least
+# `EARLY_STOP_FLOOR_FRAC` (and `EARLY_STOP_MIN_FLOOR`) Driver sets, then stop
+# once `EARLY_STOP_PATIENCE_FRAC` (and `EARLY_STOP_MIN_PATIENCE`) consecutive
+# sets find no new verified first-step basin under the ceiling.
+EARLY_STOP_FLOOR_FRAC = 0.20
+EARLY_STOP_MIN_FLOOR = 10
+EARLY_STOP_PATIENCE_FRAC = 0.20
+EARLY_STOP_MIN_PATIENCE = 20
+
+_PRIO_IRC = 0
+_PRIO_OPTTS = 1
+_PRIO_LONG_DONOR = 2
+_PRIO_EXTRA_SCAN = 3
+_PRIO_START0_SCAN = 4
+
+
 @dataclass(frozen=True)
 class RouteInputs:
     """Everything one route run needs, as one value: the arm and the tree,
     the environment, the standing document and plan, the binaries and the
-    core count, and whether the run stops at the merge or disables
-    conditional extra starts and the 1D grid pre-screen."""
+    core count, and whether the run stops at the merge or disables adaptive
+    early stopping, conditional extra starts and the 1D grid pre-screen."""
     arm: Arm
     tree: Path | str
     env: dict
@@ -372,6 +389,254 @@ class RouteInputs:
     cores: int
     no_irc: bool = False
     no_early_stop: bool = False
+
+
+class _ContinuousQueue:
+    """Barrier-free priority scheduler for one route run: finishes in-flight
+    IRC, OptTS, long-donor and extra-start work before dispatching new start-0
+    scans, and tracks verified first-step basins across the completed prefix."""
+
+    def __init__(self, route: _RouteRun, groups: list[list[dict]]):
+        self.route = route
+        self.groups = groups
+        self.total = len(groups)
+        self.use_early_stop = route._use_early_stop(groups)
+        self.min_sets = max(EARLY_STOP_MIN_FLOOR,
+                            math.ceil(EARLY_STOP_FLOOR_FRAC * self.total))
+        self.patience = max(EARLY_STOP_MIN_PATIENCE,
+                            math.ceil(EARLY_STOP_PATIENCE_FRAC * self.total))
+        self.reactants = reactant_species(route.document)
+        self.gate_extra = route._gate_extra_starts()
+        self.heap: list[tuple[int, int, int, int, tuple[str, object]]] = []
+        self.seq = 0
+        self.next_start0 = 0
+        self.cutoff_triggered = False
+        self.group_pending = [0] * self.total
+        self.group_done = [False] * self.total
+        self.completed_prefix = 0
+        self.dry_streak = 0
+        self.seen_basins: list = []
+        self.waiting_on_irc: dict[str, list[tuple[int, int, str]]] = {}
+        self.irc_active: set[str] = set()
+        self.in_flight: dict[Future, tuple[str, int, int, object]] = {}
+
+    def run(self, pool: ThreadPoolExecutor) -> None:
+        self._fill(pool)
+        while self.in_flight:
+            done, _ = wait(self.in_flight, return_when=FIRST_COMPLETED)
+            for fut in done:
+                kind, g_idx, grid_idx, arg = self.in_flight.pop(fut)
+                result = fut.result()
+                self._on_complete(kind, g_idx, grid_idx, arg, result)
+            self._fill(pool)
+
+    def _push(self, prio: int, g_idx: int, grid_idx: int,
+              kind: str, arg: object) -> None:
+        heapq.heappush(self.heap, (prio, g_idx, grid_idx, self.seq,
+                                   (kind, arg)))
+        self.seq += 1
+
+    def _dispatch_next_start0(self) -> bool:
+        if (self.cutoff_triggered or self.next_start0 >= self.total
+                or self.route.stop.is_set()):
+            return False
+        g_idx = self.next_start0
+        self.next_start0 += 1
+        group = self.groups[g_idx]
+        if not group:
+            self._finish_group(g_idx)
+            return True
+        if not self.gate_extra or len(group) == 1:
+            self.group_pending[g_idx] = len(group)
+            for grid_idx, entry in enumerate(group):
+                self._push(_PRIO_START0_SCAN, g_idx, grid_idx, "scan", entry)
+        else:
+            self.group_pending[g_idx] = 1
+            self._push(_PRIO_START0_SCAN, g_idx, 0, "scan", group[0])
+        return True
+
+    def _fill(self, pool: ThreadPoolExecutor) -> None:
+        while (len(self.in_flight) < self.route.worker_count
+               and not self.route.stop.is_set()):
+            while not self.heap:
+                if not self._dispatch_next_start0():
+                    break
+            if not self.heap:
+                break
+            _prio, g_idx, grid_idx, _seq, (kind, arg) = heapq.heappop(self.heap)
+            fut = self._submit(kind, arg, pool)
+            self.in_flight[fut] = (kind, g_idx, grid_idx, arg)
+
+    def _stage_threads(self) -> int:
+        active_orca = sum(1 for kind, *_ in self.in_flight.values()
+                          if kind in ("optts", "irc"))
+        queued_orca = sum(1 for prio, *_ in self.heap
+                          if prio in (_PRIO_OPTTS, _PRIO_IRC))
+        active_scans = sum(1 for kind, *_ in self.in_flight.values()
+                           if kind == "scan")
+        more_start0 = (0 if self.cutoff_triggered
+                       or self.next_start0 >= self.total else 1)
+        jobs = active_orca + queued_orca + active_scans + more_start0 + 1
+        _, threads = stage_resources(jobs, self.route.cores)
+        return threads
+
+    def _submit(self, kind: str, arg: object,
+                pool: ThreadPoolExecutor) -> Future:
+        if kind == "scan":
+            return pool.submit(self.route.run_grid, arg)  # type: ignore[arg-type]
+        if kind == "optts":
+            name = str(arg)
+            threads = self._stage_threads()
+            folder = _route_scan_paths(self.route.tree, self.route._entry(name))
+            self.route._check_preserved_budget([folder / "full" / "job.inp"])
+            return pool.submit(self.route.run_stages, name, threads,
+                               self.route.budget)
+        if kind == "irc":
+            rec = arg
+            assert isinstance(rec, Pass)
+            threads = self._stage_threads()
+            if rec.scan is not None:
+                folder = _route_scan_paths(self.route.tree,
+                                           self.route._entry(rec.scan))
+                self.route._check_preserved_budget([folder / "irc" / "job.inp"])
+            return pool.submit(self.route.run_irc, rec, threads,
+                               self.route.budget)
+        return pool.submit(self.route._long_donor_scan, str(arg))
+
+    def _on_complete(self, kind: str, g_idx: int, grid_idx: int,
+                     arg: object, result: object) -> None:
+        if kind == "scan":
+            self._on_scan_done(g_idx, grid_idx, arg)  # type: ignore[arg-type]
+        elif kind == "optts":
+            self._on_optts_done(g_idx, grid_idx, str(arg))
+        elif kind == "irc":
+            self._on_irc_done(g_idx, grid_idx, arg)  # type: ignore[arg-type]
+        else:
+            self._on_long_donor_done(g_idx, grid_idx, str(arg), bool(result))
+
+    def _on_scan_done(self, g_idx: int, grid_idx: int, entry: dict) -> None:
+        name = entry["folder"]
+        self.route.ran_scans.add(name)
+        data = self.route.grid_data.get(name)
+        if data and data["guesses"]:
+            self.route.guesses[name] = data["guesses"]
+        if self.route.stop.is_set():
+            self._finish_grid(g_idx, grid_idx)
+            return
+        guesses = self.route.guesses.get(name) or []
+        if self.route._stageable(name, guesses):
+            if self.route._restore_held_pass(name):
+                self._after_pass(g_idx, grid_idx, name)
+            else:
+                self._push(_PRIO_OPTTS, g_idx, grid_idx, "optts", name)
+        elif self.route._wants_long_donor(name):
+            self._push(_PRIO_LONG_DONOR, g_idx, grid_idx, "long_donor", name)
+        else:
+            self._finish_grid(g_idx, grid_idx)
+
+    def _on_optts_done(self, g_idx: int, grid_idx: int, name: str) -> None:
+        if self.route.stop.is_set():
+            self._finish_grid(g_idx, grid_idx)
+            return
+        if self.route._has_pass(name):
+            self._after_pass(g_idx, grid_idx, name)
+        elif self.route._wants_long_donor(name):
+            self._push(_PRIO_LONG_DONOR, g_idx, grid_idx, "long_donor", name)
+        else:
+            self._finish_grid(g_idx, grid_idx)
+
+    def _after_pass(self, g_idx: int, grid_idx: int, name: str) -> None:
+        self.route._fold_passes()
+        kept_rec = next((r for r in self.route.kept if r.scan == name), None)
+        if kept_rec is not None:
+            key = (name, kept_rec.attempt)
+            if (key not in self.route.irc_attempted
+                    and not self.route._already_verified(
+                        self.route._entry(name))):
+                self.irc_active.add(name)
+                self._push(_PRIO_IRC, g_idx, grid_idx, "irc", kept_rec)
+                return
+            self._resolve_post_irc(g_idx, grid_idx, name)
+            return
+        target = self.route.merged_into.get(name, name)
+        if target in self.irc_active:
+            self.waiting_on_irc.setdefault(target, []).append(
+                (g_idx, grid_idx, name))
+        else:
+            self._resolve_post_irc(g_idx, grid_idx, name)
+
+    def _on_irc_done(self, g_idx: int, grid_idx: int, rec: Pass) -> None:
+        name = rec.scan or ""
+        self.irc_active.discard(name)
+        waiters = self.waiting_on_irc.pop(name, [])
+        if self.route.stop.is_set():
+            self._finish_grid(g_idx, grid_idx)
+            for wg, wgrid, _wname in waiters:
+                self._finish_grid(wg, wgrid)
+            return
+        self._resolve_post_irc(g_idx, grid_idx, name)
+        for wg, wgrid, wname in waiters:
+            self._resolve_post_irc(wg, wgrid, wname)
+
+    def _resolve_post_irc(self, g_idx: int, grid_idx: int, name: str) -> None:
+        target = self.route.merged_into.get(name, name)
+        reading = self.route._saddle_reading(target)
+        if reading in (NO_CHANGE, ION_PAIR) and self.route._has_next_guess(name):
+            self.route._retry_unchanged_grid(name, reading)
+            self._push(_PRIO_OPTTS, g_idx, grid_idx, "optts", name)
+        elif reading != FIND and self.route._wants_long_donor(name):
+            self._push(_PRIO_LONG_DONOR, g_idx, grid_idx, "long_donor", name)
+        else:
+            self._finish_grid(g_idx, grid_idx)
+
+    def _on_long_donor_done(self, g_idx: int, grid_idx: int, name: str,
+                            ready: bool) -> None:
+        self.route.long_donor_done.add(name)
+        if ready and not self.route.stop.is_set():
+            self.route._step_aside_scanned(name)
+            self._push(_PRIO_OPTTS, g_idx, grid_idx, "optts", name)
+        else:
+            self._finish_grid(g_idx, grid_idx)
+
+    def _finish_grid(self, g_idx: int, grid_idx: int) -> None:
+        self.group_pending[g_idx] -= 1
+        if (self.gate_extra and grid_idx == 0
+                and len(self.groups[g_idx]) > 1
+                and not self.route.stop.is_set()):
+            first = self.groups[g_idx][0]
+            for extra_idx, extra in enumerate(self.groups[g_idx][1:], start=1):
+                self.route.total_extra_starts += 1
+                if self.route._extra_start_should_run(first, extra):
+                    self.group_pending[g_idx] += 1
+                    self._push(_PRIO_EXTRA_SCAN, g_idx, extra_idx, "scan",
+                               extra)
+                else:
+                    self.route.skipped_extra_starts += 1
+        if self.group_pending[g_idx] == 0:
+            self._finish_group(g_idx)
+
+    def _finish_group(self, g_idx: int) -> None:
+        self.group_done[g_idx] = True
+        while (self.completed_prefix < self.total
+               and self.group_done[self.completed_prefix]):
+            group = self.groups[self.completed_prefix]
+            new_hits = self.route._new_low_basins(
+                group, self.seen_basins, self.reactants)
+            self.dry_streak = 0 if new_hits > 0 else self.dry_streak + 1
+            self.completed_prefix += 1
+            if (self.use_early_stop and not self.cutoff_triggered
+                    and self.completed_prefix >= self.min_sets
+                    and self.dry_streak >= self.patience
+                    and self.completed_prefix < self.total):
+                self.cutoff_triggered = True
+                self.route.early_stopped = {
+                    "ran": self.completed_prefix, "total": self.total,
+                    "basins": len(self.seen_basins), "dry": self.dry_streak}
+                self.route.notes.append(
+                    f"early stop: ran {self.completed_prefix} of {self.total} "
+                    f"Driver sets ({len(self.seen_basins)} low first-step "
+                    f"basins; {self.dry_streak} consecutive sets without a "
+                    "new one) — rerun with --no-early-stop to finish the rest")
 
 
 class _RouteRun:
@@ -399,9 +664,12 @@ class _RouteRun:
         self.no_early_stop = inputs.no_early_stop
         self.worker_count = max(1, self.cores)
         self.scan_workers = self.worker_count
+        self.scan_threads = 1
         self.scan_env = child_env(self.env, 1)
-        # One writer at a time for timings.jsonl and for the two child sets.
+        self.budget = CoreBudget(self.cores)
+        # One writer at a time for timings.jsonl, passes, and the two child sets.
         self.timings_lock = threading.Lock()
+        self.passes_lock = threading.Lock()
         self.active: set = set()
         self.active_lock = threading.Lock()
         self.started_jobs: set = set()
@@ -428,6 +696,7 @@ class _RouteRun:
         self.ran_scans: set = set()
         self.long_donor_done: set = set()
         self.irc_attempted: set[tuple[str, int]] = set()
+        self.early_stopped: dict | None = None
         self.skipped_extra_starts: int = 0
         self.total_extra_starts: int = 0
 
@@ -531,44 +800,83 @@ class _RouteRun:
             self._run_grids(extras)
         return [*firsts, *extras]
 
-    def _run_phase_for(self, names: list[str]) -> None:
-        if not names or self.stop.is_set():
-            return
-        self._run_stage_phase(names)
-        self._fold_passes()
-        self._run_irc_phase()
-        self._run_unchanged_rounds(set(names))
-        self._run_long_donor_phase(names)
+    def _use_early_stop(self, groups: list[list[dict]]) -> bool:
+        return (not self.no_early_stop and not self.no_irc
+                and self.plan.ceiling is not None
+                and len(groups) > EARLY_STOP_MIN_PATIENCE)
+
+    def _new_low_basins(self, group: list[dict], seen_basins: list,
+                        reactants) -> int:
+        found = 0
+        for entry in group:
+            name = entry["folder"]
+            target = self.merged_into.get(name, name)
+            graph = self._low_first_step_graph(target, reactants)
+            if graph is None:
+                continue
+            if any(graph_mapping(graph, old) is not None
+                   for old in seen_basins):
+                continue
+            seen_basins.append(graph)
+            found += 1
+        return found
+
+    def _has_pass(self, name: str) -> bool:
+        with self.passes_lock:
+            return any(record.scan == name for record in self.passes)
+
+    def _restore_held_pass(self, name: str) -> bool:
+        folder = _route_scan_paths(self.tree, self._entry(name))
+        held = (read_grid(folder) or {}).get("pass")
+        if not isinstance(held, dict):
+            return False
+        try:
+            record = Pass(
+                scan=held.get("scan") or name,
+                kind=held.get("kind") or "grid",
+                answer=held.get("answer") or self._entry(name)["answer"],
+                energy_eh=held["energy_eh"],
+                imaginary=held["imaginary"],
+                imaginary_modes=(held.get("imaginary_modes")
+                                 or [held["imaginary"]]),
+                pairs=[tuple(p) for p in held.get("pairs") or []],
+                start=held.get("start") or "guess",
+                attempt=int(held.get("attempt") or 1),
+            )
+        except (ValueError, KeyError, TypeError):
+            return False
+        with self.passes_lock:
+            self.passes.append(record)
+        return True
+
+    def _retry_unchanged_grid(self, name: str, reading: str) -> None:
+        with self.passes_lock:
+            for record in self.passes:
+                if record.scan == name:
+                    self._move_attempt(_route_scan_paths(
+                        self.tree, self._entry(name)), record.attempt)
+                    why = (UNCHANGED_WHY if reading == NO_CHANGE
+                           else ION_PAIR_WHY)
+                    self.notes.append(
+                        f"{name}: the saddle of attempt {record.attempt} "
+                        f"{why}, so the grid tries its next guess")
+            self.passes = [record for record in self.passes
+                           if record.scan != name]
 
     def _run_groups(self, groups: list[list[dict]]) -> None:
         """Run scans, OptTS, IRC, unchanged retries and long-donor for
-        `groups`. When conditional starts are active, start 0 finishes through
-        IRC before start 1+ is launched so verified start 0 saddles skip start 1+."""
-        if not self._gate_extra_starts() or all(len(g) <= 1 for g in groups):
-            entries = [entry for group in groups for entry in group]
-            self._run_grids(entries)
-            names = sorted(entry["folder"] for entry in entries
-                           if entry["folder"] in self.guesses)
-            self._run_phase_for(names)
+        `groups` via a barrier-free priority queue."""
+        if not groups:
             return
-        firsts = [group[0] for group in groups if group]
-        self._run_grids(firsts)
-        if self.stop.is_set():
-            return
-        first_names = sorted(entry["folder"] for entry in firsts
-                             if entry["folder"] in self.guesses)
-        self._run_phase_for(first_names)
-        if self.stop.is_set():
-            return
-        extras = self._select_extra_starts(groups)
-        if not extras:
-            return
-        self._run_grids(extras)
-        if self.stop.is_set():
-            return
-        extra_names = sorted(entry["folder"] for entry in extras
-                             if entry["folder"] in self.guesses)
-        self._run_phase_for(extra_names)
+        entries = [entry for group in groups for entry in group]
+        self._configure_scan_pool(entries)
+        with ThreadPoolExecutor(max_workers=self.worker_count) as rows, \
+                ThreadPoolExecutor(max_workers=self.worker_count) as pool:
+            self.row_pool = rows
+            try:
+                _ContinuousQueue(self, groups).run(pool)
+            finally:
+                self.row_pool = None
 
     def _note_skipped_starts(self) -> None:
         if self.skipped_extra_starts > 0 and not self.stop.is_set():
@@ -644,6 +952,7 @@ class _RouteRun:
         if workers <= 0:
             return 0
         self.scan_workers = workers
+        self.scan_threads = threads
         self.scan_slots = threading.Semaphore(workers)
         self.scan_env = child_env(self.env, threads)
         return workers
@@ -733,92 +1042,6 @@ class _RouteRun:
             list(workers.map(
                 lambda nm: self.run_stages(nm, stage_threads, budget), pending))
 
-    def _run_irc_phase(self) -> None:
-        pending = [record for record in self.kept
-                   if record.scan is not None
-                   and (record.scan, record.attempt) not in self.irc_attempted
-                   and not self._already_verified(self._entry(record.scan))]
-        if not pending:
-            return
-        self._check_preserved_budget([
-            _route_scan_paths(self.tree, self._entry(rec.scan)) / "irc" / "job.inp"
-            for rec in pending if rec.scan is not None])
-        workers_n, stage_threads = stage_resources(len(pending), self.cores)
-        budget = CoreBudget(self.cores)
-        with ThreadPoolExecutor(max_workers=workers_n) as workers:
-            list(workers.map(
-                lambda rec: self.run_irc(rec, stage_threads, budget), pending))
-
-    def _run_unchanged_rounds(self, scope: set[str] | None = None) -> None:
-        """A saddle that is no find -- its IRC ends are one bond graph
-        (ADR 0068), or a gas-phase end is an ion pair (ADR 0070) -- does not
-        end its grid: the grids that reached it step that attempt aside and
-        try their next guess, and the merge and the IRC then run over what
-        those attempts pass, until no grid with a guess left stands on such a
-        saddle. A grid with no guess left keeps its saddle."""
-        while not self.stop.is_set():
-            names = self._unchanged_grids(scope)
-            if not names:
-                return
-            for record in self.passes:
-                if record.scan in names:
-                    self._move_attempt(_route_scan_paths(
-                        self.tree, self._entry(record.scan)), record.attempt)
-                    why = (UNCHANGED_WHY if names[record.scan] == NO_CHANGE
-                           else ION_PAIR_WHY)
-                    self.notes.append(
-                        f"{record.scan}: the saddle of attempt {record.attempt} "
-                        f"{why}, so the grid tries its next guess")
-            self.passes = [record for record in self.passes
-                           if record.scan not in names]
-            self._run_stage_phase(sorted(names))
-            self._fold_passes()
-            self._run_irc_phase()
-
-    def _unchanged_grids(self, scope: set[str] | None = None) -> dict:
-        """The grids whose pass, or the saddle it merged into, is no find,
-        each with that saddle's reading, when they still have a guess under
-        the ceiling to try."""
-        found: dict = {}
-        for record in self.passes:
-            name = record.scan
-            if name is None or (scope is not None and name not in scope):
-                continue
-            target = self.merged_into.get(name, name)
-            reading = self._saddle_reading(target)
-            if reading in (NO_CHANGE, ION_PAIR) and self._has_next_guess(name):
-                found[name] = reading
-        return found
-
-    def _run_long_donor_phase(self, scope: list[str] | None = None) -> None:
-        """The donor end that lets donor and acceptor close (ADR 0067) moves
-        some guesses past the saddle, where OptTS falls to a minimum. A
-        hydrogen grid that had a guess to try and ends with no Found saddle
-        (`FIND`) is scanned once more with ADR 0065's donor end, and its
-        guesses run as the grid's next attempts."""
-        if self.stop.is_set():
-            return
-        pool = sorted(self.guesses) if scope is None else sorted(scope)
-        names = [name for name in pool if self._wants_long_donor(name)]
-        if not names:
-            return
-        workers_n = self._configure_scan_pool(
-            [self._entry(name) for name in names])
-        if workers_n <= 0:
-            return
-        found = self._map_grids(self._long_donor_scan, names, workers_n)
-        for name in names:
-            self.long_donor_done.add(name)
-        names = [name for name, ready in zip(names, found) if ready]
-        if not names:
-            return
-        for name in names:
-            self._step_aside_scanned(name)
-        self._run_stage_phase(names)
-        self._fold_passes()
-        self._run_irc_phase()
-        self._run_unchanged_rounds(set(names))
-
     def _long_donor_axes(self, grid: dict) -> list | None:
         """The grid's axes with each donor end at the start's H...acceptor
         distance, or None when no donor end differs from it."""
@@ -888,8 +1111,9 @@ class _RouteRun:
         standing = (read_grid(folder) or {}).get("attempt") or {}
         if (standing.get("guess") or {}).get("scan") != LONG_DONOR:
             self._move_attempt(folder, self._current_attempt(folder))
-            self.passes = [record for record in self.passes
-                           if record.scan != name]
+            with self.passes_lock:
+                self.passes = [record for record in self.passes
+                               if record.scan != name]
 
     def _saddle_reading(self, name: str) -> str | None:
         """What a grid's verified saddle is: `NO_CHANGE` when its IRC ends
@@ -938,7 +1162,7 @@ class _RouteRun:
         finished = ((folder / "job.out").is_file()
                     and normal_termination(folder / "job.out"))
         if not finished:
-            with self.scan_slots:
+            with self.scan_slots, self.budget.reserve(self.scan_threads):
                 if self.stop.is_set():
                     return [], "stopped"
                 start = time.time()
@@ -1458,7 +1682,7 @@ class _RouteRun:
         if not self._stageable(name, guesses):
             return
         queue = self._attempt_queue(name, folder, guesses)
-        active_budget = budget or CoreBudget(self.cores)
+        active_budget = budget or self.budget
         since = self._first_long_donor_attempt(folder, queue)
         for index, (attempt, guess) in enumerate(queue):
             more = index < len(queue) - 1
@@ -1619,7 +1843,8 @@ class _RouteRun:
             return True
         record = self._pass_record(name, grid, passed, "guess", attempt)
         write_pass(folder, record)
-        self.passes.append(record)
+        with self.passes_lock:
+            self.passes.append(record)
         return True
 
     def _current_attempt(self, folder: Path) -> int:
@@ -1764,8 +1989,10 @@ class _RouteRun:
         existing = read_saddles(self.tree)
         kept = []
         merged_into = {}
-        for candidate in sorted(self.passes, key=lambda item: (item.energy_eh,
-                                                              item.scan)):
+        with self.passes_lock:
+            passes = list(self.passes)
+        for candidate in sorted(passes, key=lambda item: (item.energy_eh,
+                                                          item.scan)):
             same = [record for record in existing
                     if same_saddle(candidate, record)]
             if same:
@@ -1886,7 +2113,7 @@ class _RouteRun:
         if not geometry.is_file():
             self.notes.append(f"{name}: no full OptTS geometry for the IRC")
             return
-        active_budget = budget or CoreBudget(self.cores)
+        active_budget = budget or self.budget
         failure = self._run_irc_job(pass_record, irc, stage_threads,
                                     active_budget)
         if not failure and not self.stop.is_set():
@@ -2098,9 +2325,12 @@ class _RouteRun:
                 handle.write(json.dumps(row) + "\n")
 
     def result(self) -> dict:
-        return {"saddles": read_saddles(self.tree),
-                "guesses": len(self.guesses),
-                "scans": len(self.ran_scans), "notes": self.notes}
+        out: dict = {"saddles": read_saddles(self.tree),
+                     "guesses": len(self.guesses),
+                     "scans": len(self.ran_scans), "notes": self.notes}
+        if self.early_stopped is not None:
+            out["early_stopped"] = self.early_stopped
+        return out
 
     def _finish(self) -> None:
         if self.stop.is_set():
@@ -2303,6 +2533,8 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
     lines += [f"note: {note}" for note in notes]
     extra: dict = {"scans": scans, "guesses": guesses,
                    "saddles": saddles, "verified": verified, "notes": notes}
+    if result.get("early_stopped") is not None:
+        extra["early_stopped"] = result["early_stopped"]
     return lines, extra
 
 

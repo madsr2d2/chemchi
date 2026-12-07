@@ -3026,9 +3026,9 @@ def test_a_merged_candidates_set_can_be_the_hit():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(False),
+            root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
-                   {"rank": 2, "entry": _proton_entry(),
+                   {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         modes = {exshared.scan_folder_name(scan): "last"
@@ -3038,7 +3038,7 @@ def test_a_merged_candidates_set_can_be_the_hit():
         two = next(exshared.scan_folder_name(scan) for scan in plan["grids"]
                    if scan["answer"] == 2)
         modes[one] = modes[two] = "interior"
-        full = {one: (-75.0, -460.5), two: (-75.0001, -460.0)}
+        full = {one: (-75.0001, -460.0), two: (-75.0, -460.5)}
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
@@ -3047,16 +3047,16 @@ def test_a_merged_candidates_set_can_be_the_hit():
         rows = {row["rank"]: row
                 for row in exstatus.read_status(folder, document)["candidates"]}
         saddle = saddles[0] if saddles else {}
-        check("the record sits on c2's scan",
-              code == 0 and len(saddles) == 1 and saddle.scan == two,
+        check("the record sits on c1's scan",
+              code == 0 and len(saddles) == 1 and saddle.scan == one,
               f"{code} len {len(saddles)} {[s.scan for s in saddles]} "
               f"of {one},{two}")
-        check("c1 reads a hit from its merged guess",
-              rows[1]["stage"] == "hit", f"{rows[1]}")
-        check("c2, whose own guess reached the same saddle, is credited with it "
+        check("c2 reads a hit from its merged guess",
+              rows[2]["stage"] == "hit", f"{rows[2]}")
+        check("c1, whose own guess reached the same saddle, is credited with it "
               "too",
-              rows[2]["saddles"] == 1 and rows[2]["stage"] == "hit",
-              f"{rows[2]}")
+              rows[1]["saddles"] == 1 and rows[1]["stage"] == "hit",
+              f"{rows[1]}")
         # A saddle whose IRC ends are both past the partners is a Later step:
         # it is no hit for any Candidate its guess belongs to.
         _route_saddle(folder, "p3-0-5", bench_pair_atoms(1.40),

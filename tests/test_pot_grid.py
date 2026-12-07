@@ -864,11 +864,14 @@ def test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess():
             energies.update(doors)
             modes[name] = "interior"
         first, second = (exshared.scan_folder_name(grid) for grid in grids)
-        # 0.0001 Eh and 3 cm-1 apart: one saddle, which the lower keeps.
+        # First grid has a single door with a NO_CHANGE IRC and no long-donor
+        # peak; second grid merges into it and must step its attempt aside.
+        energies[f"{first}/row-5"][3] = -19.90
+        modes[f"{first}/long-donor"] = "last"
         prepared = _route_prepare(root, folder, plan, modes, full={
-            first: (-75.0, -460.0), second: (-75.0001, -463.0)})
-        bench_irc10(prepared, f"grids/{second}/irc-first", (2.10,) * 7)
-        with (prepared / "grids" / second / "irc-first" / "job.out").open(
+            first: (-75.0001, -463.0), second: (-75.0, -460.0)})
+        bench_irc10(prepared, f"grids/{first}/irc", (2.10,) * 7)
+        with (prepared / "grids" / first / "irc" / "job.out").open(
                 "a") as handle:
             handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
                          "0 seconds 0 msec\n")
@@ -879,11 +882,11 @@ def test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess():
                     "--orca", str(standins["orca"]),
                     "--xtb", str(xtb), "--crest", str(standins["crest"]),
                     "--cores", "1")
-        held = attempt_section(folder / "grids" / first, 1, "pass") or {}
-        standing = record_section(folder / "grids" / first, "pass") or {}
+        held = attempt_section(folder / "grids" / second, 1, "pass") or {}
+        standing = record_section(folder / "grids" / second, "pass") or {}
         check("the merged grid steps its attempt aside and runs its next guess",
-              code == 0 and held.get("merged_into") == second
-              and standing.get("attempt") == 2,
+              code == 0 and held.get("merged_into") == first
+              and standing.get("attempt", 0) >= 2,
               f"{code} {held} {standing} {(out + err)[-400:]}")
 
 

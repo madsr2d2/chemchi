@@ -4301,8 +4301,8 @@ def test_a_reaction_and_its_reverse_are_one_group():
               f"{len(groups['reactions'])} reactions")
 
 
-def test_ts_runs_all_driver_sets_in_one_batch():
-    print("\n#655: pot ts runs all Driver sets in one wide batch (no per-wave early stop)")
+def test_ts_early_stops_on_dry_tail_and_resumes_with_no_early_stop():
+    print("\n#662: pot ts early-stops on a dry tail and resumes cleanly with --no-early-stop")
     import json
     import tempfile
     from pathlib import Path
@@ -4329,15 +4329,27 @@ def test_ts_runs_all_driver_sets_in_one_batch():
                 "--xtb", str(xtb), "--crest", str(standins["crest"]),
                 "--cores", "1")
         document = json.loads(out) if code == 0 else {}
-        check("one-batch run executes every planned scan without wave early_stopped",
-              code == 0 and "early_stopped" not in document
-              and document.get("scans") == len(names),
-              f"{code} scans={document.get('scans')} expected={len(names)} "
-              f"keys={list(document)} {err[-300:]}")
-        check("no wave early-stop note is emitted",
-              not any("early stop: ran" in note
+        check("dry-tail run early-stops at 20 of 25 Driver sets with early_stopped",
+              code == 0
+              and document.get("early_stopped") == {
+                  "ran": 20, "total": total, "basins": 0, "dry": 20}
+              and any("early stop: ran 20 of 25 Driver sets" in note
                       for note in document.get("notes") or []),
-              f"{document.get('notes')}")
+              f"{code} scans={document.get('scans')} "
+              f"early_stopped={document.get('early_stopped')} "
+              f"notes={document.get('notes')} {err[-300:]}")
+        with _route_env(root, folder, root / "prepared",
+                        modes={name: "first" for name in names}):
+            code2, out2, err2 = pot_step_route(
+                root, folder, "--ts", "--no-early-stop", "--json",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1")
+        document2 = json.loads(out2) if code2 == 0 else {}
+        check("--no-early-stop resumes and runs all remaining Driver sets",
+              code2 == 0 and "early_stopped" not in document2
+              and document2.get("scans") == len(names),
+              f"{code2} scans={document2.get('scans')} expected={len(names)} "
+              f"keys={list(document2)} {err2[-300:]}")
 
 
 def test_a_lower_pass_in_a_later_run_is_one_saddle():
@@ -6471,9 +6483,9 @@ def test_start1_skipped_when_start0_verifies_below_ceiling_and_runs_when_start0_
                     "failed": False,
                 }
 
-            def fake_phase(names):
+            def fake_stages(name, _threads, _budget):
                 # c1_s1 verifies a first-class saddle below ceiling; c2_s1 fails.
-                if "c1_s1" in names:
+                if name == "c1_s1":
                     irc = tree / "grids" / "c1_s1" / "irc"
                     irc.mkdir(parents=True, exist_ok=True)
                     (irc / "minF.xtbopt.xyz").write_text(
@@ -6496,7 +6508,7 @@ def test_start1_skipped_when_start0_verifies_below_ceiling_and_runs_when_start0_
                         })
 
             run.run_grid = fake_grid  # type: ignore[method-assign]
-            run._run_phase_for = fake_phase  # type: ignore[method-assign]
+            run.run_stages = fake_stages  # type: ignore[method-assign]
             return run, ran_grids
 
         run, ran = make_run(no_early_stop=False)
@@ -6930,7 +6942,7 @@ TESTS = [
     "test_a_reaction_and_its_reverse_are_one_group",
     "test_start1_skipped_when_start0_verifies_below_ceiling_and_runs_when_start0_fails",
     "test_full_attempts_capped_at_four_with_long_donor_and_distinct_guesses",
-    "test_ts_runs_all_driver_sets_in_one_batch",
+    "test_ts_early_stops_on_dry_tail_and_resumes_with_no_early_stop",
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
     "test_a_merged_ts_stays_readable_in_pot_status",
     "test_a_folded_ts_is_named_under_the_saddle_it_merged_into",

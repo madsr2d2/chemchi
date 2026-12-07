@@ -112,47 +112,115 @@ def test_order_grids_groups_starts_of_each_driver_set_in_priority_order():
           f"{[g['name'] for g in ordered]}")
 
 
-def test_one_batch_runs_all_driver_sets_without_wave_slicing():
-    print("\n#655: one wide batch runs every Driver set without per-wave slicing")
-    n_sets = 30
-    doc = as_candidates({
-        "schema": 1,
-        "partners": [{"label": "A", "elements": ["C", "O"], "bonds": [[0, 1]], "smiles": "C=O"}],
-        "candidates": [{"rank": i, "changes": [], "products": []} for i in range(1, n_sets + 1)],
-    })
-    grids = [{"name": f"g{i}", "folder": f"g{i}", "answer": i, "start": "s1", "axes": [],
-              "atoms": [0, 1], "changes": [], "consequences": []}
-             for i in range(1, n_sets + 1)]
-    plan = Plan(candidates=[], solvent=None, ceiling=150.0, starts=1, pool={},
-                poses=[], aligned=[], grids=grids, conformers=None, crest={})
-    arm = exruntime.Arm(None, {})
-    tree = Path(suite_tmpdir_path())
-    run = exroute._RouteRun(exroute.RouteInputs(
-        arm=arm, tree=tree, env={}, document=doc, plan=plan,
-        binaries={}, cores=4, no_early_stop=False))
-    batches: list[int] = []
+def test_continuous_queue_early_stops_on_dry_streak_and_resets_on_new_basin():
+    print("\n#662: continuous queue prioritises in-flight work, resets on new basin, and early-stops on dry streak")
+    import json
+    import tempfile
 
-    def fake_prepare():
-        run.entries = list(grids)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        n_sets = 30
+        doc = as_candidates({
+            "schema": 1,
+            "partners": [{"label": "A", "elements": ["C", "O"], "bonds": [[0, 1]], "smiles": "C=O"}],
+            "candidates": [{"rank": i, "changes": [], "products": []} for i in range(1, n_sets + 1)],
+        })
+        grids = [{"name": f"g{i}", "folder": f"g{i}", "answer": i, "start": "s1",
+                  "axes": [], "atoms": [0, 1], "changes": [], "consequences": []}
+                 for i in range(1, n_sets + 1)]
+        ref = Reference(level="GFN2-xTB", solvent=None, partners=[], energy_eh=-20.0)
 
-    def fake_run_grids(entries):
-        batches.append(len(entries))
-        for e in entries:
-            run.ran_scans.add(e["folder"])
+        def write_verified_first_step(name: str, rank: int) -> None:
+            folder = tree / "grids" / name
+            irc = folder / "irc"
+            irc.mkdir(parents=True, exist_ok=True)
+            (irc / "minF.xtbopt.xyz").write_text("2\nenergy: -20.0\nC 0 0 0\nO 0 0 1.2\n")
+            (irc / "minB.xtbopt.xyz").write_text("2\nenergy: -20.01\nC 0 0 0\nO 0 0 3.0\n")
+            (folder / "grid.json").write_text(json.dumps({
+                "schema": 1, "name": name, "start": "s1",
+                "saddle": {
+                    "scan": name, "kind": "grid", "answer": rank,
+                    "job": f"grids/{name}/full", "energy_eh": -19.97,
+                    "imaginary": -450.0, "imaginary_modes": [-450.0],
+                    "height_kj": 78.8, "verified": True, "no_irc": False,
+                    "reaction": {"formed": [], "broken": [["C", "O"]]},
+                    "ends": {"rc": f"grids/{name}/irc/minF.xtbopt",
+                             "pc": f"grids/{name}/irc/minB.xtbopt"},
+                    "rc_energy_eh": -20.0, "pc_energy_eh": -20.01,
+                    "barrier_kj": 78.8,
+                },
+            }))
 
-    run._prepare = fake_prepare  # type: ignore[method-assign]
-    run._finish = lambda: None  # type: ignore[method-assign]
-    run._run_grids = fake_run_grids  # type: ignore[method-assign]
-    run._run_phase_for = lambda *_a: None  # type: ignore[method-assign]
-    result = run.run()
-    check("run() executes all 30 Driver sets in one batch with no wave early stop",
-          batches == [30] and "early_stopped" not in result
-          and len(run.ran_scans) == 30,
-          f"batches={batches}, keys={list(result)}, ran={len(run.ran_scans)}")
+        events: list[tuple[str, str]] = []
+        plan = Plan(candidates=[], solvent=None, ceiling=150.0, starts=1, pool={},
+                    poses=[], aligned=[], grids=grids, conformers=None, crest={})
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=1, no_early_stop=False))
+
+        def fake_prepare():
+            run.entries, run.reference = list(grids), ref
+
+        def fake_grid(entry):
+            name = entry["folder"]
+            events.append(("scan", name))
+            run.grid_data[name] = {
+                "computed": 1, "not_computed": 0, "e_stop": None,
+                "guesses": [{"point": [0, 1], "barrier": 80.0, "above_ceiling": False}],
+                "guess": [0, 1], "path": [], "above_ceiling": False, "failed": False,
+            }
+
+        def fake_stages(name, _threads, _budget):
+            events.append(("optts", name))
+            if name == "g6":
+                with run.passes_lock:
+                    run.passes.append(exroute.Pass(
+                        scan=name, kind="grid", answer=6,
+                        energy_eh=-19.97, imaginary=-450.0,
+                        imaginary_modes=[-450.0], pairs=[],
+                        start="guess", attempt=1))
+
+        def fake_irc(pass_record, _threads, _budget):
+            events.append(("irc", pass_record.scan or ""))
+            if pass_record.scan == "g6":
+                write_verified_first_step("g6", 6)
+
+        run._prepare = fake_prepare  # type: ignore[method-assign]
+        run._finish = lambda: None  # type: ignore[method-assign]
+        run.run_grid = fake_grid  # type: ignore[method-assign]
+        run.run_stages = fake_stages  # type: ignore[method-assign]
+        run.run_irc = fake_irc  # type: ignore[method-assign]
+        result = run.run()
+
+        # g6 (index 5) yields a verified first-step basin -> dry_streak resets to 0;
+        # sets g7..g26 (20 sets) are dry -> early stop triggers at ran=26.
+        check("g6 basin reset delays dry-streak cutoff to 26 of 30 sets",
+              result.get("early_stopped") == {"ran": 26, "total": 30, "basins": 1, "dry": 20}
+              and len(run.ran_scans) == 26
+              and any("early stop: ran 26 of 30 Driver sets" in n for n in result["notes"]),
+              f"early_stopped={result.get('early_stopped')} ran={len(run.ran_scans)}")
+        # With cores=1, each scan's OptTS/IRC finishes before the next scan starts.
+        g6_idx = events.index(("scan", "g6"))
+        check("in-flight OptTS and IRC for g6 finish before g7 scan starts",
+              events[g6_idx:g6_idx + 3] == [("scan", "g6"), ("optts", "g6"), ("irc", "g6")]
+              and events[g6_idx + 3] == ("scan", "g7"),
+              f"events around g6={events[g6_idx:g6_idx + 4]}")
+
+        # Resuming with --no-early-stop finishes all 30 Driver sets cleanly.
+        resumed = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=1, no_early_stop=True))
+        resumed._prepare = lambda: setattr(resumed, "entries", list(grids)) or setattr(resumed, "reference", ref)  # type: ignore[method-assign]
+        resumed._finish = lambda: None  # type: ignore[method-assign]
+        resumed.run_grid = lambda e: resumed.grid_data.__setitem__(e["folder"], {"computed": 1, "not_computed": 0, "e_stop": None, "guesses": [], "guess": None, "path": [], "above_ceiling": False, "failed": False})  # type: ignore[method-assign]
+        res_out = resumed.run()
+        check("--no-early-stop resume runs all 30 Driver sets without early_stopped",
+              "early_stopped" not in res_out and len(resumed.ran_scans) == 30,
+              f"ran={len(resumed.ran_scans)} keys={list(res_out)}")
 
 
-def test_long_donor_is_scoped_and_idempotent_in_one_batch():
-    print("\n#655: long-donor is scoped and idempotent in one-batch scheduling")
+def test_long_donor_is_scoped_and_idempotent():
+    print("\n#662: long-donor is scoped and idempotent in continuous scheduling")
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -185,23 +253,22 @@ def test_long_donor_is_scoped_and_idempotent_in_one_batch():
                      "above_ceiling": False, "base": folder}], {}
 
         run._scan_grid = fake_scan  # type: ignore[method-assign]
-        run._run_stage_phase = lambda *_a: None  # type: ignore[method-assign]
-        run._fold_passes = lambda: None  # type: ignore[method-assign]
-        run._run_irc_phase = lambda: None  # type: ignore[method-assign]
-        run._run_unchanged_rounds = lambda *_a: None  # type: ignore[method-assign]
         run.guesses["g1"] = [{"point": (0, 1), "barrier": 50.0, "above_ceiling": False,
                               "base": tree / "grids" / "g1"}]
         run.guesses["g2"] = [{"point": (0, 1), "barrier": 50.0, "above_ceiling": False,
                               "base": tree / "grids" / "g2"}]
 
-        run._run_long_donor_phase(["g1"])
-        run._run_long_donor_phase(["g1", "g2"])
-        # Even calling _long_donor_scan directly a second time on g1 is idempotent.
+        check("g1 wants long-donor before it has run",
+              run._wants_long_donor("g1"))
         run._long_donor_scan("g1")
-        check("subsequent long-donor call does not re-enter an already-done grid",
-              ld_calls[:2] == ["g1", "g2"], f"{ld_calls}")
+        run.long_donor_done.add("g1")
+        check("g1 does not want long-donor again after long_donor_done marks it",
+              not run._wants_long_donor("g1"))
+        # Calling _long_donor_scan directly a second time on g1 is idempotent.
+        run._long_donor_scan("g1")
         check("_long_donor_scan replaces prior long-donor guesses without duplicating",
-              len(run.guesses["g1"]) == 2, f"{len(run.guesses['g1'])}")
+              ld_calls == ["g1", "g1"] and len(run.guesses["g1"]) == 2,
+              f"ld_calls={ld_calls} guesses={len(run.guesses['g1'])}")
 
 
 def test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides():
@@ -541,8 +608,8 @@ TESTS = [
     "test_priority_scores_rank_pi_neutral_role_match_above_cc_zwitterion",
     "test_steric_hinge_ignores_benign_ec_and_penalises_clashing_ec",
     "test_order_grids_groups_starts_of_each_driver_set_in_priority_order",
-    "test_one_batch_runs_all_driver_sets_without_wave_slicing",
-    "test_long_donor_is_scoped_and_idempotent_in_one_batch",
+    "test_continuous_queue_early_stops_on_dry_streak_and_resets_on_new_basin",
+    "test_long_donor_is_scoped_and_idempotent",
     "test_conditional_extra_starts_gate_on_start_zero_and_no_early_stop_overrides",
     "test_vfukui_descriptors_parse_cache_and_fallback",
     "test_klopman_salem_scoring_and_role_matcher_fallback",
