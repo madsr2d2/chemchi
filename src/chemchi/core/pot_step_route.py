@@ -81,8 +81,9 @@ IRC_RETRY_TOL_RMSG = "3e-5"
 IRC_DE_INIT_DISPL = "0.1"
 IRC_RETRY_DE_INIT_DISPL = "2.0"
 IRC_RETRY_STOP_KJ = 20.0
-IRC_RETRY_POLL_S = 10
+IRC_RETRY_POLL_S = 2
 IRC_SHORT = "irc-short"
+IRC_DISPL_ANGSTROM = 0.20
 
 # Full OptTS runs directly from the grid's guess (ADR 0074): up to
 # FULL_MAX_ITER cycles recomputing its exact Hessian every FULL_RECALC_HESS
@@ -93,10 +94,12 @@ IRC_SHORT = "irc-short"
 # hydrogen grids reserve room for long-donor by capping primary guesses at
 # MAX_PRIMARY_ATTEMPTS, and no grid runs more than MAX_FULL_ATTEMPTS total
 # full OptTS attempts.
-FULL_MAX_ITER = 300
+FULL_MAX_ITER = 160
 FULL_RECALC_HESS = 40
 RETRY_MAX_ITER = 100
 RETRY_RECALC_HESS = 40
+FULL_COLLAPSE_KJ = 15.0
+RETRY_MIN_HEIGHT_KJ = 5.0
 MAX_FAILED_ATTEMPTS = 2
 MAX_PRIMARY_ATTEMPTS = 2
 MAX_FULL_ATTEMPTS = 3
@@ -1935,7 +1938,15 @@ class _RouteRun:
                 solvent, self.charge, self.mult, "guess.xyz", stage_threads,
                 FULL_MAX_ITER, FULL_RECALC_HESS))
         job_threads = _preserved_threads(job_inp) or stage_threads
-        failure = self._run_full(name, full, job_threads, budget)
+        ref_eh = (self.reference.energy_eh
+                  if self.reference is not None else None)
+        stop_check = (self._optts_collapse_check(full / "job.out", ref_eh)
+                      if ref_eh is not None else None)
+        failure = self._run_full(name, full, job_threads, budget, stop_check)
+        if not failure and stop_check is not None and stop_check():
+            self.notes.append(
+                f"{name}: full OptTS collapsed below reference energy")
+            return None, False
         view = chain.View(chain.Reader(self.arm, self.tree))
         if not failure and not self.stop.is_set():
             retried, failure = self._retry_unconverged(
@@ -1950,8 +1961,18 @@ class _RouteRun:
             return None, True
         return self._read_passed(view, name, grid, full), False
 
+    @staticmethod
+    def _optts_collapse_check(out: Path, ref_eh: float) -> Callable[[], bool]:
+        floor_eh = ref_eh - FULL_COLLAPSE_KJ / EH_TO_KJ_PER_MOL
+
+        def collapsed() -> bool:
+            return _optts_collapsed(out, floor_eh)
+
+        return collapsed
+
     def _run_full(self, name: str, full: Path, job_threads: int,
-                  budget: CoreBudget) -> str | None:
+                  budget: CoreBudget,
+                  should_stop: Callable[[], bool] | None = None) -> str | None:
         """Run one full OptTS job under `budget` and time it; its failure,
         or None."""
         # ORCA parallelises across MPI ranks (`%pal nprocs`), so each rank
@@ -1961,7 +1982,7 @@ class _RouteRun:
             start = time.time()
             failure, started = _run_orca_job(
                 self.arm, self.tree, job_env, full.relative_to(self.tree),
-                on_start=self.remember)
+                on_start=self.remember, should_stop=should_stop)
             if started:
                 self.timing("full", name, start, time.time(),
                             _job_span(self.arm, self.tree,
@@ -1980,6 +2001,12 @@ class _RouteRun:
         if (folder / UNCONVERGED).is_dir() or _job_converged(
                 view, str(full.relative_to(self.tree))):
             return False, None
+        ref_eh = (self.reference.energy_eh
+                  if self.reference is not None else None)
+        last_eh = _last_orca_energy(full / "job.out") if ref_eh is not None else None
+        if ref_eh is not None and last_eh is not None:
+            if (last_eh - ref_eh) * EH_TO_KJ_PER_MOL < RETRY_MIN_HEIGHT_KJ:
+                return False, None
         restart = lowest_gradient_geometry(full / "job.out")
         if not restart:
             return False, None
@@ -2119,19 +2146,20 @@ class _RouteRun:
         irc = folder / "irc"
         prev = folder / IRC_SHORT
         retried = prev.is_dir()
-        # A run cut between the short IRC's step-aside and its retry's
-        # input still writes the retry's tight one for the short direction(s).
-        direction = (_retry_direction(short_irc_directions(
-            prev / "job.out", pass_record.energy_eh))
-            if retried and not (irc / "job.inp").is_file() else "Both")
-        self._write_irc_input(irc, solvent, stage_threads,
-                              tight=retried, direction=direction)
         hess = folder / "full" / "job.hess"
         geometry = folder / "full" / "ts.xyz"
         if not geometry.is_file():
             self.notes.append(f"{name}: no full OptTS geometry for the IRC")
             return
         active_budget = budget or self.budget
+        if self._try_displaced_irc(name, scan, pass_record, folder, solvent,
+                                   stage_threads, active_budget):
+            return
+        direction = (_retry_direction(short_irc_directions(
+            prev / "job.out", pass_record.energy_eh))
+            if retried and not (irc / "job.inp").is_file() else "Both")
+        self._write_irc_input(irc, solvent, stage_threads,
+                              tight=retried, direction=direction)
         failure = self._run_irc_job(pass_record, irc, stage_threads,
                                     active_budget)
         if not failure and not self.stop.is_set():
@@ -2215,10 +2243,62 @@ class _RouteRun:
                 "so it runs that direction once more with tight thresholds")
         return self._run_irc_job(pass_record, irc, stage_threads, budget)
 
+    def _minimise_end(self, name: str, irc: Path, side: str, atoms: list,  # noqa: PLR0913
+                      solvent: str | None, threads: int,
+                      budget: CoreBudget) -> dict | None:
+        """Minimise one displaced or IRC endpoint in `irc` with xtb and read
+        it back; None when stopped or minimisation fails."""
+        irc.mkdir(parents=True, exist_ok=True)
+        (irc / f"end{side}.xyz").write_text(scan_xyz(atoms, f"IRC {side} end"))
+        product = irc / f"min{side}.xtbopt.xyz"
+        if not product.is_file():
+            end_env = child_env(self.env, threads)
+            command = _end_command(self.binaries["xtb"], side, solvent,
+                                   self.charge, self.mult)
+            with budget.reserve(threads):
+                start = time.time()
+                try:
+                    text = self.run_child(command, irc, env=end_env)
+                    (irc / f"min{side}.out").write_text(text)
+                except OSError as exc:
+                    (irc / f"min{side}.out").write_text(str(exc) + "\n")
+                self.timing("end", name, start, time.time())
+        return _read_end(product)
+
+    def _try_displaced_irc(self, name: str, scan: dict, pass_record: Pass,  # noqa: PLR0913
+                           folder: Path, solvent: str | None, threads: int,
+                           budget: CoreBudget) -> bool:
+        """Displace the TS along its imaginary normal mode from `job.hess` and
+        minimise both sides with xtb. Returns True when a reaction is verified
+        or the run was stopped; False to fall back to ORCA IRC."""
+        irc = folder / "irc"
+        if (folder / IRC_SHORT).is_dir() or (irc / "job.out").is_file():
+            return False
+        displaced = _displaced_geometries(folder)
+        if displaced is None:
+            return False
+        ends: dict[str, dict] = {}
+        for side in ("F", "B"):
+            if self.stop.is_set():
+                return True
+            end = self._minimise_end(name, irc, side, displaced[side],
+                                     solvent, threads, budget)
+            if end is None:
+                break
+            ends[side] = end
+        if len(ends) == 2:
+            reaction = reaction_between(ends["F"]["elements"],
+                                        ends["F"]["bonds"], ends["B"]["bonds"])
+            if reaction is not None:
+                record = self._irc_record(scan, pass_record, ends, reaction)
+                write_saddle(self.tree, scan, record, self.reference)
+                return True
+        _clear_displaced_ends(irc)
+        return False
+
     def _irc_ends(self, name: str, irc: Path, solvent, threads: int,
                   budget: CoreBudget):
         ends = {}
-        end_env = child_env(self.env, threads)
         requested = set(irc_directions(irc / "job.inp"))
         prev = irc.parent / IRC_SHORT
         for side, direction in (("F", "forward"), ("B", "backward")):
@@ -2230,20 +2310,8 @@ class _RouteRun:
             if atoms is None:
                 self.notes.append(f"{name} irc: no {side} end")
                 return None
-            (irc / f"end{side}.xyz").write_text(scan_xyz(atoms, f"IRC {side} end"))
-            product = irc / f"min{side}.xtbopt.xyz"
-            if not product.is_file():
-                command = _end_command(self.binaries["xtb"], side, solvent,
-                                      self.charge, self.mult)
-                with budget.reserve(threads):
-                    start = time.time()
-                    try:
-                        text = self.run_child(command, irc, env=end_env)
-                        (irc / f"min{side}.out").write_text(text)
-                    except OSError as exc:
-                        (irc / f"min{side}.out").write_text(str(exc) + "\n")
-                    self.timing("end", name, start, time.time())
-            ends[side] = _read_end(product)
+            ends[side] = self._minimise_end(
+                name, irc, side, atoms, solvent, threads, budget)
             if ends[side] is None:
                 self.notes.append(f"{name} irc: the {side} end was not minimised")
                 return None
@@ -2554,6 +2622,109 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
     if result.get("early_stopped") is not None:
         extra["early_stopped"] = result["early_stopped"]
     return lines, extra
+
+
+_ENERGY_LINE_RE = re.compile(r"FINAL SINGLE POINT ENERGY\s+([-\d.]+)")
+
+
+def _last_orca_energy(out: Path) -> float | None:
+    """The last SCF energy in an ORCA output, or None."""
+    try:
+        text = out.read_text(errors="replace")
+    except OSError:
+        return None
+    matches = _ENERGY_LINE_RE.findall(text)
+    return float(matches[-1]) if matches else None
+
+
+def _optts_collapsed(out: Path, floor_eh: float) -> bool:
+    """Whether an OptTS started at or above `floor_eh` and dropped below it."""
+    try:
+        text = out.read_text(errors="replace")
+    except OSError:
+        return False
+    matches = _ENERGY_LINE_RE.findall(text)
+    if len(matches) < 2:
+        return False
+    return float(matches[0]) >= floor_eh > float(matches[-1])
+
+
+def _clear_displaced_ends(irc: Path) -> None:
+    """Remove displaced-mode endpoints so a fallback ORCA IRC minimises its own."""
+    for side in ("F", "B"):
+        for fname in (f"end{side}.xyz", f"min{side}.xtbopt.xyz"):
+            (irc / fname).unlink(missing_ok=True)
+
+
+def _displaced_geometries(folder: Path) -> dict[str, list] | None:
+    """Forward and backward geometries displaced along the imaginary mode."""
+    ts_atoms = read_xyz(folder / "full" / "ts.xyz")
+    mode = _imaginary_mode(folder / "full" / "job.hess")
+    if not ts_atoms or not mode or len(mode) != len(ts_atoms):
+        return None
+    max_disp = max(math.sqrt(dx * dx + dy * dy + dz * dz) for dx, dy, dz in mode)
+    if max_disp <= 0:
+        return None
+    scale = IRC_DISPL_ANGSTROM / max_disp
+    return {
+        "F": [(el, x + scale * dx, y + scale * dy, z + scale * dz)
+              for (el, x, y, z), (dx, dy, dz) in zip(ts_atoms, mode)],
+        "B": [(el, x - scale * dx, y - scale * dy, z - scale * dz)
+              for (el, x, y, z), (dx, dy, dz) in zip(ts_atoms, mode)],
+    }
+
+
+def _most_negative_mode_index(lines: list[str]) -> int | None:
+    """Index of the most negative vibrational frequency in ORCA `job.hess`."""
+    for idx, line in enumerate(lines):
+        if line.strip() != "$vibrational_frequencies":
+            continue
+        count = int(lines[idx + 1].strip())
+        freqs = [(int(parts[0]), float(parts[1]))
+                 for parts in (lines[idx + 2 + k].split() for k in range(count))]
+        if not freqs:
+            return None
+        mode_idx, min_freq = min(freqs, key=lambda pair: pair[1])
+        return mode_idx if min_freq < 0 else None
+    return None
+
+
+def _read_normal_mode(lines: list[str],
+                      mode_idx: int) -> list[tuple[float, float, float]] | None:
+    """Cartesian eigenvector for `mode_idx` from `$normal_modes`."""
+    for idx, line in enumerate(lines):
+        if line.strip() != "$normal_modes":
+            continue
+        nrows, _ = map(int, lines[idx + 1].split())
+        vec = [0.0] * nrows
+        pos = idx + 2
+        while pos < len(lines) and not lines[pos].strip().startswith("$"):
+            if not lines[pos].strip():
+                pos += 1
+                continue
+            headers = [int(x) for x in lines[pos].split()]
+            pos += 1
+            if mode_idx in headers:
+                col = headers.index(mode_idx)
+                for row in range(nrows):
+                    parts = lines[pos + row].split()
+                    vec[int(parts[0])] = float(parts[1 + col])
+            pos += nrows
+        return [(vec[3 * a], vec[3 * a + 1], vec[3 * a + 2])
+                for a in range(nrows // 3)]
+    return None
+
+
+def _imaginary_mode(hess: Path) -> list[tuple[float, float, float]] | None:
+    """The eigenvector of the most negative frequency in ORCA's `job.hess`."""
+    try:
+        lines = hess.read_text(errors="replace").splitlines()
+        mode_idx = _most_negative_mode_index(lines)
+        if mode_idx is None:
+            return None
+        return _read_normal_mode(lines, mode_idx)
+    except (OSError, IndexError, ValueError):
+        return None
 
 
 def _needs_plan(options: PotStepRequest, plan: Plan | None) -> bool:

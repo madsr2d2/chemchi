@@ -2946,6 +2946,68 @@ def test_prescreen_coarse_rejection_and_leg2_column_pass():
               f"diag={(grid_dir / 'prescreen-diag').exists()} {(out + err)[-300:]}")
 
 
+def test_imaginary_mode_and_displaced_geometries():
+    print("\ndisplaced IRC: parses the most negative normal mode from job.hess "
+          "and displaces ts.xyz symmetrically by IRC_DISPL_ANGSTROM")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core.pot_step_route import (
+        IRC_DISPL_ANGSTROM,
+        _displaced_geometries,
+        _imaginary_mode,
+    )
+
+    hess_text = (
+        "$orca_hessian_file\n"
+        "$vibrational_frequencies\n2\n0 0.0\n1 -450.5\n"
+        "$normal_modes\n6 2\n0 1\n"
+        "0 0.0 0.3\n1 0.0 0.4\n2 0.0 0.0\n"
+        "3 0.0 -0.3\n4 0.0 -0.4\n5 0.0 0.0\n$end\n"
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "full").mkdir()
+        (folder / "full" / "job.hess").write_text(hess_text)
+        (folder / "full" / "ts.xyz").write_text(
+            "2\nts\nH 0.0 0.0 0.0\nH 1.0 0.0 0.0\n")
+        mode = _imaginary_mode(folder / "full" / "job.hess")
+        check("parses the 2-atom imaginary eigenvector",
+              mode == [(0.3, 0.4, 0.0), (-0.3, -0.4, 0.0)], f"{mode}")
+        displaced = _displaced_geometries(folder)
+        assert displaced is not None
+        f0, b0 = displaced["F"][0], displaced["B"][0]
+        step = math.hypot(f0[1], f0[2])
+        check("displaces symmetrically by IRC_DISPL_ANGSTROM",
+              math.isclose(step, IRC_DISPL_ANGSTROM, abs_tol=1e-6)
+              and math.isclose(f0[1], -b0[1], abs_tol=1e-6)
+              and math.isclose(f0[2], -b0[2], abs_tol=1e-6),
+              f"{displaced}")
+        (folder / "full" / "job.hess").write_text(
+            "$vibrational_frequencies\n1\n0 120.0\n$end\n")
+        check("returns None when no imaginary frequency exists",
+              _imaginary_mode(folder / "full" / "job.hess") is None)
+
+
+def test_optts_collapsed_detects_drop_below_floor():
+    print("\n_optts_collapsed detects an OptTS starting above the floor and "
+          "dropping below it")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core.pot_step_route import _optts_collapsed
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "job.out"
+        out.write_text(
+            "FINAL SINGLE POINT ENERGY -75.000000\n"
+            "FINAL SINGLE POINT ENERGY -75.020000\n")
+        check("collapses when starting above -75.01 and dropping below it",
+              _optts_collapsed(out, -75.01))
+        check("does not collapse when floor is below both energies",
+              not _optts_collapsed(out, -75.05))
+        check("does not collapse when starting already below the floor",
+              not _optts_collapsed(out, -74.99))
+
+
 SLOW_TESTS = [
     "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
     "test_a_pass_merged_into_a_no_change_saddle_tries_its_next_guess",
@@ -3026,6 +3088,8 @@ TESTS = [
     "test_prescreen_reuses_boundary_rows_when_any_path_stays_under_margin",
     "test_no_early_stop_bypasses_1d_prescreen",
     "test_prescreen_coarse_rejection_and_leg2_column_pass",
+    "test_imaginary_mode_and_displaced_geometries",
+    "test_optts_collapsed_detects_drop_below_floor",
 ]
 
 
