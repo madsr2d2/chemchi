@@ -36,7 +36,6 @@ from rdkit.Chem import rdDetermineBonds
 
 from ..core import bondset, graph as graphs
 from ..core.candidates import charge_separation, is_stabilised_zwitterion
-from .barrier import has_nitrogen_ylide
 from .molecule import supplied_bond_mol
 
 # RDKit's complaints about valence are expected while the enumeration tries
@@ -185,6 +184,59 @@ def _excess_unpaired(formed_count: int, broken_count: int,
     total_unpaired = sum(item["unpaired"] for item in products)
     return (total_unpaired > partner_unpaired
             and not _clean_homolysis(formed_count, broken_count, products))
+
+
+def _is_nitrogen_ylide_bond(bond) -> bool:
+    """True for a bonded `[N+]-[C-]`, `[N+]=[C-]`, or `[N+]-[N-]` ylide
+    (excluding closed-shell dative isonitriles `[N+]#[C-]` and diazo/azide
+    `[N+]=[N-]` / `[N+]#[N-]`)."""
+    a1, a2 = bond.GetBeginAtom(), bond.GetEndAtom()
+    q1, q2 = a1.GetFormalCharge(), a2.GetFormalCharge()
+    if q1 * q2 >= 0:
+        return False
+    pos, neg = (a1, a2) if q1 > 0 else (a2, a1)
+    pair = (pos.GetSymbol(), neg.GetSymbol())
+    order = bond.GetBondTypeAsDouble()
+    return ((pair == ("N", "C") and order < 2.5)
+            or (pair == ("N", "N") and order < 1.5))
+
+
+def has_nitrogen_ylide(smiles: str) -> bool:
+    """Whether `smiles` contains a bonded `[N+]-[C-]`, `[N+]=[C-]`, or
+    `[N+]-[N-]` ylide."""
+    if not smiles or ("[N+" not in smiles and "[n+" not in smiles):
+        return False
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return False
+    return any(_is_nitrogen_ylide_bond(bond) for bond in mol.GetBonds())
+
+
+def product_key(candidate: dict,
+                expected_elements: dict[str, int]) -> tuple:
+    """Canonical product multiset `(smiles, charge, unpaired)` for
+    product-graph deduplication, or `()` when products are absent or do not
+    conserve the partners' element counts."""
+    products = candidate.get("products") or []
+    if not products:
+        return ()
+    if expected_elements:
+        counts: dict[str, int] = {}
+        for item in products:
+            mol = Chem.MolFromSmiles(str(item.get("smiles") or ""))
+            if mol is None:
+                return ()
+            for atom in Chem.AddHs(mol).GetAtoms():
+                sym = atom.GetSymbol()
+                counts[sym] = counts.get(sym, 0) + 1
+        if counts != expected_elements:
+            return ()
+    return tuple(sorted(
+        (str(item.get("smiles") or ""),
+         int(item.get("charge") or 0),
+         int(item.get("unpaired") or 0))
+        for item in products
+    ))
 
 
 def _multi_step_ylide(formed_count: int, broken_count: int,

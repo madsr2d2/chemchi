@@ -177,7 +177,7 @@ def test_lewis_filter_prunes_polyradicals_and_multistep_ylides():
     print("\nenumeration prunes polyradicals and multi-step N-ylides while keeping clean homolysis and 1-step imine ylides")
     # Multifunctional N-containing system: no polyradicals and no multi-step
     # [N+]-[C-] / [N+]=[C-] ylides survive enumeration.
-    from chemchi.build.barrier import has_nitrogen_ylide
+    from chemchi.build.enum_core import has_nitrogen_ylide
 
     cands = enumeration.enumerate_sets(
         [_cf_partner("A", "CN=CC=C(C)N")],
@@ -207,8 +207,8 @@ def test_lewis_filter_prunes_polyradicals_and_multistep_ylides():
           f"{[c['products'] for c in imine[:5]]}")
 
 
-def test_gridded_ranks_by_barrier_and_deduplicates_products():
-    print("\npot_drivers.gridded ranks by predicted barrier and deduplicates identical products")
+def test_gridded_deduplicates_identical_products():
+    print("\npot_drivers.gridded deduplicates identical products keeping the simpler/weaker Driver set")
     doc_dict = {
         "schema": 5,
         "partners": [
@@ -221,32 +221,32 @@ def test_gridded_ranks_by_barrier_and_deduplicates_products():
         "source": {"kind": "enumerated"},
         "solvent": None,
         "candidates": [
-            # Rank 1: high-strain cyclopropanol via 1f/1b (higher barrier than keto)
+            # Rank 1: distinct product (cyclopropanol)
             {"rank": 1,
              "changes": [{"atoms": [["A", 0], ["A", 2]], "kind": "formed"},
                          {"atoms": [["A", 0], ["A", 4]], "kind": "broken"}],
              "products": [{"smiles": "OC1CC1", "charge": 0, "unpaired": 0}]},
-            # Rank 2: favorable keto tautomer (different Driver set, lower barrier)
+            # Rank 2: 3-change route to CCC=O
             {"rank": 2,
-             "changes": [{"atoms": [["A", 1], ["A", 9]], "kind": "formed"},
-                         {"atoms": [["A", 3], ["A", 9]], "kind": "broken"}],
-             "products": [{"smiles": "CCC=O", "charge": 0, "unpaired": 0}]},
-            # Rank 3: duplicate-product Driver set (breaks extra C-C bond to same CCC=O)
-            {"rank": 3,
              "changes": [{"atoms": [["A", 0], ["A", 9]], "kind": "formed"},
                          {"atoms": [["A", 3], ["A", 9]], "kind": "broken"},
                          {"atoms": [["A", 0], ["A", 1]], "kind": "broken"}],
+             "products": [{"smiles": "CCC=O", "charge": 0, "unpaired": 0}]},
+            # Rank 3: simpler 2-change route to the same CCC=O (wins dedup)
+            {"rank": 3,
+             "changes": [{"atoms": [["A", 1], ["A", 9]], "kind": "formed"},
+                         {"atoms": [["A", 3], ["A", 9]], "kind": "broken"}],
              "products": [{"smiles": "CCC=O", "charge": 0, "unpaired": 0}]},
         ],
     }
     kept, _shared = exdrivers.gridded(as_candidates(doc_dict), {})
     ranks = [c["rank"] for c in kept]
-    check("favorable keto tautomer ranks ahead of strained cyclopropanol and duplicate product is dropped",
-          ranks == [2, 1], f"ranks={ranks}")
+    check("simpler route to CCC=O wins product deduplication and distinct product is kept",
+          ranks == [1, 3], f"ranks={ranks}")
 
     mapped_kept, _ = exdrivers.gridded(
         as_candidates({**doc_dict, "source": {"kind": "mapped", "value": "x"}}), {})
-    check("mapped document is neither reordered nor product-deduplicated",
+    check("mapped document is not product-deduplicated",
           [c["rank"] for c in mapped_kept] == [1, 2, 3],
           f"mapped={[c['rank'] for c in mapped_kept]}")
 
@@ -256,7 +256,7 @@ TESTS = [
     "test_enumeration_prunes_ylides_and_admits_stabilised_zwitterions",
     "test_gas_phase_skips_zwitterions_and_solvent_keeps_and_ranks_them",
     "test_lewis_filter_prunes_polyradicals_and_multistep_ylides",
-    "test_gridded_ranks_by_barrier_and_deduplicates_products",
+    "test_gridded_deduplicates_identical_products",
 ]
 SLOW_TESTS = []
 BLACK_BOX_TESTS = []

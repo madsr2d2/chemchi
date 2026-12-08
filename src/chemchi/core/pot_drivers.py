@@ -159,62 +159,64 @@ def eligible_candidates(document: Candidates | dict) -> tuple[list, int]:
     return kept, skipped
 
 
-def _dedup_products(ordered: list[dict],
+def _dedup_products(reps: list[dict], orders: dict,
                     expected_elements: dict[str, int]) -> list[dict]:
-    """Keep the lowest-barrier Driver set for each distinct product graph."""
-    from ..build import barrier
+    """Keep the lowest-weakness, fewest-change Driver set for each distinct
+    product graph, returned in document rank order."""
+    from ..build import enumeration
 
+    by_priority = sorted(
+        reps,
+        key=lambda item: (
+            round(weakness(item, orders), 6),
+            len(item.get("changes") or []),
+            item["rank"],
+        ),
+    )
     seen: set[tuple] = set()
-    kept: list[dict] = []
-    for candidate in ordered:
-        key = barrier.product_key(candidate, expected_elements)
+    kept_ranks: set[int] = set()
+    for candidate in by_priority:
+        key = enumeration.product_key(candidate, expected_elements)
         if key:
             if key in seen:
                 continue
             seen.add(key)
-        kept.append(candidate)
-    return kept
+        kept_ranks.add(candidate["rank"])
+    return [item for item in reps if item["rank"] in kept_ranks]
 
 
 def gridded(document: Candidates | dict, orders: dict,
             images: dict | None = None) -> tuple[list, dict]:
-    """The Candidates a plan grids, ordered by predicted barrier, and each
-    other Candidate that shares a gridded one's Driver set mapped to that
-    one's rank. Symmetry images, gas-phase zwitterions, and higher-barrier
-    duplicate-product Driver sets are neither gridded nor mapped."""
-    from ..build import barrier, enumeration
+    """The Candidates a plan grids, in document order, and each other
+    Candidate that shares a gridded one's Driver set mapped to that one's
+    rank. Symmetry images, gas-phase zwitterions, and duplicate-product
+    Driver sets are neither gridded nor mapped."""
+    from ..build import enumeration
 
     document = as_candidates(document)
     eligible, _skipped = eligible_candidates(document)
     if images is None:
         images = enumeration.symmetry_images(document)
-    clean = [item for item in eligible if item["rank"] not in images]
-    scores = ({} if is_mapped(document)
-              else barrier.barrier_scores(document, clean))
-    groups: dict[tuple, list[dict]] = {}
-    for candidate in clean:
-        groups.setdefault(driver_key(document, candidate), []).append(candidate)
-    chosen: list[tuple[float, dict]] = []
+    chosen: dict = {}
     shared: dict = {}
-    for members in groups.values():
-        rep = min(
-            members,
-            key=lambda item: (round(weakness(item, orders), 6), item["rank"]),
-        )
-        rep_rank = rep["rank"]
-        for item in members:
-            if item["rank"] != rep_rank:
-                shared[item["rank"]] = rep_rank
-        group_score = min(scores.get(item["rank"], 0.0) for item in members)
-        chosen.append((round(group_score, 6), rep))
-    chosen.sort(key=lambda pair: (pair[0], pair[1]["rank"]))
-    ordered = [rep for _score, rep in chosen]
+    order = sorted(eligible,
+                   key=lambda item: (round(weakness(item, orders), 6), item["rank"]))
+    for candidate in order:
+        rank = candidate["rank"]
+        if rank in images:
+            continue
+        key = driver_key(document, candidate)
+        if key in chosen:
+            shared[rank] = chosen[key]
+        else:
+            chosen[key] = rank
+    reps = [item for item in eligible if item["rank"] in set(chosen.values())]
     expected_elements: dict[str, int] = {}
     for partner in document.partners or []:
         for el in partner.get("elements") or []:
             expected_elements[el] = expected_elements.get(el, 0) + 1
-    kept = (ordered if is_mapped(document)
-            else _dedup_products(ordered, expected_elements))
+    kept = (reps if is_mapped(document)
+            else _dedup_products(reps, orders, expected_elements))
     kept_ranks = {item["rank"] for item in kept}
     shared = {rank: target for rank, target in shared.items()
               if target in kept_ranks}

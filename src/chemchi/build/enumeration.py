@@ -23,6 +23,14 @@ def products_for(partners, changes) -> list[dict]:
     return enum_core.products_for(partners, changes)
 
 
+def product_key(candidate: dict,
+                expected_elements: dict[str, int]) -> tuple:
+    """Canonical product multiset `(smiles, charge, unpaired)` for
+    product-graph deduplication, or `()` when products are absent or do not
+    conserve the partners' element counts."""
+    return enum_core.product_key(candidate, expected_elements)
+
+
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: PLR0913
                    max_changes: int = 5, region=None, product=None, charge=None,
                    progress=None, pruned=None, unchanged=None,
