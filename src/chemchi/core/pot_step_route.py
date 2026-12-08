@@ -394,6 +394,7 @@ class RouteInputs:
     cores: int
     no_irc: bool = False
     no_early_stop: bool = False
+    irc: str = "kick"
 
 
 class _ContinuousQueue:
@@ -668,6 +669,7 @@ class _RouteRun:
         self.cores = inputs.cores
         self.no_irc = inputs.no_irc
         self.no_early_stop = inputs.no_early_stop
+        self.irc = inputs.irc
         self.worker_count = max(1, self.cores)
         self.scan_workers = self.worker_count
         self.scan_threads = 1
@@ -2232,9 +2234,12 @@ class _RouteRun:
             self.notes.append(f"{name}: no full OptTS geometry for the IRC")
             return
         active_budget = budget or self.budget
-        if self._try_displaced_irc(name, scan, pass_record, folder, solvent,
-                                   stage_threads, active_budget):
+        if self.irc != "orca" and self._try_displaced_irc(
+                name, scan, pass_record, folder, solvent,
+                stage_threads, active_budget):
             return
+        if self.irc == "orca" and not retried and not (irc / "job.out").is_file():
+            _clear_displaced_ends(irc)
         direction = (_retry_direction(short_irc_directions(
             prev / "job.out", pass_record.energy_eh))
             if retried and not (irc / "job.inp").is_file() else "Both")
@@ -2366,10 +2371,14 @@ class _RouteRun:
             if end is None:
                 break
             ends[side] = end
+        if self.stop.is_set():
+            return True
         if len(ends) == 2:
             reaction = reaction_between(ends["F"]["elements"],
                                         ends["F"]["bonds"], ends["B"]["bonds"])
-            if reaction is not None:
+            if reaction is not None and (
+                    reaction["changes"]["formed"]
+                    or reaction["changes"]["broken"]):
                 record = self._irc_record(scan, pass_record, ends, reaction)
                 write_saddle(self.tree, scan, record, self.reference)
                 return True
@@ -2676,7 +2685,8 @@ def _route_tier(options: PotStepRequest, document: Candidates | dict,
             arm=arm, tree=folder, env=env, document=document,
             plan=plan, binaries=binaries, cores=core_count,
             no_irc=options.no_irc,
-            no_early_stop=options.no_early_stop))
+            no_early_stop=options.no_early_stop,
+            irc=options.irc or "kick"))
         notes = result["notes"]
     except KeyboardInterrupt:
         interrupted = True

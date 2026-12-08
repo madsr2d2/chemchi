@@ -55,6 +55,7 @@ class PotStepRequest:
     crest: str | None
     cores: int | None
     no_early_stop: bool = False
+    irc: str | None = None
     species: bool = False
     prune: bool = False
     show_grids: bool = False

@@ -242,6 +242,10 @@ def _add_query_and_step_subparsers(sub: argparse._SubParsersAction) -> None:
                       help="use a finished conformer search as the Start pool")
     p_ts.add_argument("--no-irc", action="store_true",
                       help="stop at the merge without running IRC")
+    p_ts.add_argument("--irc", choices=("kick", "orca"), default=None,
+                      help="endpoint verification: imaginary-mode kick with "
+                           "ORCA IRC fallback, or ORCA IRC directly "
+                           "(default: kick)")
     p_ts.add_argument("--no-early-stop", action="store_true",
                       help="run every planned grid and every start")
     _add_explore_common_flags(p_ts)
@@ -673,6 +677,7 @@ def _explore_request(req: PotRequest, folder: Path, solvent: str | None,
         species=req.action == "species",
         prune=req.action == "prune",
         no_irc=bool(getattr(args, "no_irc", False)),
+        irc=getattr(args, "irc", None),
         no_early_stop=bool(getattr(args, "no_early_stop", False)),
         solvent=solvent,
         ceiling=getattr(args, "ceiling", None),

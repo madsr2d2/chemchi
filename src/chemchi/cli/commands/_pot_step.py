@@ -334,10 +334,14 @@ def _prune_answer(folder: Path, document: Candidates) -> PotStepAnswer:
 
 def _refuse_search_flags(flags: PotStepRequest) -> None:
     """Refuse a flag of the search given with `--plan-only`, which stops
-    before the search and would otherwise drop it unread."""
+    before the search and would otherwise drop it unread, and `--irc` with
+    `--no-irc`."""
+    if flags.no_irc and flags.irc is not None:
+        raise UsageError("pot ts: --irc cannot be used with --no-irc")
     if not flags.plan_only:
         return
     for flag, given in (("--no-irc", flags.no_irc),
+                        ("--irc", flags.irc is not None),
                         ("--no-early-stop", flags.no_early_stop)):
         if given:
             raise UsageError(f"pot ts: {flag} applies to the search, "

@@ -3905,6 +3905,148 @@ def test_ts_then_no_irc_keeps_the_verified_saddle():
               f"{code} {code2} {first['verified']} {second['verified']}")
 
 
+def _kick_hess_text(vectors: dict[int, tuple[float, float, float]]) -> str:
+    """Minimal 10-atom ORCA job.hess with one negative mode for kick tests."""
+    rows = []
+    for atom in range(10):
+        dx, dy, dz = vectors.get(atom, (0.0, 0.0, 0.0))
+        rows.append(f"{3 * atom} {dx}")
+        rows.append(f"{3 * atom + 1} {dy}")
+        rows.append(f"{3 * atom + 2} {dz}")
+    return (
+        "$orca_hessian_file\n"
+        "$vibrational_frequencies\n1\n0 -460.0\n"
+        "$normal_modes\n30 1\n0\n"
+        + "\n".join(rows) + "\n$end\n"
+    )
+
+
+def test_kick_irc_verifies_without_orca():
+    print("\n#672: default --irc kick verifies distinct xtb endpoints without ORCA IRC")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_quality
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
+                 for scan in plan["grids"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        # Displace C0 and C5 along x so +kick brings them closer and -kick pulls them apart.
+        (prepared / "grids" / name / "full" / "job.hess").write_text(
+            _kick_hess_text({0: (0.5, 0.0, 0.0), 5: (-0.5, 0.0, 0.0)}))
+        irc_prep = prepared / "grids" / name / "irc"
+        (irc_prep / "minF.xtbopt.xyz").write_text(
+            exshared.scan_xyz(bench_pair_at(1.50),
+                              "energy: -20.0100000000 gnorm: 0.001"))
+        (irc_prep / "minB.xtbopt.xyz").write_text(
+            exshared.scan_xyz(bench_pair_at(3.50),
+                              "energy: -20.0200000000 gnorm: 0.001"))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        saddle = record_section(folder / "grids" / name, "saddle")
+        irc = folder / "grids" / name / "irc"
+        quality = pot_quality.saddle_quality(folder, saddle)
+        short = pot_quality.short_irc_directions(irc / "job.out", saddle["energy_eh"])
+        check("kick verifies saddle via xtb --opt without invoking ORCA IRC",
+              code == 0 and saddle["verified"] is True
+              and not (irc / "job.out").is_file()
+              and (irc / "endF.xyz").is_file() and (irc / "endB.xyz").is_file()
+              and (irc / "minF.xtbopt.xyz").is_file()
+              and (irc / "minB.xtbopt.xyz").is_file()
+              and quality == [] and short == [],
+              f"code={code} verified={saddle['verified']} job_out={(irc / 'job.out').is_file()} "
+              f"quality={quality} short={short} out={out} err={err}")
+
+
+def test_kick_irc_falls_back_to_orca_when_ends_collapse():
+    print("\n#672: --irc kick falls back to ORCA IRC when both ends collapse to one species")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
+                 for scan in plan["grids"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        # Rigid translation along z leaves both ends with identical bonds -> NO_CHANGE -> fallback.
+        (prepared / "grids" / name / "full" / "job.hess").write_text(
+            _kick_hess_text({i: (0.0, 0.0, 0.5) for i in range(10)}))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb, "--irc", "kick")
+        saddle = record_section(folder / "grids" / name, "saddle")
+        irc = folder / "grids" / name / "irc"
+        check("kick falls back to ORCA IRC on collapsed ends and verifies",
+              code == 0 and saddle["verified"] is True
+              and (irc / "job.out").is_file(),
+              f"code={code} verified={saddle['verified']} job_out={(irc / 'job.out').is_file()} "
+              f"out={out} err={err}")
+
+
+def test_irc_orca_skips_kick():
+    print("\n#672: --irc orca runs ORCA IRC directly even when job.hess has an imaginary mode")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
+                 for scan in plan["grids"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        (prepared / "grids" / name / "full" / "job.hess").write_text(
+            _kick_hess_text({0: (0.5, 0.0, 0.0), 5: (-0.5, 0.0, 0.0)}))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb, "--irc", "orca")
+        saddle = record_section(folder / "grids" / name, "saddle")
+        irc = folder / "grids" / name / "irc"
+        check("--irc orca invokes ORCA IRC directly",
+              code == 0 and saddle["verified"] is True
+              and (irc / "job.out").is_file(),
+              f"code={code} verified={saddle['verified']} job_out={(irc / 'job.out').is_file()} "
+              f"out={out} err={err}")
+
+
+def test_irc_cli_flags():
+    print("\n#672: --irc is refused with --no-irc, --plan-only, and invalid choices")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        c1, _o1, e1 = _route_ts(root, folder, standins, xtb, "--no-irc", "--irc", "kick")
+        c2, _o2, e2 = _route_ts(root, folder, standins, xtb, "--no-irc", "--irc", "orca")
+        c3, _o3, e3 = _route_ts(root, folder, standins, xtb, "--plan-only", "--irc", "orca")
+        c4, _o4, e4 = _route_ts(root, folder, standins, xtb, "--irc", "bogus")
+        check("--irc refused with --no-irc, --plan-only, and bogus choice",
+              c1 != 0 and "--no-irc" in e1
+              and c2 != 0 and "--no-irc" in e2
+              and c3 != 0 and "--plan-only" in e3
+              and c4 != 0,
+              f"codes={(c1, c2, c3, c4)} errs={(e1, e2, e3, e4)}")
+
+
 def test_a_saddle_with_two_imaginary_modes_is_not_verified():
     print("\na full OptTS with a second, soft imaginary mode runs its IRC, and "
           "its saddle is not verified")
@@ -7033,6 +7175,10 @@ TESTS = [
     "test_the_orca_inputs_are_the_measured_ones",
     "test_no_irc_then_ts_runs_the_irc",
     "test_ts_then_no_irc_keeps_the_verified_saddle",
+    "test_kick_irc_verifies_without_orca",
+    "test_kick_irc_falls_back_to_orca_when_ends_collapse",
+    "test_irc_orca_skips_kick",
+    "test_irc_cli_flags",
     "test_a_saddle_with_two_imaginary_modes_is_not_verified",
     "test_a_short_irc_is_retried_once_with_tight_thresholds",
     "test_a_one_sided_short_irc_retries_only_that_direction",
