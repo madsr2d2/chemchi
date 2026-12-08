@@ -510,13 +510,15 @@ def _etkdg_inputs(draft, solvent: str | None) -> dict:
 
 
 def _build_etkdg_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: PLR0913
-                      solvent: str | None, started: set | None = None) -> None:
+                      solvent: str | None, started: set | None = None,
+                      notes: list | None = None) -> None:
     """Build a rigid molecule's ETKDG pool in `pools/<name>/` from its job
     geometry: ten ETKDG conformers in the job's atom order, each optimised at
     GFN2, the members that kept their bonds written to `conformers.xyz` and
     the pool recorded. A pool recorded from the same inputs is reused; other
-    inputs rebuild it."""
-    from ..build import ensemble
+    inputs rebuild it. When ETKDG fails, record a note and fall back to the
+    single rigid input geometry."""
+    from ..build import BuildError, ensemble
 
     inputs = _etkdg_inputs(draft, solvent)
     name = draft.name
@@ -527,16 +529,23 @@ def _build_etkdg_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: P
                    if path.is_dir() and path.name.isdigit()]
         if (held is not None and held.source == "etkdg"
                 and held.inputs == inputs
-                and len(members) == ensemble.CONFORMERS
+                and (len(members) == ensemble.CONFORMERS
+                     or (len(members) == 1 and len(held.frames) == 1))
                 and (directory / exrecords.CONFORMERS).is_file()):
             return
         for member in members:
             shutil.rmtree(member)
         (directory / exrecords.CONFORMERS).unlink(missing_ok=True)
     directory.mkdir(parents=True, exist_ok=True)
-    frames = ensemble.conformers(draft.atoms, draft.bonds,
-                                 charge=int(draft.charge),
-                                 count=ensemble.CONFORMERS)
+    try:
+        frames = ensemble.conformers(draft.atoms, draft.bonds,
+                                     charge=int(draft.charge),
+                                     count=ensemble.CONFORMERS)
+    except BuildError as exc:
+        if notes is not None:
+            notes.append(f"pool {name}: ETKDG failed ({exc}); "
+                         "using single rigid input geometry")
+        frames = [draft.atoms]
     run_env = {**env, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
                "OMP_STACKSIZE": "1G"}
     for number, atoms in enumerate(frames, 1):
@@ -1122,7 +1131,8 @@ def _settle_pools(options: PotStepRequest, document: Candidates, folder: Path,
     for name, source in result.sources.items():
         if source == "etkdg":
             _build_etkdg_pool(folder, plan.drafts[name], state.binaries,
-                              job_env, document.solvent, state.started)
+                              job_env, document.solvent, state.started,
+                              state.notes)
     _drive_searches(state, folder, plan, steps, preexisting)
     _finish_crest(pending, result.crest_records, result.crest_reports,
                   folder, view)

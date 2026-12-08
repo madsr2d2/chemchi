@@ -4681,6 +4681,36 @@ def test_pot_plan_auto_reuse_respects_refresh_crest_and_explicit_pool():
               == (explicit / "crest_conformers.xyz").read_bytes(),
               f"{code5} plan={plan5.get('pool')} rec={rec5} {(out5 + err5)[-400:]}")
 
+
+def test_etkdg_pool_falls_back_to_rigid_geometry_on_strained_ring():
+    print("\n#667: _build_etkdg_pool falls back to 1 rigid frame when ETKDG fails on strained rings")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = one_molecule_rigid_folder(root, smiles="C1[C@H]2C[C@@H]1O2")
+        code, out, err = one_molecule_plan(root, folder)
+        plan = plan_doc(folder) or {}
+        pool_dir = folder / "pools" / "A"
+        members = [path for path in pool_dir.iterdir()
+                   if path.is_dir() and path.name.isdigit()]
+        check("strained ring falls back to 1 rigid frame and records a note",
+              code == 0
+              and plan.get("pool") == {"A": {"source": "etkdg"}}
+              and len(members) == 1
+              and "note: pool A: ETKDG failed" in out,
+              f"{code} members={len(members)} {out!r} {(err or '')[-400:]}")
+        mtime_before = (pool_dir / "1" / "job.out").stat().st_mtime_ns
+        code2, out2, err2 = one_molecule_plan(root, folder)
+        members2 = [path for path in pool_dir.iterdir()
+                    if path.is_dir() and path.name.isdigit()]
+        mtime_after = (pool_dir / "1" / "job.out").stat().st_mtime_ns
+        check("replan reuses the 1-frame fallback pool",
+              code2 == 0 and len(members2) == 1 and mtime_after == mtime_before,
+              f"{code2} members={len(members2)} {out2!r} {(err2 or '')[-400:]}")
+
+
 BLACK_BOX_TESTS = [
     'test_cumulative_docking_keeps_its_last_section',
     'test_derive_from_a_docker_result_drops_the_block_and_writes_its_charge',
@@ -4840,6 +4870,7 @@ TESTS = [
     "test_propose_out_records_partner_jobs_relative_to_document_folder",
     "test_pot_plan_auto_reuses_matching_sibling_crest_pool",
     "test_pot_plan_auto_reuse_respects_refresh_crest_and_explicit_pool",
+    "test_etkdg_pool_falls_back_to_rigid_geometry_on_strained_ring",
 ]
 
 
