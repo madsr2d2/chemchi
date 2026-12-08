@@ -2785,14 +2785,23 @@ def _read_normal_mode(lines: list[str],
     for idx, line in enumerate(lines):
         if line.strip() != "$normal_modes":
             continue
-        nrows, _ = map(int, lines[idx + 1].split())
+        pos = idx + 1
+        while pos < len(lines):
+            stripped = lines[pos].strip()
+            if stripped and not stripped.startswith("#"):
+                break
+            pos += 1
+        nrows, _ = map(int, lines[pos].split())
         vec = [0.0] * nrows
-        pos = idx + 2
-        while pos < len(lines) and not lines[pos].strip().startswith("$"):
-            if not lines[pos].strip():
+        pos += 1
+        while pos < len(lines):
+            stripped = lines[pos].strip()
+            if stripped.startswith("$"):
+                break
+            if not stripped or stripped.startswith("#"):
                 pos += 1
                 continue
-            headers = [int(x) for x in lines[pos].split()]
+            headers = [int(x) for x in stripped.split()]
             pos += 1
             if mode_idx in headers:
                 col = headers.index(mode_idx)

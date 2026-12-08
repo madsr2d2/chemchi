@@ -3916,7 +3916,8 @@ def _kick_hess_text(vectors: dict[int, tuple[float, float, float]]) -> str:
     return (
         "$orca_hessian_file\n"
         "$vibrational_frequencies\n1\n0 -460.0\n"
-        "$normal_modes\n30 1\n0\n"
+        "$normal_modes\n# synthetic comment before dimensions\n30 1\n"
+        "# synthetic comment before mode columns\n0\n"
         + "\n".join(rows) + "\n$end\n"
     )
 
