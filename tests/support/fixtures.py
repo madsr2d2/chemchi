@@ -3547,14 +3547,15 @@ def _route_folder(root, entries, poses, partner_atoms=None, every_candidate=True
     return folder, plan_doc(folder), standins, xtb
 
 
-def _flexible_route_folder(root, conformers=4, starts=2):
-    """A planned folder of a rigid methane against a flexible propanol with
+def _flexible_route_folder(root, conformers=4, starts=2,
+                           smiles=("C", "OCCC")):
+    """A planned folder of a rigid partner against a flexible propanol with
     `conformers` CREST conformers, planned at `--starts N`: each Candidate has
     up to N Aligned ECs and so N grids. The reference is moved to -20 Eh, where
     the route stand-in's scan frames lie, so no guess is judged above the
     ceiling."""
 
-    folder = _plan_two_flexible(root, None, conformers, smiles=("C", "OCCC"))
+    folder = _plan_two_flexible(root, None, conformers, smiles=smiles)
     standins = bench_arm_standins(root)
     xtb = route_xtb(root)
     prepared = root / "prepared"

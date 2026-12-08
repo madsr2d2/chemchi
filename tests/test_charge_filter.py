@@ -173,10 +173,90 @@ def test_gas_phase_skips_zwitterions_and_solvent_keeps_and_ranks_them():
           f"skipped={skipped_solv} kept={[c['rank'] for c in kept_solv]}")
 
 
+def test_lewis_filter_prunes_polyradicals_and_multistep_ylides():
+    print("\nenumeration prunes polyradicals and multi-step N-ylides while keeping clean homolysis and 1-step imine ylides")
+    # Multifunctional N-containing system: no polyradicals and no multi-step
+    # [N+]-[C-] / [N+]=[C-] ylides survive enumeration.
+    from chemchi.build.barrier import has_nitrogen_ylide
+
+    cands = enumeration.enumerate_sets(
+        [_cf_partner("A", "CN=CC=C(C)N")],
+        max_form=2, max_break=2, max_changes=4)
+    check("multifunctional imine enumerates clean Candidates", len(cands) > 0)
+    bad_rad = [c for c in cands
+               if sum(p["unpaired"] for p in c["products"]) > 0
+               and not (sum(1 for ch in c["changes"] if ch["kind"] == "formed") == 0
+                        and sum(1 for ch in c["changes"] if ch["kind"] == "broken") == 1
+                        and len(c["products"]) == 2
+                        and all(p["unpaired"] == 1 for p in c["products"]))]
+    check("no polyradicals or carbenes survive", bad_rad == [], f"{bad_rad[:2]}")
+    bad_ylide = [c for c in cands
+                 if (sum(1 for ch in c["changes"] if ch["kind"] == "formed") > 1
+                     or sum(1 for ch in c["changes"] if ch["kind"] == "broken") > 1)
+                 and any(has_nitrogen_ylide(p["smiles"]) for p in c["products"])]
+    check("no multi-step [N+][C-]/[N+][N-] ylides survive", bad_ylide == [],
+          f"{bad_ylide[:2]}")
+
+    # Single-step (1f/1b) imine 1,2-H shift to azomethine ylide is kept.
+    imine = enumeration.enumerate_sets(
+        [_cf_partner("A", "C/C=N/C")],
+        max_form=1, max_break=1, max_changes=2)
+    check("1-step imine azomethine ylide is kept",
+          any(has_nitrogen_ylide(p["smiles"])
+              for c in imine for p in c["products"]),
+          f"{[c['products'] for c in imine[:5]]}")
+
+
+def test_gridded_ranks_by_barrier_and_deduplicates_products():
+    print("\npot_drivers.gridded ranks by predicted barrier and deduplicates identical products")
+    doc_dict = {
+        "schema": 5,
+        "partners": [
+            {"label": "A",
+             "elements": ["C", "C", "C", "O", "H", "H", "H", "H", "H", "H"],
+             "bonds": [[0, 1], [1, 2], [2, 3], [0, 4], [0, 5], [0, 6],
+                       [1, 7], [2, 8], [3, 9]],
+             "smiles": "CC=CO"},
+        ],
+        "source": {"kind": "enumerated"},
+        "solvent": None,
+        "candidates": [
+            # Rank 1: high-strain cyclopropanol via 1f/1b (higher barrier than keto)
+            {"rank": 1,
+             "changes": [{"atoms": [["A", 0], ["A", 2]], "kind": "formed"},
+                         {"atoms": [["A", 0], ["A", 4]], "kind": "broken"}],
+             "products": [{"smiles": "OC1CC1", "charge": 0, "unpaired": 0}]},
+            # Rank 2: favorable keto tautomer (different Driver set, lower barrier)
+            {"rank": 2,
+             "changes": [{"atoms": [["A", 1], ["A", 9]], "kind": "formed"},
+                         {"atoms": [["A", 3], ["A", 9]], "kind": "broken"}],
+             "products": [{"smiles": "CCC=O", "charge": 0, "unpaired": 0}]},
+            # Rank 3: duplicate-product Driver set (breaks extra C-C bond to same CCC=O)
+            {"rank": 3,
+             "changes": [{"atoms": [["A", 0], ["A", 9]], "kind": "formed"},
+                         {"atoms": [["A", 3], ["A", 9]], "kind": "broken"},
+                         {"atoms": [["A", 0], ["A", 1]], "kind": "broken"}],
+             "products": [{"smiles": "CCC=O", "charge": 0, "unpaired": 0}]},
+        ],
+    }
+    kept, _shared = exdrivers.gridded(as_candidates(doc_dict), {})
+    ranks = [c["rank"] for c in kept]
+    check("favorable keto tautomer ranks ahead of strained cyclopropanol and duplicate product is dropped",
+          ranks == [2, 1], f"ranks={ranks}")
+
+    mapped_kept, _ = exdrivers.gridded(
+        as_candidates({**doc_dict, "source": {"kind": "mapped", "value": "x"}}), {})
+    check("mapped document is neither reordered nor product-deduplicated",
+          [c["rank"] for c in mapped_kept] == [1, 2, 3],
+          f"mapped={[c['rank'] for c in mapped_kept]}")
+
+
 TESTS = [
     "test_charge_separation_whitelists_dative_and_prunes_ylides",
     "test_enumeration_prunes_ylides_and_admits_stabilised_zwitterions",
     "test_gas_phase_skips_zwitterions_and_solvent_keeps_and_ranks_them",
+    "test_lewis_filter_prunes_polyradicals_and_multistep_ylides",
+    "test_gridded_ranks_by_barrier_and_deduplicates_products",
 ]
 SLOW_TESTS = []
 BLACK_BOX_TESTS = []

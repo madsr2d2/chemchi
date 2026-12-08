@@ -159,123 +159,66 @@ def eligible_candidates(document: Candidates | dict) -> tuple[list, int]:
     return kept, skipped
 
 
-def _in_six_cycle(adj: dict[int, set[int]], ring_atoms: set[int],
-                  u: int, v: int) -> bool:
-    paths = [[u]]
-    for _ in range(5):
-        paths = [
-            [*path, nb]
-            for path in paths
-            for nb in adj.get(path[-1], set()) & ring_atoms
-            if nb not in path and not (len(path) == 1 and nb == v)
-        ]
-    return any(path[-1] == v for path in paths)
+def _dedup_products(ordered: list[dict],
+                    expected_elements: dict[str, int]) -> list[dict]:
+    """Keep the lowest-barrier Driver set for each distinct product graph."""
+    from ..build import barrier
+
+    seen: set[tuple] = set()
+    kept: list[dict] = []
+    for candidate in ordered:
+        key = barrier.product_key(candidate, expected_elements)
+        if key:
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(candidate)
+    return kept
 
 
-def aromatic_ring_bonds(partner: dict) -> set[tuple[int, int]]:
-    """Bonds forming a 6-membered aromatic C/N ring in `partner`."""
-    smi = partner.get("smiles") or ""
-    if not (smi and any(c.islower() for c in smi if c.isalpha())):
-        return set()
-    elements = partner.get("elements") or []
-    adj: dict[int, set[int]] = {}
-    for first, second in partner.get("bonds") or []:
-        adj.setdefault(first, set()).add(second)
-        adj.setdefault(second, set()).add(first)
-    ring_atoms = {i for i, el in enumerate(elements)
-                  if el in ("C", "N") and len(adj.get(i, ())) in (2, 3)}
-    return {
-        (u, v)
-        for u in ring_atoms
-        for v in adj.get(u, set()) & ring_atoms
-        if u < v and _in_six_cycle(adj, ring_atoms, u, v)
-    }
-
-
-def small_ring_bonds(bonds: list) -> set[tuple[int, int]]:
-    """Bonds that lie in a 3- or 4-membered ring."""
-    adj: dict[int, set[int]] = {}
-    for first, second in bonds:
-        adj.setdefault(first, set()).add(second)
-        adj.setdefault(second, set()).add(first)
-    strained: set[tuple[int, int]] = set()
-    for first, second in bonds:
-        edge = (min(first, second), max(first, second))
-        if adj.get(first, set()) & adj.get(second, set()):
-            strained.add(edge)
-            continue
-        if any((adj.get(nb, set()) - {first}) & (adj.get(second, set()) - {first})
-               for nb in adj.get(first, set()) if nb != second):
-            strained.add(edge)
-    return strained
-
-
-def _prune_in_explore(candidate: dict,
-                      aromatic: dict[str, set[tuple[int, int]]],
-                      strained: dict[str, set[tuple[int, int]]],
-                      elements: dict[str, list]) -> bool:
-    """True when an enumerated Candidate cleaves an aromatic ring bond or
-    at least two unstrained C-C sigma bonds simultaneously."""
-    cc_sigma = 0
-    for change in candidate.get("changes") or []:
-        if change["kind"] != cgr.BROKEN:
-            continue
-        (la, first), (lb, second) = change["atoms"]
-        if la != lb or la not in elements:
-            continue
-        pair = (min(first, second), max(first, second))
-        if pair in aromatic.get(la, ()):
-            return True
-        if (elements[la][first] == "C" and elements[la][second] == "C"
-                and pair not in strained.get(la, ())):
-            cc_sigma += 1
-            if cc_sigma >= 2:
-                return True
-    return False
-
-
-def unpruned_candidates(document: Candidates, eligible: list) -> tuple[list, int]:
-    """Filter out enumerated aromatic-ring and multi-C-C-sigma cleavages,
-    returning `(kept, pruned_count)`. Mapped reactions are never pruned."""
-    if is_mapped(document):
-        return eligible, 0
-    elements = {p["label"]: p["elements"] for p in document.partners or []}
-    aromatic = {p["label"]: aromatic_ring_bonds(p) for p in document.partners or []}
-    strained = {p["label"]: small_ring_bonds(p.get("bonds") or [])
-                for p in document.partners or []}
-    kept = [
-        item for item in eligible
-        if not _prune_in_explore(item, aromatic, strained, elements)
-    ]
-    return kept, len(eligible) - len(kept)
-
-
-def gridded(document: Candidates | dict, orders: dict) -> tuple[list, dict]:
-    """The Candidates a plan grids, in document order, and each other
-    Candidate that shares a gridded one's Driver set mapped to that one's
-    rank. Symmetry images, gas-phase zwitterions, and enumerated aromatic-ring
-    or multi-C-C-sigma cleavages are neither gridded nor mapped."""
-    from ..build import enumeration
+def gridded(document: Candidates | dict, orders: dict,
+            images: dict | None = None) -> tuple[list, dict]:
+    """The Candidates a plan grids, ordered by predicted barrier, and each
+    other Candidate that shares a gridded one's Driver set mapped to that
+    one's rank. Symmetry images, gas-phase zwitterions, and higher-barrier
+    duplicate-product Driver sets are neither gridded nor mapped."""
+    from ..build import barrier, enumeration
 
     document = as_candidates(document)
     eligible, _skipped = eligible_candidates(document)
-    eligible, _pruned = unpruned_candidates(document, eligible)
-    images = enumeration.symmetry_images(document)
-    chosen: dict = {}
+    if images is None:
+        images = enumeration.symmetry_images(document)
+    clean = [item for item in eligible if item["rank"] not in images]
+    scores = ({} if is_mapped(document)
+              else barrier.barrier_scores(document, clean))
+    groups: dict[tuple, list[dict]] = {}
+    for candidate in clean:
+        groups.setdefault(driver_key(document, candidate), []).append(candidate)
+    chosen: list[tuple[float, dict]] = []
     shared: dict = {}
-    order = sorted(eligible,
-                   key=lambda item: (round(weakness(item, orders), 6), item["rank"]))
-    for candidate in order:
-        rank = candidate["rank"]
-        if rank in images:
-            continue
-        key = driver_key(document, candidate)
-        if key in chosen:
-            shared[rank] = chosen[key]
-        else:
-            chosen[key] = rank
-    kept = set(chosen.values())
-    return [item for item in eligible if item["rank"] in kept], shared
+    for members in groups.values():
+        rep = min(
+            members,
+            key=lambda item: (round(weakness(item, orders), 6), item["rank"]),
+        )
+        rep_rank = rep["rank"]
+        for item in members:
+            if item["rank"] != rep_rank:
+                shared[item["rank"]] = rep_rank
+        group_score = min(scores.get(item["rank"], 0.0) for item in members)
+        chosen.append((round(group_score, 6), rep))
+    chosen.sort(key=lambda pair: (pair[0], pair[1]["rank"]))
+    ordered = [rep for _score, rep in chosen]
+    expected_elements: dict[str, int] = {}
+    for partner in document.partners or []:
+        for el in partner.get("elements") or []:
+            expected_elements[el] = expected_elements.get(el, 0) + 1
+    kept = (ordered if is_mapped(document)
+            else _dedup_products(ordered, expected_elements))
+    kept_ranks = {item["rank"] for item in kept}
+    shared = {rank: target for rank, target in shared.items()
+              if target in kept_ranks}
+    return kept, shared
 
 
 def same_drivers(document: Candidates | dict, gridded_ranks: set) -> dict:

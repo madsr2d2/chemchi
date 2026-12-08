@@ -4790,7 +4790,8 @@ def test_a_replan_drops_the_starts_and_grids_of_a_gone_candidate():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _flexible_route_folder(root, 3, 2)
+        folder, plan, standins, xtb = _flexible_route_folder(
+            root, 3, 2, smiles=("C=O", "OCCC"))
         owners = sorted({grid["answer"] for grid in plan["grids"]})
         check("the first plan holds grids of several Candidates",
               len(owners) >= 2, f"{owners}")

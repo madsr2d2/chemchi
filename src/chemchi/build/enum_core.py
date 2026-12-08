@@ -36,6 +36,7 @@ from rdkit.Chem import rdDetermineBonds
 
 from ..core import bondset, graph as graphs
 from ..core.candidates import charge_separation, is_stabilised_zwitterion
+from .barrier import has_nitrogen_ylide
 from .molecule import supplied_bond_mol
 
 # RDKit's complaints about valence are expected while the enumeration tries
@@ -144,14 +145,21 @@ def _partner_molecules(products) -> tuple | None:
     return tuple(sorted((item["smiles"], item["charge"]) for item in products))
 
 
+def _clean_homolysis(formed_count: int, broken_count: int,
+                     products: list[dict]) -> bool:
+    """True for a single-bond cleavage yielding two monoradical fragments."""
+    return (formed_count == 0 and broken_count == 1
+            and len(products) == 2
+            and all(item["unpaired"] == 1 for item in products))
+
+
 def _products_within(labels, bonds, charge, limit, *, allow_radicals=True):
     """The product molecules `bonds` give at `charge` when their Charge
     separation is no greater than `limit`, preferring RDKit's charged
-    assignment and, for a set that breaks a bond, retrying with radicals when
-    that assignment is over the limit. A neutral homolysis is a radical pair,
-    not an ion pair, so the retry keeps a dissociation or ring opening a
-    person may have asked for; a formed-only addition is not a homolysis.
-    None when neither assignment sanitises."""
+    assignment and, for a single-bond cleavage, retrying with radicals when
+    that assignment is over the limit. Only a clean two-fragment monoradical
+    homolysis is accepted from the radical retry, excluding polyradicals and
+    carbenes. None when neither assignment sanitises."""
     products = _products(labels, bonds, charge)
     if products is None:
         return None
@@ -160,10 +168,31 @@ def _products_within(labels, bonds, charge, limit, *, allow_radicals=True):
     if not allow_radicals:
         return products
     radicals = _products(labels, bonds, charge, allow_charged_fragments=False)
-    if radicals is not None and sum(charge_separation(item["smiles"])
-                                    for item in radicals) <= limit:
+    if (radicals is not None
+            and len(radicals) == 2
+            and all(item["unpaired"] == 1 for item in radicals)
+            and sum(charge_separation(item["smiles"])
+                    for item in radicals) <= limit):
         return radicals
     return products
+
+
+def _excess_unpaired(formed_count: int, broken_count: int,
+                     products: list[dict], partner_unpaired: int) -> bool:
+    """True when `products` introduces unpaired electrons beyond
+    `partner_unpaired` (polyradicals, carbenes, nitrenes) outside a clean
+    single-bond homolysis."""
+    total_unpaired = sum(item["unpaired"] for item in products)
+    return (total_unpaired > partner_unpaired
+            and not _clean_homolysis(formed_count, broken_count, products))
+
+
+def _multi_step_ylide(formed_count: int, broken_count: int,
+                      products: list[dict]) -> bool:
+    """True when a multi-bond change produces a `[N+]-[C-]`, `[N+]=[C-]`, or
+    `[N+]-[N-]` ylide."""
+    return ((formed_count > 1 or broken_count > 1)
+            and any(has_nitrogen_ylide(item["smiles"]) for item in products))
 
 
 def _partner_separation(labels, bonds, charge) -> int:
@@ -381,11 +410,15 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
     n = len(labels)
     allowed = _region(partners, region)
     charge = total_charge(partners) if charge is None else charge
-    separation = (_partner_separation(labels, before, charge)
-                  if product is None else 0)
-    partner_molecules = (_partner_molecules(_products(labels, sorted(before),
-                                                       charge))
-                         if product is None else None)
+    partner_products = (_products(labels, sorted(before), charge)
+                        if product is None else None)
+    separation = (0 if product is not None
+                  else (sum(charge_separation(item["smiles"])
+                            for item in partner_products)
+                        if partner_products is not None else abs(charge)))
+    partner_molecules = _partner_molecules(partner_products)
+    partner_unpaired = (sum(item["unpaired"] for item in partner_products)
+                        if partner_products else 0)
     degrees = [0] * n
     for first, second in before:
         degrees[first] += 1
@@ -447,14 +480,18 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
         else:
             products = _products_within(
                 labels, after, charge, separation,
-                allow_radicals=bool(broken))
+                allow_radicals=(formed_count == 0 and broken_count == 1))
             if products is None:
                 continue
-            if (sum(charge_separation(item["smiles"])
-                    for item in products) > separation
-                    and not (formed_count <= 1 and broken_count <= 1
-                             and is_stabilised_zwitterion(
-                                 products, separation))):
+            if _excess_unpaired(formed_count, broken_count, products,
+                                partner_unpaired):
+                continue
+            if ((sum(charge_separation(item["smiles"])
+                     for item in products) > separation
+                 and not (formed_count <= 1 and broken_count <= 1
+                          and is_stabilised_zwitterion(
+                              products, separation)))
+                    or _multi_step_ylide(formed_count, broken_count, products)):
                 if pruned is not None:
                     if single:
                         pruned.append(tuple(after))
