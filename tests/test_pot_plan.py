@@ -4687,9 +4687,40 @@ def test_etkdg_pool_falls_back_to_rigid_geometry_on_strained_ring():
     import tempfile
     from pathlib import Path
 
+    xyz_text = (
+        "11\nC1C2CC1O2\n"
+        "C   0.946873   0.078662   0.469644\n"
+        "C   0.165052  -0.833396  -0.423974\n"
+        "C  -1.056815  -0.148877   0.065562\n"
+        "C  -0.053122   0.894036  -0.270211\n"
+        "O   0.258021   0.140718  -1.379027\n"
+        "H   1.990513   0.177146   0.141568\n"
+        "H   0.792027  -0.048851   1.559411\n"
+        "H   0.317559  -1.839456  -0.536204\n"
+        "H  -1.953493  -0.160945  -0.563168\n"
+        "H  -1.230030  -0.168781   1.171104\n"
+        "H  -0.176585   1.909744  -0.234705\n"
+    )
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = one_molecule_rigid_folder(root, smiles="C1[C@H]2C[C@@H]1O2")
+        folder = root / "reaction"
+        (folder / "partners").mkdir(parents=True)
+        xyz_path = root / "strained.xyz"
+        xyz_path.write_text(xyz_text)
+        made = run_chemchi(["--root", str(folder), "--liveness", "mtime",
+                            "--no-cache", "new", str(xyz_path),
+                            "--charge", "0", "--mult", "1",
+                            "--draft", str(folder / "partners" / "A"),
+                            "--no-focus"])
+        check("new creates strained bicyclic partner", made[0] == 0,
+              f"{made[0]} {(made[1] + made[2])[:300]}")
+        proposed = run_chemchi(["--root", str(folder), "--liveness", "mtime",
+                                "--no-cache", "pot", "propose", "partners/A",
+                                "--enumerate", "--max-form", "0",
+                                "--max-break", "1",
+                                "--out", str(folder / "step.json")])
+        check("propose writes step.json", proposed[0] == 0,
+              f"{proposed[0]} {(proposed[1] + proposed[2])[:300]}")
         code, out, err = one_molecule_plan(root, folder)
         plan = plan_doc(folder) or {}
         pool_dir = folder / "pools" / "A"
