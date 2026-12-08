@@ -439,10 +439,10 @@ def hold_input(pairs: list, targets: list) -> str:
 
 def relax_command(xtb: Path, solvent: str | None, charge: int,
                   mult: int) -> list:
-    """The held relaxation's command: one xtb `--opt` of the fitted complex
-    with its forming pairs held, in the run's solvent, at the complex's
-    charge and spin as the grid scans pass them."""
-    command = [str(xtb), RELAX_INPUT, "--opt", "--input", HOLD_INPUT, "--gfn2"]
+    """The held relaxation's command: one xtb `--opt` at GFN-FF of the fitted
+    complex with its forming pairs held, in the run's solvent, at the
+    complex's charge and spin."""
+    command = [str(xtb), RELAX_INPUT, "--opt", "--input", HOLD_INPUT, "--gfnff"]
     if solvent:
         command += ["--alpb", solvent]
     return command + ["--chrg", str(charge), "--uhf", str(mult - 1)]

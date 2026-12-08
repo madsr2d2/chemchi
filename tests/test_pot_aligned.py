@@ -365,12 +365,16 @@ def test_each_start_has_its_record_files_and_the_set_signature():
         command = (directory / "job.xtb").read_text().split()
         logged = [line for line in calls.read_text().splitlines()
                   if "hold.inp" in line]
-        check("the relaxation is one xtb --opt in the run's solvent at the "
-              "complex's charge and spin, as the stand-in saw it",
-              "--opt" in command and command[command.index("--alpb") + 1]
+        check("the relaxation is one xtb --opt --gfnff in the run's solvent at "
+              "the complex's charge and spin, as the stand-in saw it",
+              "--opt" in command and "--gfnff" in command
+              and "--gfn2" not in command
+              and command[command.index("--alpb") + 1]
               == "water" and command[command.index("--chrg") + 1] == "0"
               and command[command.index("--uhf") + 1] == "0"
-              and logged and "--alpb water" in logged[0]
+              and logged and "--gfnff" in logged[0]
+              and "--gfn2" not in logged[0]
+              and "--alpb water" in logged[0]
               and "--chrg 0 --uhf 0" in logged[0],
               f"{command} {logged[:1]}")
 
