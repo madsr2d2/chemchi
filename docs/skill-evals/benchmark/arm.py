@@ -150,13 +150,10 @@ def runs(document: dict, wanted=None, given: str = "set") -> list:
     run. A run carries its CGR class and the first served entry's mapped
     reaction. With `given` as `product`, it also carries the product side of
     the mapped reaction with its atom-map numbers removed: the `--product`
-    route's line. The mapped-set and given-product routes need two partners,
-    so a one-molecule entry is not one of their runs (#394)."""
+    route's line."""
     found, by_key = [], {}
     for entry in document["entries"]:
         if entry["scope"] != listing.IN_SCOPE:
-            continue
-        if given != "explore" and len(entry.get("smiles") or []) < 2:
             continue
         class_id = cgr_class(document, entry)
         key = (entry["pair_key"], class_id)

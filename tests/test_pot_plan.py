@@ -4797,6 +4797,134 @@ BLACK_BOX_TESTS = [
     'test_pot_plan_auto_reuse_respects_refresh_crest_and_explicit_pool',
 ]
 
+def test_propose_unimolecular_product_isomerization_ring_opening_fragmentation():
+    print("\nunimolecular --product: isomerization, ring-opening, fragmentation, and same-molecule refusal")
+    import tempfile
+    from pathlib import Path
+
+    cases = [
+        ("isomerization", "CC=O", "C=CO", 1, 1),
+        ("ring-opening", "C1=CCC1", "C=CC=C", 0, 1),
+        ("fragmentation", "CCO", "C=C.O", 1, 2),
+    ]
+    for label, reactant, product, want_formed, want_broken in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = partner_drafts(root, [("A", reactant)])
+            code, out, err = run_chemchi(
+                ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                 "pot", "propose", "partners/A", "--product", product,
+                 "--out", str(root / "step.json")])
+            document = candidates_doc(root) if (root / "step.json").is_file() else None
+            changes = document["candidates"][0]["changes"] if document else []
+            formed = sum(1 for c in changes if c["kind"] == "formed")
+            broken = sum(1 for c in changes if c["kind"] == "broken")
+            check(f"{label} ({reactant} -> {product}) exits 0 with {want_formed}F/{want_broken}B",
+                  failed is None and code == 0 and document is not None
+                  and len(document["partners"]) == 1
+                  and len(document["candidates"]) == 1
+                  and formed == want_formed and broken == want_broken,
+                  f"{failed or ''} exit {code} {(out + err).strip()[:300]} {changes}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = partner_drafts(root, [("A", "C=O")])
+        code, out, err = run_chemchi(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "pot", "propose", "partners/A", "--product", "C=O",
+             "--out", str(root / "step.json")])
+        check("same molecule as partner is refused with exit 2",
+              failed is None and code == 2
+              and "no bond changes" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_propose_unimolecular_mapped():
+    print("\nunimolecular --mapped: isomerization, ring-opening, fragmentation, and error cases")
+    import tempfile
+    from pathlib import Path
+
+    cases = [
+        ("isomerization", "CC=O",
+         "[C:1]([C:2](=[O:3])[H:6])([H:4])([H:5])[H:7]>>[C:1](=[C:2]([O:3][H:7])[H:6])([H:4])[H:5]",
+         1, 1),
+        ("ring-opening", "C1=CCC1",
+         "[CH2:1]1[CH2:2][CH:3]=[CH:4]1>>[CH2:1]=[CH:4][CH:3]=[CH2:2]",
+         0, 1),
+        ("fragmentation", "CCO",
+         "[C:1]([C:2]([O:3][H:9])([H:7])[H:8])([H:4])([H:5])[H:6]>>[C:1]([H:4])([H:5])=[C:2]([H:7])[H:8].[O:3]([H:6])[H:9]",
+         1, 2),
+    ]
+    for label, reactant, reaction, want_formed, want_broken in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = partner_drafts(root, [("A", reactant)])
+            code, out, err = run_chemchi(
+                ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                 "pot", "propose", "partners/A", "--enumerate", "--mapped",
+                 reaction, "--out", str(root / "step.json")])
+            document = candidates_doc(root) if (root / "step.json").is_file() else None
+            changes = document["candidates"][0]["changes"] if document else []
+            formed = sum(1 for c in changes if c["kind"] == "formed")
+            broken = sum(1 for c in changes if c["kind"] == "broken")
+            check(f"{label}: --mapped writes 1 Candidate with {want_formed}F/{want_broken}B",
+                  failed is None and code == 0 and document is not None
+                  and len(document["partners"]) == 1
+                  and len(document["candidates"]) == 1
+                  and formed == want_formed and broken == want_broken
+                  and document["bounds"] == {"max_form": want_formed,
+                                             "max_break": want_broken,
+                                             "max_changes": want_formed + want_broken},
+                  f"{failed or ''} exit {code} {(out + err).strip()[:300]} {document}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = partner_drafts(root, [("A", "CC=O")])
+        code_two, out_two, err_two = run_chemchi(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "pot", "propose", "partners/A", "--mapped",
+             "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]",
+             "--out", str(root / "step.json")])
+        code_noop, out_noop, err_noop = run_chemchi(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "pot", "propose", "partners/A", "--mapped",
+             "[C:1]([C:2](=[O:3])[H:6])([H:4])([H:5])[H:7]>>[C:1]([C:2](=[O:3])[H:6])([H:4])([H:5])[H:7]",
+             "--out", str(root / "step.json")])
+        check("two reactant molecules with one partner exits 2",
+              failed is None and code_two == 2
+              and "1 partner" in (out_two + err_two),
+              f"exit {code_two} {(out_two + err_two).strip()[:200]}")
+        check("no-change mapped reaction exits 2",
+              failed is None and code_noop == 2
+              and "changes no bond" in (out_noop + err_noop),
+              f"exit {code_noop} {(out_noop + err_noop).strip()[:200]}")
+
+
+def test_unimolecular_product_and_mapped_plan_pot_ts():
+    print("\nunimolecular --product and --mapped plan cleanly with pot ts without a second partner")
+    import tempfile
+    from pathlib import Path
+
+    mapped = "[C:1]([C:2](=[O:3])[H:6])([H:4])([H:5])[H:7]>>[C:1](=[C:2]([O:3][H:7])[H:6])([H:4])[H:5]"
+    for flag, value in (("--product", "C=CO"), ("--mapped", mapped)):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = partner_drafts(root, [("A", "CC=O")])
+            pcode, pout, perr = run_chemchi(
+                ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                 "pot", "propose", "partners/A", flag, value,
+                 "--out", str(root / "step.json")])
+            code, out, err = one_molecule_plan(root, root)
+            plan = plan_doc(root)
+            check(f"{flag}: pot ts --plan-only exits 0 with ETKDG pool and grids, no dock",
+                  failed is None and pcode == 0 and code == 0 and plan is not None
+                  and plan.get("pool") == {"A": {"source": "etkdg"}}
+                  and len(plan.get("grids") or []) >= 1
+                  and not (root / "dock").exists(),
+                  f"{failed or ''} propose={pcode} {(pout + perr)[:200]} "
+                  f"plan={code} {(out + err)[-300:]}")
+
+
 SLOW_TESTS = [
     "test_propose_enumerate_prints_progress",
     "test_ts_starts_on_a_planned_folder",
@@ -4902,6 +5030,9 @@ TESTS = [
     "test_pot_plan_auto_reuses_matching_sibling_crest_pool",
     "test_pot_plan_auto_reuse_respects_refresh_crest_and_explicit_pool",
     "test_etkdg_pool_falls_back_to_rigid_geometry_on_strained_ring",
+    "test_propose_unimolecular_product_isomerization_ring_opening_fragmentation",
+    "test_propose_unimolecular_mapped",
+    "test_unimolecular_product_and_mapped_plan_pot_ts",
 ]
 
 

@@ -2480,16 +2480,12 @@ def test_the_benchmark_record_accounts_for_the_set():
               and (out / "record.md").is_file(), (done.stdout + done.stderr)[-300:])
         record = _bench_json_file(out / "record.json")
         counts = record["arms"]["procedure"]["stages"]
-        check("the stages account for all 86 entries, 27 not applicable and none "
-              "out of scope",
+        check("the stages account for all 86 entries, none out of scope",
               sum(counts.values()) == 86 and counts["out of scope"] == 0
-              and counts["not applicable"] == 27, f"{counts}")
-        check("the 27 one-molecule entries are listed as not applicable",
-              len(record["not_applicable"]) == 27
-              and record["out_of_scope"] == []
-              and any(row["entry"] == "R33" and row["reason"]
-                      for row in record["not_applicable"]),
-              f"{record['not_applicable'][:2]}")
+              and counts["not run"] == 86, f"{counts}")
+        check("no entries are out of scope",
+              record["out_of_scope"] == [],
+              f"{record['out_of_scope'][:2]}")
         check("the pair table has 29 rows",
               len(record["pairs"]) == 29, f"{len(record['pairs'])}")
         check("the procedure funnel starts at 86 in scope",
@@ -2539,8 +2535,8 @@ def test_the_benchmark_record_counts_the_new_stages():
         check("each stage's count is the synthetic store's",
               all(counts[name] == count for name, count in expected.items()),
               f"{counts} vs {expected}")
-        check("the stage table still accounts for all 86 entries, 27 not applicable",
-              sum(counts.values()) == 86 and counts["not applicable"] == 27,
+        check("the stage table still accounts for all 86 entries, 27 not run",
+              sum(counts.values()) == 86 and counts["not run"] == 27,
               f"{counts}")
         text = (out / "record.md").read_text()
         check("the record's prose does not call a barrierless verdict a miss",
@@ -3166,29 +3162,24 @@ def test_the_benchmark_arm_lists_its_runs():
     check("the dry mode exits 0", done.returncode == 0,
           (done.stdout + done.stderr)[-500:])
     runs = _bench_runs(done.stdout)
-    check("the set's 59 two-partner in-scope entries make 56 runs",
-          len(runs) == 56, f"{len(runs)}: {[run[1] for run in runs][:4]}")
+    check("the set's 86 in-scope entries make 81 runs",
+          len(runs) == 81, f"{len(runs)}: {[run[1] for run in runs][:4]}")
     shared = sorted(tuple(entries) for _header, entries in runs if len(entries) > 1)
-    check("exactly R80 R81, R83 R87 and R92 R93 share a run",
-          shared == [("R80", "R81"), ("R83", "R87"), ("R92", "R93")],
+    check("exactly R42 R48, R44 R53, R80 R81, R83 R87 and R92 R93 share a run",
+          shared == [("R42", "R48"), ("R44", "R53"),
+                     ("R80", "R81"), ("R83", "R87"), ("R92", "R93")],
           f"{shared}")
     check("the header counts the runs",
-          done.stdout.splitlines()[:1] == ["# 56 runs"],
+          done.stdout.splitlines()[:1] == ["# 81 runs"],
           done.stdout.splitlines()[:1])
     served = collections.Counter(entry for _header, entries in runs for entry in entries)
     from benchmark import listing
     document = listing.load_set()
-    two_partner = {entry["id"] for entry in document["entries"]
-                   if entry["scope"] == listing.IN_SCOPE
-                   and len(entry["smiles"]) > 1}
-    one_molecule = {entry["id"] for entry in document["entries"]
-                    if entry["scope"] == listing.IN_SCOPE
-                    and len(entry["smiles"]) == 1}
-    check("every two-partner in-scope entry is served by exactly one run, and no "
-          "one-molecule entry is",
-          set(served) == two_partner and set(served.values()) == {1}
-          and not (set(served) & one_molecule),
-          f"{sorted(two_partner - set(served))} {sorted(set(served) - two_partner)} "
+    in_scope = {entry["id"] for entry in document["entries"]
+                if entry["scope"] == listing.IN_SCOPE}
+    check("every in-scope entry is served by exactly one run",
+          set(served) == in_scope and set(served.values()) == {1},
+          f"{sorted(in_scope - set(served))} {sorted(set(served) - in_scope)} "
           f"{collections.Counter(served.values())}")
     check("no entry fails to build",
           not any("built failed" in line for line in done.stdout.splitlines()),
@@ -3225,8 +3216,8 @@ def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
           "--crest-ok all" in plan, plan)
 
 
-def test_the_benchmark_mapped_arms_leave_r33_not_applicable():
-    print("\n#394: the mapped-set and given-product arms plan no run for a "
+def test_the_benchmark_mapped_arms_plan_r33():
+    print("\nthe mapped-set and given-product arms plan one run for a "
           "one-molecule entry")
     from pathlib import Path
 
@@ -3234,9 +3225,10 @@ def test_the_benchmark_mapped_arms_leave_r33_not_applicable():
     for given in ("set", "product"):
         done = _bench_arm(repo, "--given", given, "--entries", "R33")
         text = done.stdout + done.stderr
-        check(f"the {given} arm plans 0 runs for R33",
-              done.returncode == 0 and done.stdout.splitlines()[:1] == ["# 0 runs"]
-              and "R33" not in done.stdout, text[-400:])
+        check(f"the {given} arm plans 1 run for R33 with partners/A",
+              done.returncode == 0 and done.stdout.splitlines()[:1] == ["# 1 run"]
+              and "R33" in done.stdout and "partners/A" in done.stdout,
+              text[-400:])
 
 
 def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
@@ -6224,7 +6216,7 @@ TESTS = [
     "test_the_benchmark_scores_a_sibling_reaction",
     "test_the_benchmark_arm_lists_its_runs",
     "test_the_benchmark_explores_a_one_molecule_entry_as_one_partner",
-    "test_the_benchmark_mapped_arms_leave_r33_not_applicable",
+    "test_the_benchmark_mapped_arms_plan_r33",
     "test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock",
     "test_the_benchmark_arm_reads_bonds_like_connectivity",
     "test_the_benchmark_given_product_dry_line",

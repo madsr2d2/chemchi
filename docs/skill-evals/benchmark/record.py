@@ -21,9 +21,6 @@ LIMIT = "limit"
 JOB_FAILED = "job failed"
 NOT_RUN = "not run"
 OUT_OF_SCOPE = "out of scope"
-NOT_APPLICABLE = "not applicable"
-NOT_APPLICABLE_REASON = ("one molecule: the mapped-set and given-product arms "
-                         "need two partners")
 ARMS = ("procedure", "agent", "exploration")
 # The ends that are what the level says about the planned reaction, not a
 # chain failure: a TS whose IRC is the reaction, the pair reaching the product
@@ -328,19 +325,14 @@ def stages(document: dict, outcomes: list, arm: str,
            given: str = "set") -> dict:
     """Every stage of #260, counted so all 86 entries are accounted for,
     with a wall-clock limit and a failed job as rows of their own. A
-    procedure run is counted only in the route it was given its set by. A
-    one-molecule entry is not applicable to the procedure arms, which need
-    two partners (#394)."""
-    counts = {name: 0 for name in (OUT_OF_SCOPE, NOT_APPLICABLE, NOT_RUN,
+    procedure run is counted only in the route it was given its set by."""
+    counts = {name: 0 for name in (OUT_OF_SCOPE, NOT_RUN,
                                    *STAGE_ORDER, LIMIT, JOB_FAILED)}
     if arm == "procedure":
         best = best_outcomes(outcomes, "procedure", given)
         for entry in document["entries"]:
             if entry["scope"] != listing.IN_SCOPE:
                 counts[OUT_OF_SCOPE] += 1
-                continue
-            if len(entry.get("smiles") or []) < 2:
-                counts[NOT_APPLICABLE] += 1
                 continue
             outcome = best.get(entry["id"])
             stage = _stage(outcome) if outcome is not None else NOT_RUN
@@ -588,10 +580,6 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
     out_of_scope = [{"entry": entry["id"], "reason": entry.get("reason")}
                     for entry in document["entries"]
                     if entry["scope"] != listing.IN_SCOPE]
-    not_applicable = [{"entry": entry["id"], "reason": NOT_APPLICABLE_REASON}
-                      for entry in document["entries"]
-                      if entry["scope"] == listing.IN_SCOPE
-                      and len(entry.get("smiles") or []) < 2]
     gaps, gap_note = gap_table(document, outcomes)
     return {
         "header": header(document, facts),
@@ -618,7 +606,6 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
             "stages": stages(document, outcomes, "procedure", "product"),
         },
         "out_of_scope": out_of_scope,
-        "not_applicable": not_applicable,
         "pairs": pair_table(document, outcomes),
         "signatures": signature_table(document, outcomes),
         "runs": run_table(outcomes),
@@ -672,12 +659,6 @@ def render(document: dict, record: dict, earlier=None) -> str:  # noqa: C901, PL
                              for row in record["out_of_scope"]]))
     else:
         lines += ["", "No entry is out of scope."]
-    if record.get("not_applicable"):
-        lines += ["", "The one-molecule entries, not applicable to the procedure "
-                  "and given-product arms:", ""]
-        lines.append(_table(["entry", "reason"],
-                            [[row["entry"], row["reason"]]
-                             for row in record["not_applicable"]]))
     lines += ["", "## The exploration line", "",
               record["exploration"]["label"], ""]
     lines.append("| funnel | count |")

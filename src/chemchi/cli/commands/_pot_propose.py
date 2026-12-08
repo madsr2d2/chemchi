@@ -38,8 +38,7 @@ _ATOM_TOKEN_RE = re.compile(r"([A-Za-z])(\d+)")
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("partners", nargs="*", metavar="PARTNER",
-                   help="the two partner jobs, A then B; one partner with "
-                        "--enumerate runs the molecule's own reactions")
+                   help="one partner job, or two partner jobs, A then B")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--mapped", metavar="REACTION",
                         help="an atom-mapped reaction SMILES: the reactant molecules, "
@@ -258,19 +257,22 @@ def _side_bonds(pieces, side: str) -> tuple[set, dict]:
 
 def _match_fragments(pieces: list, partners: list) -> list:
     """Each reactant molecule onto its partner, as `(molecule index, partner
-    index, mapping)`. The molecules are tried against the partners in both
-    orders, because the reaction may write either partner first."""
-    if len(pieces) != 2:
-        raise UsageError(f"--mapped: the reactant side has {len(pieces)} "
-                         f"molecule{'s' if len(pieces) != 1 else ''} and a set needs "
-                         "two partners")
+    index, mapping)`. For two partners, the molecules are tried against the
+    partners in both orders, because the reaction may write either partner
+    first."""
+    if len(pieces) != len(partners):
+        raise UsageError(
+            f"--mapped: the reactant side has {len(pieces)} "
+            f"molecule{'s' if len(pieces) != 1 else ''}, but {len(partners)} "
+            f"partner{'s were' if len(partners) != 1 else ' was'} given")
     graphs = [_molecule_graph(mol) for _piece, _raw, mol in pieces]
     partner_graphs = [_partner_graph(item) for item in partners]
 
-    def assignment(first: int, second: int):
+    def assignment(order: tuple[int, ...]):
         pairs = []
-        for molecule, partner in ((first, 0), (second, 1)):
-            found = min(graph.mappings(graphs[molecule], partner_graphs[partner],
+        for molecule, partner in zip(order, range(len(partners))):
+            found = min(graph.mappings(graphs[molecule],
+                                       partner_graphs[partner],
                                        limit=_MAPPINGS),
                         key=tuple, default=None)
             if found is None:
@@ -278,17 +280,38 @@ def _match_fragments(pieces: list, partners: list) -> list:
             pairs.append((molecule, partner, found))
         return pairs
 
-    for first, second in ((0, 1), (1, 0)):
-        pairs = assignment(first, second)
+    orders: tuple[tuple[int, ...], ...] = (
+        ((0,),) if len(partners) == 1 else ((0, 1), (1, 0)))
+    for order in orders:
+        pairs = assignment(order)
         if pairs is not None:
             return pairs
 
     for index, (piece, _raw, _mol) in enumerate(pieces):
         if not any(graph.mapping(graphs[index], item) is not None
                    for item in partner_graphs):
-            raise UsageError(f"--mapped: {piece} matches neither partner's graph")
+            raise UsageError(
+                f"--mapped: {piece} matches neither partner's graph"
+                if len(partners) == 2 else
+                f"--mapped: {piece} does not match the partner's graph")
     raise UsageError("--mapped: the reaction's two molecules do not match the two "
                      "partners one to one")
+
+
+def _order_changes(document: dict, formed: list, broken: list) -> list:
+    """Order `formed` + `broken` with the writer's chosen change first."""
+    if len(document["partners"]) == 1:
+        if not formed and not broken:
+            raise bondset.SetFileError("the reaction changes no bond")
+        if not formed:
+            return list(broken)
+        heavy = [item for item in formed
+                 if "H" not in (bondset.element(document, item["atoms"][0]),
+                                bondset.element(document, item["atoms"][1]))]
+        index = formed.index((heavy or formed)[0])
+        return [formed[index]] + formed[:index] + formed[index + 1:] + broken
+    index = bondset.chosen_change(document)
+    return [formed[index]] + formed[:index] + formed[index + 1:] + broken
 
 
 def _from_mapped(partners: list, reaction: str) -> dict:
@@ -300,10 +323,6 @@ def _from_mapped(partners: list, reaction: str) -> dict:
     if ">>" in right:
         raise UsageError("--mapped: the reaction has more than one '>>'")
     reactant_smiles = [piece for piece in left.split(".") if piece]
-    if len(reactant_smiles) != 2:
-        raise UsageError(f"--mapped: the reactant side has {len(reactant_smiles)} "
-                         f"molecule{'s' if len(reactant_smiles) != 1 else ''} and a set "
-                         "needs two partners")
     reactants = [(piece, *_parse(piece)) for piece in reactant_smiles]
     products = [_parse(piece) for piece in right.split(".") if piece]
 
@@ -354,10 +373,9 @@ def _from_mapped(partners: list, reaction: str) -> dict:
         "resolved": None,
     }
     try:
-        index = bondset.chosen_change(document)
+        document["changes"] = _order_changes(document, formed, broken)
     except bondset.SetFileError as exc:
         raise UsageError(f"--mapped: {exc}") from None
-    document["changes"] = [formed[index]] + formed[:index] + formed[index + 1:] + broken
     return document
 
 
@@ -419,6 +437,7 @@ class _Inference:
         self.before = partner_bonds
         self.after = product_bonds
         self.partner_of = partner_of
+        self.single = len(set(partner_of)) <= 1
         self.bound = bound
         self.product_graph = graph.graph(
             product_labels,
@@ -521,7 +540,7 @@ class _Inference:
         if position == self.n:
             if count < self.best_any:
                 self.best_any = count
-            if formed < 1:
+            if (count < 1 if self.single else formed < 1):
                 return
             if collect:
                 self.solutions.append(list(self.mapping))
@@ -632,6 +651,9 @@ def _product_sets(partners: list, smiles: str, bound: int) -> list:  # noqa: C90
     mappings = search.smallest()
     if not mappings:
         if search.best_any < search.best:
+            if len(partners) == 1:
+                raise UsageError("--product: the product is the same molecule "
+                                 "as the partner: no bond changes")
             raise UsageError("--product: the product's smallest set forms no bond "
                              "between the partners: it is not a reaction of two "
                              "partners")
@@ -676,22 +698,19 @@ def _product_sets(partners: list, smiles: str, bound: int) -> list:  # noqa: C90
             "source": {"kind": "product", "value": smiles},
             "resolved": None,
         }
-        if not formed:
-            continue
         try:
-            chosen = bondset.chosen_change(document)
+            document["changes"] = _order_changes(document, formed, broken)
         except bondset.SetFileError:
             continue
-        document["changes"] = ([formed[chosen]] + formed[:chosen]
-                               + formed[chosen + 1:] + broken)
         graph_of_set = bondset.planned_graph(document)
         if any(graph.mapping(graph_of_set, bondset.planned_graph(other)) is not None
                for other in documents):
             continue
         documents.append(document)
     if not documents:
-        raise UsageError("--product: the product forms no bond between the "
-                         "partners")
+        raise UsageError(
+            "--product: the product changes no bond" if len(partners) == 1
+            else "--product: the product forms no bond between the partners")
     return documents
 
 
@@ -1226,20 +1245,9 @@ def _resolve_answer(flags: ProposeRequest) -> ProposeAnswer:
 
 def _refuse_partners(flags: ProposeRequest) -> None:
     """Refuse a partner count the request's source does not take."""
-    single = len(flags.partners) == 1
     if len(flags.partners) not in (1, 2):
-        raise UsageError("pot propose needs one partner (with --enumerate) or two "
-                         "partner jobs, A then B")
-    if single and not flags.enumerate:
-        raise UsageError("pot propose takes one partner only with --enumerate: "
-                         "--mapped, --product and --resolve name a reaction of "
-                         "two partners")
-    if single and flags.mapped is not None:
-        raise UsageError("--mapped is a reaction of two partners: give both "
-                         "PARTNER_A PARTNER_B")
-    if single and flags.product is not None:
-        raise UsageError("--product explains a reaction of two partners: give "
-                         "both PARTNER_A PARTNER_B")
+        raise UsageError("pot propose needs one partner or two partner jobs, "
+                         "A then B")
     if flags.candidate is not None:
         raise UsageError("--candidate names the Candidate --resolve resolves")
 
