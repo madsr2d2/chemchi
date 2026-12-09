@@ -7065,6 +7065,228 @@ def test_stageable_screens_guesses_above_max_stage_guess_kj():
           run_all._stageable("g1", high_guess))
 
 
+def test_pre_optts_deduplicates_duplicate_guess_and_converged_ts():
+    print("\ndedup: duplicate guesses and converged TSs skip ORCA OptTS")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords, pot_runtime as exruntime, pot_shared as exshared, pot_step_route as exroute
+
+    base_atoms = [
+        ("C", 0.0, 0.0, 0.0),
+        ("C", 1.5, 0.0, 0.0),
+        ("O", 2.8, 0.5, 0.0),
+        ("H", 0.7, 1.0, 0.0),
+        ("H", 1.5, -1.0, 0.0),
+    ]
+    # Rigidly rotated (90 deg in xy) + translated + swapped H indices.
+    perm_rot_atoms = [
+        ("C", 10.0, 5.0, 0.0),
+        ("C", 10.0, 6.5, 0.0),
+        ("O", 9.5, 7.8, 0.0),
+        ("H", 11.0, 6.5, 0.0),
+        ("H", 9.0, 5.7, 0.0),
+    ]
+    distinct_atoms = [
+        ("C", 0.0, 0.0, 0.0),
+        ("C", 1.5, 0.0, 0.0),
+        ("O", 2.8, 0.5, 0.0),
+        ("H", 2.3, 1.3, 0.0),
+        ("H", 1.5, -1.0, 0.0),
+    ]
+    ts_atoms = [
+        ("C", 0.0, 0.0, 0.0),
+        ("C", 1.5, 0.0, 0.0),
+        ("O", 2.5, 1.2, 0.0),
+        ("H", 1.2, 1.1, 0.0),
+        ("H", 1.5, -1.0, 0.0),
+    ]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for name in ("g0", "g1", "g2", "g3", "g4"):
+            (tree / "grids" / name).mkdir(parents=True)
+        # Seed an existing converged TS on g0.
+        (tree / "grids" / "g0" / "full").mkdir(parents=True)
+        (tree / "grids" / "g0" / "full" / "ts.xyz").write_text(
+            exshared.scan_xyz(ts_atoms, "converged TS"))
+        exrecords.update_grid(
+            tree / "grids" / "g0",
+            name="g0",
+            saddle={
+                "scan": "g0", "kind": "grid", "answer": 1,
+                "job": "grids/g0/full", "energy_eh": -10.500,
+                "imaginary": -420.0, "imaginary_modes": [-420.0],
+                "verified": True, "no_irc": False,
+            })
+
+        # Mark g4 as resuming an already-started full OptTS.
+        (tree / "grids" / "g4" / "full").mkdir(parents=True)
+        (tree / "grids" / "g4" / "full" / "job.inp").write_text("! XTB OptTS Freq\n")
+
+        doc = {"candidates": [{"rank": 1, "changes": [], "products": []}]}
+        plan = exrecords.Plan(
+            candidates=[], solvent=None, ceiling=150.0, starts=1,
+            pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=1, no_early_stop=False))
+        run.entries = [
+            {"folder": name, "name": name, "answer": 1, "axes": [], "changes": []}
+            for name in ("g0", "g1", "g2", "g3", "g4")
+        ]
+        run._seed_seen_saddles()
+
+        launched: list[tuple[str, list]] = []
+
+        def fake_full(name, _grid, _folder, atoms, _attempt, _threads, _budget):
+            launched.append((name, atoms))
+            return None, False
+
+        run._full_stage = fake_full  # type: ignore[method-assign]
+        run.guesses = {
+            "g1": [{"point": [0, 0], "energy": -10.0, "barrier": 50.0,
+                    "above_ceiling": False, "atoms": base_atoms,
+                    "base": tree / "grids" / "g1"}],
+            "g2": [
+                {"point": [0, 0], "energy": -10.001, "barrier": 50.0,
+                 "above_ceiling": False, "atoms": perm_rot_atoms,
+                 "base": tree / "grids" / "g2"},
+                {"point": [0, 1], "energy": -10.0, "barrier": 50.0,
+                 "above_ceiling": False, "atoms": distinct_atoms,
+                 "base": tree / "grids" / "g2"},
+            ],
+            "g3": [{"point": [0, 0], "energy": -10.499, "barrier": 50.0,
+                    "above_ceiling": False, "atoms": ts_atoms,
+                    "base": tree / "grids" / "g3"}],
+            "g4": [{"point": [0, 0], "energy": -10.0, "barrier": 50.0,
+                    "above_ceiling": False, "atoms": base_atoms,
+                    "base": tree / "grids" / "g4"}],
+        }
+
+        run.run_stages("g1")
+        run.run_stages("g2")
+        run.run_stages("g3")
+        run.run_stages("g4")
+
+        check("g1 launches OptTS once",
+              sum(1 for nm, _ in launched if nm == "g1") == 1,
+              f"launched={[nm for nm, _ in launched]}")
+        check("g2 skips rotated/permuted duplicate and advances to distinct second guess",
+              [(nm, atoms) for nm, atoms in launched if nm == "g2"]
+              == [("g2", distinct_atoms)],
+              f"launched={launched}")
+        check("g3 matching seeded converged TS skips OptTS",
+              all(nm != "g3" for nm, _ in launched),
+              f"launched={[nm for nm, _ in launched]}")
+        check("g4 resuming existing full/job.inp is not skipped",
+              sum(1 for nm, _ in launched if nm == "g4") == 1,
+              f"launched={[nm for nm, _ in launched]}")
+        # Same geometry as g1 but >5 kJ/mol higher energy must not be skipped.
+        (tree / "grids" / "g5").mkdir(parents=True)
+        run.entries.append({"folder": "g5", "name": "g5", "answer": 1, "axes": [], "changes": []})
+        run.guesses["g5"] = [{"point": [0, 0], "energy": -9.995, "barrier": 50.0,
+                              "above_ceiling": False, "atoms": base_atoms,
+                              "base": tree / "grids" / "g5"}]
+        run.run_stages("g5")
+        check("g5 with identical geometry but >5 kJ/mol energy delta runs OptTS",
+              sum(1 for nm, _ in launched if nm == "g5") == 1,
+              f"launched={[nm for nm, _ in launched]}")
+
+
+def test_pre_optts_preserves_distinct_transferred_h_positions():
+    print("\ndedup: identical heavy skeleton with distinct transferred-H positions both run")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords, pot_runtime as exruntime, pot_step_route as exroute
+
+    heavy = [
+        ("C", 0.0, 0.0, 0.0),
+        ("C", 1.5, 0.0, 0.0),
+        ("C", 3.0, 0.0, 0.0),
+        ("O", 4.3, 0.4, 0.0),
+    ]
+    h_at_c1 = [*heavy, ("H", 0.4, 1.1, 0.0)]
+    h_at_c3 = [*heavy, ("H", 2.9, 1.1, 0.0)]
+    h_at_o4 = [*heavy, ("H", 4.2, 1.4, 0.0)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for name in ("g1", "g2", "g3"):
+            (tree / "grids" / name).mkdir(parents=True)
+        doc = {"candidates": [{"rank": 1, "changes": [], "products": []}]}
+        plan = exrecords.Plan(
+            candidates=[], solvent=None, ceiling=150.0, starts=1,
+            pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=1, no_early_stop=False))
+        run.entries = [
+            {"folder": name, "name": name, "answer": 1, "axes": [], "changes": []}
+            for name in ("g1", "g2", "g3")
+        ]
+        launched: list[str] = []
+        run._full_stage = lambda name, *_a, **_k: (launched.append(name) or None, False)  # type: ignore[method-assign]
+        run.guesses = {
+            "g1": [{"point": [0, 0], "energy": -10.0, "barrier": 50.0,
+                    "above_ceiling": False, "atoms": h_at_c1,
+                    "base": tree / "grids" / "g1"}],
+            "g2": [{"point": [0, 0], "energy": -10.0, "barrier": 50.0,
+                    "above_ceiling": False, "atoms": h_at_c3,
+                    "base": tree / "grids" / "g2"}],
+            "g3": [{"point": [0, 0], "energy": -10.0, "barrier": 50.0,
+                    "above_ceiling": False, "atoms": h_at_o4,
+                    "base": tree / "grids" / "g3"}],
+        }
+        for name in ("g1", "g2", "g3"):
+            run.run_stages(name)
+        check("all three distinct H-transfer positions launch OptTS",
+              launched == ["g1", "g2", "g3"],
+              f"launched={launched}")
+
+
+def test_pre_optts_dedup_bypassed_by_no_early_stop():
+    print("\ndedup: --no-early-stop bypasses pre-OptTS guess deduplication")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords, pot_runtime as exruntime, pot_step_route as exroute
+
+    atoms = [
+        ("C", 0.0, 0.0, 0.0),
+        ("O", 1.4, 0.0, 0.0),
+        ("H", 0.7, 0.9, 0.0),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for name in ("g1", "g2"):
+            (tree / "grids" / name).mkdir(parents=True)
+        doc = {"candidates": [{"rank": 1, "changes": [], "products": []}]}
+        plan = exrecords.Plan(
+            candidates=[], solvent=None, ceiling=150.0, starts=1,
+            pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=1, no_early_stop=True))
+        run.entries = [
+            {"folder": name, "name": name, "answer": 1, "axes": [], "changes": []}
+            for name in ("g1", "g2")
+        ]
+        launched: list[str] = []
+        run._full_stage = lambda name, *_a, **_k: (launched.append(name) or None, False)  # type: ignore[method-assign]
+        run.guesses = {
+            "g1": [{"point": [0, 0], "energy": -10.0, "barrier": 50.0,
+                    "above_ceiling": False, "atoms": atoms,
+                    "base": tree / "grids" / "g1"}],
+            "g2": [{"point": [0, 0], "energy": -10.0, "barrier": 50.0,
+                    "above_ceiling": False, "atoms": atoms,
+                    "base": tree / "grids" / "g2"}],
+        }
+        run.run_stages("g1")
+        run.run_stages("g2")
+        check("both identical guesses run OptTS under --no-early-stop",
+              launched == ["g1", "g2"],
+              f"launched={launched}")
+
+
 BLACK_BOX_TESTS = [
     'test_a_numerical_hessian_job_reports_progress',
     'test_ls_lists_every_job_boundedly',
@@ -7241,6 +7463,9 @@ TESTS = [
     "test_multifragment_partner_h_bonded_complex_is_first_step",
     "test_order_by_diagonal_sorts_low_barrier_2d_and_1d_grids_first",
     "test_stageable_screens_guesses_above_max_stage_guess_kj",
+    "test_pre_optts_deduplicates_duplicate_guess_and_converged_ts",
+    "test_pre_optts_preserves_distinct_transferred_h_positions",
+    "test_pre_optts_dedup_bypassed_by_no_early_stop",
 ]
 
 

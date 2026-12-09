@@ -107,6 +107,69 @@ MAX_STAGE_GUESS_KJ = 600.0
 DIAG_SCREEN_CAP = 250
 UNCONVERGED = "full-unconverged"
 
+# Pre-OptTS guess deduplication: skip launching ORCA OptTS when a guess
+# matches an already-tried guess or converged TS in the same step within
+# these energy and permutation-invariant all-atom distance tolerances.
+GUESS_DEDUP_ENERGY_KJ = 5.0
+GUESS_DEDUP_MAX_DIST_A = 0.10
+GUESS_DEDUP_RMSD_A = 0.04
+
+
+@dataclass(frozen=True)
+class _GuessFingerprint:
+    """Permutation-invariant all-atom interatomic-distance fingerprint and
+    energy (Eh) of a TS guess or converged saddle geometry."""
+    energy_eh: float
+    elements: tuple[str, ...]
+    distances: dict[tuple[str, str], tuple[float, ...]]
+
+
+def _guess_fingerprint(atoms: list | None,
+                       energy_eh: float | None) -> _GuessFingerprint | None:
+    """All-atom sorted element-pair distance fingerprint and energy, or None
+    when geometry or energy is missing."""
+    if (not atoms or len(atoms) < 2 or energy_eh is None
+            or not math.isfinite(energy_eh)):
+        return None
+    buckets: dict[tuple[str, str], list[float]] = {}
+    count = len(atoms)
+    for i in range(count):
+        ei, xi, yi, zi = atoms[i][0], atoms[i][1], atoms[i][2], atoms[i][3]
+        for j in range(i + 1, count):
+            ej, xj, yj, zj = atoms[j][0], atoms[j][1], atoms[j][2], atoms[j][3]
+            key = (ei, ej) if ei <= ej else (ej, ei)
+            dx, dy, dz = xi - xj, yi - yj, zi - zj
+            buckets.setdefault(key, []).append(
+                math.sqrt(dx * dx + dy * dy + dz * dz))
+    return _GuessFingerprint(
+        energy_eh=float(energy_eh),
+        elements=tuple(sorted(atom[0] for atom in atoms)),
+        distances={key: tuple(sorted(vals)) for key, vals in buckets.items()},
+    )
+
+
+def _same_guess(one: _GuessFingerprint, other: _GuessFingerprint) -> bool:
+    """Whether two guesses or saddles match within energy and all-atom
+    interatomic-distance tolerances."""
+    if (abs(one.energy_eh - other.energy_eh) * EH_TO_KJ_PER_MOL
+            > GUESS_DEDUP_ENERGY_KJ):
+        return False
+    if one.elements != other.elements:
+        return False
+    sq_sum = 0.0
+    total = 0
+    for key, dists_a in one.distances.items():
+        dists_b = other.distances.get(key)
+        if dists_b is None or len(dists_a) != len(dists_b):
+            return False
+        for da, db in zip(dists_a, dists_b):
+            diff = abs(da - db)
+            if diff > GUESS_DEDUP_MAX_DIST_A:
+                return False
+            sq_sum += diff * diff
+        total += len(dists_a)
+    return total > 0 and math.sqrt(sq_sum / total) <= GUESS_DEDUP_RMSD_A
+
 # A hydrogen grid that ends with no Found saddle is scanned once
 # more here, its donor-H end at the start's H...acceptor distance (ADR 0069).
 LONG_DONOR = "long-donor"
@@ -678,6 +741,8 @@ class _RouteRun:
         # One writer at a time for timings.jsonl, passes, and the two child sets.
         self.timings_lock = threading.Lock()
         self.passes_lock = threading.Lock()
+        self.seen_guesses_lock = threading.Lock()
+        self.seen_guesses: list[tuple[str, _GuessFingerprint]] = []
         self.active: set = set()
         self.active_lock = threading.Lock()
         self.started_jobs: set = set()
@@ -855,6 +920,8 @@ class _RouteRun:
             return False
         with self.passes_lock:
             self.passes.append(record)
+        self._remember_ts_file(name, folder / "full" / "ts.xyz",
+                               record.energy_eh)
         return True
 
     def _retry_unchanged_grid(self, name: str, reading: str) -> None:
@@ -998,6 +1065,57 @@ class _RouteRun:
         remeasure_grids(self.tree, self.reference)
         self.charge, self.mult = pair_charge_mult(self.arm, self.tree,
                                                   self.document)
+        if not self.no_early_stop:
+            self._seed_seen_saddles()
+
+    def _remember_ts(self, name: str, atoms: list | None,
+                     energy_eh: float | None) -> None:
+        if getattr(self, "no_early_stop", False):
+            return
+        lock = getattr(self, "seen_guesses_lock", None)
+        if lock is None:
+            return
+        fp = _guess_fingerprint(atoms, energy_eh)
+        if fp is None:
+            return
+        with lock:
+            self.seen_guesses.append((name, fp))
+
+    def _remember_ts_file(self, name: str, path: Path,
+                          energy_eh: float | None) -> None:
+        if energy_eh is None or not path.is_file():
+            return
+        try:
+            atoms = read_xyz(path)
+        except (OSError, ValueError):
+            return
+        self._remember_ts(name, atoms, energy_eh)
+
+    def _seed_seen_saddles(self) -> None:
+        for saddle in read_saddles(self.tree):
+            if saddle.job:
+                self._remember_ts_file(
+                    saddle.scan, self.tree / saddle.job / "ts.xyz",
+                    saddle.energy_eh)
+
+    def _claim_guess(self, name: str, guess: dict,
+                     skip_check: bool = False) -> str | None:
+        """Record `guess`'s fingerprint under `seen_guesses_lock`. When
+        `skip_check` is False and an already-tried guess or converged TS
+        matches it, return that source's scan name without adding a copy."""
+        lock = getattr(self, "seen_guesses_lock", None)
+        if lock is None:
+            return None
+        fp = _guess_fingerprint(guess.get("atoms"), guess.get("energy"))
+        if fp is None:
+            return None
+        with lock:
+            if not skip_check:
+                for source, seen in self.seen_guesses:
+                    if _same_guess(fp, seen):
+                        return source
+            self.seen_guesses.append((name, fp))
+        return None
 
     def _read_starts(self) -> dict:
         """Every start the plan names, by name, with the geometry its grid
@@ -1926,6 +2044,15 @@ class _RouteRun:
         name = grid["folder"]
         if self.stop.is_set():
             return True
+        resuming = ((folder / "full" / "job.inp").is_file()
+                    or (folder / UNCONVERGED).is_dir())
+        if not getattr(self, "no_early_stop", False):
+            matched = self._claim_guess(name, guess, skip_check=resuming)
+            if matched is not None:
+                note = f"{name}: guess skipped as duplicate of {matched}"
+                if note not in self.notes:
+                    self.notes.append(note)
+                return not more
         (folder / "full").mkdir(parents=True, exist_ok=True)
         update_grid(folder, attempt={"attempt": attempt,
                                      "guess": guess_key(guess)})
@@ -2002,6 +2129,7 @@ class _RouteRun:
         if energy is None or not stiff:
             self.notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
             return None
+        self._remember_ts(name, full_atoms, energy)
         return energy, stiff, imaginary, pairs
 
     def _full_stage(self, name: str, grid: dict, folder: Path, guess: list,  # noqa: PLR0913
