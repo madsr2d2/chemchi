@@ -437,9 +437,10 @@ EARLY_STOP_MIN_PATIENCE = 20
 
 _PRIO_IRC = 0
 _PRIO_OPTTS = 1
-_PRIO_LONG_DONOR = 2
-_PRIO_EXTRA_SCAN = 3
-_PRIO_START0_SCAN = 4
+_PRIO_EXTRA_SCAN = 2
+_PRIO_START0_SCAN = 3
+_PRIO_OPTTS_RETRY = 4
+_PRIO_LONG_DONOR = 5
 
 
 @dataclass(frozen=True)
@@ -461,9 +462,11 @@ class RouteInputs:
 
 
 class _ContinuousQueue:
-    """Barrier-free priority scheduler for one route run: finishes in-flight
-    IRC, OptTS, long-donor and extra-start work before dispatching new start-0
-    scans, and tracks verified first-step basins across the completed prefix."""
+    """Barrier-free priority scheduler for one route run: finishes first-pass
+    IRC, first-attempt OptTS and extra-start work ahead of new start-0 scans,
+    defers unconverged OptTS retries, extra guesses and long-donor rescans
+    behind unseen Driver sets, and tracks verified first-step basins across
+    the completed prefix."""
 
     def __init__(self, route: _RouteRun, groups: list[list[dict]]):
         self.route = route
@@ -527,7 +530,7 @@ class _ContinuousQueue:
     def _fill(self, pool: ThreadPoolExecutor) -> None:
         while (len(self.in_flight) < self.route.worker_count
                and not self.route.stop.is_set()):
-            while not self.heap:
+            while not self.heap or self.heap[0][0] > _PRIO_START0_SCAN:
                 if not self._dispatch_next_start0():
                     break
             if not self.heap:
@@ -538,9 +541,10 @@ class _ContinuousQueue:
 
     def _stage_threads(self) -> int:
         active_orca = sum(1 for kind, *_ in self.in_flight.values()
-                          if kind in ("optts", "irc"))
+                          if kind in ("optts", "optts_retry", "irc"))
         queued_orca = sum(1 for prio, *_ in self.heap
-                          if prio in (_PRIO_OPTTS, _PRIO_IRC))
+                          if prio in (_PRIO_OPTTS, _PRIO_OPTTS_RETRY,
+                                      _PRIO_IRC))
         active_scans = sum(1 for kind, *_ in self.in_flight.values()
                            if kind == "scan")
         more_start0 = (0 if self.cutoff_triggered
@@ -553,13 +557,14 @@ class _ContinuousQueue:
                 pool: ThreadPoolExecutor) -> Future:
         if kind == "scan":
             return pool.submit(self.route.run_grid, arg)  # type: ignore[arg-type]
-        if kind == "optts":
+        if kind in ("optts", "optts_retry"):
             name = str(arg)
             threads = self._stage_threads()
             folder = _route_scan_paths(self.route.tree, self.route._entry(name))
             self.route._check_preserved_budget([folder / "full" / "job.inp"])
-            return pool.submit(self.route.run_stages, name, threads,
-                               self.route.budget)
+            return pool.submit(
+                self.route.run_stages, name, threads, self.route.budget,
+                single_step=True, allow_retry=(kind == "optts_retry"))
         if kind == "irc":
             rec = arg
             assert isinstance(rec, Pass)
@@ -576,8 +581,8 @@ class _ContinuousQueue:
                      arg: object, result: object) -> None:
         if kind == "scan":
             self._on_scan_done(g_idx, grid_idx, arg)  # type: ignore[arg-type]
-        elif kind == "optts":
-            self._on_optts_done(g_idx, grid_idx, str(arg))
+        elif kind in ("optts", "optts_retry"):
+            self._on_optts_done(g_idx, grid_idx, str(arg), bool(result))
         elif kind == "irc":
             self._on_irc_done(g_idx, grid_idx, arg)  # type: ignore[arg-type]
         else:
@@ -596,6 +601,9 @@ class _ContinuousQueue:
         if self.route._stageable(name, guesses):
             if self.route._restore_held_pass(name):
                 self._after_pass(g_idx, grid_idx, name)
+            elif self.route._optts_is_retry(name):
+                self._push(_PRIO_OPTTS_RETRY, g_idx, grid_idx, "optts_retry",
+                           name)
             else:
                 self._push(_PRIO_OPTTS, g_idx, grid_idx, "optts", name)
         elif self.route._wants_long_donor(name):
@@ -603,11 +611,14 @@ class _ContinuousQueue:
         else:
             self._finish_grid(g_idx, grid_idx)
 
-    def _on_optts_done(self, g_idx: int, grid_idx: int, name: str) -> None:
+    def _on_optts_done(self, g_idx: int, grid_idx: int, name: str,
+                       deferred: bool = False) -> None:
         if self.route.stop.is_set():
             self._finish_grid(g_idx, grid_idx)
             return
-        if self.route._has_pass(name):
+        if deferred:
+            self._push(_PRIO_OPTTS_RETRY, g_idx, grid_idx, "optts_retry", name)
+        elif self.route._has_pass(name):
             self._after_pass(g_idx, grid_idx, name)
         elif self.route._wants_long_donor(name):
             self._push(_PRIO_LONG_DONOR, g_idx, grid_idx, "long_donor", name)
@@ -652,7 +663,7 @@ class _ContinuousQueue:
         reading = self.route._saddle_reading(target)
         if reading in (NO_CHANGE, ION_PAIR) and self.route._has_next_guess(name):
             self.route._retry_unchanged_grid(name, reading)
-            self._push(_PRIO_OPTTS, g_idx, grid_idx, "optts", name)
+            self._push(_PRIO_OPTTS_RETRY, g_idx, grid_idx, "optts_retry", name)
         elif reading != FIND and self.route._wants_long_donor(name):
             self._push(_PRIO_LONG_DONOR, g_idx, grid_idx, "long_donor", name)
         else:
@@ -663,7 +674,7 @@ class _ContinuousQueue:
         self.route.long_donor_done.add(name)
         if ready and not self.route.stop.is_set():
             self.route._step_aside_scanned(name)
-            self._push(_PRIO_OPTTS, g_idx, grid_idx, "optts", name)
+            self._push(_PRIO_OPTTS_RETRY, g_idx, grid_idx, "optts_retry", name)
         else:
             self._finish_grid(g_idx, grid_idx)
 
@@ -1877,25 +1888,48 @@ class _RouteRun:
                            if energy is None)
         return computed, not_computed
 
+    def _optts_is_retry(self, name: str) -> bool:
+        """Whether this grid's next OptTS is a retry or extra guess rather
+        than its first-attempt OptTS."""
+        folder = _route_scan_paths(self.tree, self._entry(name))
+        if (folder / UNCONVERGED).is_dir() or attempt_indices(folder):
+            return True
+        record = read_grid(folder) or {}
+        standing = record.get("attempt")
+        if isinstance(standing, dict) and int(standing.get("attempt") or 0) >= 2:
+            return True
+        return bool(record.get("attempts"))
+
     def run_stages(self, name: str, stage_threads: int = 1,
-                   budget: CoreBudget | None = None) -> None:
+                   budget: CoreBudget | None = None, *,
+                   single_step: bool = False,
+                   allow_retry: bool = True) -> bool:
+        """Run OptTS attempts for `name`. With `single_step`, run at most one
+        OptTS job (deferring unconverged retries when `allow_retry` is false
+        and yielding before subsequent guesses) and return whether deferred
+        OptTS work remains."""
         if self.stop.is_set():
-            return
+            return False
         grid = self._entry(name)
         folder = _route_scan_paths(self.tree, grid)
         guesses = self.guesses.get(name) or []
         if not self._stageable(name, guesses):
-            return
+            return False
         queue = self._attempt_queue(name, folder, guesses)
         active_budget = budget or self.budget
         since = self._first_long_donor_attempt(folder, queue)
         for index, (attempt, guess) in enumerate(queue):
             more = index < len(queue) - 1
-            if self._run_attempt(grid, folder, attempt, guess, more,
-                                 stage_threads, active_budget,
-                                 since if guess_key(guess)["scan"] == LONG_DONOR
-                                 else 1):
-                return
+            since_i = since if guess_key(guess)["scan"] == LONG_DONOR else 1
+            outcome = self._run_attempt(
+                grid, folder, attempt, guess, more, stage_threads,
+                active_budget, since_i,
+                defer_retry=single_step and not allow_retry)
+            if outcome == "done":
+                return False
+            if outcome == "retry" or (single_step and outcome == "next"):
+                return True
+        return False
 
     def _own_guesses_exhausted(self, name: str, folder: Path, record: dict,
                                has_long_donor: bool) -> bool:
@@ -2037,13 +2071,17 @@ class _RouteRun:
 
     def _run_attempt(self, grid: dict, folder: Path, attempt: int,  # noqa: PLR0913
                      guess: dict, more: bool, stage_threads: int,
-                     budget: CoreBudget, since: int) -> bool:
-        """Run one full OptTS attempt directly from `guess`. Returns true when
-        the grid stops (a pass, a stop, the failed-attempt cap, or no further
-        guess) and false to try the next."""
+                     budget: CoreBudget, since: int,
+                     defer_retry: bool = False) -> str:
+        """Run one full OptTS attempt directly from `guess`. Returns `'done'`
+        when the grid stops (a pass, a stop, the failed-attempt cap, or no
+        further guess), `'retry'` when an unconverged OptTS defers its
+        lowest-gradient retry, `'duplicate'` when a duplicate guess was
+        skipped without running OptTS, and `'next'` when the attempt failed
+        and stepped aside for the next guess."""
         name = grid["folder"]
         if self.stop.is_set():
-            return True
+            return "done"
         resuming = ((folder / "full" / "job.inp").is_file()
                     or (folder / UNCONVERGED).is_dir())
         if not getattr(self, "no_early_stop", False):
@@ -2052,30 +2090,43 @@ class _RouteRun:
                 note = f"{name}: guess skipped as duplicate of {matched}"
                 if note not in self.notes:
                     self.notes.append(note)
-                return not more
+                return "duplicate" if more else "done"
         (folder / "full").mkdir(parents=True, exist_ok=True)
         update_grid(folder, attempt={"attempt": attempt,
                                      "guess": guess_key(guess)})
-        passed, stopped = self._full_stage(
-            name, grid, folder, guess["atoms"], attempt, stage_threads, budget)
+        if defer_retry:
+            passed, stopped = self._full_stage(
+                name, grid, folder, guess["atoms"], attempt, stage_threads,
+                budget, defer_retry=True)
+        else:
+            passed, stopped = self._full_stage(
+                name, grid, folder, guess["atoms"], attempt, stage_threads,
+                budget)
         if stopped or self.stop.is_set():
-            return True
+            return "done"
+        if passed == "retry":
+            return "retry"
         if passed is None:
-            if more:
-                failed = _failed_attempts(folder, since) + 1
-                if failed >= MAX_FAILED_ATTEMPTS:
-                    self.notes.append(
-                        f"{name}: {MAX_FAILED_ATTEMPTS} failed OptTS attempts; "
-                        "skipping remaining guesses")
-                    return True
-                self._move_attempt(folder, attempt)
-                return False
-            return True
+            return self._after_failed_attempt(name, folder, attempt, more,
+                                              since)
         record = self._pass_record(name, grid, passed, "guess", attempt)
         write_pass(folder, record)
         with self.passes_lock:
             self.passes.append(record)
-        return True
+        return "done"
+
+    def _after_failed_attempt(self, name: str, folder: Path, attempt: int,
+                              more: bool, since: int) -> str:
+        if not more:
+            return "done"
+        failed = _failed_attempts(folder, since) + 1
+        if failed >= MAX_FAILED_ATTEMPTS:
+            self.notes.append(
+                f"{name}: {MAX_FAILED_ATTEMPTS} failed OptTS attempts; "
+                "skipping remaining guesses")
+            return "done"
+        self._move_attempt(folder, attempt)
+        return "next"
 
     def _current_attempt(self, folder: Path) -> int:
         """The attempt whose folders the standard places hold, from the grid
@@ -2133,9 +2184,11 @@ class _RouteRun:
         return energy, stiff, imaginary, pairs
 
     def _full_stage(self, name: str, grid: dict, folder: Path, guess: list,  # noqa: PLR0913
-                    attempt: int, stage_threads: int, budget: CoreBudget):
+                    attempt: int, stage_threads: int, budget: CoreBudget,
+                    defer_retry: bool = False):
         """Run the full OptTS directly from `guess` and check the gate.
-        Returns `(passed, stopped)`."""
+        Returns `(passed, stopped)`, or `('retry', False)` when `defer_retry`
+        is set and an unconverged run should defer its lowest-gradient retry."""
         solvent = self.plan.solvent or None
         full = folder / "full"
         full.mkdir(parents=True, exist_ok=True)
@@ -2148,10 +2201,8 @@ class _RouteRun:
                 solvent, self.charge, self.mult, "guess.xyz", stage_threads,
                 FULL_MAX_ITER, FULL_RECALC_HESS))
         job_threads = _preserved_threads(job_inp) or stage_threads
-        ref_eh = (self.reference.energy_eh
-                  if self.reference is not None else None)
-        stop_check = (self._optts_collapse_check(full / "job.out", ref_eh)
-                      if ref_eh is not None else None)
+        stop_check = self._optts_collapse_check(
+            full / "job.out", getattr(self.reference, "energy_eh", None))
         failure = self._run_full(name, full, job_threads, budget, stop_check)
         if not failure and stop_check is not None and stop_check():
             self.notes.append(
@@ -2159,9 +2210,12 @@ class _RouteRun:
             return None, False
         view = chain.View(chain.Reader(self.arm, self.tree))
         if not failure and not self.stop.is_set():
-            retried, failure = self._retry_unconverged(
-                name, folder, view, stage_threads, budget)
-            if retried:
+            restart = self._unconverged_restart(folder, view)
+            if restart:
+                if defer_retry:
+                    return "retry", False
+                failure = self._retry_unconverged(
+                    name, folder, restart, stage_threads, budget)
                 view = chain.View(chain.Reader(self.arm, self.tree))
         if failure:
             if failure != "stopped":
@@ -2172,7 +2226,11 @@ class _RouteRun:
         return self._read_passed(view, name, grid, full), False
 
     @staticmethod
-    def _optts_collapse_check(out: Path, ref_eh: float) -> Callable[[], bool]:
+    def _optts_collapse_check(
+        out: Path, ref_eh: float | None
+    ) -> Callable[[], bool] | None:
+        if ref_eh is None:
+            return None
         floor_eh = ref_eh - FULL_COLLAPSE_KJ / EH_TO_KJ_PER_MOL
 
         def collapsed() -> bool:
@@ -2199,27 +2257,30 @@ class _RouteRun:
                                       full.relative_to(self.tree)))
         return failure
 
-    def _retry_unconverged(self, name: str, folder: Path, view,
-                           stage_threads: int,
-                           budget: CoreBudget) -> tuple[bool, str | None]:
-        """Run a full OptTS that did not converge once more, from the
-        geometry where its gradient was lowest, capped at RETRY_MAX_ITER
-        cycles with RETRY_RECALC_HESS (ADR 0074). The first run steps aside
-        as `full-unconverged/`, so the retry stands in `full/` for every
-        reader, and its presence spends the one retry."""
+    def _unconverged_restart(self, folder: Path, view) -> list:
+        """The lowest-gradient geometry to restart an unconverged full OptTS
+        from, or [] when no unconverged retry should run."""
         full = folder / "full"
         if (folder / UNCONVERGED).is_dir() or _job_converged(
                 view, str(full.relative_to(self.tree))):
-            return False, None
-        ref_eh = (self.reference.energy_eh
-                  if self.reference is not None else None)
-        last_eh = _last_orca_energy(full / "job.out") if ref_eh is not None else None
-        if ref_eh is not None and last_eh is not None:
-            if (last_eh - ref_eh) * EH_TO_KJ_PER_MOL < RETRY_MIN_HEIGHT_KJ:
-                return False, None
-        restart = lowest_gradient_geometry(full / "job.out")
-        if not restart:
-            return False, None
+            return []
+        ref_eh = getattr(self.reference, "energy_eh", None)
+        last_eh = (_last_orca_energy(full / "job.out")
+                   if ref_eh is not None else None)
+        if (ref_eh is not None and last_eh is not None
+                and (last_eh - ref_eh) * EH_TO_KJ_PER_MOL
+                < RETRY_MIN_HEIGHT_KJ):
+            return []
+        return lowest_gradient_geometry(full / "job.out")
+
+    def _retry_unconverged(self, name: str, folder: Path, restart: list,
+                           stage_threads: int,
+                           budget: CoreBudget) -> str | None:
+        """Run an unconverged full OptTS once more from `restart`, capped at
+        RETRY_MAX_ITER cycles with RETRY_RECALC_HESS (ADR 0074). The first
+        run steps aside as `full-unconverged/`, so the retry stands in `full/`
+        for every reader, and its presence spends the one retry."""
+        full = folder / "full"
         shutil.move(str(full), str(folder / UNCONVERGED))
         full.mkdir(parents=True)
         (full / "guess.xyz").write_text(scan_xyz(
@@ -2229,7 +2290,7 @@ class _RouteRun:
             stage_threads, RETRY_MAX_ITER, RETRY_RECALC_HESS))
         self.notes.append(f"{name}: the full OptTS did not converge, so it "
                           "runs once more from its lowest-gradient geometry")
-        return True, self._run_full(name, full, stage_threads, budget)
+        return self._run_full(name, full, stage_threads, budget)
 
     def _pass_record(self, name: str, grid: dict, passed,
                      start: str = "guess", attempt: int = 1) -> Pass:

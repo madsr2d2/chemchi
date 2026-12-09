@@ -6661,7 +6661,7 @@ def test_start1_skipped_when_start0_verifies_below_ceiling_and_runs_when_start0_
                     "failed": False,
                 }
 
-            def fake_stages(name, _threads, _budget):
+            def fake_stages(name, _threads, _budget, **_kwargs):
                 # c1_s1 verifies a first-class saddle below ceiling; c2_s1 fails.
                 if name == "c1_s1":
                     irc = tree / "grids" / "c1_s1" / "irc"
@@ -6810,7 +6810,7 @@ def test_full_attempts_capped_at_four_with_long_donor_and_distinct_guesses():
             run.entries[1], nh_folder, 3, nh_guesses[2], False, 1,
             exshared.CoreBudget(1), 1)
         check("_run_attempt at attempt 3 with more=False stops cleanly",
-              stopped is True and not (nh_folder / "attempt-3").is_dir(),
+              stopped == "done" and not (nh_folder / "attempt-3").is_dir(),
               f"stopped={stopped}")
 
 
@@ -7287,6 +7287,241 @@ def test_pre_optts_dedup_bypassed_by_no_early_stop():
               f"launched={launched}")
 
 
+def test_continuous_queue_defers_optts_retries_extra_guesses_and_long_donor():
+    print("\nroute: _ContinuousQueue defers unconverged retries, extra guesses and long-donor behind first-pass Driver sets")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords, pot_runtime as exruntime, pot_step_route as exroute
+
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.4, 0.0, 0.0), ("H", 0.7, 0.9, 0.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for name in ("g1", "g2", "g3"):
+            (tree / "grids" / name).mkdir(parents=True)
+        doc = {"candidates": [
+            {"rank": r, "changes": [], "products": []} for r in (1, 2, 3)
+        ]}
+        plan = exrecords.Plan(
+            candidates=[], solvent=None, ceiling=150.0, starts=1,
+            pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=1, no_early_stop=True))
+        run.entries = [
+            {"folder": "g1", "name": "g1", "answer": 1, "start": "s1",
+             "axes": [{"begin": 2.4, "end": 1.0,
+                       "donor": {"begin": 1.0, "end": 1.8}}],
+             "changes": []},
+            {"folder": "g2", "name": "g2", "answer": 2, "start": "s1",
+             "axes": [{"begin": 2.4, "end": 1.0}], "changes": []},
+            {"folder": "g3", "name": "g3", "answer": 3, "start": "s1",
+             "axes": [{"begin": 2.4, "end": 1.0}], "changes": []},
+        ]
+        events: list[tuple] = []
+        readings: dict[str, str] = {}
+
+        def fake_grid(entry):
+            name = entry["folder"]
+            events.append(("scan", name))
+            folder = tree / "grids" / name
+            guesses = [
+                {"base": folder, "point": [0, 0], "energy": -10.0,
+                 "barrier": 50.0, "above_ceiling": False, "atoms": atoms},
+            ]
+            if name in ("g1", "g2"):
+                guesses.append(
+                    {"base": folder, "point": [0, 1], "energy": -9.99,
+                     "barrier": 55.0, "above_ceiling": False, "atoms": atoms})
+            run.grid_data[name] = {"guesses": guesses}
+
+        pass_results = {
+            ("g2", 1): (-10.0, [{"cm1": -450.0}], [{"cm1": -450.0}], [(0, 1)]),
+            ("g3", 1): (-10.1, [{"cm1": -460.0}], [{"cm1": -460.0}], [(0, 1)]),
+        }
+
+        def fake_full(name, _grid, _folder, _atoms, attempt, _threads,
+                      _budget, defer_retry=False):
+            events.append(("optts", name, attempt, defer_retry))
+            if name == "g1" and attempt == 1 and defer_retry:
+                return "retry", False
+            return pass_results.get((name, attempt)), False
+
+        def fake_irc(rec, _threads, _budget):
+            events.append(("irc", rec.scan, rec.attempt))
+            run.irc_attempted.add((rec.scan, rec.attempt))
+            readings[rec.scan] = (exroute.NO_CHANGE if rec.scan == "g2"
+                                  else exroute.FIND)
+
+        def fake_long_donor(name):
+            events.append(("long_donor", name))
+            ld_dir = tree / "grids" / name / exroute.LONG_DONOR
+            ld_dir.mkdir(parents=True, exist_ok=True)
+            run.guesses[name] = [
+                *run.guesses[name],
+                {"base": ld_dir, "point": [1, 0], "energy": -9.98,
+                 "barrier": 60.0, "above_ceiling": False, "atoms": atoms},
+            ]
+            return True
+
+        run.run_grid = fake_grid  # type: ignore[method-assign]
+        run._full_stage = fake_full  # type: ignore[method-assign]
+        run.run_irc = fake_irc  # type: ignore[method-assign]
+        run._long_donor_scan = fake_long_donor  # type: ignore[method-assign]
+        run._saddle_reading = lambda name: readings.get(name, "")  # type: ignore[method-assign]
+
+        run._run_groups(run._driver_groups())
+
+        expected = [
+            ("scan", "g1"),
+            ("optts", "g1", 1, True),
+            ("scan", "g2"),
+            ("optts", "g2", 1, True),
+            ("irc", "g2", 1),
+            ("scan", "g3"),
+            ("optts", "g3", 1, True),
+            ("irc", "g3", 1),
+            ("optts", "g1", 1, False),
+            ("optts", "g1", 2, False),
+            ("optts", "g2", 2, False),
+            ("long_donor", "g1"),
+            ("optts", "g1", 3, False),
+        ]
+        check("first-pass scans, 1st-attempt OptTS and IRC run ahead of retries, extra guesses and long-donor",
+              events == expected,
+              f"got={events}\nexpected={expected}")
+
+
+def test_continuous_queue_defers_resumed_retry_behind_unseen_driver_set():
+    print("\nroute: _ContinuousQueue defers resumed retry/attempt-2 grids behind unseen Driver sets")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords, pot_runtime as exruntime, pot_step_route as exroute
+
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.4, 0.0, 0.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        g1 = tree / "grids" / "g1"
+        g2 = tree / "grids" / "g2"
+        (g1 / exroute.UNCONVERGED).mkdir(parents=True)
+        g2.mkdir(parents=True)
+        doc = {"candidates": [
+            {"rank": 1, "changes": [], "products": []},
+            {"rank": 2, "changes": [], "products": []},
+        ]}
+        plan = exrecords.Plan(
+            candidates=[], solvent=None, ceiling=150.0, starts=1,
+            pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=1, no_early_stop=True))
+        run.entries = [
+            {"folder": "g1", "name": "g1", "answer": 1, "start": "s1",
+             "axes": [{"begin": 2.4, "end": 1.0}], "changes": []},
+            {"folder": "g2", "name": "g2", "answer": 2, "start": "s1",
+             "axes": [{"begin": 2.4, "end": 1.0}], "changes": []},
+        ]
+        events: list[tuple] = []
+
+        def fake_grid(entry):
+            name = entry["folder"]
+            events.append(("scan", name))
+            folder = tree / "grids" / name
+            run.grid_data[name] = {"guesses": [
+                {"base": folder, "point": [0, 0], "energy": -10.0,
+                 "barrier": 50.0, "above_ceiling": False, "atoms": atoms},
+            ]}
+
+        def fake_full(name, _grid, _folder, _atoms, attempt, _threads,
+                      _budget, defer_retry=False):
+            events.append(("optts", name, attempt, defer_retry))
+            return None, False
+
+        run.run_grid = fake_grid  # type: ignore[method-assign]
+        run._full_stage = fake_full  # type: ignore[method-assign]
+
+        run._run_groups(run._driver_groups())
+
+        expected = [
+            ("scan", "g1"),
+            ("scan", "g2"),
+            ("optts", "g2", 1, True),
+            ("optts", "g1", 1, False),
+        ]
+        check("resumed full-unconverged retry runs after unseen Driver set's scan and 1st OptTS",
+              events == expected,
+              f"got={events}\nexpected={expected}")
+
+
+def test_full_stage_defers_unconverged_retry_then_runs_it_on_resume():
+    print("\nroute: _full_stage defers unconverged retry on first pass and runs it when allow_retry is enabled")
+    import tempfile
+    from pathlib import Path
+    from chemchi.core import pot_records as exrecords, pot_runtime as exruntime, pot_shared as exshared, pot_step_route as exroute
+
+    unconverged_out = (
+        "*                GEOMETRY OPTIMIZATION CYCLE   1            *\n"
+        "---------------------------------\n"
+        "CARTESIAN COORDINATES (ANGSTROEM)\n"
+        "---------------------------------\n"
+        "  C      0.000000      0.000000      0.000000\n"
+        "  O      1.550000      0.000000      0.000000\n"
+        "\n"
+        "FINAL SINGLE POINT ENERGY     -19.950000000\n"
+        "          RMS gradient        0.0010000000   0.0001000000      NO\n"
+        "          MAX gradient        0.0090000000   0.0003000000      NO\n"
+        "          RMS step            0.0100000000   0.0020000000      NO\n"
+        "          MAX step            0.0500000000   0.0040000000      NO\n"
+        "The optimization has not yet converged - more geometry cycles are needed\n"
+        "                             ****ORCA TERMINATED NORMALLY****\n"
+    )
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.4, 0.0, 0.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        folder = tree / "grids" / "g1"
+        folder.mkdir(parents=True)
+        doc = {"candidates": [{"rank": 1, "changes": [], "products": []}]}
+        plan = exrecords.Plan(
+            candidates=[], solvent=None, ceiling=150.0, starts=1,
+            pool={}, poses=[], aligned=[], grids=[], conformers=None, crest={})
+        run = exroute._RouteRun(exroute.RouteInputs(
+            arm=exruntime.Arm(None, {}), tree=tree, env={}, document=doc,
+            plan=plan, binaries={}, cores=1, no_early_stop=True))
+        run.reference = exrecords.Reference(
+            energy_eh=-20.0, level="xtb", solvent=None, partners={})
+        grid = {"folder": "g1", "name": "g1", "answer": 1, "axes": [],
+                "changes": []}
+        run.entries = [grid]
+        budget = exshared.CoreBudget(1)
+        run_calls: list[str] = []
+
+        def fake_run_full(_name, full, _threads, _budget, _stop_check=None):
+            inp = (full / "job.inp").read_text()
+            run_calls.append("retry" if f"MaxIter {exroute.RETRY_MAX_ITER}" in inp
+                             else "first")
+            if not (full / "job.out").is_file():
+                (full / "job.out").write_text(unconverged_out)
+            return None
+
+        run._run_full = fake_run_full  # type: ignore[method-assign]
+        run._read_passed = lambda *_a: None  # type: ignore[method-assign]
+
+        passed1, stopped1 = run._full_stage(
+            "g1", grid, folder, atoms, 1, 1, budget, defer_retry=True)
+        check("defer_retry=True returns ('retry', False) without moving full/",
+              passed1 == "retry" and stopped1 is False
+              and not (folder / exroute.UNCONVERGED).is_dir(),
+              f"passed1={passed1} stopped1={stopped1}")
+
+        passed2, stopped2 = run._full_stage(
+            "g1", grid, folder, atoms, 1, 1, budget, defer_retry=False)
+        check("defer_retry=False moves full/ to full-unconverged/ and runs retry",
+              passed2 is None and stopped2 is False
+              and (folder / exroute.UNCONVERGED / "job.inp").is_file()
+              and f"MaxIter {exroute.RETRY_MAX_ITER}" in (folder / "full" / "job.inp").read_text()
+              and run_calls[-1] == "retry",
+              f"passed2={passed2} stopped2={stopped2} calls={run_calls}")
+
+
 BLACK_BOX_TESTS = [
     'test_a_numerical_hessian_job_reports_progress',
     'test_ls_lists_every_job_boundedly',
@@ -7466,6 +7701,9 @@ TESTS = [
     "test_pre_optts_deduplicates_duplicate_guess_and_converged_ts",
     "test_pre_optts_preserves_distinct_transferred_h_positions",
     "test_pre_optts_dedup_bypassed_by_no_early_stop",
+    "test_continuous_queue_defers_optts_retries_extra_guesses_and_long_donor",
+    "test_continuous_queue_defers_resumed_retry_behind_unseen_driver_set",
+    "test_full_stage_defers_unconverged_retry_then_runs_it_on_resume",
 ]
 
 
