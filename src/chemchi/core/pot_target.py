@@ -55,6 +55,7 @@ def _parse_query(motif: str | None, smiles: str | None,
         "charge": charge,
         "mult": resolved_mult,
         "canonical_smiles": canonical,
+        "flat_smiles": structure.non_isomeric_smiles(canonical),
         "doc": {
             "kind": "smiles",
             "value": smiles.strip(),
@@ -151,6 +152,7 @@ def _target_row(
         "folders": list(node.folders),
         "energy_eh": node.energy_eh,
         "geometry": node.geometry,
+        "fragment_match": bool(match_info["fragment_match"]),
         "fragment": match_info["fragment"],
         "fragment_formula": match_info["fragment_formula"],
         "first_match": matches[0] if matches else None,
@@ -166,12 +168,20 @@ def _target_row(
 
 def _fragment_charge_agrees(node: SpeciesNode, compiled: dict) -> bool:
     """Whether a connectivity match carries the Target's charge: when any
-    fragment has perceived SMILES, require the Target's canonical SMILES to
-    appear there; only fall back to whole-species net charge when no fragment
-    has perceived SMILES."""
-    perceived = {frag.get("smiles") for frag in node.fragments if frag.get("smiles")}
+    fragment has perceived SMILES, require the Target's non-isomeric canonical
+    SMILES to appear there (ignoring E/Z and R/S stereochemistry so 3D
+    conformers match plain SMILES Targets, while still checking formal charge
+    and radical state); only fall back to whole-species net charge when no
+    fragment has perceived SMILES."""
+    from ..build import structure
+
+    perceived = {
+        structure.non_isomeric_smiles(smi)
+        for frag in node.fragments
+        if (smi := frag.get("smiles"))
+    }
     if perceived:
-        return compiled["canonical_smiles"] in perceived
+        return compiled["flat_smiles"] in perceived
     return node.charge == compiled["charge"]
 
 
@@ -205,6 +215,7 @@ def _smiles_fragment_match(graph: PotGraph, node: SpeciesNode,
         return None
     first = hits[0]
     return {
+        "fragment_match": len(components) > 1,
         "fragment": compiled["canonical_smiles"],
         "fragment_formula": selection.formula(atoms, first),
         "matches": [[atom + 1 for atom in hit] for hit in hits],
@@ -229,6 +240,7 @@ def _motif_match(graph: PotGraph, node: SpeciesNode,
     if hit.status != structure.MOTIF_YES:
         return "no", None
     return "yes", {
+        "fragment_match": len(node.fragments) > 1,
         "fragment": hit.fragment,
         "fragment_formula": hit.fragment_formula,
         "matches": [list(m) for m in hit.matches],
@@ -238,7 +250,13 @@ def _motif_match(graph: PotGraph, node: SpeciesNode,
 
 def _smiles_match(graph: PotGraph, node: SpeciesNode, compiled: dict) -> dict | None:
     if node.id == compiled["species_id"]:
-        return {"fragment": None, "fragment_formula": None, "matches": [], "count": 1}
+        return {
+            "fragment_match": False,
+            "fragment": None,
+            "fragment_formula": None,
+            "matches": [],
+            "count": 1,
+        }
     return _smiles_fragment_match(graph, node, compiled)
 
 

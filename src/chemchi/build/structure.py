@@ -808,6 +808,23 @@ def smiles_species(text: str,
     return elements, bond_pairs, charge, resolved_mult, canonical
 
 
+def non_isomeric_smiles(smiles: str) -> str:
+    """Canonical SMILES stripped of E/Z and tetrahedral stereochemistry while
+    preserving formal charges and radical electrons; returns `smiles` unchanged
+    when RDKit cannot parse it."""
+    with rdBase.BlockLogs():
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            mol = Chem.MolFromSmiles(smiles, sanitize=False)
+        if mol is None:
+            return smiles
+        try:
+            bare = Chem.RemoveHs(mol, sanitize=False)
+            return Chem.MolToSmiles(bare, isomericSmiles=False)
+        except Exception:
+            return smiles
+
+
 def reactive_region(atoms: list, charge: int | None,
                     smiles_text: str | None = None) -> list[int] | None:
     """Default reactive Search region for one partner: every atom carrying a

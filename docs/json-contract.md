@@ -123,7 +123,9 @@ carries `temperature_k`, `steps` (each `step`, `solvent`, `temperature_k`,
 `delta_g_1atm_kj`, `standard_state_kj`, `delta_g_1m_kj`, `imag_count`,
 `ts_hash`, `partner_hashes`, `cached`, and `errors`), `skipped`, `computed` and
 `cached`. `pot target --json`
-carries `regenerated` (`true` when the route's origin species already matched
+carries `fragment_match` (`true` when the Target matched a fragment inside a
+multi-fragment species complex, `false` when it matched the whole species)
+and `regenerated` (`true` when the route's origin species already matched
 the Target and the matched species has `match_count <= origin_count`, so
 target-seeded 1-eq regeneration is excluded from `pot status`'s `reached` /
 `best` headline while net stoichiometry gain `match_count > origin_count` counts

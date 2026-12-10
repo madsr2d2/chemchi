@@ -374,8 +374,108 @@ def test_pot_target_smiles_finds_a_one_molecule_target_as_a_fragment():
               f"{doc_m} {err_m!r} / {doc_3} {err_3!r}")
 
 
+def test_pot_target_smiles_matches_imine_isolated_and_with_water():
+    print("\npot target --smiles: CC=NC matches isolated CC=NC and two-fragment CC=NC.O, rejects isomers/mult/charge")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        hemi_atoms, hemi_bonds = _ct_embed_one("CNC(C)O", seed=7)
+        imine_water_atoms, _ = _ct_embed_complex("CC=NC", "O")
+        imine_atoms, imine_bonds = _ct_embed_one("CC=NC", seed=9)
+        enamine_atoms, _ = _ct_embed_one("C=CNC", seed=10)
+        water_atoms, water_bonds = _ct_embed_one("O", seed=11)
+        imine_two_water_atoms, _ = _ct_embed_complex("CC=NC", "O", "O")
+
+        # Step 1: dehydration CNC(C)O -> CC=NC.O (two-fragment product with E/Z imine)
+        f_dehyd = _ct_explore(
+            root / "dehydration", [("A", hemi_atoms, hemi_bonds)],
+            charge=0, ref_energy=-20.0)
+        _ct_saddle(f_dehyd, "s_dehyd", hemi_atoms, imine_water_atoms, 65.0)
+
+        # Step 2: isolated CC=NC -> C=CNC (constitutional isomer of CC=NC)
+        f_iso = _ct_explore(
+            root / "isolated", [("A", imine_atoms, imine_bonds)],
+            charge=0, ref_energy=-15.0)
+        _ct_saddle(f_iso, "s_taut", imine_atoms, enamine_atoms, 80.0)
+
+        # Step 3: extra-water complex CNC(C)O.O -> CC=NC.O.O (superset of CC=NC.O)
+        hemi_water_atoms, _ = _ct_embed_complex("CNC(C)O", "O")
+        f_extra = _ct_explore(
+            root / "extra_water",
+            [("A", hemi_atoms, hemi_bonds), ("B", water_atoms, water_bonds)],
+            charge=0, ref_energy=-25.0)
+        _ct_saddle(f_extra, "s_extra", hemi_water_atoms, imine_two_water_atoms, 40.0)
+
+        # Step 4: wrong-charge CC=NC (charge +1)
+        _ct_explore(
+            root / "charged", [("A", imine_atoms, imine_bonds)],
+            charge=1, ref_energy=-14.5)
+
+        pot = root
+        code_i, _, err_i = run_json(["--root", str(root), "pot", "init", str(pot)])
+        assert code_i == 0, err_i
+
+        # 1. Single-fragment --smiles CC=NC matches isolated CC=NC (fragment_match=False)
+        #    and both multi-fragment complexes CC=NC.O and CC=NC.O.O (fragment_match=True),
+        #    and skips the isomer C=CNC and charged CC=NC (+1).
+        code, doc, err = run_json(
+            ["--root", str(root), "pot", "target", str(pot), "--smiles", "CC=NC"])
+        rows = (doc or {}).get("target_species", [])
+        by_formula = {r["formula"]: r for r in rows}
+        check("CC=NC matches isolated CC=NC and multi-fragment CC=NC.O with fragment_match flags",
+              code == 0 and len(rows) == 3
+              and "C3H7N" in by_formula
+              and by_formula["C3H7N"]["fragment_match"] is False
+              and by_formula["C3H7N"]["charge"] == 0
+              and "C3H9NO" in by_formula
+              and by_formula["C3H9NO"]["fragment_match"] is True
+              and by_formula["C3H9NO"]["fragment"] == "CC=NC"
+              and by_formula["C3H9NO"]["connected"] is True
+              and abs(by_formula["C3H9NO"]["route_height_kj"] - 65.0) < 0.2
+              and "C3H11NO2" in by_formula
+              and by_formula["C3H11NO2"]["fragment_match"] is True,
+              f"{code} {rows} {err!r}")
+
+        # 2. pot route --to <sp_id> works directly on the fragment-matched CC=NC.O species.
+        sp_complex = by_formula["C3H9NO"]["species_id"]
+        cr, dr, er = run_json(
+            ["--root", str(root), "pot", "route", str(pot), "--to", sp_complex])
+        check("pot route --to <sp_id> routes directly to the fragment-matched CC=NC.O species",
+              cr == 0 and dr["connected"] is True and dr["target"]["species_id"] == sp_complex,
+              f"{cr} {dr} {er!r}")
+
+        # 3. Multi-fragment --smiles CC=NC.O requires the exact full multiset:
+        #    matches CC=NC.O (fragment_match=False), not isolated CC=NC or CC=NC.O.O.
+        cm, dm, em = run_json(
+            ["--root", str(root), "pot", "target", str(pot), "--smiles", "CC=NC.O"])
+        m_rows = (dm or {}).get("target_species", [])
+        check("multi-fragment --smiles CC=NC.O matches only exact CC=NC.O multiset",
+              cm == 0 and len(m_rows) == 1
+              and m_rows[0]["species_id"] == sp_complex
+              and m_rows[0]["fragment_match"] is False,
+              f"{cm} {m_rows} {em!r}")
+
+        # 4. Non-matching constitutional isomer (CCC=N), wrong multiplicity (--mult 3),
+        #    and wrong charge with identical C3H7N connectivity (CC=[N+]C):
+        #    CC=[N+]C (charge +1) must not match any neutral CC=NC or CC=NC.O species.
+        ci, di, _ = run_json(
+            ["--root", str(root), "pot", "target", str(pot), "--smiles", "CCC=N"])
+        c3, d3, _ = run_json(
+            ["--root", str(root), "pot", "target", str(pot), "--smiles", "CC=NC", "--mult", "3"])
+        cc, dc, _ = run_json(
+            ["--root", str(root), "pot", "target", str(pot), "--smiles", "CC=[N+]C"])
+        cc_rows = (dc or {}).get("target_species", [])
+        check("isomer, wrong multiplicity, and wrong charge do not match neutral species",
+              ci == 0 and di["target_species"] == []
+              and c3 == 0 and d3["target_species"] == []
+              and cc == 0 and len(cc_rows) == 1
+              and cc_rows[0]["charge"] == 1
+              and cc_rows[0]["fragment_match"] is False,
+              f"{di} / {d3} / {dc}")
+
+
 BLACK_BOX_TESTS = [
     "test_pot_target_smiles_finds_a_one_molecule_target_as_a_fragment",
+    "test_pot_target_smiles_matches_imine_isolated_and_with_water",
     "test_campaign_target_motif_smiles_stored_nomatch_and_errors",
     "test_campaign_target_reports_failed_perception_as_not_searched",
     "test_campaign_status_target_states_and_route_by_species_id",
@@ -386,6 +486,7 @@ SLOW_TESTS = []
 TESTS = [
     "test_campaign_target_motif_smiles_stored_nomatch_and_errors",
     "test_pot_target_smiles_finds_a_one_molecule_target_as_a_fragment",
+    "test_pot_target_smiles_matches_imine_isolated_and_with_water",
     "test_campaign_target_reports_failed_perception_as_not_searched",
     "test_campaign_status_target_states_and_route_by_species_id",
 ]
