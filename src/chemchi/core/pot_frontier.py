@@ -5,9 +5,10 @@ Summarizes open, reachable verified intermediates that have not yet been
 branched into a child step or preparation edge (matching both whole species
 and stripped main fragments when spectator fragments are present), together
 with minimax barrier height, relative thermodynamic stability (`ΔE_kj`),
-spectator flags, compact `describe` activation hints, Target proximity, and
-the quality flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) of the TSs
-on the row's best route.
+spectator flags, functional-group motifs (flagging newly formed motifs vs.
+the layer's start), intramolecular 5-/6-ring closure cues, Target proximity,
+and the quality flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) of
+the TSs on the row's best route.
 """
 from __future__ import annotations
 
@@ -44,7 +45,6 @@ _MAX_VFUKUI_WORKERS = 8
 @dataclass(frozen=True)
 class _FrontierContext:
     graph: PotGraph
-    conditions: Conditions | None
     spectator_smiles: dict[str, str]
     branched_ids: set[str]
     branched_frags: set[str]
@@ -253,8 +253,6 @@ def _build_row(
     ctx: _FrontierContext,
     layer_routes: Mapping[str, dict],
 ) -> dict[str, object]:
-    from ..build import frontier as bfrontier
-
     is_start = sp_id == layer.start_species_id
     reachable, height_kj, quality = _reach(sp_id, layer, layer_routes)
     start_e = layer.start_energy_eh
@@ -263,7 +261,6 @@ def _build_row(
                   if start_e is not None and node_e is not None else None)
     branched, branched_reason = _is_branched(sp_id, node, layer, ctx)
     atoms = ctx.graph.atoms(node.geometry)
-    medium = ctx.conditions.medium if ctx.conditions is not None else None
     return {
         "species_id": sp_id,
         "status": _status(is_start, reachable, branched),
@@ -287,13 +284,58 @@ def _build_row(
             for frag in node.fragments
         ],
         "spectators": _spectator_labels(node, ctx.spectator_smiles),
-        "hints": bfrontier.describe_hints(atoms, node.charge, medium=medium),
+        "motifs": [],
+        "new_motifs": [],
+        "ring_closures": [],
         "target_proximity": _target_proximity(node, atoms, ctx),
         "quality": quality,
         "layer": layer.key.as_dict(),
         "folders": list(node.folders),
         "geometry": node.geometry,
     }
+
+
+def _attach_row_context(
+    rows: list[dict[str, object]],
+    graph: PotGraph,
+) -> None:
+    """Populate `motifs`, `new_motifs` and `ring_closures` only for the rows
+    being returned, caching each layer's start-species context once."""
+    from ..build import frontier as bfrontier
+
+    layers_by_dict = {tuple(sorted(layer.key.as_dict().items())): layer
+                      for layer in graph.layers.values()}
+    start_cache: dict[LayerKey, tuple[list[str], list[dict[str, object]]] | None] = {}
+    for row in rows:
+        layer_dict = row.get("layer")
+        layer = (layers_by_dict.get(tuple(sorted(layer_dict.items())))
+                 if isinstance(layer_dict, dict) else None)
+        start_ctx = None
+        if layer is not None:
+            if layer.key not in start_cache:
+                start_node = (layer.nodes.get(layer.start_species_id)
+                              if layer.start_species_id else None)
+                start_cache[layer.key] = (
+                    bfrontier.species_context(
+                        graph.atoms(start_node.geometry), start_node.charge)
+                    if start_node is not None else None
+                )
+            start_ctx = start_cache[layer.key]
+        is_start = bool(row["is_start"])
+        if is_start:
+            node_ctx = start_ctx
+        else:
+            geom = row.get("geometry")
+            charge = row.get("charge")
+            atoms = graph.atoms(str(geom)) if isinstance(geom, str) else []
+            node_ctx = bfrontier.species_context(
+                atoms, charge if isinstance(charge, int) else None)
+        motifs, closures = node_ctx if node_ctx is not None else ([], [])
+        start_motifs = set(start_ctx[0]) if start_ctx is not None else None
+        row["motifs"] = motifs
+        row["new_motifs"] = ([] if is_start or start_motifs is None
+                             else [m for m in motifs if m not in start_motifs])
+        row["ring_closures"] = closures
 
 
 def _sort_key(row: dict[str, object], sort_by: str) -> tuple:
@@ -798,7 +840,6 @@ def pot_frontier(
     branched_ids, branched_frags = _collect_branched(graph, spectators)
     ctx = _FrontierContext(
         graph=graph,
-        conditions=manifest.conditions,
         spectator_smiles=spectators,
         branched_ids=branched_ids,
         branched_frags=branched_frags,
@@ -836,6 +877,7 @@ def pot_frontier(
     total_shown = len(filtered)
     if top is not None:
         filtered = filtered[:top]
+    _attach_row_context(filtered, graph)
 
     return {
         "schema": POT_SCHEMA,

@@ -302,6 +302,7 @@ class Reactivity:
     sites: list | None
     role_atoms: list
     no_role: list | None
+    ring_closures: list
     why: dict
 
 
@@ -428,11 +429,109 @@ def _role_rows(found: dict, classes: dict[int, int], atoms: list,
     return rows
 
 
+_NUC_ROLE_PRIORITY = ("strong nucleophile", "weak nucleophile", "H acceptor")
+
+
+def _donor_sites(found: dict[tuple[int, str], str]) -> dict[int, tuple[int, str, str]]:
+    """Map each atom carrying a nucleophilic or lone-pair donor role to
+    `(priority_rank, role, environment)`."""
+    donors: dict[int, tuple[int, str, str]] = {}
+    for rank, role in enumerate(_NUC_ROLE_PRIORITY):
+        for (atom, found_role), env in found.items():
+            if found_role == role and atom not in donors:
+                donors[atom] = (rank, role, env)
+    return donors
+
+
+def _closure_site_label(idx: int, element: str, group_of: dict[int, str], env: str) -> str:
+    group = group_of.get(idx)
+    return f"{group}-{element}" if group is not None else env
+
+
+def _raw_closure_pairs(
+    mol: Chem.Mol,
+    donors: dict[int, tuple[int, str, str]],
+    electrophiles: dict[int, str],
+) -> list[tuple[int, int, int, int]]:
+    dist_matrix = Chem.GetDistanceMatrix(mol)
+    pairs: list[tuple[int, int, int, int]] = []
+    for nuc_idx, (nuc_rank, _nuc_role, _nuc_env) in donors.items():
+        for elec_idx in electrophiles:
+            if nuc_idx == elec_idx:
+                continue
+            dist = int(dist_matrix[nuc_idx][elec_idx])
+            if dist in (4, 5):
+                pairs.append((dist + 1, nuc_rank, nuc_idx, elec_idx))
+    pairs.sort()
+    return pairs
+
+
+def _group_by_atom(groups: list[dict] | None) -> dict[int, str]:
+    group_of: dict[int, str] = {}
+    for group in groups or ():
+        for atom in group["atoms"]:
+            group_of.setdefault(atom, group["name"])
+    return group_of
+
+
+def ring_closures(
+    mol: Chem.Mol,
+    found_roles: dict[tuple[int, str], str] | None = None,
+    groups: list[dict] | None = None,
+    classes: dict[int, int] | None = None,
+) -> list[dict[str, object]]:
+    """Intramolecular `(nucleophile, electrophile)` pairs whose shortest
+    bond-graph path length is 4 or 5 bonds (5- or 6-membered ring closure) and
+    that are not already bonded, deduplicated by symmetry class."""
+    found = roles(mol) if found_roles is None else found_roles
+    donors = _donor_sites(found)
+    electrophiles = {
+        atom: env for (atom, role), env in found.items() if role == "electrophile"
+    }
+    if not donors or not electrophiles:
+        return []
+    raw_pairs = _raw_closure_pairs(mol, donors, electrophiles)
+    if not raw_pairs:
+        return []
+    if classes is None:
+        atoms_list = [(atom.GetSymbol(),) for atom in mol.GetAtoms()]
+        bond_list = [
+            (bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()) for bond in mol.GetBonds()
+        ]
+        classes = _class_of(atoms_list, bond_list)
+    group_of = _group_by_atom(groups)
+    seen: set[tuple[int, int, int]] = set()
+    entries: list[dict[str, object]] = []
+    for ring_size, _rank, nuc_idx, elec_idx in raw_pairs:
+        key = (classes[nuc_idx], classes[elec_idx], ring_size)
+        if key in seen:
+            continue
+        seen.add(key)
+        nuc_el = mol.GetAtomWithIdx(nuc_idx).GetSymbol()
+        elec_el = mol.GetAtomWithIdx(elec_idx).GetSymbol()
+        _nuc_rank, nuc_role, nuc_env = donors[nuc_idx]
+        nuc_label = _closure_site_label(nuc_idx, nuc_el, group_of, nuc_env)
+        elec_label = _closure_site_label(elec_idx, elec_el, group_of, electrophiles[elec_idx])
+        entries.append({
+            "ring_size": ring_size,
+            "nucleophile": nuc_idx,
+            "nucleophile_element": nuc_el,
+            "nucleophile_role": nuc_role,
+            "nucleophile_label": nuc_label,
+            "electrophile": elec_idx,
+            "electrophile_element": elec_el,
+            "electrophile_label": elec_label,
+            "label": (f"ring-{ring_size}: {nuc_el}{nuc_idx}->{elec_el}{elec_idx} "
+                      f"({nuc_label} -> {elec_label})"),
+        })
+    return entries
+
+
 def analyse(molecule: Chem.Mol, atoms: list, bond_list: list[tuple[int, int]],
             groups: list[dict]) -> Reactivity:
-    """The reactivity fields for one molecule: its sites, per-atom rows and
-    heavy atoms with no role. `groups` is the catalogue's matches over the same
-    molecule."""
+    """The reactivity fields for one molecule: its sites, per-atom rows,
+    heavy atoms with no role and intramolecular 5-/6-ring closure pairs.
+    `groups` is the catalogue's matches over the same molecule."""
     found = roles(molecule)
     if not found:
         # No role means no site and no row to label, so the orbit search --
@@ -440,15 +539,17 @@ def analyse(molecule: Chem.Mol, atoms: list, bond_list: list[tuple[int, int]],
         return Reactivity(sites=[], role_atoms=[],
                           no_role=[index for index, atom in enumerate(atoms)
                                    if atom[0] != "H"],
-                          why={})
+                          ring_closures=[], why={})
     classes = _class_of(atoms, bond_list)
     charges = {atom.GetIdx(): atom.GetFormalCharge() for atom in molecule.GetAtoms()}
     sites = _site_documents(found, classes, atoms, charges, groups, bond_list)
     rows = _role_rows(found, classes, atoms, charges)
+    closures = ring_closures(molecule, found, groups, classes)
     role_classes = {classes[atom] for atom, _role in found}
     no_role = sorted(index for index, atom in enumerate(atoms)
                      if atom[0] != "H" and classes[index] not in role_classes)
-    return Reactivity(sites=sites, role_atoms=rows, no_role=no_role, why={})
+    return Reactivity(sites=sites, role_atoms=rows, no_role=no_role,
+                      ring_closures=closures, why={})
 
 
 def site_counts(sites: list[dict]) -> dict[str, int]:

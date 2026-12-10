@@ -134,11 +134,17 @@ as reached). `pot branch --json` carries `species_id`, `source_geometry`,
 `formula`, `charge`, `mult`), `stripped`, `edge` and `edge_added`. `pot frontier
 --json` carries `kinetics_advisory` (`null`, or `{temperature_k,
 best_barrier_kj, threshold_kj, half_life_days, message}` when the best minimax
-barrier exceeds the 7-day Eyring threshold at `temperature_k`) and `pairings`
+barrier exceeds the 7-day Eyring threshold at `temperature_k`), `pairings`
 (up to 5 untried stable-species × bulk-reagent pairs ranked by intermolecular
 HOMO–LUMO gap and size-normalized local softness, each `{species_id,
 species_formula, species_smiles, reagent, reagent_smiles, gap_ev, softness,
-direction}`, or `[]` when xtb is unavailable). `pot status
+direction}`, or `[]` when xtb is unavailable), and on each `frontier[]` row
+`motifs` (specific functional-group/motif names), `new_motifs` (motifs newly
+formed relative to the layer's start species, `[]` on start rows), and
+`ring_closures` (intramolecular 5-/6-membered nucleophile–electrophile ring
+closure pairs, each `{ring_size, nucleophile, nucleophile_element,
+nucleophile_role, nucleophile_label, electrophile, electrophile_element,
+electrophile_label, label}`). `pot status
 POT`'s `members` row `kind` is `step` for a step found under the pot, where
 schema 1 said `explore`, or the registered job's kind. A step's `parent`
 derives an `add_partner` or `drop_fragment` edge in `pot status`'s
@@ -262,7 +268,9 @@ it. A planning `pot ts` (and `pot ts
 --plan-only`) prints the Consent block as a `consent:` line and returns it
 under `consent`. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
 donor's hydrogen sits on, else `null`) and its sorted `region_atoms`, the
-heavy atoms a Search region must mark for that site to react. `pot propose
+heavy atoms a Search region must mark for that site to react, and top-level
+`ring_closures` lists intramolecular 5-/6-membered nucleophile–electrophile
+ring-closure pairs (`[]` when none, `null` when bond orders cannot be perceived). `pot propose
 --enumerate --atoms` with a region that admits no Candidate returns `widen`,
 one `{"atom": "b0", "candidates": N}` row per heavy atom whose addition admits
 a Candidate, and `[]` otherwise. `view --json` carries `as_region`, the string

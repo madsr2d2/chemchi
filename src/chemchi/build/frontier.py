@@ -1,7 +1,7 @@
-"""RDKit-backed chemical hints and Target proximity for `chemchi pot frontier`.
+"""RDKit-backed chemical context and Target proximity for `chemchi pot frontier`.
 
 Keeps all RDKit imports inside `build/` per the package layering rules:
-- compact `describe` role hints conditioned on the pot's acid-base medium,
+- specific functional-group motifs and intramolecular 5-/6-ring closure cues,
 - spectator SMILES canonicalization (reagents and common solvents),
 - SMILES Target bond-order-exact MCS overlap on the best-matching fragment
   + that fragment's formula delta,
@@ -62,31 +62,42 @@ def solvent_smiles(solvent: str | None) -> str | None:
     return canonical_smiles(raw) if raw is not None else None
 
 
-def describe_hints(atoms: list, charge: int | None,
-                   medium: str | None = None) -> list[str]:
-    """Compact chemical activation hints from `describe` role perception."""
+_EXTRA_ROLE_MOTIFS: tuple[tuple[str, str], ...] = (
+    ("enol C", "enol"),
+    ("enamine C", "enamine"),
+    ("imine C", "imine"),
+    ("alkene C", "alkene"),
+    ("alkyne C", "alkyne"),
+    ("radical", "radical"),
+)
+
+
+def species_context(
+    atoms: list, charge: int | None,
+) -> tuple[list[str], list[dict[str, object]]] | None:
+    """Specific functional-group motifs and intramolecular 5-/6-ring closure
+    pairs for one geometry, or None when bond-order perception cannot run."""
     if not atoms:
-        return []
+        return None
     mol, _bonds = structure._perceive_molecule(atoms, charge, None)
     if mol is None:
-        return []
-    found_roles = {role for _atom_idx, role in reactivity.roles(mol)}
-    hints: list[str] = []
-    if "strong nucleophile" in found_roles:
-        hints.append("strong-nuc")
-    if "weak nucleophile" in found_roles:
-        if medium == "basic":
-            hints.append("weak-nuc (needs deprot)")
-        else:
-            hints.append("weak-nuc")
-    if "electrophile" in found_roles:
-        if medium == "acidic":
-            hints.append("electrophile (acid-act)")
-        else:
-            hints.append("electrophile")
-    if "radical" in found_roles:
-        hints.append("radical")
-    return hints
+        return None
+    groups = structure.group_matches(mol)
+    found_roles = reactivity.roles(mol)
+    motifs: list[str] = []
+    seen: set[str] = set()
+    for group in groups:
+        name = str(group["name"])
+        if name not in seen:
+            seen.add(name)
+            motifs.append(name)
+    role_envs = set(found_roles.values())
+    for env, label in _EXTRA_ROLE_MOTIFS:
+        if env in role_envs and label not in seen:
+            seen.add(label)
+            motifs.append(label)
+    closures = reactivity.ring_closures(mol, found_roles=found_roles, groups=groups)
+    return motifs, closures
 
 
 def _element_counts_from_mol(mol: Chem.Mol) -> Counter[str]:

@@ -1181,11 +1181,30 @@ def _site_line(site: dict, ref_of: dict, elements: dict) -> str:
             f"region_atoms {region}")
 
 
+def _ring_closure_lines(closures: list[dict], ref_of: dict,
+                        elements: dict) -> list[str]:
+    if not closures:
+        return []
+    lines = [f"ring closures ({len(closures)})"]
+    for entry in closures:
+        nuc_idx = entry["nucleophile"]
+        elec_idx = entry["electrophile"]
+        nuc = (_atom_label(nuc_idx, ref_of, elements)
+               if ref_of else f"{entry['nucleophile_element']}{nuc_idx}")
+        elec = (_atom_label(elec_idx, ref_of, elements)
+                if ref_of else f"{entry['electrophile_element']}{elec_idx}")
+        lines.append(
+            f"  ring-{entry['ring_size']}: {nuc}->{elec} "
+            f"({entry['nucleophile_label']} -> {entry['electrophile_label']})"
+        )
+    return lines
+
+
 def _reactivity_lines(document: dict, ref_of: dict | None = None,
                       elements: dict | None = None) -> list[str]:
-    """The reactivity section: the sites, the heavy atoms with no role and
-    the flexibility. With a reference, every atom named also shows its
-    reference number."""
+    """The reactivity section: the sites, intramolecular 5-/6-ring closures,
+    the heavy atoms with no role and the flexibility. With a reference, every
+    atom named also shows its reference number."""
     ref_of = ref_of or {}
     elements = elements or {}
     why = document.get("why") or {}
@@ -1202,6 +1221,8 @@ def _reactivity_lines(document: dict, ref_of: dict | None = None,
             lines.append(_site_line(site, ref_of, elements))
             for flag in site["flags"]:
                 lines.append(f"    flag: {flag['name']} ({flag['reason']})")
+    lines.extend(_ring_closure_lines(document.get("ring_closures") or [],
+                                     ref_of, elements))
     no_role = document.get("no_role")
     if no_role is None:
         lines.append(f"no role  {_shown(None, why, 'no_role')}")
@@ -1246,6 +1267,7 @@ def read_reactivity(request: ReactivityRequest) -> ReactivityAnswer:
         "role_atoms": fields["role_atoms"],
         "no_role": fields["no_role"],
         "site_counts": fields["site_counts"],
+        "ring_closures": fields["ring_closures"],
         "flexibility": fields["flexibility"],
         "why": facts.why,
         "warnings": warnings,
@@ -1863,6 +1885,7 @@ def read_ensemble(request: DescribeRequest) -> DescribeAnswer:
         "role_atoms": fields["role_atoms"],
         "no_role": fields["no_role"],
         "site_counts": fields["site_counts"],
+        "ring_closures": fields["ring_closures"],
         "perception": fields["perception"],
         "reference": reference,
         "mapping": None,
@@ -1970,6 +1993,7 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "role_atoms": fields["role_atoms"],
         "no_role": fields["no_role"],
         "site_counts": fields["site_counts"],
+        "ring_closures": fields["ring_closures"],
         "perception": fields["perception"],
         "reference": reference,
         "mapping": mapping_document,

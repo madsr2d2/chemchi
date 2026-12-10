@@ -160,9 +160,15 @@ def test_frontier_open_branched_spectators_delta_e_and_hints():
               and abs(rows[1]["height_kj"] - 141.8) < 0.2
               and abs(rows[0]["delta_e_kj"] - 13.1) < 0.2
               and abs(rows[1]["delta_e_kj"] - (-13.1)) < 0.2
-              and "weak-nuc (needs deprot)" in rows[1]["hints"]
-              and "electrophile" in rows[0]["hints"]
-              and "hints: weak-nuc (needs deprot)" in txt,
+              and "aldehyde" in rows[0]["motifs"]
+              and "aldehyde" in rows[0]["new_motifs"]
+              and "ether" in rows[1]["motifs"]
+              and "ether" in rows[1]["new_motifs"]
+              and rows[0]["ring_closures"] == []
+              and rows[1]["ring_closures"] == []
+              and "motifs: +aldehyde" in txt
+              and "motifs: +ether" in txt
+              and "hints:" not in txt,
               f"{code} {code_txt} counts={doc and doc.get('counts')} rows={rows} txt={txt!r} {err!r} {err_txt!r}")
 
         # --all reveals the branched ethene+H2O with spectator H2O flagged!
@@ -751,6 +757,53 @@ def test_frontier_reagent_point_and_job_toml_ionic_charge():
               repr(reagents))
 
 
+def test_frontier_surfaces_new_motifs_and_intramolecular_ring_closures():
+    print("\npot frontier: highlights new motifs vs start and intramolecular 5-/6-ring closures")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        start_atoms = _fr_smiles_atoms("CC(=O)OCC(=O)COC(=O)C")
+        # Downstream cyclized isomer (C7H10O5: hemiacetal ring + retained ester)
+        cyc_atoms = _fr_smiles_atoms("CC(=O)OCC1(O)OCC(=C)O1")
+
+        gen1 = _fr_explore_folder(
+            root / "gen1",
+            [("A", start_atoms, 0, 1, "# chemchi new: smiles CC(=O)OCC(=O)COC(=O)C")],
+            solvent="water", ref_energy=-30.0)
+        _route_saddle(gen1, "s1", start_atoms, cyc_atoms,
+                      energy=-29.99, height=25.0, barrier=25.0)
+        _set_end_energy(gen1, "s1", "F", -30.0)
+        _set_end_energy(gen1, "s1", "B", -29.995)
+
+        pot_dir = root
+        run_json(["--root", str(root), "pot", "init", str(pot_dir), "--solvent", "water"])
+
+        code, doc, err = run_json(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--all"])
+        code_t, txt, err_t = run_chemchi(
+            ["--root", str(root), "pot", "frontier", str(pot_dir), "--all"])
+        rows = (doc or {}).get("frontier", [])
+        start_row = next((r for r in rows if r["is_start"]), None)
+        cyc_row = next((r for r in rows if not r["is_start"]), None)
+        check("start row carries ester/ketone motifs, no new_motifs, and O2->C5 ring-5 closure",
+              code == 0 and code_t == 0 and start_row is not None
+              and set(start_row["motifs"]) >= {"ester", "ketone"}
+              and start_row["new_motifs"] == []
+              and any(c["ring_size"] == 5 and c["nucleophile"] == 2
+                      and c["electrophile"] == 5
+                      and c["label"] == "ring-5: O2->C5 (ester-O -> ketone-C)"
+                      for c in start_row["ring_closures"])
+              and "cyclize: ring-5: O2->C5 (ester-O -> ketone-C)" in txt,
+              f"{start_row} {txt!r} {err!r} {err_t!r}")
+        check("downstream intermediate flags newly formed hemiacetal motif while keeping ester unflagged",
+              cyc_row is not None
+              and "ester" in cyc_row["motifs"]
+              and "hemiacetal" in cyc_row["motifs"]
+              and "hemiacetal" in cyc_row["new_motifs"]
+              and "ester" not in cyc_row["new_motifs"]
+              and "+hemiacetal" in txt,
+              f"{cyc_row} {txt!r}")
+
+
 BLACK_BOX_TESTS = [
     "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
 ]
@@ -764,6 +817,7 @@ TESTS = [
     "test_frontier_kinetics_advisory_flags_slow_barrier_and_respects_temperature",
     "test_frontier_pairings_rank_untried_pairs_and_fallback_without_xtb",
     "test_frontier_reagent_point_and_job_toml_ionic_charge",
+    "test_frontier_surfaces_new_motifs_and_intramolecular_ring_closures",
 ]
 
 

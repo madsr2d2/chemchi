@@ -37,8 +37,8 @@ KEYS = {
     "atoms", "bonds", "bond_orders", "smiles", "smiles_explicit_h", "inchikey",
     "inchikey_fixed_h", "stereocentres", "primitives", "groups", "your_patterns",
     "catalogue", "flexibility", "sites", "role_atoms", "no_role", "site_counts",
-    "ensemble", "perception", "reference", "mapping", "diff", "verdict", "why",
-    "warnings",
+    "ring_closures", "ensemble", "perception", "reference", "mapping", "diff",
+    "verdict", "why", "warnings",
 }
 
 
@@ -569,7 +569,7 @@ def test_describe_keeps_connectivity_facts_when_bond_orders_fail():
               and set(doc["why"]) == {"smiles", "smiles_explicit_h", "inchikey",
                                       "inchikey_fixed_h", "stereocentres", "primitives",
                                       "bond_orders", "groups", "sites", "role_atoms",
-                                      "no_role", "flexibility"},
+                                      "no_role", "flexibility", "ring_closures"},
               f"{ {name: doc[name] for name in ('smiles', 'primitives')} } {doc['why']}")
         check("a warning names the failed perception and the charge",
               any("bond orders cannot be perceived" in warning and "charge 1" in warning
@@ -2607,6 +2607,73 @@ def test_describe_smarts_applies_to_an_ensemble():
 
 BLACK_BOX_TESTS = []
 
+def test_describe_reports_intramolecular_ring_closures_and_skips_simple_molecules():
+    print("\ndescribe: intramolecular 5-/6-membered ring closures on 1,3-diacetoxyacetone vs simple molecules")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        new_smiles_job(root, "CC(=O)OCC(=O)COC(=O)C", "diacetoxy")
+        code, doc, err = _describe(root, "diacetoxy")
+        code_t, text, err_t = _text(root, "diacetoxy")
+        closures = (doc or {}).get("ring_closures") or []
+        o2_c5 = [c for c in closures
+                 if c["ring_size"] == 5 and c["nucleophile"] == 2 and c["electrophile"] == 5]
+        check("1,3-diacetoxyacetone reports 5-membered O2->C5 (ester-O -> ketone-C) ring closure",
+              code == 0 and code_t == 0 and len(o2_c5) == 1
+              and o2_c5[0]["nucleophile_element"] == "O"
+              and o2_c5[0]["electrophile_element"] == "C"
+              and o2_c5[0]["nucleophile_label"] == "ester-O"
+              and o2_c5[0]["electrophile_label"] == "ketone-C"
+              and o2_c5[0]["label"] == "ring-5: O2->C5 (ester-O -> ketone-C)"
+              and "ring-5: O2->C5 (ester-O -> ketone-C)" in text,
+              f"{code} {closures} {text!r} {err!r} {err_t!r}")
+
+        new_smiles_job(root, "OCCCC=O", "hydroxybutanal")
+        code_hb, doc_hb, _ = _describe(root, "hydroxybutanal")
+        hb_closures = (doc_hb or {}).get("ring_closures") or []
+        check("4-hydroxybutanal reports 5-membered alcohol-O -> aldehyde-C closure",
+              code_hb == 0 and len(hb_closures) == 1
+              and hb_closures[0]["ring_size"] == 5
+              and hb_closures[0]["nucleophile"] == 0
+              and hb_closures[0]["electrophile"] == 4
+              and hb_closures[0]["nucleophile_label"] == "alcohol-O"
+              and hb_closures[0]["electrophile_label"] == "aldehyde-C",
+              f"{hb_closures}")
+
+        new_smiles_job(root, "OCCCCC=O", "hydroxypentanal")
+        code_hp, doc_hp, _ = _describe(root, "hydroxypentanal")
+        hp_closures = (doc_hp or {}).get("ring_closures") or []
+        check("5-hydroxypentanal reports 6-membered alcohol-O -> aldehyde-C closure",
+              code_hp == 0 and len(hp_closures) == 1
+              and hp_closures[0]["ring_size"] == 6
+              and hp_closures[0]["nucleophile"] == 0
+              and hp_closures[0]["electrophile"] == 5
+              and hp_closures[0]["nucleophile_label"] == "alcohol-O"
+              and hp_closures[0]["electrophile_label"] == "aldehyde-C",
+              f"{hp_closures}")
+
+        for name, smi in (("ethanol", "CCO"), ("acetone", "CC(=O)C"),
+                          ("methyl_acetate", "CC(=O)OC"), ("hydroxypropanal", "OCCC=O"),
+                          ("hydroxyhexanal", "OCCCCCC=O")):
+            new_smiles_job(root, smi, name)
+            c_s, d_s, _ = _describe(root, name)
+            c_st, t_s, _ = _text(root, name)
+            check(f"{name} ({smi}) reports no spurious ring closures",
+                  c_s == 0 and c_st == 0 and (d_s or {}).get("ring_closures") == []
+                  and "ring closures" not in t_s,
+                  f"{d_s and d_s.get('ring_closures')} {t_s!r}")
+
+        two_frag = (_smiles_atoms("CCO")
+                    + [(el, x + 8.0, y, z) for el, x, y, z in _smiles_atoms("CC=O")])
+        two_path = _write_xyz(root / "two_frag.xyz", two_frag)
+        c_tf, d_tf, err_tf = _describe(root, str(two_path), "--charge", "0")
+        check("disconnected fragments (CCO + CC=O) report no intermolecular ring closures",
+              c_tf == 0 and (d_tf or {}).get("ring_closures") == [],
+              f"{c_tf} {d_tf and d_tf.get('ring_closures')} {err_tf!r}")
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -2668,6 +2735,7 @@ TESTS = [
     "test_describe_describes_the_input_when_a_crest_ensemble_is_missing",
     "test_describe_does_not_summarise_an_unfinished_crest_ensemble",
     "test_describe_smarts_applies_to_an_ensemble",
+    "test_describe_reports_intramolecular_ring_closures_and_skips_simple_molecules",
 ]
 
 

@@ -469,6 +469,44 @@ def _check_prep_lines(doc: dict[str, object]) -> list[str]:
     return lines
 
 
+def _frontier_notes(row: dict[str, object]) -> list[str]:
+    notes: list[str] = []
+    spectators = row.get("spectators") or []
+    assert isinstance(spectators, list)
+    if spectators:
+        notes.append("spectator: " + ", ".join(str(s) for s in spectators))
+    motifs = row.get("motifs") or []
+    raw_new = row.get("new_motifs") or []
+    assert isinstance(motifs, list) and isinstance(raw_new, list)
+    new_motifs = set(raw_new)
+    if motifs:
+        formatted = [f"+{m}" if m in new_motifs else str(m) for m in motifs]
+        notes.append("motifs: " + ", ".join(formatted))
+    closures = row.get("ring_closures") or []
+    assert isinstance(closures, list)
+    if closures:
+        shown = [str(c["label"]) for c in closures[:3]
+                 if isinstance(c, dict) and c.get("label")]
+        suffix = f" (+{len(closures) - 3} more)" if len(closures) > 3 else ""
+        if shown:
+            notes.append("cyclize: " + "; ".join(shown) + suffix)
+    prox = row.get("target_proximity")
+    if isinstance(prox, dict):
+        if prox.get("kind") == "smiles":
+            frag = f" ({prox['fragment']})" if prox.get("fragment") else ""
+            notes.append(f"target: {prox['summary']}{frag}, "
+                         f"\u0394formula: {prox['delta_formula']}")
+        elif prox.get("kind") == "motif":
+            atoms = prox.get("atom_indices") or []
+            assert isinstance(atoms, list)
+            atom_str = ",".join(str(i) for i in atoms) if atoms else "-"
+            notes.append(f"target: {prox['summary']} (atoms: {atom_str})")
+    geom = row.get("geometry")
+    if geom:
+        notes.append(f"geom: {geom}")
+    return notes
+
+
 def _frontier_row_lines(row: dict[str, object]) -> list[str]:
     h = row["height_kj"]
     de = row["delta_e_kj"]
@@ -485,29 +523,7 @@ def _frontier_row_lines(row: dict[str, object]) -> list[str]:
         f"  {status_tag}{row['species_id']}  {h_text:<14s}  {de_text:<13s}  "
         f"{frag_text}{smi}"
     ]
-    notes: list[str] = []
-    spectators = row.get("spectators") or []
-    assert isinstance(spectators, list)
-    if spectators:
-        notes.append("spectator: " + ", ".join(str(s) for s in spectators))
-    hints = row.get("hints") or []
-    assert isinstance(hints, list)
-    if hints:
-        notes.append("hints: " + ", ".join(str(x) for x in hints))
-    prox = row.get("target_proximity")
-    if isinstance(prox, dict):
-        if prox.get("kind") == "smiles":
-            frag = f" ({prox['fragment']})" if prox.get("fragment") else ""
-            notes.append(f"target: {prox['summary']}{frag}, "
-                         f"\u0394formula: {prox['delta_formula']}")
-        elif prox.get("kind") == "motif":
-            atoms = prox.get("atom_indices") or []
-            assert isinstance(atoms, list)
-            atom_str = ",".join(str(i) for i in atoms) if atoms else "-"
-            notes.append(f"target: {prox['summary']} (atoms: {atom_str})")
-    geom = row.get("geometry")
-    if geom:
-        notes.append(f"geom: {geom}")
+    notes = _frontier_notes(row)
     if notes:
         lines.append("    " + " \u00b7 ".join(notes))
     lines.extend(pot_step.quality_lines(row.get("quality")))

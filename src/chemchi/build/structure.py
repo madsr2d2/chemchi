@@ -83,6 +83,7 @@ def _reactivity_fields(molecule: Chem.Mol | None, atoms: list,
         "no_role": found.no_role if found is not None else None,
         "site_counts": (site_counts(found.sites)
                         if found is not None else None),
+        "ring_closures": found.ring_closures if found is not None else None,
     }
     if found is None:
         reason = ("the bond orders could not be perceived from the geometry, "
@@ -91,6 +92,7 @@ def _reactivity_fields(molecule: Chem.Mol | None, atoms: list,
         why["role_atoms"] = reason
         why["no_role"] = reason
         why["flexibility"] = reason
+        why["ring_closures"] = reason
     return block
 
 
@@ -865,6 +867,6 @@ def reactivity(atoms: list, charge: int, smiles_text: str | None,
     result = constitution(atoms, charge, smiles_text, warnings,
                           AnalysisOptions(reactivity=True))
     wanted = ("atom_count", "bonds", "perception", "flexibility", "sites",
-              "role_atoms", "no_role", "site_counts")
+              "role_atoms", "no_role", "site_counts", "ring_closures")
     result.document = {name: result.document[name] for name in wanted}
     return result
