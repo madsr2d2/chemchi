@@ -526,6 +526,9 @@ def _frontier_row_lines(row: dict[str, object]) -> list[str]:
     notes = _frontier_notes(row)
     if notes:
         lines.append("    " + " \u00b7 ".join(notes))
+    qm = row.get("qm_sites")
+    if isinstance(qm, dict) and qm.get("label"):
+        lines.append(f"    qm: {qm['label']}")
     lines.extend(pot_step.quality_lines(row.get("quality")))
     return lines
 

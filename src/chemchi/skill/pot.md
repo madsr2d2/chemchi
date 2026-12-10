@@ -20,7 +20,7 @@
 - **One step per turn; no tier starts unapproved.** The agent proposes structures, bounds, Search region and solvent through the ask-user widget with a recommendation, and the person confirms or changes them (`## Unattended` is non-interactive only). After a step finishes, report `chemchi pot status FOLDER` and `chemchi pot frontier POT` and end your turn for the person's yes before branching.
 - **Offer `pot prune` on a `prune:` line.** After a finished step or at the end, offer `chemchi pot prune FOLDER` (or `chemchi pot prune POT`), quoting the `frees` size from `pot status`; never prune unasked (pruning is final).
 - Read a step with `chemchi pot status FOLDER` (`--json` for all keys) and `chemchi pot species FOLDER`, never raw files; do not walk `--help`.
-- Run `pot ts` (with or without `--plan-only`) in the background and report when it exits.
+- Run `pot ts` (even `--plan-only`) in the background and report when it exits.
 - **Target not reached → inspect `chemchi pot frontier POT --sort target` and offer the next xtb step before proposing DFT.** Name `ts-multilevel.md` and `barrier.md` for DFT; start none unasked.
 
 ## One step
@@ -73,22 +73,22 @@ Report the plan's `consent:` line and verified saddles only. A changed solvent o
 
 ## Reading a step
 
-`chemchi pot status FOLDER` (or `chemchi pot status POT STEP`) prints plan, pool, a 1-line grid summary, funnel (`Candidates → coordinates → grids → guesses under the ceiling → OptTS → IRC saddles → verified`), and Candidate findings (`--grids` per-grid detail, `--all` all rows and grids, `--json` all keys). `chemchi pot species FOLDER` lists verified species and edges. Heights are E(TS) − E(separated partners) with intrinsic barriers beside them; saddles are numbered `ts-00` up by height. A verified saddle has one imaginary mode and minimised IRC ends (imaginary-mode kick + `xtb --opt` by default, falling back to 10-step ORCA IRC when needed; short ORCA IRC directions retry once with tight thresholds). `!` flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) must be read before building on a TS.
+`chemchi pot status FOLDER` (or `chemchi pot status POT STEP`) prints plan, pool, a 1-line grid summary, funnel (`Candidates → coordinates → grids → guesses under the ceiling → OptTS → IRC saddles → verified`), and Candidate findings (`--grids` per-grid detail, `--all` all rows and grids, `--json` all keys). `chemchi pot species FOLDER` lists verified species and edges. Heights are E(TS) − E(separated partners) with intrinsic barriers beside them; saddles are numbered `ts-00` up by height. A verified saddle has one imaginary mode and minimised IRC ends (imaginary-mode kick + `xtb --opt` by default, falling back to 10-step ORCA IRC; short ORCA IRC directions retry once with tight thresholds). `!` flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) must be read before building on a TS.
 A `prune:` line on `pot status FOLDER` or `pot status POT` means finished steps can be pruned: offer `chemchi pot prune FOLDER` (or `chemchi pot prune POT`), quoting `frees`, and run only on the person's yes. Pruning keeps `ts-NN/` (without ORCA scratch), folds timings into `step.json`, and deletes grids (old paths still resolve); a pruned step is final.
 Post-step free energies: run `chemchi pot thermo POT --cores N` (or `--step STEP`) to compute quasi-RRHO `ΔG‡(1 atm)` and solution `ΔG‡(1 M)` on the lowest verified saddle per unique reaction, cached in `step.json` across `pot prune`.
 
 ## The outer loop
 
-`chemchi pot frontier POT` lists open reachable intermediates with barrier, `ΔE_kj`, spectators, `describe` hints and geometry (`--all`, `--ceiling N`, `--top N`; `--sort target` ranks by Target MCS/`Δformula` or motif atoms). When the best minimax barrier exceeds the 7-day Eyring threshold at the pot's `temperature_k`, it prints a `kinetics:` warning; when xtb is available, it also ranks untried `(stable frontier species, bulk reagent)` pairs under `pairings:` by intermolecular HOMO–LUMO gap and local softness.
+`chemchi pot frontier POT` lists open reachable intermediates with barrier, `ΔE_kj`, spectators, motifs, `qm:` sites (top Fukui `elec`/`nuc` atoms, weakest Wiberg bonds, 0-based; needs xtb or a cache) and geometry (`--all`, `--ceiling N`, `--top N`; `--sort target` ranks by Target MCS/`Δformula` or motif atoms). When the best minimax barrier exceeds the 7-day Eyring threshold at the pot's `temperature_k`, it prints a `kinetics:` warning; when xtb is available, it also ranks untried `(stable frontier species, bulk reagent)` pairs under `pairings:` by intermolecular HOMO–LUMO gap and local softness.
 
-**No-target / exploratory runs:** inspect `kinetics:` and `pairings:` before stopping. A `kinetics:` warning means the direct pathway is too slow at `temperature_k` — offer a follow-up step from the top `pairings:` entry (or a solvent-/reagent-assisted or autocatalytic branch) rather than stopping at a high-barrier direct TS. Offer the next xtb step from the best row or pairing: use `chemchi pot branch POT SP_ID STEP --partner A --strip-spectators` to extract a frontier species (stripping spectators when needed) and record its prep edge automatically, or draft a partner with `chemchi new FILE --charge C --mult M --draft partners/A`, then run the step sequence. Wait for the person's yes before each branch. `chemchi pot status POT` lists every step, layer and prep edge.
+**No-target / exploratory runs:** inspect `kinetics:` and `pairings:` before stopping. A `kinetics:` warning means the direct pathway is too slow at `temperature_k` — offer a follow-up step from the top `pairings:` entry (or a solvent-/reagent-assisted or autocatalytic branch) rather than stopping at a high-barrier direct TS. Offer the next xtb step from the best row or pairing: use `chemchi pot branch POT SP_ID STEP --partner A --strip-spectators` to extract a frontier species and record its prep edge, or draft a partner with `chemchi new FILE --charge C --mult M --draft partners/A`, then run the step sequence. Wait for the person's yes before each branch. `chemchi pot status POT` lists every step, layer and prep edge.
 
 ## Conditions, Target and preparation
 
 - `chemchi pot conditions POT --solvent water --medium basic --ph 9.0` records medium; `--reagent NAME[:ROLE]=SMILES` (`=@JOB`) adds a reagent; non-aqueous pH needs `--acid-ref`, `--base-ref`, `--ref-pka`.
 - `chemchi pot target POT --smiles SMILES` (`--motif NAME`) stores the Target; `chemchi pot target POT` searches verified species.
 - `chemchi pot check-prep POT JOB` ranks finished CREST `protonate`/`deprotonate` sites by exploratory `ΔG_prep(pH)` and `pKa` (not barriers).
-- `chemchi pot add POT JOB` registers a state job and walks provenance (`--edge KIND --from SRC --to JOB --reason TEXT` for manual prep edges). Steps are found automatically, never added.
+- `chemchi pot add POT JOB` registers a state job and walks provenance (`--edge KIND --from SRC --to JOB --reason TEXT` for manual prep edges). Steps are found, never added.
 
 ## Routes
 

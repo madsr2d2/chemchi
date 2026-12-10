@@ -6,7 +6,9 @@ branched into a child step or preparation edge (matching both whole species
 and stripped main fragments when spectator fragments are present), together
 with minimax barrier height, relative thermodynamic stability (`ΔE_kj`),
 spectator flags, functional-group motifs (flagging newly formed motifs vs.
-the layer's start), intramolecular 5-/6-ring closure cues, Target proximity,
+the layer's start), intramolecular 5-/6-ring closure cues, GFN2-xTB site descriptors (top
+Fukui electrophilic and nucleophilic atoms, weakest Wiberg bonds) from the
+pot's descriptor cache or xtb when it is configured, Target proximity,
 and the quality flags (`irc_not_converged`, `irc_short`, `ts_relaxed`) of
 the TSs on the row's best route.
 """
@@ -287,6 +289,7 @@ def _build_row(
         "motifs": [],
         "new_motifs": [],
         "ring_closures": [],
+        "qm_sites": None,
         "target_proximity": _target_proximity(node, atoms, ctx),
         "quality": quality,
         "layer": layer.key.as_dict(),
@@ -743,37 +746,31 @@ def _score_candidate_pairings(
     return [item[2] for item in scored[:_MAX_PAIRINGS_JSON]]
 
 
-def _compute_vfukui_batch(
-    specs: list[tuple[str, list | None, tuple[int, int]]],
+def _vfukui_batch(
+    items: dict[str, tuple[list, int, int]],
     solvent: str | None,
     cache_dir: Path,
     pot_dir: Path,
 ) -> dict[str, dict[str, object] | None]:
-    desc_by_smi: dict[str, dict[str, object] | None] = {}
+    """Descriptors for each `{name: (atoms, charge, unpaired)}`: from the
+    pot's cache, else from xtb when it can be found, else None."""
+    found: dict[str, dict[str, object] | None] = {}
     missing_by_key: dict[str, tuple[list, int, int]] = {}
-    smi_to_key: dict[str, str] = {}
-    for smi, atoms, (charge, unpaired) in specs:
-        if smi in desc_by_smi or smi in smi_to_key:
-            continue
-        coords = _resolve_coords(smi, atoms, (charge, unpaired))
-        if not coords:
-            desc_by_smi[smi] = None
-            continue
+    name_to_key: dict[str, str] = {}
+    for name, (coords, charge, unpaired) in items.items():
         key = pdesc.geometry_hash(coords, charge, unpaired, solvent)
-        cached = pdesc.read_cached_vfukui(cache_dir, key)
-        if cached is not None:
-            desc_by_smi[smi] = cached
-            continue
-        smi_to_key[smi] = key
-        missing_by_key.setdefault(key, (coords, charge, unpaired))
+        found[name] = pdesc.read_cached_vfukui(cache_dir, key)
+        if found[name] is None:
+            name_to_key[name] = key
+            missing_by_key.setdefault(key, (coords, charge, unpaired))
 
     if missing_by_key:
         xtb_env = pdesc.resolve_xtb(root=pot_dir, cache_dir=cache_dir)
         if xtb_env.binary is not None:
             computed = _run_missing_vfukui(missing_by_key, solvent, xtb_env)
-            for smi, key in smi_to_key.items():
-                desc_by_smi[smi] = computed.get(key)
-    return desc_by_smi
+            for name, key in name_to_key.items():
+                found[name] = computed.get(key)
+    return found
 
 
 def _run_missing_vfukui(
@@ -808,14 +805,47 @@ def _untried_pairings(
         all_rows, graph, spectator_smiles, set(reagents))
     if not candidates:
         return []
-    solvent = _frontier_solvent(graph)
-    cache_dir = graph.pot_dir / "refs" / "vfukui"
     specs = [
         *((rg.smiles, rg.atoms, (rg.charge, rg.unpaired)) for rg in reagents.values()),
         *((sp.smiles, sp.atoms, (sp.charge, sp.unpaired)) for sp in candidates),
     ]
-    desc_by_smi = _compute_vfukui_batch(specs, solvent, cache_dir, graph.pot_dir)
+    items: dict[str, tuple[list, int, int]] = {}
+    unresolved: set[str] = set()
+    for smi, atoms, state in specs:
+        if smi in items or smi in unresolved:
+            continue
+        coords = _resolve_coords(smi, atoms, state)
+        if coords:
+            items[smi] = (coords, *state)
+        else:
+            unresolved.add(smi)
+    desc_by_smi = _vfukui_batch(items, _frontier_solvent(graph),
+                                _vfukui_cache(graph), graph.pot_dir)
     return _score_candidate_pairings(candidates, reagents, tried, desc_by_smi)
+
+
+def _vfukui_cache(graph: PotGraph) -> Path:
+    return graph.pot_dir / "refs" / "vfukui"
+
+
+def _attach_qm_sites(rows: list[dict[str, object]], graph: PotGraph) -> None:
+    """Fill `qm_sites` on the open and start rows being returned, from the
+    pot's descriptor cache or xtb; a row xtb cannot answer keeps None."""
+    items: dict[str, tuple[list, int, int]] = {}
+    for index, row in enumerate(rows):
+        geom, charge, mult = row.get("geometry"), row.get("charge"), row.get("mult")
+        if (row["status"] not in ("open", "start") or not isinstance(geom, str)
+                or not isinstance(charge, int) or not isinstance(mult, int)):
+            continue
+        atoms = graph.atoms(geom)
+        if atoms:
+            items[str(index)] = (atoms, charge, max(0, mult - 1))
+    if not items:
+        return
+    found = _vfukui_batch(items, _frontier_solvent(graph), _vfukui_cache(graph),
+                          graph.pot_dir)
+    for name, desc in found.items():
+        rows[int(name)]["qm_sites"] = pdesc.qm_sites(items[name][0], desc)
 
 
 def pot_frontier(
@@ -878,6 +908,7 @@ def pot_frontier(
     if top is not None:
         filtered = filtered[:top]
     _attach_row_context(filtered, graph)
+    _attach_qm_sites(filtered, graph)
 
     return {
         "schema": POT_SCHEMA,

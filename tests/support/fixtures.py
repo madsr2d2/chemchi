@@ -5482,3 +5482,43 @@ def set_doc(path):
             "changes": ranked[0]["changes"],
             "source": {"kind": source.get("kind"), "value": source.get("value")},
             "resolved": None}
+
+
+def fake_vfukui_xtb(folder):
+    """A stand-in xtb for `--vfukui` that logs each run to `calls.log` beside
+    it. For atom i (0-based) it prints f(+) = 0.05 + 0.01 i, f(-) =
+    0.40 - 0.01 i and writes charge -0.5 + 0.05 i, so the most electrophilic
+    heavy atom is the last and the most nucleophilic the first; `wbo` holds
+    every pair closer than 1.9 A with order 0.9 + 0.01 i for its lower atom i."""
+    import stat
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "fake_xtb.py"
+    log = folder / "calls.log"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import math, sys\n"
+        "from pathlib import Path\n"
+        "if '--version' in sys.argv:\n"
+        "    print('xtb version 6.7.1')\n"
+        "    sys.exit(0)\n"
+        f"with open({str(log)!r}, 'a') as handle:\n"
+        "    handle.write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "rows = Path(sys.argv[1]).read_text().splitlines()\n"
+        "n = int(rows[0])\n"
+        "atoms = [(r.split()[0], *map(float, r.split()[1:4])) for r in rows[2:2 + n]]\n"
+        "Path('charges').write_text(''.join(f'{-0.5 + 0.05 * i:.4f}\\n' for i in range(n)))\n"
+        "pairs = [(i, j) for i in range(n) for j in range(i + 1, n)\n"
+        "         if math.dist(atoms[i][1:], atoms[j][1:]) < 1.9]\n"
+        "Path('wbo').write_text(''.join(f'{i + 1} {j + 1} {0.9 + 0.01 * i:.3f}\\n'\n"
+        "                               for i, j in pairs))\n"
+        "print('  10 2.0 -0.3 -10.0000 (HOMO)')\n"
+        "print('  11     0.1 -1.0000 (LUMO)')\n"
+        "print('  # f(+) f(-) f(0)')\n"
+        "for i, (el, *_) in enumerate(atoms):\n"
+        "    print(f'  {i + 1}{el} {0.05 + 0.01 * i:.3f} {0.40 - 0.01 * i:.3f} 0.100')\n",
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return script

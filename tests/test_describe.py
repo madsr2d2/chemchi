@@ -28,6 +28,7 @@ from support.fixtures import (
     run_chemchi,
     run_json,
     describe_cli,
+    fake_vfukui_xtb,
 )
 
 # The top-level key set `describe` prints in every case, this ticket's shape.
@@ -37,7 +38,7 @@ KEYS = {
     "atoms", "bonds", "bond_orders", "smiles", "smiles_explicit_h", "inchikey",
     "inchikey_fixed_h", "stereocentres", "primitives", "groups", "your_patterns",
     "catalogue", "flexibility", "sites", "role_atoms", "no_role", "site_counts",
-    "ring_closures", "ensemble", "perception", "reference", "mapping", "diff",
+    "ring_closures", "qm_sites", "ensemble", "perception", "reference", "mapping", "diff",
     "verdict", "why", "warnings",
 }
 
@@ -2674,6 +2675,69 @@ def test_describe_reports_intramolecular_ring_closures_and_skips_simple_molecule
               f"{c_tf} {d_tf and d_tf.get('ring_closures')} {err_tf!r}")
 
 
+def test_describe_qm_reports_cached_xtb_sites_and_degrades_without_xtb():
+    print("\ndescribe --qm: GFN2-xTB Fukui sites and weakest bonds, cached, warned without xtb")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        h2o2 = [("O", 0.0, 0.0, 0.0), ("O", 1.45, 0.0, 0.0),
+                ("H", -0.3, 0.92, 0.0), ("H", 1.75, 0.0, 0.92)]
+        xyz = _write_xyz(root / "h2o2.xyz", h2o2)
+        fake = fake_vfukui_xtb(root / "bin")
+        calls = root / "bin" / "calls.log"
+        old_xtb = os.environ.get("CHEMCHI_XTB")
+        try:
+            os.environ["CHEMCHI_XTB"] = str(root / "missing_xtb")
+            code, doc, _ = _describe(root, str(xyz), "--charge", "0")
+            check("a plain describe with nothing cached shows null qm_sites and runs nothing",
+                  code == 0 and doc["qm_sites"] is None and not calls.exists(),
+                  f"{code} {doc and doc['qm_sites']}")
+
+            os.environ["CHEMCHI_XTB"] = str(fake)
+            code, doc, err = _describe(root, str(xyz), "--charge", "0", "--qm",
+                                       "--solvent", "water")
+            sites = (doc or {}).get("qm_sites") or {}
+            check("--qm names O1 most electrophilic, O0 most nucleophilic and the O0-O1 "
+                  "peroxide bond the weakest, under ALPB water",
+                  code == 0 and sites.get("electrophilic", [{}])[0].get("atom") == 1
+                  and sites.get("nucleophilic", [{}])[0].get("atom") == 0
+                  and sites.get("weak_bonds", [{}])[0].get("atoms") == [0, 1]
+                  and "--alpb water" in calls.read_text(),
+                  f"{code} {sites} {err!r}")
+            code_t, text, _ = _text(root, str(xyz), "--charge", "0", "--qm",
+                                    "--solvent", "water")
+            check("the text report prints the qm sites line from the cache",
+                  code_t == 0 and f"qm sites  {sites.get('label')}" in text
+                  and len(calls.read_text().splitlines()) == 1, text)
+
+            os.environ["CHEMCHI_XTB"] = str(root / "missing_xtb")
+            code, doc, _ = _describe(root, str(xyz), "--charge", "0",
+                                     "--solvent", "water")
+            check("without --qm or xtb the cached descriptors are still shown",
+                  code == 0 and doc["qm_sites"] == sites, f"{doc and doc['qm_sites']}")
+            code, doc, _ = _describe(root, str(xyz), "--charge", "0", "--qm",
+                                     "--solvent", "water")
+            check("--qm without xtb still shows cached descriptors, with no warning",
+                  code == 0 and doc["qm_sites"] == sites
+                  and not any("--qm" in w for w in doc["warnings"]),
+                  f"{doc and doc['qm_sites']} {doc and doc['warnings']}")
+
+            moved = _write_xyz(root / "moved.xyz",
+                               [(el, x + 1.0, y, z) for el, x, y, z in h2o2])
+            code, doc, err = _describe(root, str(moved), "--charge", "0", "--qm")
+            check("--qm without xtb succeeds with null qm_sites and a warning",
+                  code == 0 and doc["qm_sites"] is None
+                  and any("xtb was not found" in w for w in doc["warnings"]),
+                  f"{code} {doc and doc['warnings']} {err!r}")
+        finally:
+            if old_xtb is None:
+                os.environ.pop("CHEMCHI_XTB", None)
+            else:
+                os.environ["CHEMCHI_XTB"] = old_xtb
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -2736,6 +2800,7 @@ TESTS = [
     "test_describe_does_not_summarise_an_unfinished_crest_ensemble",
     "test_describe_smarts_applies_to_an_ensemble",
     "test_describe_reports_intramolecular_ring_closures_and_skips_simple_molecules",
+    "test_describe_qm_reports_cached_xtb_sites_and_degrades_without_xtb",
 ]
 
 

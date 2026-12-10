@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.fixtures import _route_saddle, bnoh_hpp_tree, run_chemchi, run_json
 from support.fixtures import write_candidates_doc, write_plan_doc, write_reference_doc
-from support.fixtures import grid_section, write_grid_section
+from support.fixtures import grid_section, write_grid_section, fake_vfukui_xtb
 from support.runner import FAILURES, check, run_script, suite_tmpdir
 
 
@@ -804,6 +804,106 @@ def test_frontier_surfaces_new_motifs_and_intramolecular_ring_closures():
               f"{cyc_row} {txt!r}")
 
 
+def test_qm_sites_pick_fukui_atoms_and_weakest_covalent_bonds():
+    print("\nqm_sites: top f+/f- heavy atoms with charges, weakest heavy-atom or X-H bonds")
+    from chemchi.core.pot_descriptors import qm_sites
+
+    # H2O2 + CH3: O0 O1 C2 H3(on O0) H4(on O1) H5(on C2)
+    atoms = [("O", 0, 0, 0), ("O", 1.45, 0, 0), ("C", 3, 0, 0),
+             ("H", -0.5, 0.8, 0), ("H", 1.9, 0.8, 0), ("H", 3.5, 0.8, 0)]
+    desc = {
+        "fp": [0.10, 0.12, 0.30, 0.90, 0.05, 0.80],
+        "fm": [0.40, 0.20, 0.01, 0.95, 0.30, 0.70],
+        "charges": [-0.30, -0.28, 0.45, 0.20, 0.21, 0.05],
+        # C2-H5 is the weakest pair but C-H is never labile; O1-C2 at 0.3 is a contact.
+        "wbo": {(0, 1): 0.94, (0, 3): 0.88, (1, 4): 0.97, (2, 5): 0.70, (1, 2): 0.30},
+    }
+    sites = qm_sites(atoms, desc)
+    check("electrophilic atoms are the heavy atoms by f+ with their charges",
+          sites is not None and sites["electrophilic"] == [
+              {"atom": 2, "element": "C", "f_plus": 0.3, "charge": 0.45},
+              {"atom": 1, "element": "O", "f_plus": 0.12, "charge": -0.28},
+              {"atom": 0, "element": "O", "f_plus": 0.1, "charge": -0.3}], f"{sites}")
+    check("nucleophilic atoms are the heavy atoms by f-",
+          sites is not None and [s["atom"] for s in sites["nucleophilic"]] == [0, 1, 2],
+          f"{sites}")
+    check("weakest bonds skip C-H and sub-0.5 contacts, keep O-H and O-O",
+          sites is not None and sites["weak_bonds"] == [
+              {"atoms": [0, 3], "elements": ["O", "H"], "order": 0.88},
+              {"atoms": [0, 1], "elements": ["O", "O"], "order": 0.94},
+              {"atoms": [1, 4], "elements": ["O", "H"], "order": 0.97}], f"{sites}")
+    check("the label names each atom 0-based with its value and charge",
+          sites is not None and sites["label"] ==
+          "elec C2(f+=0.30, q=+0.45), O1(f+=0.12, q=-0.28), O0(f+=0.10, q=-0.30) \u00b7 "
+          "nuc O0(f-=0.40, q=-0.30), O1(f-=0.20, q=-0.28), C2(f-=0.01, q=+0.45) \u00b7 "
+          "weak O0-H3(0.88), O0-O1(0.94), O1-H4(0.97)", f"{sites and sites['label']}")
+    check("descriptors of another geometry or none give None",
+          qm_sites(atoms[:5], desc) is None and qm_sites(atoms, None) is None)
+
+
+def test_frontier_rows_carry_cached_qm_sites_and_degrade_without_xtb():
+    print("\npot frontier: open rows carry GFN2-xTB qm_sites, cached, null without xtb")
+    import shutil
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        start_atoms = _fr_smiles_atoms("CC(=O)OCC(=O)COC(=O)C")
+        cyc_atoms = _fr_smiles_atoms("CC(=O)OCC1(O)OCC(=C)O1")
+        gen1 = _fr_explore_folder(
+            root / "gen1",
+            [("A", start_atoms, 0, 1, "# chemchi new: smiles CC(=O)OCC(=O)COC(=O)C")],
+            solvent="water", ref_energy=-30.0)
+        _route_saddle(gen1, "s1", start_atoms, cyc_atoms,
+                      energy=-29.99, height=25.0, barrier=25.0)
+        _set_end_energy(gen1, "s1", "F", -30.0)
+        _set_end_energy(gen1, "s1", "B", -29.995)
+        run_json(["--root", str(root), "pot", "init", str(root), "--solvent", "water"])
+        fake = fake_vfukui_xtb(root / "bin")
+        calls = root / "bin" / "calls.log"
+        frontier = ["--root", str(root), "pot", "frontier", str(root)]
+
+        old_xtb = os.environ.get("CHEMCHI_XTB")
+        os.environ["CHEMCHI_XTB"] = str(fake)
+        try:
+            code, doc, err = run_json(frontier)
+            rows = (doc or {}).get("frontier", [])
+            open_row = next((r for r in rows if r["status"] == "open"), None)
+            sites = (open_row or {}).get("qm_sites") or {}
+            heavy = [i for i, atom in enumerate(cyc_atoms) if atom[0] != "H"]
+            check("the open row names its last heavy atom most electrophilic and its "
+                  "first most nucleophilic, 0-based, under ALPB water",
+                  code == 0 and sites.get("electrophilic", [{}])[0].get("atom") == heavy[-1]
+                  and sites.get("nucleophilic", [{}])[0].get("atom") == heavy[0]
+                  and len(sites.get("weak_bonds") or []) == 3
+                  and "--alpb water" in calls.read_text(),
+                  f"{code} {err!r} {sites}")
+            code_t, txt, _ = run_chemchi(frontier)
+            check("text output prints the row's qm: line",
+                  code_t == 0 and f"    qm: {sites.get('label')}" in txt, txt)
+            runs = len(calls.read_text().splitlines())
+
+            os.environ["CHEMCHI_XTB"] = str(root / "missing_xtb")
+            _, doc_cached, _ = run_json(frontier)
+            cached_row = next((r for r in doc_cached["frontier"]
+                               if r["status"] == "open"), None)
+            check("a repeated call reuses refs/vfukui/ without running xtb again",
+                  cached_row is not None and cached_row["qm_sites"] == sites
+                  and len(calls.read_text().splitlines()) == runs,
+                  f"{cached_row and cached_row['qm_sites']}")
+
+            shutil.rmtree(root / "refs" / "vfukui")
+            code_none, doc_none, err_none = run_json(frontier)
+            check("without xtb or a cache every row's qm_sites is null and the call succeeds",
+                  code_none == 0 and all(r["qm_sites"] is None
+                                         for r in doc_none["frontier"]),
+                  f"{code_none} {err_none!r}")
+        finally:
+            if old_xtb is None:
+                os.environ.pop("CHEMCHI_XTB", None)
+            else:
+                os.environ["CHEMCHI_XTB"] = old_xtb
+
+
 BLACK_BOX_TESTS = [
     "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
 ]
@@ -818,6 +918,8 @@ TESTS = [
     "test_frontier_pairings_rank_untried_pairs_and_fallback_without_xtb",
     "test_frontier_reagent_point_and_job_toml_ionic_charge",
     "test_frontier_surfaces_new_motifs_and_intramolecular_ring_closures",
+    "test_qm_sites_pick_fukui_atoms_and_weakest_covalent_bonds",
+    "test_frontier_rows_carry_cached_qm_sites_and_degrade_without_xtb",
 ]
 
 

@@ -144,7 +144,13 @@ formed relative to the layer's start species, `[]` on start rows), and
 `ring_closures` (intramolecular 5-/6-membered nucleophile–electrophile ring
 closure pairs, each `{ring_size, nucleophile, nucleophile_element,
 nucleophile_role, nucleophile_label, electrophile, electrophile_element,
-electrophile_label, label}`). `pot status
+electrophile_label, label}`), and `qm_sites` (`null` unless the row is open
+or the start and xtb or the pot's `refs/vfukui/` cache answers for its
+geometry; else GFN2-xTB `{electrophilic, nucleophilic, weak_bonds, label}`:
+the top 3 heavy atoms by Fukui f(+) and f(-), each `{atom, element,
+f_plus|f_minus, charge}` with 0-based `atom`, and the 3 weakest heavy-atom or
+labile X–H bonds of Wiberg order at least 0.5, each `{atoms, elements,
+order}`). `pot status
 POT`'s `members` row `kind` is `step` for a step found under the pot, where
 schema 1 said `explore`, or the registered job's kind. A step's `parent`
 derives an `add_partner` or `drop_fragment` edge in `pot status`'s
@@ -270,7 +276,11 @@ under `consent`. `describe --json`'s `sites[]` carries each site's `on` (the hea
 donor's hydrogen sits on, else `null`) and its sorted `region_atoms`, the
 heavy atoms a Search region must mark for that site to react, and top-level
 `ring_closures` lists intramolecular 5-/6-membered nucleophile–electrophile
-ring-closure pairs (`[]` when none, `null` when bond orders cannot be perceived). `pot propose
+ring-closure pairs (`[]` when none, `null` when bond orders cannot be perceived),
+and top-level `qm_sites` holds a GFN2-xTB site summary shaped as on a frontier row, for
+the geometry: computed with `--qm` (for the `--solvent` given, cached under
+the chemchi cache folder), read from that cache alone without it, and `null`
+when neither answers or the target is a CREST ensemble. `pot propose
 --enumerate --atoms` with a region that admits no Candidate returns `widen`,
 one `{"atom": "b0", "candidates": N}` row per heavy atom whose addition admits
 a Candidate, and `[]` otherwise. `view --json` carries `as_region`, the string

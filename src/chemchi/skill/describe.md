@@ -39,6 +39,15 @@ ring (dioxirane, epoxide and the peroxide family); and, for an H site, only
 the atom `on` names. Build a region from the `region_atoms` of the sites you
 mean to react.
 
+When several carbonyls, heteroatoms or bonds compete for one role, add `--qm`
+(and `--solvent NAME` for the reaction's ALPB solvent): `chemchi describe JOB
+--qm` runs GFN2-xTB `--vfukui` once, caches it, and prints a `qm sites` line
+with the top heavy atoms by Fukui f+ (electrophilic) and f- (nucleophilic),
+each with its partial charge, and the weakest heavy-atom or X-H bonds by
+Wiberg order. Atom numbers are 0-based, as everywhere in `describe`. Without
+xtb the line is left out with a warning. Rank sites within a role by it; it
+does not add a role.
+
 ## Stereo
 
 Read the CIP label `describe` prints for a centre. Never read a SMILES

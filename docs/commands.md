@@ -975,9 +975,9 @@ options:
 ```
 usage: chemchi describe [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [--point N | --step S]
-                        [--charge N] [--mult M] [--smarts PATTERN] [--ref REF]
-                        [--ref-point N | --ref-step S] [--ref-charge N] [--ref-mult M]
-                        [--json] [--max-lines N]
+                        [--charge N] [--mult M] [--smarts PATTERN] [--qm]
+                        [--solvent NAME] [--ref REF] [--ref-point N | --ref-step S]
+                        [--ref-charge N] [--ref-mult M] [--json] [--max-lines N]
                         TARGET
 
 what one structure is: constitution, perception, sites and warnings
@@ -1009,6 +1009,11 @@ options:
                         otherwise, then one assumed from the electron count)
   --smarts PATTERN      also match this SMARTS against the structure; repeat it to check
                         several motifs
+  --qm                  run GFN2-xTB --vfukui on the structure (cached) and report its
+                        top Fukui electrophilic and nucleophilic atoms and weakest
+                        Wiberg bonds; without it only cached descriptors are shown
+  --solvent NAME        the ALPB solvent the --qm descriptors are for (gas phase
+                        otherwise)
   --ref REF             a second structure to compare with: a job, a job file, (part of)
                         a label, or an .xyz file
   --ref-point N         a point on an IRC or NEB path, a CREST ensemble or an ORCA-

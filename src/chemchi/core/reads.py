@@ -1297,6 +1297,8 @@ class DescribeRequest:
     load: LoadJob | None = None
     smarts: tuple[str, ...] = ()
     root: Path | None = None
+    qm: bool = False
+    solvent: str | None = None
     environment: dict = field(default_factory=dict)
     ensemble: list | None = None
     ensemble_file: str | None = None
@@ -1699,6 +1701,8 @@ def _describe_lines(document: dict) -> list[str]:
     lines += _group_lines(document, ref_of, elements)
     lines += _pattern_lines(document, ref_of, elements)
     lines += _reactivity_lines(document, ref_of, elements)
+    if document["qm_sites"] is not None:
+        lines.append(f"qm sites  {document['qm_sites']['label']}")
     lines.append(f"bonds  {len(document['bonds'])} by the one bond rule")
     perception = document["perception"]
     orders = perception["bond_orders"] if perception["bond_orders"] is not None else "none"
@@ -1886,6 +1890,7 @@ def read_ensemble(request: DescribeRequest) -> DescribeAnswer:
         "no_role": fields["no_role"],
         "site_counts": fields["site_counts"],
         "ring_closures": fields["ring_closures"],
+        "qm_sites": None,
         "perception": fields["perception"],
         "reference": reference,
         "mapping": None,
@@ -1907,12 +1912,35 @@ def read_ensemble(request: DescribeRequest) -> DescribeAnswer:
     return DescribeAnswer(document=document, lines=_ensemble_lines(document))
 
 
+def _qm_sites(request: DescribeRequest, charge: int, mult: int,
+              warnings: list[str]) -> dict | None:
+    """The structure's GFN2-xTB site summary: run (and cached) when `--qm`
+    asks, else read from the cache alone, so a plain describe starts no
+    engine."""
+    from . import pot_descriptors as pdesc
+    from .cache import cache_dir
+
+    store = cache_dir() / "vfukui"
+    unpaired = max(0, mult - 1)
+    if not request.qm:
+        key = pdesc.geometry_hash(request.atoms, charge, unpaired, request.solvent)
+        return pdesc.qm_sites(request.atoms, pdesc.read_cached_vfukui(store, key))
+    xtb = pdesc.resolve_xtb(root=request.root, env=request.environment, cache_dir=store)
+    found = pdesc.qm_sites(request.atoms, pdesc.vfukui_descriptors(
+        request.atoms, charge, unpaired, request.solvent, xtb))
+    if found is None:
+        warnings.append("--qm: xtb was not found, so no site descriptors are shown"
+                        if xtb.binary is None else
+                        "--qm: xtb --vfukui gave no readable descriptors")
+    return found
+
+
 def read_describe(request: DescribeRequest) -> DescribeAnswer:
     """One structure's constitution: its formula, fragments, rings, SMILES,
     InChIKeys, stereocentres and objective primitives, with the perception
     route and the warnings the geometry earns. With a reference, its mapping
     and the atom-mapped diff in the reference's numbering. No chemistry engine
-    runs."""
+    runs unless `qm` asks for xtb's site descriptors."""
     from .describe import ChargeFlags, resolve_charge
 
     if request.ensemble is not None:
@@ -1994,6 +2022,7 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "no_role": fields["no_role"],
         "site_counts": fields["site_counts"],
         "ring_closures": fields["ring_closures"],
+        "qm_sites": _qm_sites(request, charge, mult, warnings),
         "perception": fields["perception"],
         "reference": reference,
         "mapping": mapping_document,

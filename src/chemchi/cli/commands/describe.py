@@ -57,6 +57,13 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--smarts", action="append", default=[], metavar="PATTERN",
                    help="also match this SMARTS against the structure; repeat it to "
                         "check several motifs")
+    p.add_argument("--qm", action="store_true",
+                   help="run GFN2-xTB --vfukui on the structure (cached) and report its "
+                        "top Fukui electrophilic and nucleophilic atoms and weakest "
+                        "Wiberg bonds; without it only cached descriptors are shown")
+    p.add_argument("--solvent", metavar="NAME",
+                   help="the ALPB solvent the --qm descriptors are for (gas phase "
+                        "otherwise)")
     p.add_argument("--ref", metavar="REF",
                    help="a second structure to compare with: a job, a job file, "
                         "(part of) a label, or an .xyz file")
@@ -172,11 +179,15 @@ def _read(args, job: Job | None) -> DescribeRequest:
             product = writer is not None and Path(target).name in _PROTOMER_FILES
     else:
         target, atoms, job, point, product, frames, ensemble_file = _job_target(args, job)
+    if frames is not None and args.qm:
+        raise UsageError(f"{args.job}: --qm describes one geometry: pass --point N "
+                         "for an ensemble member")
     ref, ref_atoms, ref_job, ref_point, ref_product = _ref_target(args, opts)
     return DescribeRequest(target=target, atoms=atoms, job=job,
                            where=read_address(args), point=point, product=product,
                            charge=args.charge, mult=args.mult, load=load,
                            smarts=tuple(args.smarts), root=opts.root,
+                           qm=args.qm, solvent=args.solvent,
                            environment=dict(os.environ),
                            ensemble=frames, ensemble_file=ensemble_file,
                            ref=ref, ref_atoms=ref_atoms,
@@ -195,7 +206,7 @@ def handler(args: argparse.Namespace, job: Job | None) -> Result:
     """What one structure is: its formula, fragments, rings, SMILES, InChIKeys,
     stereocentres, objective primitives and reaction sites, the perception
     route and the warnings, at a charge the flag, the job's input or a CREST
-    runtype states. No chemistry engine runs."""
+    runtype states. No chemistry engine runs unless --qm asks for xtb."""
     request = _read(args, job)
     return _render(read_describe(request))
 

@@ -4,7 +4,9 @@ Runs `xtb <xyz> [--alpb <solvent>] --vfukui --chrg <c> --uhf <u_e>` in a
 temporary directory and returns `{charges, wbo, homo_ev, lumo_ev, fp, fm, f0}`
 for a geometry, cached by geometry hash so each distinct molecule is evaluated
 at most once per planning or frontier call. Returns `None` gracefully whenever
-`xtb` is unavailable or fails.
+`xtb` is unavailable or fails. `qm_sites` condenses one geometry's descriptors
+into the atoms and bonds an agent steers by: the most electrophilic and
+nucleophilic heavy atoms and the weakest covalent bonds.
 """
 from __future__ import annotations
 
@@ -21,6 +23,12 @@ from . import bondorders, envfile, orca_input, runner
 from .errors import UsageError
 
 VFUKUI_TIMEOUT_S = 60.0
+
+# How many atoms and bonds each `qm_sites` list keeps.
+_QM_SITES_TOP = 3
+# The atoms whose bond to hydrogen is labile, so it counts as a weak-bond
+# candidate; C-H bonds never do.
+_LABILE_H_HOSTS = frozenset({"N", "O", "S", "P"})
 
 _HOMO_RE = re.compile(r"(-?\d+\.\d+)\s+\(HOMO\)")
 _LUMO_RE = re.compile(r"(-?\d+\.\d+)\s+\(LUMO\)")
@@ -297,3 +305,59 @@ def partner_state(partner_dir: Path, smiles: str) -> tuple[int, int]:
         return int(charge), max(0, int(mult) - 1)
     state = chemistry.stated_state(smiles) if smiles else None
     return state if state is not None else (0, 0)
+
+
+def _covalent_candidate(first: str, second: str) -> bool:
+    """A heavy-atom pair, or hydrogen on a heteroatom whose X-H is labile."""
+    if first != "H" and second != "H":
+        return True
+    other = second if first == "H" else first
+    return other in _LABILE_H_HOSTS
+
+
+def qm_sites(atoms: list, desc: dict[str, object] | None) -> dict[str, object] | None:
+    """The three heavy atoms highest in Fukui f(+) (electrophilic) and f(-)
+    (nucleophilic), each with its partial charge, and the three weakest
+    covalent bonds by Wiberg order -- heavy-atom pairs and labile X-H, at
+    least `bondorders.WEAK_BELOW` so a contact is not read as a bond -- with
+    a one-line `label`. Atom numbers are 0-based. None when `desc` is missing
+    or belongs to another geometry."""
+    if desc is None:
+        return None
+    fp, fm, charges, wbo = desc.get("fp"), desc.get("fm"), desc.get("charges"), desc.get("wbo")
+    n = len(atoms)
+    if not (isinstance(fp, list) and isinstance(fm, list) and isinstance(charges, list)
+            and len(fp) == len(fm) == len(charges) == n and isinstance(wbo, dict)):
+        return None
+    element = [str(atom[0]) for atom in atoms]
+    heavy = [i for i in range(n) if element[i] != "H"]
+    by_fp = sorted(heavy, key=lambda i: (-fp[i], i))[:_QM_SITES_TOP]
+    by_fm = sorted(heavy, key=lambda i: (-fm[i], i))[:_QM_SITES_TOP]
+    bonds = sorted(
+        (round(float(order), 2), i, j) for (i, j), order in wbo.items()
+        if 0 <= i < n and 0 <= j < n and float(order) >= bondorders.WEAK_BELOW
+        and _covalent_candidate(element[i], element[j])
+    )[:_QM_SITES_TOP]
+
+    def site(i: int, key: str, values: list) -> dict[str, object]:
+        return {"atom": i, "element": element[i], key: round(float(values[i]), 3),
+                "charge": round(float(charges[i]), 3)}
+
+    def text(i: int, symbol: str, values: list) -> str:
+        return f"{element[i]}{i}({symbol}={values[i]:.2f}, q={charges[i]:+.2f})"
+
+    parts = []
+    if by_fp:
+        parts.append("elec " + ", ".join(text(i, "f+", fp) for i in by_fp))
+    if by_fm:
+        parts.append("nuc " + ", ".join(text(i, "f-", fm) for i in by_fm))
+    if bonds:
+        parts.append("weak " + ", ".join(
+            f"{element[i]}{i}-{element[j]}{j}({order:.2f})" for order, i, j in bonds))
+    return {
+        "electrophilic": [site(i, "f_plus", fp) for i in by_fp],
+        "nucleophilic": [site(i, "f_minus", fm) for i in by_fm],
+        "weak_bonds": [{"atoms": [i, j], "elements": [element[i], element[j]],
+                        "order": order} for order, i, j in bonds],
+        "label": " \u00b7 ".join(parts),
+    }
