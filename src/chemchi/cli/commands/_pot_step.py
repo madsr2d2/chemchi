@@ -199,15 +199,7 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
                      f"\u00b7 {plan['starts']} starts")
         lines += report.pool_lines()
         lines += report.crest_lines()
-        reactions = counts.get("reactions", 0)
-        planned = counts.get("planned_reactions")
-        discovered = counts.get("discovered_reactions")
-        breakdown = (
-            f" ({planned} planned, {discovered} discovered)"
-            if reactions and planned is not None and discovered is not None
-            else "")
-        lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
-                     f"reactions: {reactions}{breakdown}")
+        lines.append(_saddles_line(counts))
         lines += _grid_lines(counts, show_grids or show_all)
         funnel = counts.get("funnel") or {}
         if funnel:
@@ -224,8 +216,23 @@ def _status_lines(document: Candidates | dict, report: StatusReport,
         return lines
     lines.append("plan: not run: run `chemchi pot ts --plan-only --solvent "
                  "NAME` for the pool, reference and plan")
+    if counts.get("saddles"):
+        lines.append(_saddles_line(counts))
     append_rows()
     return lines
+
+
+def _saddles_line(counts: dict) -> str:
+    """`saddles: N · reactions: M`, with M's planned/discovered split."""
+    reactions = counts.get("reactions", 0)
+    planned = counts.get("planned_reactions")
+    discovered = counts.get("discovered_reactions")
+    breakdown = (
+        f" ({planned} planned, {discovered} discovered)"
+        if reactions and planned is not None and discovered is not None
+        else "")
+    return (f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
+            f"reactions: {reactions}{breakdown}")
 
 
 def _species_lines(summary: dict) -> list[str]:

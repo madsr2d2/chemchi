@@ -97,7 +97,10 @@ finished step (the saddles a `pot prune` keeps as `ts-NN/` and the bytes it
 deletes), `{"state": "pruned"}` on a pruned step, and null while the search
 has work left. `pot prune --json` prints `tier` `prune`, `saddles` (each
 `ts`, `grid` and `flags`), `renames` (old path to new, relative to the step)
-and `freed_bytes`. The
+and `freed_bytes`. `reactions` counts the distinct reactions the saddles
+show, `planned_reactions` those that are a Candidate's own (a hit) and
+`discovered_reactions` the rest; a step whose plan a replan dropped still
+counts the saddles its grids hold, with `saddles` and `ts` beside them. The
 species summary (`species.json` and `pot species --json`) carries its own
 `schema`, currently 2: schema 2 numbers each edge's `ts` from 0, the same
 number as `ranked`, where schema 1 numbered it from 1. A step writes no

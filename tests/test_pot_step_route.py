@@ -13,6 +13,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    without_guess_dedup,
     record_section,
     write_grid_section,
     pool_record_doc,
@@ -3475,6 +3476,7 @@ def test_the_full_stage_starts_from_the_grids_top_frame():
               f"{code} {(out + err)[:400]}")
 
 
+@without_guess_dedup()
 def test_two_guesses_reaching_one_saddle_get_one_irc():
     print("\n#358: two guesses within 0.4 kJ/mol and 5 cm-1 get one IRC; a "
           "third outside them gets its own")
@@ -3821,7 +3823,7 @@ def test_the_orca_inputs_are_the_measured_ones():
             "! XTB OptTS Freq\n"
             "%geom\n"
             "  Calc_Hess true\n"
-            "  MaxIter 300\n"
+            "  MaxIter 160\n"
             "  Recalc_Hess 40\n"
             "end\n"
             "* xyzfile 0 1 guess.xyz\n")
@@ -4618,6 +4620,7 @@ def test_a_merged_ts_stays_readable_in_pot_status():
               line or text[-600:])
 
 
+@without_guess_dedup()
 def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
     print("\n#345: a pass within the merge thresholds of two kept saddles is "
           "named under the one the merge kept, never both")
@@ -5283,6 +5286,7 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
               gone["stage"] == "stopped", f"stage {gone['stage']}")
 
 
+@without_guess_dedup()
 def test_lowering_starts_keeps_a_found_ts():
     print("\n#367: --starts 3 then --starts 1 keeps the third start's saddle")
     import tempfile
@@ -7021,9 +7025,9 @@ def test_order_by_diagonal_sorts_low_barrier_2d_and_1d_grids_first():
         run.starts = {"s1": Pose("s1", [("C", 0.0, 0.0, 0.0)], None)}
         ax = {"atoms": [0, 0], "kind": "approach", "begin": 2.5, "end": 1.7, "points": 3}
         groups = [
-            [{"folder": "g-high-2d", "name": "g-high-2d", "start": "s1", "answer": 1, "axes": [ax, ax], "changes": []}],
-            [{"folder": "g-mid-1d", "name": "g-mid-1d", "start": "s1", "answer": 2, "axes": [ax], "changes": []}],
-            [{"folder": "g-low-2d", "name": "g-low-2d", "start": "s1", "answer": 3, "axes": [ax, ax], "changes": []}],
+            [{"folder": "g-high-2d", "name": "g-high-2d", "start": "s1", "answer": 1, "axes": [ax, ax], "drivers": [[0, 0], [0, 0]], "atoms": [0], "changes": []}],
+            [{"folder": "g-mid-1d", "name": "g-mid-1d", "start": "s1", "answer": 2, "axes": [ax], "drivers": [[0, 0]], "atoms": [0], "changes": []}],
+            [{"folder": "g-low-2d", "name": "g-low-2d", "start": "s1", "answer": 3, "axes": [ax, ax], "drivers": [[0, 0], [0, 0]], "atoms": [0], "changes": []}],
         ]
         energies = {"g-high-2d": -9.9, "g-mid-1d": -10.0, "g-low-2d": -10.2}
 

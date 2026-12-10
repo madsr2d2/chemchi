@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    without_guess_dedup,
     record_section,
     pool_record_doc,
     step_doc,
@@ -2822,6 +2823,14 @@ def test_an_unplanned_reaction_is_a_reaction():
         check("pot status prints the planned/discovered breakdown",
               code == 0 and "reactions: 1 (0 planned, 1 discovered)" in out,
               f"{code} {out!r} {(err or '')[-200:]}")
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "pot", "status", str(folder)])
+        check("--json carries the saddle and the split without a plan",
+              code == 0 and doc["reactions"] == 1
+              and doc["planned_reactions"] == 0
+              and doc["discovered_reactions"] == 1 and len(doc["saddles"]) == 1,
+              f"{code} {doc and {k: doc.get(k) for k in ('reactions', 'ts')}} "
+              f"{(err or '')[-200:]}")
 
 
 def test_status_without_a_plan_prints_only_the_count():
@@ -3451,6 +3460,7 @@ def test_lowering_the_ceiling_narrows_the_plan():
               f"grids {len(low['grids'])} vs {len(small['grids'])}")
 
 
+@without_guess_dedup()
 def test_a_scan_out_of_the_plan_takes_no_further_step():
     print("\n#379: a finished scan left out by a lower --ts --starts starts "
     "no OptTS, and its saddle stays in pot status")

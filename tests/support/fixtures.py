@@ -1825,11 +1825,11 @@ if fail_if and os.path.isfile("job.inp") and fail_if in open("job.inp").read():
 source = os.path.join(prepared, relative) if prepared else ""
 if source and not os.path.isdir(source):
     source = os.path.join(prepared, drivers_alias(relative))
-first_try = (os.path.isfile("job.inp")
-             and "MaxIter 300" in open("job.inp").read())
+job_text = open("job.inp").read() if os.path.isfile("job.inp") else ""
+first_try = "OptTS" in job_text and "MaxIter 100" not in job_text
 if source and first_try and os.path.isfile(os.path.join(source, "unconverged.out")):
-    # The first full OptTS runs out of cycles (MaxIter 300); the retry
-    # (MaxIter 100) gets the prepared converged run.
+    # The first full OptTS runs out of cycles; the retry (MaxIter 100) gets
+    # the prepared converged run.
     shutil.copy2(os.path.join(source, "unconverged.out"), "job.out")
     sys.exit(0)
 first = source + "-first" if source else ""
@@ -3520,6 +3520,22 @@ def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):  # noq
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+
+
+@contextlib.contextmanager
+def without_guess_dedup():
+    """Run the route with its pre-OptTS guess dedupe off: no two guesses match.
+    The stand-in scan gives every start of a Candidate the same guess, which
+    real starts, different conformers, do not; a test of the saddle rules
+    after OptTS uses this so each start's guess still runs. Usable as a
+    decorator."""
+    from unittest import mock
+
+    from chemchi.core import pot_step_route
+
+    with mock.patch.object(pot_step_route, "GUESS_DEDUP_ENERGY_KJ", -1.0):
+        yield
+
 
 
 def _route_folder(root, entries, poses, partner_atoms=None, every_candidate=True):

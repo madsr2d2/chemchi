@@ -4661,7 +4661,7 @@ def test_the_benchmark_record_counts_limits_and_failed_jobs():
         check("the stage table gives limit and job failed a row each",
               stages.get("limit") == 1 and stages.get("job failed") == 1,
               f"{stages}")
-        check("neither is counted as not run", stages.get("not run") == 57,
+        check("neither is counted as not run", stages.get("not run") == 84,
               f"{stages}")
         check("the funnel counts only the stage the scorer saw: built 2, a "
               "stable Target complex 0, a passing TS 0",

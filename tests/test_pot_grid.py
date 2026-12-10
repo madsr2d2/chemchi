@@ -48,6 +48,26 @@ from support.fixtures import (
 from chemchi.core import pot_grid
 from chemchi.core import pot_records as exrecords
 from chemchi.core import pot_step_route as exroute
+
+
+@contextlib.contextmanager
+def _single_approach_end():
+    """Plan with the single-approach end distance. A double-approach grid
+    ends closer, which gives each axis more than `COARSE_MIN_POINTS` points,
+    so it always runs the coarse pass; the tests planning under this drive
+    the row path of a 2D grid of at most 7x7 points with the same
+    two-heavy-bond fixture."""
+    from unittest import mock
+
+    with mock.patch.object(pot_grid, "DOUBLE_APPROACH_EXTRA",
+                           pot_grid.APPROACH_EXTRA):
+        yield
+
+
+def _row_path_route_folder(*args, **kwargs):
+    """`_route_folder` planned under `_single_approach_end`."""
+    with _single_approach_end():
+        return _route_folder(*args, **kwargs)
 from chemchi.core import pot_runtime as exruntime
 from chemchi.core import pot_shared as exshared
 from chemchi.core import pot_status as exstatus
@@ -426,7 +446,7 @@ def test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start():
         check("the route runs and starts full OptTS directly from the grid's guess",
               code == 0 and guess.splitlines()[1] == "the grid's guess"
               and not (folder_path / "ts-active").exists()
-              and "MaxIter 300" in inp and "Recalc_Hess 40" in inp,
+              and f"MaxIter {exroute.FULL_MAX_ITER}" in inp and "Recalc_Hess 40" in inp,
               f"{code} {guess.splitlines()[:2]} {inp} {(out + err)[-400:]}")
         check("a converging guess records start guess in its grid record's pass",
               record is not None and record.get("start") == "guess",
@@ -444,7 +464,9 @@ def _unconverged_full_out(geometries):
                    "---------------------------------\n"
                    + "\n".join(f"  {el:<2}  {x:12.6f}  {y:12.6f}  {z:12.6f}"
                                for el, x, y, z in atoms) + "\n")
-        out.append(f"FINAL SINGLE POINT ENERGY     {-75.0 + cycle * 1e-4:.9f}")
+        # About 50 kJ/mol above the route's -20.0 Eh reference, as a saddle
+        # sits; a run below the reference reads as collapsed and is not retried.
+        out.append(f"FINAL SINGLE POINT ENERGY     {-19.98 + cycle * 1e-4:.9f}")
         if cycle > 1:
             out.append("          Energy change      -0.0000100000   0.0000050000      NO")
         out.append(f"          RMS gradient        {rms:.10f}   0.0001000000      NO")
@@ -558,7 +580,7 @@ def test_failed_optts_attempts_cap_at_two_while_irc_step_asides_keep_going():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         atoms = _heavy_pair_atoms(4.0)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
@@ -664,7 +686,7 @@ def test_a_failed_attempt_moves_aside_and_the_next_guess_runs():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         atoms = _heavy_pair_atoms(4.0)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
@@ -719,7 +741,7 @@ def test_an_attempt_that_passes_runs_no_second_attempt():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         atoms = _heavy_pair_atoms(4.0)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
@@ -1081,7 +1103,7 @@ def test_grid_json_records_every_guess_and_status_counts_attempts():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         atoms = _heavy_pair_atoms(4.0)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
@@ -1173,7 +1195,7 @@ def test_a_rerun_continues_the_attempt_it_stopped_in():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         atoms = _heavy_pair_atoms(4.0)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
@@ -1238,7 +1260,7 @@ def test_early_stop_runs_no_row_after_the_stopping_row():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -1285,7 +1307,7 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -1310,7 +1332,7 @@ def test_raising_the_ceiling_runs_only_the_not_computed_rows():
         before = [line for line in calls.read_text().splitlines()
                   if f"grids/{name}/row-" in line] if calls.is_file() else []
         rows_before = _row_folders(folder, name)
-        with _route_env(root, folder, prepared, modes):
+        with _route_env(root, folder, prepared, modes), _single_approach_end():
             code, out, err = pot_step_route(
                 root, folder, "--ts", "--ceiling", "5000",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
@@ -1579,7 +1601,7 @@ def test_a_grid_whose_xtb_failed_reads_job_failed():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
@@ -1604,7 +1626,7 @@ def test_a_grid_whose_xtb_failed_reads_job_failed():
               f"{code_s} {stage} {(err_s or '')[-200:]}")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -1632,7 +1654,7 @@ def test_a_sigterm_during_a_two_axis_grid_ends_the_route():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -1679,7 +1701,7 @@ def test_rows_run_in_parallel_across_the_workers():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -1870,7 +1892,7 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -1925,7 +1947,7 @@ def test_the_stopping_row_is_the_third_row():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -2727,7 +2749,7 @@ def test_prescreen_rejects_early_when_all_three_paths_exceed_margin():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -2784,7 +2806,7 @@ def test_prescreen_reuses_boundary_rows_when_any_path_stays_under_margin():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -2837,7 +2859,7 @@ def test_no_early_stop_bypasses_1d_prescreen():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
@@ -2887,7 +2909,7 @@ def test_prescreen_coarse_rejection_and_leg2_column_pass():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         atoms = _heavy_pair_atoms(4.0)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
@@ -2932,7 +2954,7 @@ def test_prescreen_coarse_rejection_and_leg2_column_pass():
     # -> skips prescreen-diag and proceeds with full 2D grid.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
+        folder, plan, standins, xtb = _row_path_route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],

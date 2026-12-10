@@ -610,13 +610,9 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
     counts["saddles"] = saddles
     counts["funnel"] = route_funnel(tree, document, plan, saddles=saddles,
                                     facts=counts["grids"])
-    reactions = route_groups(tree, document, saddles,
-                             precomputed=marks,
-                             states=states)["reactions"]
-    counts["reactions"] = len(reactions)
-    counts["planned_reactions"] = sum(1 for group in reactions if group["hit"])
-    counts["discovered_reactions"] = (
-        counts["reactions"] - counts["planned_reactions"])
+    _count_reactions(counts, route_groups(tree, document, saddles,
+                                          precomputed=marks,
+                                          states=states)["reactions"])
     counts["ts"] = len(saddles)
     counts["searched"] = len({
         grid["answer"] for grid in planned
@@ -876,6 +872,15 @@ def read_status(tree: Path | str, document: Candidates | dict, *,
         return _status_counts(tree, document, records, strict)
 
 
+def _count_reactions(counts: dict, reactions: list) -> None:
+    """Set the reaction count and its split into the plan's own reactions
+    (hits) and the others the saddles found."""
+    counts["reactions"] = len(reactions)
+    counts["planned_reactions"] = sum(1 for group in reactions if group["hit"])
+    counts["discovered_reactions"] = (
+        counts["reactions"] - counts["planned_reactions"])
+
+
 def _status_counts(tree: Path, document: Candidates, records: FolderRecords,
                    strict: bool) -> dict:
     """`read_status`'s document, built from the one read `records` serves."""
@@ -895,6 +900,15 @@ def _status_counts(tree: Path, document: Candidates, records: FolderRecords,
             {"rank": candidate["rank"], "stage": "no plan", "grids": 0,
              "guesses": 0, "saddles": 0, "ts": None, "imaginary_modes": None}
             for candidate in document.candidates]
+        # A replan drops the plan and keeps the grids: their saddles are
+        # still real work, read and counted.
+        if saddles is None:
+            saddles = read_saddles(tree)
+        if saddles:
+            counts["saddles"] = [saddle.as_dict() for saddle in saddles]
+            counts["ts"] = len(saddles)
+            _count_reactions(counts,
+                             route_groups(tree, document, saddles)["reactions"])
         return counts
     all_scans = plan.grids or []
     above = above_ceiling(tree, all_scans, plan.ceiling)

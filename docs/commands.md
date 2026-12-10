@@ -65,8 +65,9 @@ positional arguments:
     clean               delete a job's own scratch files (displaced-gradient, cosmo,
                         gbw, tmp); its input, output, Hessian, geometry and final .gbw
                         stay
-    view                what the person's chemchi TUI shows: job, geometry, picked atoms
-    focus               show a job in the person's chemchi TUI: a geometry, picked
+    view                what the person's chemchi TUI shows: job, geometry, selected
+                        atoms
+    focus               show a job in the person's chemchi TUI: a geometry, selected
                         atoms, a mode
     snapshot            render a job's geometry as text (needs the tui extra)
     freqs               imaginary and lowest real vibrational frequencies, or the atoms
@@ -1209,7 +1210,7 @@ options:
 usage: chemchi view [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--json] [--max-lines N]
 
-what the person's chemchi TUI shows: job, geometry, picked atoms
+what the person's chemchi TUI shows: job, geometry, selected atoms
 
 example: chemchi view --json
 
@@ -1231,12 +1232,11 @@ options:
 ```
 usage: chemchi focus [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--atoms ATOM [ATOM ...]]
-                     [--group SPEC] [--point N] [--step S] [--cycle C] [--mode N]
-                     [--beside JOB] [--beside-atoms ATOM [ATOM ...]] [--timeout S]
-                     [--json]
+                     [--point N] [--step S] [--cycle C] [--mode N] [--beside JOB]
+                     [--beside-atoms ATOM [ATOM ...]] [--timeout S] [--json]
                      JOB
 
-show a job in the person's chemchi TUI: a geometry, picked atoms, a mode
+show a job in the person's chemchi TUI: a geometry, selected atoms, a mode
 
 example: chemchi focus opt/ts --atoms 12,15 --beside opt/rc --beside-atoms 3
 
@@ -1253,10 +1253,8 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --atoms ATOM [ATOM ...]
-                        atoms to ring and measure: ORCA's 0-based numbers, comma- or
-                        space-separated, up to 4
-  --group SPEC          a group to highlight: ORCA's 0-based numbers and inclusive
-                        ranges, e.g. 0:12,15
+                        atoms to select (and measure when 2-4): ORCA's 0-based numbers
+                        and inclusive a:b ranges, comma- or space-separated
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
@@ -1266,8 +1264,8 @@ options:
   --mode N              animate this normal mode (ORCA's mode number)
   --beside JOB          show a second job in the same pane, side by side: the pair view
   --beside-atoms ATOM [ATOM ...]
-                        the second job's own atoms to ring and measure: its own 0-based
-                        numbers, comma- or space-separated
+                        the second job's own atoms to select: its own 0-based numbers or
+                        a:b ranges, comma- or space-separated
   --timeout S           seconds to wait for the TUI to take it; 0 queues it and returns
                         (default: 5.0)
   --json                print one JSON document instead of text

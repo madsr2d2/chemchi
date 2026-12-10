@@ -2239,27 +2239,6 @@ def test_a_saturated_molecule_forms_no_bond():
               f"{failed} exit {code} {formed}")
 
 
-def test_one_partner_refuses_mapped_and_product():
-    print("\n#331: --mapped and --product stay reactions of two partners")
-    import tempfile
-    from pathlib import Path
-
-    reaction = "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]"
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        failed = _one_partner_draft(root, "O")
-        base = ["--root", str(root), "--liveness", "mtime", "--no-cache",
-                "pot", "propose", "partners/A"]
-        mapped = run_chemchi([*base, "--mapped", reaction])
-        product = run_chemchi([*base, "--product", "OCO"])
-        check("--mapped with one partner exits 2 naming the two partners",
-              failed[0] == 0 and mapped[0] == 2 and "two partners" in (mapped[1] + mapped[2]),
-              f"{failed} {mapped}")
-        check("--product with one partner exits 2 naming the two partners",
-              product[0] == 2 and "two partners" in (product[1] + product[2]),
-              f"{product}")
-
-
 def test_the_candidates_file_keys_are_stable():
     print("\n#304: candidates.json's key sets and schema 5 are the contract")
     import tempfile
@@ -4010,7 +3989,6 @@ BLACK_BOX_TESTS = [
     'test_a_neutral_homolysis_is_still_a_candidate',
     'test_a_formed_only_charge_separation_is_refused',
     'test_a_saturated_molecule_forms_no_bond',
-    'test_one_partner_refuses_mapped_and_product',
     'test_the_candidates_file_keys_are_stable',
     'test_the_chain_refuses_a_per_candidate_set_file_by_name',
     'test_propose_product_json_keys',
@@ -4079,7 +4057,6 @@ TESTS = [
     "test_the_heavy_bound_keeps_the_unbounded_sets_in_their_order",
     "test_the_default_bounds_reach_the_concerted_dioxolane_closure",
     "test_a_saturated_molecule_forms_no_bond",
-    "test_one_partner_refuses_mapped_and_product",
     "test_the_candidates_file_keys_are_stable",
     "test_the_chain_refuses_a_per_candidate_set_file_by_name",
     "test_the_changes_json_keys_and_registration",

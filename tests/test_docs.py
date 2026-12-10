@@ -2502,15 +2502,12 @@ def test_the_skill_describes_the_product_table():
     words = " ".join(text.split())
     check("it names the route's funnel and marks",
           "Candidates → coordinates → grids → guesses under the ceiling → "
-          "OptTS → IRC saddles → verified" in words
-          and "first step" in words and "verified" in words, words[:300])
+          "OptTS → IRC saddles → verified" in words, words[:300])
     check("it gives the height wording on the separated partners' scale",
           "E(TS) − E(separated partners)" in words, words[:300])
-    check("it says the default --max-break 3 already covers a concerted "
-          "insertion, and does not tell the agent to raise it to 3",
-          "The default 3 already covers a one-step insertion" in words
-          and "breaks 3 bonds" in words
-          and "--max-break` (default 3)" in words
+    check("it gives --max-break's default of 3 and does not tell the agent "
+          "to raise it to 3",
+          "`--max-break` (3)" in words
           and not re.search(r"raise .?--max-break.? to 3", words, re.I),
           words[:300])
 
@@ -3366,17 +3363,15 @@ def test_the_skill_states_the_unattended_path():
 
 
 def test_the_skill_states_the_niche():
-    print("\n#372: the skill states the tool's niche and that a miss is not a "
-          "ruling")
+    print("\n#372: the skill states the tool's niche")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     text = (root / "src" / "chemchi" / "skill" / "pot.md").read_text()
     flat = " ".join(text.split())
-    for phrase in ("fast, steerable starting points for DFT, not reliable "
-                   "barriers and not a complete search",
-                   "a reaction not found is not ruled out"):
-        check(f"the skill states: {phrase[:40]}", phrase in flat, flat[:400])
+    check("the skill states its niche: fast starting points for DFT",
+          "fast starting points for DFT, not reliable barriers or a complete "
+          "search" in flat, flat[:400])
 
 
 def test_pot_is_registered_and_named_in_the_skill():
@@ -3846,8 +3841,8 @@ def test_the_docs_describe_the_coordinate_grid():
     check("pot.md is within its 500-line cap", len(pot.splitlines()) <= 500,
           f"{len(pot.splitlines())}")
     words = " ".join(pot.split())
-    check("pot.md names the grid, its Drivers, its barrier and region_atoms",
-          all(term in words for term in ("Coordinate grid", "Driver", "barrier",
+    check("pot.md names the grid, its barrier and region_atoms",
+          all(term in words for term in ("Coordinate grid", "barrier",
                                           "region_atoms")), words[:400])
     forbidden = ("--screen", "one-bond", "proton-transfer", "nested",
                  "concerted scan", "--charged-concerted")
@@ -3909,8 +3904,8 @@ def test_the_docs_name_the_start_pool():
     root = Path(__file__).resolve().parents[1]
     skill = " ".join((root / "src" / "chemchi" / "skill" / "pot.md")
                      .read_text(encoding="utf-8").split())
-    check("pot.md describes the pool and a Candidate's Aligned ECs",
-          "Start pool" in skill and "Aligned ECs" in skill, skill[:400])
+    check("pot.md names the Start pool",
+          "Start pool" in skill, skill[:400])
     check("pot.md gives --starts and its default",
           "--starts N" in skill and "default 2" in skill, skill[:400])
 

@@ -1192,7 +1192,7 @@ def test_the_tui_survives_a_missing_geometry_pane():
             check("publishing the view with the pane gone raises nothing",
                   publish_exc is None, repr(publish_exc))
 
-            app._back = ("opt_done", frozenset(), 0, None)
+            app._back = ("opt_done", (), None)
             try:
                 app.action_agent_back()
                 back_exc = None
@@ -2060,8 +2060,9 @@ def test_the_tui_publishes_the_numbering_it_shows():  # noqa: PLR0915
 
             check("and the element of every picked atom at the number it shows",
                   (doc() or {}).get("selection_atoms") == [
-                      {"atom": 1, "element": "H"}, {"atom": 0, "element": "O"},
-                      {"atom": 2, "element": "H"}],
+                      {"job": "water", "atom": 1, "element": "H"},
+                      {"job": "water", "atom": 0, "element": "O"},
+                      {"job": "water", "atom": 2, "element": "H"}],
                   f"{doc()}")
 
             check("and a measure command for exactly those atoms on that geometry",

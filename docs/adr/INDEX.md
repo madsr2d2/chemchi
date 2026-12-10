@@ -132,8 +132,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/tui/geometry_pane.py` | `TextGeometry.show_job` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
 | `src/chemchi/tui/cell_driver.py` | `module` | [0004](0004-read-the-mouse-in-cells.md) |
 | `src/chemchi/tui/editsession.py` | `EditSession.__init__` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
-| `src/chemchi/tui/editsession.py` | `EditSession.set_group` | [0011](0011-the-pane-keeps-an-ordered-list-of-pending-edits.md) |
-| `src/chemchi/tui/editsession.py` | `EditSession.set_picks` | [0011](0011-the-pane-keeps-an-ordered-list-of-pending-edits.md) |
+| `src/chemchi/tui/editsession.py` | `EditSession.set_selection` | [0011](0011-the-pane-keeps-an-ordered-list-of-pending-edits.md) |
 | `src/chemchi/tui/focus.py` | `module` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md), [0073](0073-user-navigation-cancels-a-pending-focus.md) |
 | `src/chemchi/tui/jobslist.py` | `JobsList.__init__` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md) |
 | `src/chemchi/tui/jobslist.py` | `JobsList.apply_discovery` | [0002](0002-remove-a-deleted-job-from-the-jobs-list-live.md), [0050](0050-the-jobs-pane-stays-linear-in-the-tree.md) |

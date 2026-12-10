@@ -264,6 +264,11 @@ class TextGeometry(Widget):
         return (self._rock_timer is not None or self._mode_timer is not None
                 or self._motion_burst)
 
+    @property
+    def in_motion_burst(self) -> bool:
+        """True inside a key-repeat burst, which ends when the keys stop."""
+        return self._motion_burst
+
     def _apply_display_defaults(self, job: Job | None) -> None:
         """Every job opens in CPK; a multilayer job also opens with
         see-through on. The person's `v` and `x` last until the next job

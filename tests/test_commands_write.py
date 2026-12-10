@@ -815,8 +815,7 @@ def test_edit_moves_a_group():
                 "job": {"label": "mv", "file": str(mv / "job.inp")},
                 "geometry": {"shown": "input geometry", "following": True, "args": []},
                 "atoms_shown": 6, "mode": None,
-                "selection": [], "selection_atoms": [],
-                "group": [2, 3, 4],
+                "selection": [2, 3, 4], "selection_atoms": [],
                 "focus": None,
             })
             code, out_text, err = run_chemchi([
@@ -828,7 +827,7 @@ def test_edit_moves_a_group():
                   code == 0 and atoms is not None
                   and tuple(round(v, 9) for v in atoms[2][1:]) == (5.0, 0.0, 0.0)
                   and (root / "mv_out" / "job.inp").is_file()
-                  and focus is not None and focus["group"] == [2, 3, 4] and focus["atoms"] == [],
+                  and focus is not None and focus["atoms"] == [2, 3, 4] and "group" not in focus,
                   f"{code} {(out_text + err)!r} {focus}")
         finally:
             if saved is None:

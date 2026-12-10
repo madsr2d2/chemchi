@@ -2439,7 +2439,8 @@ def test_the_run_cores_reach_the_starts_and_crest():
             "    sys.exit(0)\n"
             "if '--opt' in args:\n"
             f"    open({str(env_log)!r}, 'a').write("
-            "'opt ' + str(os.environ.get(\"OMP_NUM_THREADS\")) + chr(10))\n"
+            "'opt ' + str(os.environ.get(\"OMP_NUM_THREADS\"))"
+            " + (' hold' if 'hold.inp' in args else '') + chr(10))\n"
             "    lines = open(args[0]).read().splitlines()\n"
             "    name = 'xtbopt.xyz' if 'hold.inp' in args else 'job.xtbopt.xyz'\n"
             "    open(name, 'w').write(lines[0] + chr(10) + 'energy: -20.0' + chr(10)\n"
@@ -2468,14 +2469,17 @@ def test_the_run_cores_reach_the_starts_and_crest():
                 else:
                     os.environ[key] = value
         seen = env_log.read_text().splitlines() if env_log.is_file() else []
-        relaxations = [line for line in seen if line.startswith("opt ")]
+        # A start's relaxation is the held one; a rigid partner's own
+        # optimisation is another stage's.
+        relaxations = [line for line in seen if line.startswith("opt ")
+                       and line.endswith(" hold")]
         # The starts' stage on 4 cores: min(starts, 4) workers of
         # max(1, min(8, 4 // workers)) threads each (ADR 0074).
         split = max(1, min(8, 4 // max(1, min(len(relaxations), 4))))
         check("CREST runs at the core count and each start's relaxation at "
               "the stage's share of it",
               code == 0 and "crest 4" in seen and relaxations
-              and all(line == f"opt {split}" for line in relaxations),
+              and all(line == f"opt {split} hold" for line in relaxations),
               f"{code} {seen} {(out + err)[-300:]}")
 
 

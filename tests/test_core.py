@@ -842,18 +842,17 @@ def test_steering_writes_a_focus_request():
             os.environ["XDG_STATE_HOME"] = tmp
             view = {"pid": os.getpid(), "root": str(Path(tmp) / "root")}
             file = Path(tmp) / "root" / "water_edit1" / "job.inp"
-            request_id = steer.write_focus(view, file, atoms=(2, 3), point=4, mode=7,
-                                           group=(2, 3, 4))
+            request_id = steer.write_focus(view, file, atoms=(2, 3, 4), point=4, mode=7)
             taken = steer.take_focus(os.getpid())
             check("the written request carries today's keys and values",
                   taken is not None
                   and sorted(taken) == sorted(["schema", "id", "file", "point", "step",
-                                               "cycle", "mode", "atoms", "group",
+                                               "cycle", "mode", "atoms",
                                                "requested_unix_s"])
                   and taken["schema"] == steer.STEER_SCHEMA
                   and taken["id"] == request_id
                   and taken["file"] == str(file)
-                  and taken["atoms"] == [2, 3] and taken["group"] == [2, 3, 4]
+                  and taken["atoms"] == [2, 3, 4]
                   and taken["point"] == 4 and taken["step"] is None and taken["cycle"] is None
                   and taken["mode"] == 7
                   and isinstance(taken["requested_unix_s"], float),
@@ -959,7 +958,7 @@ def test_finishing_a_written_draft():  # noqa: PLR0915
             check("a TUI whose root holds the draft is queued its resolved input",
                   outcome.queued is True and outcome.tui_pid == pid and taken is not None
                   and taken["file"] == str((root / "f_edit1" / "job.inp").resolve())
-                  and taken["atoms"] == [] and taken["group"] is None,
+                  and taken["atoms"] == [] and "group" not in taken,
                   f"{outcome} {taken}")
 
             tui(root / "elsewhere")
@@ -979,14 +978,14 @@ def test_finishing_a_written_draft():  # noqa: PLR0915
             taken = steer.take_focus(pid)
             check("the picked atoms are carried into the request",
                   outcome.queued and taken is not None
-                  and taken["atoms"] == [2, 4] and taken["group"] is None,
+                  and taken["atoms"] == [2, 4] and "group" not in taken,
                   f"{outcome} {taken}")
 
-            outcome = finish_draft(draft, loader, FocusIntent(group=(0, 1, 2)))
+            outcome = finish_draft(draft, loader, FocusIntent(atoms=(2, 0, 1)))
             taken = steer.take_focus(pid)
-            check("the group is carried into the request",
+            check("the selection keeps the order it was picked in",
                   outcome.queued and taken is not None
-                  and taken["group"] == [0, 1, 2] and taken["atoms"] == [],
+                  and taken["atoms"] == [2, 0, 1],
                   f"{outcome} {taken}")
 
             (root / "bad").mkdir()

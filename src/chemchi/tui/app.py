@@ -1496,9 +1496,9 @@ class MonitorApp(App):
 
         self.push_screen(ThemePicker(), chosen)
 
-    def _geometry_animating(self) -> bool:
+    def _geometry_in_motion_burst(self) -> bool:
         return (self._first_pass_done and self._geom_pane is not None
-                and self._geom_pane.is_animating)
+                and self._geom_pane.in_motion_burst)
 
     def _resolved_path(self, path: Path) -> Path:
         cached = self._resolved_dirs.get(path)
@@ -1526,9 +1526,11 @@ class MonitorApp(App):
         ]
 
     def refresh_all(self) -> None:
-        # Defer periodic scans while the geometry pane is actively animating or
-        # rotating so the scan worker does not contend for the GIL mid-motion.
-        if self._geometry_animating():
+        # A key-repeat burst defers the periodic scan so the scan worker does
+        # not contend for the GIL mid-motion. Rocking and a mode animation do
+        # not: they last as long as the person watches, and the jobs list and
+        # `chemchi focus` need the scan meanwhile.
+        if self._geometry_in_motion_burst():
             return
         self._scan()
 
