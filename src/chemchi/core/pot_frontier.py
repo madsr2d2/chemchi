@@ -2,8 +2,9 @@
 layers of a pot.
 
 Summarizes open, reachable verified intermediates that have not yet been
-branched into a child step or preparation edge (matching both whole species
-and stripped main fragments when spectator fragments are present), together
+branched into an enumerating child step or preparation edge (matching both
+whole species and stripped main fragments when spectator fragments are
+present; a `--product` / `--mapped` child step only counts as a probe), together
 with minimax barrier height, relative thermodynamic stability (`ΔE_kj`),
 spectator flags, functional-group motifs (flagging newly formed motifs vs.
 the layer's start), intramolecular 5-/6-ring closure cues, GFN2-xTB site descriptors (top
@@ -45,11 +46,22 @@ _MAX_VFUKUI_WORKERS = 8
 
 
 @dataclass(frozen=True)
+class _Probes:
+    """The targeted (`--product` / `--mapped`) steps started from each species
+    id and main fragment, and the species ids an enumerating step starts from."""
+
+    ids: dict[str, set[str]]
+    frags: dict[str, set[str]]
+    enumerated_starts: set[str]
+
+
+@dataclass(frozen=True)
 class _FrontierContext:
     graph: PotGraph
     spectator_smiles: dict[str, str]
     branched_ids: set[str]
     branched_frags: set[str]
+    probe: _Probes
     target: Target | None
     resolved_motif: object | None
 
@@ -103,29 +115,58 @@ def _main_fragment_smiles(node: SpeciesNode,
     return tuple(sorted(kept))
 
 
-def _folder_start_frags(graph: PotGraph,
-                        spectator_smiles: dict[str, str]) -> set[str]:
+_TARGETED_SOURCES = ("product", "mapped")
+
+
+def _targeted_folders(graph: PotGraph) -> set[str]:
+    """The step folders whose Candidates came from `--product` or `--mapped`;
+    a step whose source cannot be read counts as enumerated."""
+    found: set[str] = set()
+    for layer in graph.layers.values():
+        for folder in layer.folders:
+            try:
+                kind = exrecords.read_candidates(graph.pot_dir / folder).source.get("kind")
+            except (OSError, ValueError):
+                continue
+            if kind in _TARGETED_SOURCES:
+                found.add(folder)
+    return found
+
+
+def _folder_start_frags(graph: PotGraph, spectator_smiles: dict[str, str],
+                        targeted: set[str], probe: _Probes) -> set[str]:
     frags: set[str] = set()
     for layer in graph.layers.values():
-        for fstart in layer.folder_starts.values():
+        for folder, fstart in layer.folder_starts.items():
             sp_id = fstart.species_id
             node = layer.nodes.get(sp_id) if sp_id else None
             if node is None:
                 continue
+            if folder in targeted:
+                probe.ids.setdefault(sp_id, set()).add(folder)
+            else:
+                probe.enumerated_starts.add(sp_id)
             main = _main_fragment_smiles(node, spectator_smiles)
             if len(main) == 1:
-                frags.add(main[0])
+                if folder in targeted:
+                    probe.frags.setdefault(main[0], set()).add(folder)
+                else:
+                    frags.add(main[0])
     return frags
 
 
 def _collect_branched(
     graph: PotGraph,
     spectator_smiles: dict[str, str],
-) -> tuple[set[str], set[str]]:
-    """Collect `(branched_species_ids, branched_main_fragment_smiles)` across
-    all prep-edge parents and child explore-folder starts."""
+) -> tuple[set[str], set[str], _Probes]:
+    """Collect `(branched_species_ids, branched_main_fragment_smiles, probes)`
+    across all prep-edge parents and child explore-folder starts. A child step
+    from `--product` or `--mapped` tests one hypothesis, so it records a probe
+    and leaves its parent open."""
+    targeted = _targeted_folders(graph)
+    probe = _Probes({}, {}, set())
     branched_ids: set[str] = set()
-    branched_frags = _folder_start_frags(graph, spectator_smiles)
+    branched_frags = _folder_start_frags(graph, spectator_smiles, targeted, probe)
     layers = graph.layers
     # A pot with no explore layer has no species a preparation edge could
     # branch, so its edges are not read.
@@ -133,13 +174,33 @@ def _collect_branched(
         p_id = tr.parent.species_id
         if not p_id:
             continue
-        branched_ids.add(str(p_id))
         p_layer = tr.parent_layer
         p_node = (layers[p_layer].nodes.get(p_id)
                   if p_layer is not None and p_layer in layers else None)
-        if p_node is not None:
-            branched_frags.update(_main_fragment_smiles(p_node, spectator_smiles))
-    return branched_ids, branched_frags
+        main = (_main_fragment_smiles(p_node, spectator_smiles)
+                if p_node is not None else ())
+        if tr.edge.child in targeted:
+            probe.ids.setdefault(str(p_id), set()).add(tr.edge.child)
+            for smi in main:
+                probe.frags.setdefault(smi, set()).add(tr.edge.child)
+            continue
+        branched_ids.add(str(p_id))
+        branched_frags.update(main)
+    return branched_ids, branched_frags, probe
+
+
+def _probed_steps(sp_id: str, node: SpeciesNode, ctx: _FrontierContext) -> int:
+    """How many targeted steps start from the species, 0 once an enumerating
+    step or a preparation edge has branched it."""
+    main = _main_fragment_smiles(node, ctx.spectator_smiles)
+    if (sp_id in ctx.branched_ids or sp_id in ctx.probe.enumerated_starts
+            or (main and all(smi in ctx.branched_frags for smi in main))):
+        return 0
+    folders = set(ctx.probe.ids.get(sp_id, ()))
+    if main and all(smi in ctx.probe.frags for smi in main):
+        for smi in main:
+            folders |= ctx.probe.frags[smi]
+    return len(folders)
 
 
 def _is_branched(
@@ -270,6 +331,7 @@ def _build_row(
         "reachable": reachable,
         "branched": branched,
         "branched_reason": branched_reason,
+        "probed_steps": _probed_steps(sp_id, node, ctx),
         "height_kj": height_kj,
         "delta_e_kj": delta_e_kj,
         "energy_eh": node_e,
@@ -867,12 +929,13 @@ def pot_frontier(
     graph.require_one_level_per_composition()
     manifest = graph.manifest
     spectators = spectator_map(manifest.conditions, graph.layers)
-    branched_ids, branched_frags = _collect_branched(graph, spectators)
+    branched_ids, branched_frags, probe = _collect_branched(graph, spectators)
     ctx = _FrontierContext(
         graph=graph,
         spectator_smiles=spectators,
         branched_ids=branched_ids,
         branched_frags=branched_frags,
+        probe=probe,
         target=manifest.target,
         resolved_motif=_resolved_motif(manifest.target),
     )

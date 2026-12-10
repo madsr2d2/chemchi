@@ -36,7 +36,7 @@ def _fr_write_xyz(path, atoms, comment="energy: -10.0"):
 
 
 def _fr_explore_folder(folder, partners_spec, *, solvent="water",
-                       ref_energy=-20.0):
+                       ref_energy=-20.0, source=None):
     from chemchi.core.geometry import bonds
 
     folder = Path(folder)
@@ -64,10 +64,12 @@ def _fr_explore_folder(folder, partners_spec, *, solvent="water",
     cand_doc = {
         "schema": 5, "partners": partner_docs,
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 3},
-        "region": None, "source": {"kind": "enumerated"},
+        "region": None, "source": source,
         "solvent": solvent, "ceiling": 150.0, "starts": 1,
         "candidates": [{"rank": 1, "changes": [], "products": []}],
     }
+    if source is None:
+        del cand_doc["source"]
     write_candidates_doc(folder, cand_doc)
     plan_doc = {
         "schema": 8, "solvent": solvent, "ceiling": 150.0, "starts": 1,
@@ -137,7 +139,7 @@ def test_frontier_open_branched_spectators_delta_e_and_hints():
         _fr_explore_folder(
             root / "gen2",
             [("A", ethene, 0, 1, "# chemchi draft: gen1/grids/s1/irc/minB.xtbopt")],
-            solvent="water", ref_energy=-7.000000)
+            solvent="water", ref_energy=-7.000000, source={"kind": "enumerated"})
 
         pot_dir = root
         run_json(["--root", str(root), "pot", "init", str(pot_dir),
@@ -191,6 +193,68 @@ def test_frontier_open_branched_spectators_delta_e_and_hints():
               and abs(c_doc["frontier"][0]["height_kj"] - 110.3) < 0.2
               and code_t == 0 and len(t_doc["frontier"]) == 1,
               f"{c_doc} {t_doc}")
+
+
+def test_frontier_keeps_product_probed_species_open_until_enumerated():
+    print("\npot frontier: a --product child step leaves its parent open and probed; an enumerating one branches it")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        eth = _fr_smiles_atoms("CCO")
+        ethene = _fr_smiles_atoms("C=C")
+        water = _fr_smiles_atoms("O")
+        gen1 = _fr_explore_folder(
+            root / "gen1", [("A", eth, 0, 1, "# chemchi new: smiles CCO")],
+            ref_energy=-11.5, source={"kind": "product", "value": "C=C.O"})
+        _route_saddle(gen1, "s1", eth, ethene + _shift(water),
+                      energy=-11.47, height=80.0, barrier=80.0)
+        _set_end_energy(gen1, "s1", "F", -11.5)
+        _set_end_energy(gen1, "s1", "B", -11.49)
+        _fr_explore_folder(
+            root / "gen2",
+            [("A", ethene, 0, 1, "# chemchi draft: gen1/grids/s1/irc/minB.xtbopt")],
+            ref_energy=-7.0, source={"kind": "mapped", "value": "[CH2:1]=[CH2:2]>>"})
+        run_json(["--root", str(root), "pot", "init", str(root), "--solvent", "water"])
+
+        code, doc, err = run_json(["--root", str(root), "pot", "frontier", str(root), "--all"])
+        code_t, txt, _ = run_chemchi(["--root", str(root), "pot", "frontier", str(root), "--all"])
+        pair = next((r for r in (doc or {}).get("frontier", []) if not r["is_start"]
+                     and len(r["fragments"]) == 2), {})
+        starts = [r for r in (doc or {}).get("frontier", []) if r["is_start"]]
+        check("a species only a --mapped step starts from stays open and probed; "
+              "each --product/--mapped start reports its own probe",
+              code == 0 and code_t == 0
+              and pair.get("status") == "open" and pair.get("probed_steps") == 1
+              and len(starts) == 2 and all(r["probed_steps"] == 1 for r in starts)
+              and doc["counts"]["branched"] == 0
+              and "probed: 1 hypothesis" in txt,
+              f"{code} {pair} {starts} {txt!r} {err!r}")
+
+        # Linking gen2 to its parent species (as `pot branch` does) keeps the probe.
+        import json
+        gen2_step = root / "gen2" / "step.json"
+        gen2_doc = json.loads(gen2_step.read_text(encoding="utf-8"))
+        gen2_doc["parent"] = {"step": "../gen1", "species": pair.get("species_id")}
+        gen2_step.write_text(json.dumps(gen2_doc), encoding="utf-8")
+        code_p, doc_p, err_p = run_json(["--root", str(root), "pot", "frontier", str(root)])
+        pair_p = next((r for r in (doc_p or {}).get("frontier", [])
+                       if len(r["fragments"]) == 2), {})
+        check("a --mapped child step linked by its parent section leaves the parent open",
+              code_p == 0 and pair_p.get("status") == "open"
+              and pair_p.get("probed_steps") == 1,
+              f"{code_p} {pair_p} {err_p!r}")
+
+        # A third step without `source` (written before the key) enumerates ethene.
+        _fr_explore_folder(
+            root / "gen3",
+            [("A", ethene, 0, 1, "# chemchi draft: gen1/grids/s1/irc/minB.xtbopt")],
+            ref_energy=-7.0)
+        code3, doc3, err3 = run_json(["--root", str(root), "pot", "frontier", str(root), "--all"])
+        pair3 = next((r for r in (doc3 or {}).get("frontier", []) if not r["is_start"]
+                      and len(r["fragments"]) == 2), {})
+        check("an enumerating (or legacy, sourceless) child step branches it and clears the probe",
+              code3 == 0 and pair3.get("status") == "branched"
+              and pair3.get("probed_steps") == 0 and doc3["counts"]["open"] == 0,
+              f"{code3} {pair3} {doc3 and doc3.get('counts')} {err3!r}")
 
 
 def test_frontier_target_steering_smiles_and_motif():
@@ -910,6 +974,7 @@ BLACK_BOX_TESTS = [
 SLOW_TESTS = []
 TESTS = [
     "test_frontier_open_branched_spectators_delta_e_and_hints",
+    "test_frontier_keeps_product_probed_species_open_until_enumerated",
     "test_frontier_target_steering_smiles_and_motif",
     "test_frontier_ranks_target_fragments_by_bond_order_and_flags_weak_tss",
     "test_quality_and_proximity_edge_cases",

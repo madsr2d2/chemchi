@@ -471,6 +471,9 @@ def _check_prep_lines(doc: dict[str, object]) -> list[str]:
 
 def _frontier_notes(row: dict[str, object]) -> list[str]:
     notes: list[str] = []
+    probed = row.get("probed_steps")
+    if isinstance(probed, int) and probed > 0:
+        notes.append(f"probed: {probed} hypothes{'is' if probed == 1 else 'es'}")
     spectators = row.get("spectators") or []
     assert isinstance(spectators, list)
     if spectators:

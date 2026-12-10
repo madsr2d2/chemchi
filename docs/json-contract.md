@@ -139,6 +139,9 @@ barrier exceeds the 7-day Eyring threshold at `temperature_k`), `pairings`
 HOMO–LUMO gap and size-normalized local softness, each `{species_id,
 species_formula, species_smiles, reagent, reagent_smiles, gap_ev, softness,
 direction}`, or `[]` when xtb is unavailable), and on each `frontier[]` row
+`probed_steps` (how many `--product` / `--mapped` steps start from the
+species, which leave it `open`; 0 once an enumerating step, a step written
+without `candidates.source.kind`, or a preparation edge has `branched` it),
 `motifs` (specific functional-group/motif names), `new_motifs` (motifs newly
 formed relative to the layer's start species, `[]` on start rows), and
 `ring_closures` (intramolecular 5-/6-membered nucleophile–electrophile ring
