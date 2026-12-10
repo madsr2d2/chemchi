@@ -116,6 +116,7 @@ def _orient_step(edge: ReactionEdge, from_sp: str, to_sp: str,
     return {
         "folder": edge.folder,
         "scan": edge.scan,
+        "kind": edge.kind,
         "job": edge.job,
         "ts": edge.ts,
         "from_species": from_sp,

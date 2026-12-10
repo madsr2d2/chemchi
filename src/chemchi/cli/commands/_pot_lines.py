@@ -185,6 +185,11 @@ def _segment_lines(seg: dict) -> list[str]:
         ts_tag = f"ts/{step['ts']} " if step["ts"] is not None else ""
         h_text = (f"{step['ts_above_start_kj']:+.1f} kJ/mol"
                   if step["ts_above_start_kj"] is not None else "?")
+        if step.get("kind") == "barrierless":
+            lines.append(
+                f"    {step['folder']}  {ts_tag}{step['scan']}  "
+                f"{_changes_text(step['changes'])}  barrierless  {h_text}")
+            continue
         imag = (f"imag {step['imaginary_cm1']:.1f} cm-1"
                 if step["imaginary_cm1"] is not None else "imag ?")
         lines.append(

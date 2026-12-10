@@ -478,6 +478,7 @@ def _edge_from_saddle(tree: Path, record: dict, context: dict) -> dict | None:
     scan_name = record.get("scan")
     return {
         "scan": scan_name,
+        "kind": record.get("kind") or "grid",
         "job": record.get("job"),
         "ts": context["ts_rank"].get(scan_name),
         "candidate": context["ranks"].get(scan_name, record.get("answer")),

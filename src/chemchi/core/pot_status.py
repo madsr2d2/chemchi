@@ -787,7 +787,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
             stage = "stopped"
         else:
             stage = "grids waiting"
-    elif not guesses:
+    elif not guesses and not mine:
         failed = [scan for scan in active_scans
                   if _scan_failed(tree, scan_folder_name(scan))]
         # Every grid has ended, so the route's owner no longer decides the
@@ -837,12 +837,15 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                 stages.append("H atom lost")
             elif found["no_change"]:
                 stages.append("no change")
+            elif record.kind == "barrierless":
+                stages.append("barrierless")
             elif found["hit"]:
                 stages.append("hit")
             else:
                 stages.append("another reaction")
-        stage = ("hit" if "hit" in stages else stages[0] if stages
-                 else "gate failed")
+        stage = ("hit" if "hit" in stages
+                 else "barrierless" if "barrierless" in stages
+                 else stages[0] if stages else "gate failed")
     first = mine[0] if mine else None
     return {
         "rank": rank, "stage": stage, "grids": len(scans),

@@ -598,6 +598,7 @@ class ReactionEdge:
     rc_geometry: str | None
     pc_geometry: str | None
     quality: tuple = ()
+    kind: str = "grid"
 
 
 @dataclass(frozen=True)
@@ -721,6 +722,7 @@ def _reaction_edge(folder: str, edge: dict) -> ReactionEdge:
         rc_geometry=_join_rel(folder, edge.get("rc_geometry")),
         pc_geometry=_join_rel(folder, edge.get("pc_geometry")),
         quality=tuple(edge.get("quality") or ()),
+        kind=str(edge.get("kind") or "grid"),
     )
 
 

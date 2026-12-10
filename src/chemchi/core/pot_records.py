@@ -986,7 +986,22 @@ def _measured(record: dict, reference: Reference | None) -> dict:
                                         if isinstance(attempt, dict)]
     for saddle in saddles:
         if isinstance(saddle, dict):
-            saddle["height_kj"] = _height(saddle.get("energy_eh"), reference)
+            if saddle.get("kind") == "barrierless":
+                pc_e = saddle.get("pc_energy_eh")
+                if (not isinstance(pc_e, bool)
+                        and isinstance(pc_e, (int, float))
+                        and reference is not None
+                        and reference.energy_eh is not None):
+                    ref_e = float(reference.energy_eh)
+                    height = max(0.0, (float(pc_e) - ref_e) * EH_TO_KJ_PER_MOL)
+                    saddle["energy_eh"] = max(ref_e, float(pc_e))
+                    saddle["height_kj"] = height
+                    saddle["rc_energy_eh"] = ref_e
+                    saddle["barrier_kj"] = height
+                else:
+                    saddle["height_kj"] = _height(saddle.get("energy_eh"), reference)
+            else:
+                saddle["height_kj"] = _height(saddle.get("energy_eh"), reference)
     record["reference"] = stamp
     return record
 
@@ -1398,7 +1413,12 @@ def attempt_indices(folder: Path | str) -> list[int]:
 def has_standard_attempt(folder: Path | str) -> bool:
     """Whether the grid's standard folders hold its latest attempt."""
     folder = Path(folder)
-    return (isinstance((read_grid(folder) or {}).get("pass"), dict)
+    record = read_grid(folder) or {}
+    saddle = record.get("saddle")
+    if (isinstance(saddle, dict) and saddle.get("kind") == "barrierless"
+            and not (folder / "full").is_dir()):
+        return False
+    return (isinstance(record.get("pass"), dict)
             or any((folder / part).is_dir() for part in ATTEMPT_PARTS))
 
 

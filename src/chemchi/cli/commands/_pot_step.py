@@ -53,7 +53,7 @@ STATUS_SCHEMA = 10
 def _ts_text(row: dict) -> str:
     """A status row's TS: its job and every imaginary mode it holds."""
     if not row["ts"]:
-        return "no TS"
+        return "barrierless" if row.get("stage") == "barrierless" else "no TS"
     if not row.get("imaginary_modes"):
         return row["ts"]
     modes = ", ".join(f"{mode:.2f}" for mode in row["imaginary_modes"])

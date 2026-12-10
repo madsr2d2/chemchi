@@ -46,15 +46,18 @@ def _kj(label: str, value: float | None) -> str | None:
 def _saddle_facts(row: dict, saddle: dict, height: bool) -> str:
     """One saddle's facts after its name: its height when it has one from
     the reference, its IRC barrier, its Candidate, its TS job with every
-    imaginary mode, and its IRC ends."""
+    imaginary mode (or `barrierless` when no TS exists), and its IRC ends."""
     modes = ", ".join(f"{mode:.2f}" for mode in saddle.get("imaginary_modes")
                       or ())
     ends = saddle.get("ends") or {}
+    job_text = ("barrierless" if saddle.get("kind") == "barrierless"
+                else f"{row.get('job')} ({modes} cm-1)" if modes
+                else row.get("job"))
     parts = [_kj("height", row.get("height_kj")) if height else None,
              _kj("barrier", row.get("barrier_kj")),
              f"c{row['candidate']}" if row.get("candidate") is not None
              else None,
-             f"{row.get('job')} ({modes} cm-1)" if modes else row.get("job"),
+             job_text,
              f"ends {ends['rc']}, {ends['pc']}"
              if ends.get("rc") and ends.get("pc") else "no IRC ends"]
     return "  ".join(part for part in parts if part)

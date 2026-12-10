@@ -45,8 +45,9 @@ from .pot_records import (ATTEMPT_PARTS, DROP, Answer, Pass, Plan, Reference,
 from .pot_runtime import (Arm, PotStepRequest, clear_route_stopped, cores,
                               folder_lock, normal_termination, pair_charge_mult,
                               signal_handlers, stop_jobs, write_route_stopped)
-from .pot_species import (graph_mapping, reactant_species,
-                              reaction_between, record_reaction, same_species)
+from .pot_species import (graph_mapping, lone_h, reactant_species,
+                              reaction_between, record_reaction, same_species,
+                              species_of)
 
 
 def _route_scan_paths(tree: Path | str, grid: dict) -> Path:
@@ -575,6 +576,10 @@ class _ContinuousQueue:
                 self.route._check_preserved_budget([folder / "irc" / "job.inp"])
             return pool.submit(self.route.run_irc, rec, threads,
                                self.route.budget)
+        if kind == "barrierless":
+            threads = self._stage_threads()
+            return pool.submit(self.route.run_barrierless, str(arg), threads,
+                               self.route.budget)
         return pool.submit(self.route._long_donor_scan, str(arg))
 
     def _on_complete(self, kind: str, g_idx: int, grid_idx: int,
@@ -585,6 +590,8 @@ class _ContinuousQueue:
             self._on_optts_done(g_idx, grid_idx, str(arg), bool(result))
         elif kind == "irc":
             self._on_irc_done(g_idx, grid_idx, arg)  # type: ignore[arg-type]
+        elif kind == "barrierless":
+            self._finish_grid(g_idx, grid_idx)
         else:
             self._on_long_donor_done(g_idx, grid_idx, str(arg), bool(result))
 
@@ -606,6 +613,8 @@ class _ContinuousQueue:
                            name)
             else:
                 self._push(_PRIO_OPTTS, g_idx, grid_idx, "optts", name)
+        elif self.route._wants_barrierless(name):
+            self._push(_PRIO_IRC, g_idx, grid_idx, "barrierless", name)
         elif self.route._wants_long_donor(name):
             self._push(_PRIO_LONG_DONOR, g_idx, grid_idx, "long_donor", name)
         else:
@@ -622,6 +631,8 @@ class _ContinuousQueue:
             self._after_pass(g_idx, grid_idx, name)
         elif self.route._wants_long_donor(name):
             self._push(_PRIO_LONG_DONOR, g_idx, grid_idx, "long_donor", name)
+        elif self.route._wants_barrierless(name):
+            self._push(_PRIO_IRC, g_idx, grid_idx, "barrierless", name)
         else:
             self._finish_grid(g_idx, grid_idx)
 
@@ -772,6 +783,7 @@ class _RouteRun:
         self.mult = 1
         self.grid_data: dict = {}
         self.guesses: dict = {}
+        self.barrierless_endpoints: dict[str, tuple[list, float | None]] = {}
         self.passes: list = []
         self.kept: list = []
         self.reference: Reference | None = None
@@ -1507,6 +1519,9 @@ class _RouteRun:
             computed, not_computed = self._count_points(matrix)
             product = (set() if failure is not None else
                        set(pot_grid.product_region(axes, geometries, elements)))
+            if failure is None and folder.name != LONG_DONOR:
+                self._record_barrierless_endpoint(
+                    grid["folder"], matrix, geometries, product)
             recorded = self._record_guesses(
                 pot_grid.guesses(
                     matrix, product, above=self._over_ceiling_fn(cutoff)),
@@ -1714,6 +1729,9 @@ class _RouteRun:
         elements = [atom[0] for atom in ctx["pose"].atoms]
         product = (set() if failure is not None else
                    set(pot_grid.product_region(axes, geometries, elements)))
+        if failure is None and ctx["folder"].name != LONG_DONOR:
+            self._record_barrierless_endpoint(
+                ctx["folder"].name, matrix, geometries, product)
         recorded = self._record_guesses(
             pot_grid.guesses(
                 matrix, product, above=self._over_ceiling_fn(cutoff)),
@@ -1757,6 +1775,9 @@ class _RouteRun:
         coarse_axes = [c_outer, c_inner]
         c_product = (set() if c_failure is not None else
                      set(pot_grid.product_region(coarse_axes, c_geoms, elements)))
+        if c_failure is None and folder.name != LONG_DONOR:
+            self._record_barrierless_endpoint(
+                folder.name, c_matrix, c_geoms, c_product)
         c_found = pot_grid.guesses(c_matrix, c_product, above=over)
         viable = [g for g in c_found if not g["above_ceiling"]]
         c_comp, _ = self._count_points(c_matrix)
@@ -2629,6 +2650,130 @@ class _RouteRun:
                            (pass_record.energy_eh - ends["F"]["energy_eh"])
                            * EH_TO_KJ_PER_MOL),
         }
+
+    def _record_barrierless_endpoint(self, name: str, matrix: list,
+                                     geometries: list, product: set) -> None:
+        ref_e = self.reference.energy_eh if self.reference is not None else None
+        point = pot_grid.barrierless_endpoint(matrix, product, ref_e)
+        if point is None:
+            return
+        atoms = geometries[point[0]][point[1]]
+        if not atoms:
+            return
+        start_e = matrix[0][0] if matrix and matrix[0] else None
+        self.barrierless_endpoints[name] = (atoms, start_e)
+
+    def _wants_barrierless(self, name: str) -> bool:
+        """Whether `name` reached its product region without rising above
+        `BARRIERLESS_TOLERANCE_KJ` and holds no verified saddle yet."""
+        if self.no_irc or name not in self.barrierless_endpoints:
+            return False
+        return not self._already_verified(self._entry(name))
+
+    def _valid_barrierless_end(self, rc_elements: list, rc_bonds: list,
+                               rc_species, pc: dict) -> dict | None:
+        """Return the reaction dict when a minimised barrierless endpoint is a
+        distinct new species within `BARRIERLESS_TOLERANCE_KJ` of the reference
+        and free of lone-H or gas-phase ion-pair artifacts, else None."""
+        pc_species = species_of(pc["elements"], pc["bonds"])
+        if (pc_species is None or lone_h(pc_species)
+                or same_species(rc_species, pc_species)):
+            return None
+        reaction = reaction_between(rc_elements, rc_bonds, pc["bonds"])
+        if reaction is None or (not reaction["changes"]["formed"]
+                                and not reaction["changes"]["broken"]):
+            return None
+        ref_e = self.reference.energy_eh if self.reference is not None else None
+        if (ref_e is not None and pc.get("energy_eh") is not None
+                and (pc["energy_eh"] - ref_e) * EH_TO_KJ_PER_MOL
+                > pot_grid.BARRIERLESS_TOLERANCE_KJ):
+            return None
+        if not self.plan.solvent:
+            from ..build import charges
+
+            if charges.charge_class(pc["atoms"], self.charge) == charges.ION_PAIR:
+                return None
+        return reaction
+
+    def _barrierless_record(self, scan: dict, rc_e: float | None,
+                            pc_e: float | None, reaction: dict) -> dict:
+        name = scan["folder"]
+        ref_e = self.reference.energy_eh if self.reference is not None else None
+        if rc_e is not None and pc_e is not None:
+            energy_eh: float | None = max(rc_e, pc_e)
+            barrier_kj: float | None = max(
+                0.0, (pc_e - rc_e) * EH_TO_KJ_PER_MOL)
+        else:
+            energy_eh = pc_e if pc_e is not None else rc_e
+            barrier_kj = 0.0
+        if ref_e is not None and pc_e is not None:
+            height_kj: float | None = max(
+                0.0, (pc_e - ref_e) * EH_TO_KJ_PER_MOL)
+        else:
+            height_kj = barrier_kj
+        return {
+            "scan": name, "kind": "barrierless", "answer": scan["answer"],
+            "job": None, "energy_eh": energy_eh,
+            "imaginary": None, "imaginary_modes": [],
+            "height_kj": height_kj,
+            "verified": True, "no_irc": False,
+            "reaction": {
+                "formed": reaction["changes"]["formed"],
+                "broken": reaction["changes"]["broken"]},
+            "ends": {"rc": f"grids/{name}/irc/minF.xtbopt",
+                     "pc": f"grids/{name}/irc/minB.xtbopt"},
+            "rc_energy_eh": rc_e,
+            "pc_energy_eh": pc_e,
+            "barrier_kj": barrier_kj,
+        }
+
+    def run_barrierless(self, name: str, stage_threads: int = 1,
+                        budget: CoreBudget | None = None) -> None:
+        """Minimise a monotonic downhill scan endpoint via `xtb --opt tight`
+        and record a barrierless reaction edge when it forms a distinct new
+        species within `BARRIERLESS_TOLERANCE_KJ` of the reference."""
+        if self.stop.is_set():
+            return
+        scan = self._entry(name)
+        if self._already_verified(scan):
+            return
+        endpoint = self.barrierless_endpoints.get(name)
+        pose = self.starts.get(scan["start"])
+        if endpoint is None or pose is None:
+            return
+        endpoint_atoms, start_energy = endpoint
+        rc_atoms = list(pose.atoms)
+        rc_elements = [atom[0] for atom in rc_atoms]
+        rc_bonds = bonds(rc_atoms)
+        rc_species = species_of(rc_elements, rc_bonds)
+        if rc_species is None or not same_species(
+                rc_species, reactant_species(self.document)):
+            return
+        irc = _route_scan_paths(self.tree, scan) / "irc"
+        pc = self._minimise_end(name, irc, "B", endpoint_atoms,
+                                self.plan.solvent or None, stage_threads,
+                                budget or self.budget)
+        if self.stop.is_set() or pc is None:
+            self._clear_barrierless_irc(irc)
+            return
+        reaction = self._valid_barrierless_end(
+            rc_elements, rc_bonds, rc_species, pc)
+        if reaction is None:
+            self._clear_barrierless_irc(irc)
+            return
+        ref_e = self.reference.energy_eh if self.reference is not None else None
+        rc_e = ref_e if ref_e is not None else start_energy
+        comment = f"energy: {rc_e:.10f}" if rc_e is not None else pose.label
+        (irc / "minF.xtbopt.xyz").write_text(scan_xyz(rc_atoms, comment))
+        record = self._barrierless_record(scan, rc_e, pc["energy_eh"], reaction)
+        write_saddle(self.tree, scan, record, self.reference)
+
+    @staticmethod
+    def _clear_barrierless_irc(irc: Path) -> None:
+        if (irc / "job.inp").is_file() or (irc / "job.out").is_file():
+            _clear_displaced_ends(irc)
+        else:
+            shutil.rmtree(irc, ignore_errors=True)
 
     # -- the children, the clock and the notes ----------------------------
     def remember(self, job: str) -> None:

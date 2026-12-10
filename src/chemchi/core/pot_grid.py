@@ -17,6 +17,7 @@ from . import graph as cgr
 from .candidates import Candidates, as_candidates
 from .pot_shared import set_signature
 from .geometry import bond_limit
+from .units import EH_TO_KJ_PER_MOL
 
 # The measured step of the dioxirane O-insertion test: 0.15 A is the coarsest
 # grid that still reached the saddle in a few OptTS cycles.
@@ -64,6 +65,11 @@ GEOMETRY_TOLERANCE = 0.05
 # reaction, and c167's saddle failed the gate. Each grid therefore tries this
 # many guesses, in turn, until a saddle passes.
 GUESSES_PER_GRID = 3
+
+# Maximum energy rise (kJ/mol) above both the step reference and the grid's
+# starting point along a path to the product region for a scan with no saddle
+# to qualify as barrierless.
+BARRIERLESS_TOLERANCE_KJ = 5.0
 
 
 def _is_hydrogen(element: str) -> bool:
@@ -501,6 +507,57 @@ def guesses(energies: list, product: set, *,
     repeats an earlier guess. `above` judges one guess's energy: a guess above
     it ends the list, since a blocked path's maximum is never lower."""
     return _extract_guesses(energies, ({(0, 0)}, product), None, above, limit)
+
+
+def _barrierless_ceiling(
+    start_e: float | None,
+    reference_energy: float | None,
+    tolerance_kj: float,
+) -> float | None:
+    if start_e is None or not math.isfinite(start_e):
+        return None
+    tol_eh = tolerance_kj / EH_TO_KJ_PER_MOL
+    ceiling = start_e + tol_eh
+    if reference_energy is not None and math.isfinite(reference_energy):
+        ceiling = min(ceiling, reference_energy + tol_eh)
+    return ceiling if start_e <= ceiling else None
+
+
+def barrierless_endpoint(
+    energies: list,
+    product: set,
+    reference_energy: float | None = None,
+    tolerance_kj: float = BARRIERLESS_TOLERANCE_KJ,
+) -> tuple[int, int] | None:
+    """Lowest-energy non-start point in `product` reachable from `(0, 0)`
+    along a 4-neighbour path whose every point stays at or below
+    `min(energies[0][0], reference_energy) + tolerance_kj`, or None."""
+    rows = len(energies)
+    columns = len(energies[0]) if rows else 0
+    if not rows or not columns or not product:
+        return None
+    ceiling = _barrierless_ceiling(energies[0][0], reference_energy,
+                                   tolerance_kj)
+    valid_targets = (product & _points_set(rows, columns)) - {(0, 0)}
+    if ceiling is None or not valid_targets:
+        return None
+    visited: set[tuple[int, int]] = {(0, 0)}
+    stack: list[tuple[int, int]] = [(0, 0)]
+    best_pt: tuple[int, int] | None = None
+    best_e = math.inf
+    while stack:
+        point = stack.pop()
+        energy = energies[point[0]][point[1]]
+        if point in valid_targets and energy < best_e:
+            best_e = energy
+            best_pt = point
+        for other in _neighbours(point, rows, columns):
+            other_e = energies[other[0]][other[1]]
+            if (other not in visited and other_e is not None
+                    and math.isfinite(other_e) and other_e <= ceiling):
+                visited.add(other)
+                stack.append(other)
+    return best_pt
 
 
 def _contiguous_runs(row_indices: list[int]) -> list[tuple[int, int]]:
