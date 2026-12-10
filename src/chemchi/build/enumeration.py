@@ -35,10 +35,11 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
                    max_changes: int = 5, region=None, product=None, charge=None,
                    progress=None, pruned=None, unchanged=None,
                    catalyst: str | None = None, catalysed: list | None = None,
-                   given=None):
+                   given=None, max_heavy_form: int | None = None):
     """Enumerate distinct Bond-change sets for one or two partners, adding
     Relay and Spectator Catalysed Candidates when a catalyst is detected.
-    `given`, when not None, is the only sets tried."""
+    `given`, when not None, is the only sets tried; `max_heavy_form`, when
+    not None, is the most formed bonds with no hydrogen at either end."""
     def _add_catalysis(found: dict) -> None:
         cat_label = catalysis.detect_catalyst(partners, explicit=catalyst)
         if cat_label is None:
@@ -55,4 +56,5 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
         partners, max_form=max_form, max_break=max_break,
         max_changes=max_changes, region=region, product=product,
         charge=charge, progress=progress, pruned=pruned, unchanged=unchanged,
-        catalysis_hook=_add_catalysis, given=given)
+        catalysis_hook=_add_catalysis, given=given,
+        max_heavy_form=max_heavy_form)

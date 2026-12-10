@@ -19,11 +19,11 @@ from support.fixtures import run_chemchi
 
 def test_the_bound_flags_state_their_published_defaults():
     print("\n#410: the bound flags default to None, and their help still "
-          "states the published 2, 3 and 5")
+          "states the published 3, 3 and 5")
     code, out, err = run_chemchi(["pot", "propose", "--help"])
     flat = " ".join(out.split())
     check("propose --help exits 0", code == 0, f"{code} {err[-200:]}")
-    for flag, default in (("--max-form N", "2"), ("--max-break N", "3"),
+    for flag, default in (("--max-form N", "3"), ("--max-break N", "3"),
                           ("--max-changes N", "5")):
         at = flat.find(f"{flag} with --enumerate:")
         end = flat.find(")", at)

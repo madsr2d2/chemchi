@@ -140,8 +140,9 @@ def classify(changes: list, atoms: list) -> dict:
     Every formed heavy-heavy bond is a Driver. Every other
     change is a Consequence. With no formed bond at all, the broken
     heavy-atom bonds with the largest change are the Drivers. With more than
-    two Drivers, the two with the largest start-to-target change are kept and
-    the rest become Consequences."""
+    two Drivers, the heavy-atom ones are kept first, then those with the
+    largest start-to-target change, and the rest become Consequences: a bond
+    to a hydrogen relaxes along the grid, a heavy one would not."""
     elements = [atom[0] for atom in atoms]
     formed = _hydrogen_bonds(changes, atoms, cgr.FORMED)
     broken = _hydrogen_bonds(changes, atoms, cgr.BROKEN)
@@ -190,7 +191,7 @@ def classify(changes: list, atoms: list) -> dict:
             driver["donor"] = {
                 "atoms": pair, "begin": round(_distance(atoms, pair), 9),
                 "end": round(_donor_end(pair, elements, driver["begin"]), 9)}
-    drivers.sort(key=lambda driver: (-driver["change"],
+    drivers.sort(key=lambda driver: (driver["hydrogen"], -driver["change"],
                                      tuple(driver["bond"])))
     kept = drivers[:2]
     _apply_double_approach_target(kept, elements)

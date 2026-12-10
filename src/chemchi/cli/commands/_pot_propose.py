@@ -56,7 +56,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     # can be told from an omitted one; `resolved_bounds` applies
     # the published defaults.
     p.add_argument("--max-form", type=int, metavar="N",
-                   help="with --enumerate: the most bonds a set forms (default: 2)")
+                   help="with --enumerate: the most bonds a set forms; left at its "
+                        "default, at most 2 of them join two heavy atoms (default: 3)")
     p.add_argument("--max-break", type=int, metavar="N",
                    help="with --enumerate: the most bonds a set breaks (default: 3)")
     p.add_argument("--max-changes", type=int, metavar="N",
@@ -110,9 +111,9 @@ class ProposeRequest:
 
     def resolved_bounds(self) -> tuple[int, int, int]:
         """The form, break and changes bounds: each flag's value, or the
-        published default 2, 3 and 5 where it was not given (an explicit
+        published default 3, 3 and 5 where it was not given (an explicit
         zero stays zero)."""
-        return (2 if self.max_form is None else self.max_form,
+        return (3 if self.max_form is None else self.max_form,
                 3 if self.max_break is None else self.max_break,
                 5 if self.max_changes is None else self.max_changes)
 
@@ -743,6 +744,10 @@ def _product_bounds(sets: list, flags: ProposeRequest) -> dict:
     broken = max(sum(1 for change in document["changes"]
                      if change["kind"] == graph.BROKEN) for document in sets)
     most_form, most_break, most_changes = flags.resolved_bounds()
+    if flags.max_form is None:
+        # The product's own sets raise the form bound; the wider open default
+        # would admit longer routes to the same product.
+        most_form = 2
     return {"max_form": max(most_form, formed),
             "max_break": max(most_break, broken),
             "max_changes": most_changes}
@@ -850,14 +855,19 @@ def _search_region(partners: list, tokens) -> tuple | None:
 
 def _bounds(flags: ProposeRequest, single: bool = False) -> dict:
     """The enumeration's bounds, refused when a count cannot mean anything.
-    With one partner a set need form no bond, so `--max-form 0` is allowed."""
+    With one partner a set need form no bond, so `--max-form 0` is allowed.
+    An omitted `--max-form` lets at most 2 formed bonds join heavy atoms, the
+    two a grid can drive; a given one caps nothing by element."""
     least = 0 if single else 1
     most_form, most_break, most_changes = flags.resolved_bounds()
     if most_form < least or most_break < 0 or most_changes < 1:
         raise UsageError(f"--max-form takes at least {least}, --max-break 0 or "
                          "more, and --max-changes at least 1")
-    return {"max_form": most_form, "max_break": most_break,
-            "max_changes": most_changes}
+    found = {"max_form": most_form, "max_break": most_break,
+             "max_changes": most_changes}
+    if flags.max_form is None:
+        found["max_heavy_form"] = 2
+    return found
 
 
 # The most non-bonds a one-molecule run enumerates with no Search region: above

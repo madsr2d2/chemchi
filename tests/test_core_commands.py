@@ -173,7 +173,8 @@ STEP_PARTNER_KEYS = ["label", "job", "smiles", "elements", "bonds", "role"]
 CANDIDATES_CONSENT_KEYS = ["supplied", "defaults", "unknown", "crest_ok"]
 
 
-CANDIDATES_BOUNDS_KEYS = ["max_form", "max_break", "max_changes"]
+CANDIDATES_BOUNDS_KEYS = ["max_form", "max_break", "max_changes",
+                          "max_heavy_form"]
 
 
 CANDIDATES_CANDIDATE_KEYS = ["rank", "changes", "products"]
@@ -2077,6 +2078,110 @@ def test_a_formed_only_charge_separation_is_refused():
               f"{out!r}")
 
 
+def _peroxide_and_diacetoxyacetone():
+    """H2O2 (A) and 1,3-diacetoxyacetone (B), explicit hydrogens in each
+    SMILES's own atom order, and the Search region over the peroxide and the
+    ketone and one ester carbonyl: B's C1=O2 and ketone C5=O6."""
+    from rdkit import Chem
+
+    partners = []
+    for label, smiles in (("A", "OO"), ("B", "CC(=O)OCC(=O)COC(C)=O")):
+        molecule = Chem.AddHs(Chem.MolFromSmiles(smiles))
+        partners.append({
+            "label": label, "job": f"partners/{label}", "smiles": smiles,
+            "elements": [atom.GetSymbol() for atom in molecule.GetAtoms()],
+            "bonds": [[bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()]
+                      for bond in molecule.GetBonds()]})
+    region = [("A", 0), ("A", 1)] + [("B", index) for index in (1, 2, 5, 6)]
+    return partners, region
+
+
+def _heavy_formed(partners, candidate) -> int:
+    elements = {item["label"]: item["elements"] for item in partners}
+    return sum(change["kind"] == "formed"
+               and all(elements[label][index] != "H"
+                       for label, index in change["atoms"])
+               for change in candidate["changes"])
+
+
+def test_the_hydrogen_prune_drops_no_set_the_degree_check_keeps():
+    print("\nthe generator's hydrogen prune keeps every Candidate the unpruned "
+          "sets give")
+    import itertools
+    from chemchi.build import enumeration
+
+    partners, region = _peroxide_and_diacetoxyacetone()
+    region = [("A", 0), ("A", 1), ("B", 5), ("B", 6)]
+    atoms = [("A", 0), ("A", 1), ("A", 2), ("A", 3), ("B", 5), ("B", 6)]
+    bonds = {tuple(sorted(((item["label"], first), (item["label"], second))))
+             for item in partners for first, second in item["bonds"]}
+    pairs = list(itertools.combinations(atoms, 2))
+    nonbonds = [pair for pair in pairs if pair not in bonds]
+    existing = [pair for pair in pairs if pair in bonds]
+    every = [(list(formed), list(broken))
+             for formed_count in (1, 2, 3)
+             for formed in itertools.combinations(nonbonds, formed_count)
+             if any(first[0] != second[0] for first, second in formed)
+             for broken_count in range(0, min(3, 5 - formed_count) + 1)
+             for broken in itertools.combinations(existing, broken_count)]
+    bounds = {"max_form": 3, "max_break": 3, "max_changes": 5}
+
+    def shapes(found):
+        return [[(change["kind"], change["atoms"])
+                 for change in candidate["changes"]] for candidate in found]
+
+    pruned = enumeration.enumerate_sets(partners, region=region, **bounds)
+    unpruned = enumeration.enumerate_sets(partners, region=region,
+                                          given=every, **bounds)
+    check("the pruned run equals the unpruned sets' run",
+          shapes(pruned) == shapes(unpruned) and pruned,
+          f"{len(pruned)} pruned against {len(unpruned)} unpruned")
+
+
+def test_the_heavy_bound_keeps_the_unbounded_sets_in_their_order():
+    print("\nmax_heavy_form leaves exactly the unbounded run's sets with at most "
+          "that many heavy formed bonds, in the same order")
+    from chemchi.build import enumeration
+
+    partners, region = _peroxide_and_diacetoxyacetone()
+    bounds = {"max_form": 3, "max_break": 3, "max_changes": 5}
+    wide = enumeration.enumerate_sets(partners, region=region, **bounds)
+    capped = enumeration.enumerate_sets(partners, region=region,
+                                        max_heavy_form=2, **bounds)
+    shapes = [[(change["kind"], change["atoms"])
+               for change in candidate["changes"]] for candidate in capped]
+    kept = [[(change["kind"], change["atoms"])
+             for change in candidate["changes"]] for candidate in wide
+            if _heavy_formed(partners, candidate) <= 2]
+    check("the capped run is the unbounded one less its 3-heavy sets",
+          shapes == kept and len(kept) < len(wide),
+          f"{len(shapes)} capped, {len(kept)} kept of {len(wide)}")
+
+
+def test_the_default_bounds_reach_the_concerted_dioxolane_closure():
+    print("\nH2O2 + 1,3-diacetoxyacetone: the default bounds (3 formed, 2 "
+          "heavy) reach both dioxolanes, form<=2 reaches neither")
+    from rdkit import Chem
+    from chemchi.build import enumeration
+
+    partners, region = _peroxide_and_diacetoxyacetone()
+    dioxolanes = {Chem.CanonSmiles(smiles) for smiles in (
+        "CC(=O)OCC1(O)COC(C)(OO)O1", "CC(=O)OCC1(OO)COC(C)(O)O1")}
+
+    def reached(**bounds):
+        found = enumeration.enumerate_sets(partners, region=region,
+                                           max_break=3, max_changes=5, **bounds)
+        return {smiles for candidate in found
+                if (smiles := Chem.CanonSmiles(".".join(
+                    product["smiles"] for product in candidate["products"])))
+                in dioxolanes}
+
+    check("form<=3 heavy<=2 reaches both dioxolanes",
+          reached(max_form=3, max_heavy_form=2) == dioxolanes,
+          f"{reached(max_form=3, max_heavy_form=2)}")
+    check("form<=2 reaches neither", not reached(max_form=2), "")
+
+
 def test_a_marked_symmetry_image_is_a_real_image():
     print("\n#399: a mark is a real symmetry image, not a set that merely "
           "shares the changes' classes")
@@ -2185,8 +2290,9 @@ def test_the_candidates_file_keys_are_stable():
               document is not None
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
               and document["source"] == {"kind": "enumerated"}
-              and document["bounds"] == {"max_form": 2, "max_break": 3,
-                                         "max_changes": 5},
+              and document["bounds"] == {"max_form": 3, "max_break": 3,
+                                         "max_changes": 5,
+                                         "max_heavy_form": 2},
               f"{document and (document['bounds'], document['source'])}")
         check("the Consent block's keys are exactly these, and a fresh "
               "enumeration's lists partition the five names",
@@ -3969,6 +4075,9 @@ TESTS = [
     "test_a_neutral_homolysis_is_still_a_candidate",
     "test_a_formed_only_charge_separation_is_refused",
     "test_a_marked_symmetry_image_is_a_real_image",
+    "test_the_hydrogen_prune_drops_no_set_the_degree_check_keeps",
+    "test_the_heavy_bound_keeps_the_unbounded_sets_in_their_order",
+    "test_the_default_bounds_reach_the_concerted_dioxolane_closure",
     "test_a_saturated_molecule_forms_no_bond",
     "test_one_partner_refuses_mapped_and_product",
     "test_the_candidates_file_keys_are_stable",

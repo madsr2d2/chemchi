@@ -10,7 +10,8 @@ and one entry per Candidate in `ranked`: its rank, its set (a set file's
 
     partners     one or two entries, A then B, as a set file holds them, each
                  with its role in the step document
-    bounds       max_form, max_break, max_changes
+    bounds       max_form, max_break, max_changes, and max_heavy_form when
+                 the formed bonds joining heavy atoms are capped below max_form
     region       the Search region's atoms as [label, index], or null
     source       how the Candidates were made: `enumerated`, or `mapped` or
                  `product` with the reaction or product that restricted them
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 from typing import overload
 
+import functools
 import re
 from dataclasses import dataclass
 
@@ -258,6 +260,7 @@ def _charge_residuals(smiles: str) -> tuple[int, list, bool]:
     return sum(remaining), residuals, bonded_ylide
 
 
+@functools.lru_cache(maxsize=4096)
 def charge_separation(smiles: str) -> int:
     """A molecule's Charge separation: the sum of its atoms' absolute formal
     charges after cancelling whitelisted closed-shell dative or hypervalent
@@ -394,6 +397,8 @@ def source(document: Candidates | dict) -> dict:
     bounds = document.bounds
     value = (f"form<={bounds['max_form']} break<={bounds['max_break']} "
              f"changes<={bounds['max_changes']}")
+    if bounds.get("max_heavy_form") is not None:
+        value += f" heavy<={bounds['max_heavy_form']}"
     if document.region is not None:
         atoms = " ".join(f"{label}{index}" for label, index in document.region)
         value += f" region {atoms}"

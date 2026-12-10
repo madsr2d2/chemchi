@@ -176,6 +176,9 @@ refuse a pruned step with `pruned: a wider search is a new step folder`. `partne
 `catalyst` for the partner a catalysed Candidate leaves unchanged).
 `candidates` is `bounds`, `region`, `source`, `solvent`, `ceiling`, `starts`
 and `ranked`, one row per Candidate (`rank`, `changes`, `products`).
+`bounds` is `max_form`, `max_break` and `max_changes`, then `max_heavy_form`
+when an omitted `--max-form` capped the formed bonds between two heavy atoms
+(2 of the default 3).
 `consent` is the Consent block (`supplied`, `defaults`, `unknown` and
 `crest_ok`: which inputs were supplied, are known defaults or are unknown,
 and which partners' conformer search is accepted). `pools` maps each

@@ -25,7 +25,10 @@ this module, which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations
 
+import bisect
+import heapq
 import itertools
+import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -363,58 +366,127 @@ def products_for(partners, changes) -> list:
 
 def _every_set(pairs, side_of, allowed, bounds, progress):
     """Every `(formed, broken)` set within `bounds` (most formed, most broken,
-    most changes) over `pairs`, the non-bonds and the bonds: with `side_of`,
-    two partners' sets, each forming a bond between them; without it, one
-    molecule's, which may form none. Inside the Search region `allowed` when
-    one is given. `progress` is told each count of formed bonds as it
-    starts."""
-    nonbonds, existing = pairs
+    most changes, most formed between heavy atoms or None) over `pairs`: the
+    non-bonds, the bonds, the atoms' elements and each singly bonded
+    hydrogen's bond. With `side_of`, two partners' sets, each forming a bond
+    between them; without it, one molecule's, which may form none. Inside the
+    Search region `allowed` when one is given. `progress` is told each count
+    of formed bonds as it starts.
+
+    A hydrogen that forms a bond must break its own, as its one bond is all
+    the degree check allows, so a formed set needing more breaks than the
+    bounds leave is never built, and its broken sets all hold those bonds:
+    the sets left out are the ones the degree check would refuse."""
+    nonbonds, existing, labels, bond_of = pairs
     single = side_of is None
+    weights = [(labels[first] != "H" and labels[second] != "H",
+                (first in bond_of) + (second in bond_of))
+               for first, second in nonbonds]
     for formed_count in range(0 if single else 1, bounds[0] + 1):
         if progress is not None:
             progress(f"enumerate: forming up to {formed_count} "
                      f"bond{'' if formed_count == 1 else 's'}")
-        for formed in itertools.combinations(nonbonds, formed_count):
+        budget = min(bounds[1], bounds[2] - formed_count)
+        for formed in _capped_combinations(nonbonds, formed_count, weights,
+                                           (bounds[3], budget)):
             if not single and not any(side_of[first] != side_of[second]
                                       for first, second in formed):
                 continue
-            if _inside(formed, allowed):
-                for broken in _broken_sets(existing, formed_count, bounds,
-                                           single, allowed):
+            ends = [atom for pair in formed for atom in pair if atom in bond_of]
+            forced = tuple(sorted({bond_of[atom] for atom in ends}))
+            # A hydrogen forming two bonds can never pass the degree check.
+            if (len(forced) == len(ends) and _inside(formed, allowed)
+                    and _inside(forced, allowed)):
+                for broken in _broken_sets(existing, forced, formed_count,
+                                           bounds, single):
                     yield formed, broken
 
 
-def _broken_sets(existing, formed_count, bounds, single, allowed):
+def _capped_combinations(items, count, weights, caps):
+    """`itertools.combinations(items, count)` in its order, less every
+    combination whose summed `weights` pass a cap in `caps` (None is no cap).
+    A combination over a cap is never built: each step draws only from the
+    items whose weight still fits."""
+    caps = tuple(math.inf if cap is None else cap for cap in caps)
+    groups: dict = {}
+    for index, weight in enumerate(weights):
+        groups.setdefault(weight, []).append(index)
+
+    def walk(start, chosen, used):
+        if len(chosen) == count:
+            yield tuple(items[index] for index in chosen)
+            return
+        last = len(items) - (count - len(chosen))
+        pools = [indices[bisect.bisect_left(indices, start):]
+                 for weight, indices in groups.items()
+                 if all(have + more <= cap
+                        for have, more, cap in zip(used, weight, caps))]
+        for index in heapq.merge(*pools):
+            if index > last:
+                break
+            chosen.append(index)
+            yield from walk(index + 1, chosen,
+                            tuple(have + more for have, more
+                                  in zip(used, weights[index])))
+            chosen.pop()
+
+    yield from walk(0, [], (0,) * len(caps))
+
+
+def _broken_sets(existing, forced, formed_count, bounds, single):
     """The bonds a set forming `formed_count` bonds may break within
-    `bounds`: none at all only where a bond forms or two partners react."""
-    _max_form, max_break, max_changes = bounds
-    for broken_count in range(0, min(max_break, max_changes - formed_count) + 1):
+    `bounds`, every one holding the `forced` bonds, in the order the plain
+    combinations of `existing` give them: none at all only where a bond forms
+    or two partners react. `existing` is already inside the Search region."""
+    max_break, max_changes = bounds[1], bounds[2]
+    rest = [bond for bond in existing if bond not in forced]
+    for broken_count in range(len(forced),
+                              min(max_break, max_changes - formed_count) + 1):
         if single and formed_count + broken_count == 0:
             continue
-        for broken in itertools.combinations(existing, broken_count):
-            if _inside(broken, allowed):
-                yield broken
+        for extra in itertools.combinations(rest, broken_count - len(forced)):
+            yield tuple(sorted(forced + extra))
 
 
-def _given_sets(given, number, allowed, bounds) -> list:
+def _given_sets(given, number, allowed, bounds, labels) -> list:
     """The sets `given` names, each `(formed, broken)` pairs of `(label,
     index)` atoms, as the enumeration's sorted pairs of flat atom numbers:
     those within `bounds` and inside the Search region `allowed`, in the
     order `_every_set` yields them, so a symmetry class keeps the same
-    member either way."""
-    max_form, max_break, max_changes = bounds
+    member either way. `labels` are the atoms' elements, which the heavy
+    bound counts by."""
+    max_form, max_break, max_changes, max_heavy = bounds
     kept = set()
     for formed_atoms, broken_atoms in given:
         formed, broken = (
             tuple(sorted(tuple(sorted(number[tuple(atom)] for atom in pair))
                          for pair in pairs))
             for pairs in (formed_atoms, broken_atoms))
+        heavy = sum(labels[first] != "H" and labels[second] != "H"
+                    for first, second in formed)
         if (len(formed) <= max_form and len(broken) <= max_break
                 and len(formed) + len(broken) <= max_changes
+                and (max_heavy is None or heavy <= max_heavy)
                 and _inside(formed, allowed) and _inside(broken, allowed)):
             kept.add((formed, broken))
     return sorted(kept, key=lambda pair: (len(pair[0]), pair[0],
                                           len(pair[1]), pair[1]))
+
+
+def _hydrogen_bonds(labels, before) -> dict:
+    """Each hydrogen with one bond, to a heavy atom, mapped to that bond: the
+    bond it must break to form another. A hydrogen of H2 is left out, as one
+    break frees both its atoms."""
+    found: dict = {}
+    count = [0] * len(labels)
+    for pair in before:
+        for atom in pair:
+            count[atom] += 1
+    for pair in before:
+        for atom, other in (pair, pair[::-1]):
+            if labels[atom] == "H" and labels[other] != "H" and count[atom] == 1:
+                found[atom] = pair
+    return found
 
 
 def _inside(pairs, allowed) -> bool:
@@ -425,7 +497,7 @@ def _inside(pairs, allowed) -> bool:
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: C901, PLR0912, PLR0913, PLR0915
                    max_changes: int = 5, region=None, product=None, charge=None,
                    progress=None, pruned=None, unchanged=None,
-                   catalysis_hook=None, given=None):
+                   catalysis_hook=None, given=None, max_heavy_form=None):
     """Every distinct Bond-change set the partners may undergo within the
     bounds, ranked fewest changes first. Two partners break ties by symmetry
     class, one molecule by its changed atoms' `(label, index)` order. A set
@@ -453,7 +525,9 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
     `(label, index)` Search-region atoms; `product` is a `(labels, bonds)`
     product graph the candidates are restricted to. `given`, when not None,
     is the only sets tried, each `(formed, broken)` pairs of `(label, index)`
-    atoms, in place of every set within the bounds. `progress`, when
+    atoms, in place of every set within the bounds. `max_heavy_form`, when
+    not None, is the most formed bonds with no hydrogen at either end, the
+    rest of `max_form` then each a bond to a hydrogen. `progress`, when
     given, is told each stage as it starts -- one line per count of formed
     bonds, never one per set.
     """
@@ -498,12 +572,13 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
     found: list = [] if single else {}
     pruned_keys: set = set()
     unchanged_keys: set = set()
-    sets = (_given_sets(given, number, allowed, (max_form, max_break,
-                                                 max_changes))
+    bounds = (max_form, max_break, max_changes, max_heavy_form)
+    sets = (_given_sets(given, number, allowed, bounds, labels)
             if given is not None
-            else _every_set((nonbonds, existing),
+            else _every_set((nonbonds, existing, labels,
+                             _hydrogen_bonds(labels, before)),
                             side_of if not single else None, allowed,
-                            (max_form, max_break, max_changes), progress))
+                            bounds, progress))
     for formed, broken in sets:
         formed_count, broken_count = len(formed), len(broken)
         counts = list(degrees)

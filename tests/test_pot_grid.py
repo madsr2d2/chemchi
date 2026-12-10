@@ -199,6 +199,26 @@ def test_classification_keeps_the_two_largest_changes():
           f"{found}")
 
 
+def test_classification_keeps_two_heavy_drivers_over_a_larger_hydrogen_one():
+    print("\nclassification: two heavy formed bonds and a transferred H keep "
+          "the heavy pair, the H relaxing along the grid")
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", 2.0, 0.0, 0.0),
+             ("C", 0.0, 5.0, 0.0), ("O", 2.0, 5.0, 0.0),
+             ("H", 0.97, 10.0, 0.0), ("O", 0.0, 10.0, 0.0),
+             ("O", 4.5, 10.0, 0.0)]
+    changes = [{"bond": [0, 1], "kind": "formed"},
+               {"bond": [2, 3], "kind": "formed"},
+               {"bond": [4, 5], "kind": "broken"},
+               {"bond": [4, 6], "kind": "formed"}]
+    found = pot_grid.classify(changes, atoms)
+    check("the heavy formed bonds are the Drivers, the H transfer Consequences",
+          [tuple(driver["bond"]) for driver in found["drivers"]]
+          == [(0, 1), (2, 3)]
+          and sorted(change["bond"] for change in found["consequences"])
+          == [[4, 5], [4, 6]],
+          f"{found}")
+
+
 def test_classification_a_dissociation_drives_the_broken_bond_to_one_point_six():
     print("\nclassification: with no formed bond the largest broken heavy bond "
           "is a Driver to 1.6 x its covalent sum")
@@ -3043,6 +3063,7 @@ TESTS = [
     "test_classification_two_formed_heavy_bonds_are_both_drivers",
     "test_classification_one_formed_bond_is_the_only_driver",
     "test_classification_keeps_the_two_largest_changes",
+    "test_classification_keeps_two_heavy_drivers_over_a_larger_hydrogen_one",
     "test_classification_a_dissociation_drives_the_broken_bond_to_one_point_six",
     "test_classification_serves_one_molecule_and_two_partners",
     "test_a_driver_is_formed_at_its_axis_end_or_within_the_bond_limit",
